@@ -733,6 +733,11 @@ fn prepare_resolving(
     // The last runner, when this program names no path its API wasn't
     // resolved for: its API is resolved again, and its runner kept while
     // it covers the program's native items (#1743).
+    // The runner the session runs on, which a save's check asks whether
+    // it holds each crate generic use (D1120.2). A start runs on none, so
+    // what it runs depends on the program alone, never on the last runner
+    // another start built.
+    let running = kept.as_deref().and_then(crate::Kept::runner);
     let mut last = crate::runner_demand::load_in(&rawr).filter(|last| {
         resolve == Resolve::Last && last.resolves(&seed) && last.resolves(&crate_demand)
     });
@@ -974,9 +979,9 @@ fn prepare_resolving(
                 };
                 // The crates' indexes are kept in rawr's home (D1120.4).
                 checked.find_crate_indexes(rawr_import::bindings::format::crate_indexes_here);
-                // A crate generic use the last runner doesn't hold runs
-                // from source rather than building another (D1120.2).
-                checked.hold_runner(last.as_ref().map(crate::runner_demand::Last::shared));
+                // A crate generic use the session's runner doesn't hold
+                // runs from source rather than building another (D1120.2).
+                checked.hold_runner(running.clone());
                 let (api, classification) = match kept_api {
                     Some(kept) => (
                         kept.graph(api).map_err(Error::cache)?,

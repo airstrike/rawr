@@ -66,7 +66,8 @@ pub trait Profile {
 /// check reads something a save changed, the parse cells its loads read,
 /// the program a save loaded before it prepared, the shadow crate's files
 /// as they were last written (#1849), what each resolution leaves for the
-/// next (#1825), and the version the project's compiler gave.
+/// next (#1825), the version the project's compiler gave, and the native
+/// items of the runner the session runs on.
 #[derive(Default)]
 pub struct Kept {
     api: rawr_import::api::Kept,
@@ -87,6 +88,11 @@ pub struct Kept {
     copies: rawr::package::Copies,
     /// What Cargo answered the owner's discoveries, loads and checks.
     cargo: rawr::project::cargo::Answers,
+    /// The native items of the runner the session runs on, once it built
+    /// or took one: a save's check asks it whether it holds each crate
+    /// generic use (D1120.2). A start has none, so what it runs depends on
+    /// the program alone.
+    runner: Option<std::sync::Arc<rawr_import::surface::Kept>>,
 }
 
 impl Kept {
@@ -124,6 +130,17 @@ impl Kept {
     /// the project's build.
     pub fn versions(&mut self) -> &mut crate::project::Versions {
         &mut self.versions
+    }
+
+    /// Run the session on the runner whose native items are `runner`.
+    pub(crate) fn run_on(&mut self, runner: &[u8]) {
+        self.runner = rawr_import::surface::Kept::decode(runner).map(std::sync::Arc::new);
+    }
+
+    /// The native items of the runner the session runs on, if it runs on
+    /// one.
+    pub(crate) fn runner(&self) -> Option<std::sync::Arc<rawr_import::surface::Kept>> {
+        self.runner.clone()
     }
 
     /// The parse cells in `directory`, remembered across every load the

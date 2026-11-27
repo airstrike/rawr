@@ -40,4 +40,12 @@ fn main() {
         Shown::held(framed(framed(Label("two".into()))).edge('!')).shown()
     );
     println!("{} {}", Mood("v").is_void(), Blank.is_void());
+    // Under a test's live session, the program stays until the file
+    // `EVENTS_STOP` names exists, so a save restarts it.
+    if let Some(stop) = std::env::var_os("EVENTS_STOP") {
+        println!("waiting");
+        while !std::path::Path::new(&stop).exists() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
 }

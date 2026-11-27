@@ -3874,58 +3874,28 @@ fn a_save_that_first_calls_a_macro_named_as_a_module_takes_effect() {
 /// conversion the program never names among them. `coats(impl
 /// Into<Paint>)` at a `Tint` runs core's blanket `Into` as the `from` of
 /// `Paint`, which a module apart from `tinted` writes. The output is `cargo
-/// run`'s. An edit that adds a program type through them and gives `shade`
-/// new native inputs, a `Tint` and a `[u8; 3]`, prints `cargo run`'s output
-/// with no new runner build.
+/// run`'s. A save in the live session that adds a program type through
+/// them and gives `shade` new native inputs, a `Tint` and a `[u8; 3]`,
+/// prints `cargo run`'s output with no new runner build: the session's
+/// runner holds no instance at them, so they run from source (D1120.2).
 #[test]
 fn a_crate_modules_generic_code_runs_from_its_source_with_no_instance_built() {
     let root = lane(Some("tinted_shaded.rs"));
-    let run = |root: &std::path::Path| {
-        let output = |mut command: Command| {
-            let run = command
-                .current_dir(root)
-                .env_remove("CARGO_TARGET_DIR")
-                .env_remove("RUSTFLAGS")
-                .env_remove("RAWR_VERBOSE")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
-            assert!(run.status.success(), "stdout:\n{stdout}\nstderr:\n{stderr}");
-            stdout
-        };
-        let mut rawr = crate::support::rawr_import();
-        rawr.arg("run")
-            .arg(root)
-            .env_remove("RAWR_CRATE_SOURCE")
-            .env("RAWR_HOME", crate::support::runtime_home());
-        let mut cargo = Command::new("cargo");
-        cargo.args(["run", "-q"]);
-        (output(rawr), output(cargo))
-    };
-    let (rawr, cargo) = run(&root);
-    assert_eq!(rawr, cargo);
-    let adapters = root.join("target/rawr/runner/rawr-crates/adapters-events/src");
-    let mut bound = String::new();
-    for entry in fs::read_dir(&adapters).unwrap() {
-        bound.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
-    }
-    for generic in ["shade\"", "draw\"", "Style::retinted"] {
-        let item = format!("item: \"events::tinted::{generic}");
-        assert!(!bound.contains(&item), "{item} is bound:\n{bound}");
-    }
-    assert!(bound.contains("tinted::darken"), "{bound}");
-    let built = runners(&root.join("target/rawr/store"));
-
-    fs::write(
-        root.join("src/main.rs"),
-        CROSSING.read("variants/tinted_warm.rs"),
-    )
-    .unwrap();
-    let (rawr, cargo) = run(&root);
-    assert_eq!(rawr, cargo);
-    assert!(rawr.contains("warm 1 #1e0fa2 @9\nshaded 9"), "{rawr}");
-    assert_eq!(runners(&root.join("target/rawr/store")), built);
+    let saved = printed_then_saved(&root, "tinted_warm.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        let adapters = root.join("target/rawr/runner/rawr-crates/adapters-events/src");
+        let mut bound = String::new();
+        for entry in fs::read_dir(&adapters).unwrap() {
+            bound.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
+        }
+        for generic in ["shade\"", "draw\"", "Style::retinted"] {
+            let item = format!("item: \"events::tinted::{generic}");
+            assert!(!bound.contains(&item), "{item} is bound:\n{bound}");
+        }
+        assert!(bound.contains("tinted::darken"), "{bound}");
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert!(saved.contains("warm 1 #1e0fa2 @9\nshaded 9"), "{saved}");
 }
 
 /// A crate's generic type at the program's arguments is the program's own
@@ -4242,52 +4212,21 @@ fn a_crate_traits_mut_parameter_input_is_lent_to_the_programs_impl() {
 /// program's widget, takes the value as the trait's runner stand-in: the
 /// program's `Mood` and frames of it call `Shown::held`, by method and by
 /// path, and `is_void(&self)` of the supertrait `Meta` lends the value as
-/// its object. The output is `cargo run`'s, and an edit that holds a new
-/// program type in a new nesting prints `cargo run`'s output with no new
-/// runner build.
+/// its object. The output is `cargo run`'s, and a save in the live session
+/// that holds a new program type in a new nesting prints `cargo run`'s
+/// output with no new runner build.
 #[test]
 fn a_crate_traits_provided_method_takes_the_programs_value_as_its_stand_in() {
     let root = lane(Some("framed_held.rs"));
-    let run = |root: &std::path::Path| {
-        let output = |mut command: Command| {
-            let run = command
-                .current_dir(root)
-                .env_remove("CARGO_TARGET_DIR")
-                .env_remove("RUSTFLAGS")
-                .env_remove("RAWR_VERBOSE")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&run.stderr).into_owned();
-            assert!(run.status.success(), "stdout:\n{stdout}\nstderr:\n{stderr}");
-            stdout
-        };
-        let mut rawr = crate::support::rawr_import();
-        rawr.arg("run")
-            .arg(root)
-            .env_remove("RAWR_CRATE_SOURCE")
-            .env("RAWR_HOME", crate::support::runtime_home());
-        let mut cargo = Command::new("cargo");
-        cargo.args(["run", "-q"]);
-        (output(rawr), output(cargo))
-    };
-    let (rawr, cargo) = run(&root);
-    assert_eq!(rawr, cargo);
-    assert_eq!(
-        rawr,
-        "(calm)\n(~plain~)\n(|~deep~|)\n(!|two|!)\nfalse true\n"
-    );
-    let built = runners(&root.join("target/rawr/store"));
-
-    fs::write(
-        root.join("src/main.rs"),
-        CROSSING.read("variants/framed_held_more.rs"),
-    )
-    .unwrap();
-    let (rawr, cargo) = run(&root);
-    assert_eq!(rawr, cargo);
-    assert!(rawr.ends_with("(|#3 items#|)\nfalse\n"), "{rawr}");
-    assert_eq!(runners(&root.join("target/rawr/store")), built);
+    let saved = printed_then_saved(&root, "framed_held_more.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        assert_eq!(
+            rawr,
+            "(calm)\n(~plain~)\n(|~deep~|)\n(!|two|!)\nfalse true\n"
+        );
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert!(saved.ends_with("(|#3 items#|)\nfalse\n"), "{saved}");
 }
 
 /// A crate trait's provided method on the program's frame of a crate
@@ -5026,6 +4965,74 @@ fn a_crate_str_impls_mut_self_method_gives_the_program_its_new_string() {
     let (rawr, cargo) = (output(rawr), output(cargo));
     assert_eq!(rawr, cargo);
     assert_eq!(rawr, "4 [calm]\n");
+}
+
+/// What a live session of `rawr-import run` on the project at `root`
+/// prints once a save of `variant` as its `main.rs` restarts its program in
+/// the same session: the restarted program's stdout. `first` looks at the
+/// project as the start left it, with what the started program printed. The program stays until the
+/// file `EVENTS_STOP` names exists, so the save reaches it running. The
+/// save builds no runner: the store holds no runner the start didn't.
+fn printed_then_saved(
+    root: &std::path::Path,
+    variant: &str,
+    first: impl FnOnce(&std::path::Path, &str),
+) -> String {
+    const WAITING: &str = "waiting";
+    let stop = root.join("stop");
+    let _ = fs::remove_file(&stop);
+    let mut run = crate::support::start(
+        root,
+        &[
+            ("EVENTS_STOP", stop.clone()),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+        ],
+    );
+    let printed = |seen: &[String]| {
+        seen.iter()
+            .filter(|line| !line.starts_with("stderr: ") && *line != WAITING)
+            .fold(String::new(), |text, line| text + line.as_str() + "\n")
+    };
+    run.until(|line| line == WAITING);
+    let started = printed(&run.seen);
+    let heard = run.seen.len();
+    let built = runners(&root.join("target/rawr/store"));
+    first(root, &started);
+
+    fs::write(
+        root.join("src/main.rs"),
+        CROSSING.read(&format!("variants/{variant}")),
+    )
+    .unwrap();
+    run.until(|line| line == WAITING);
+    let saved = printed(&run.seen[heard..]);
+    fs::write(&stop, "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    // The store may prune a runner an earlier test built, never add one.
+    let after = runners(&root.join("target/rawr/store"));
+    assert!(
+        after.iter().all(|runner| built.contains(runner)),
+        "{after:?} beside {built:?}:\n{}",
+        run.seen.join("\n")
+    );
+    saved
+}
+
+/// What `cargo run` of the project at `root` prints.
+fn cargo_printed(root: &std::path::Path) -> String {
+    let run = Command::new("cargo")
+        .args(["run", "-q"])
+        .current_dir(root)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("RUSTFLAGS")
+        .env_remove("RAWR_VERBOSE")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    stdout
 }
 
 /// Each runner executable under `store`, with when it was written.

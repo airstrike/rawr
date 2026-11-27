@@ -1053,7 +1053,7 @@ fn session(
                             announced = Some(next_manifests.clone());
                         }
                         let (request, snapshot) = miss.into_parts();
-                        let kept = request.kept().ok();
+                        let record = request.kept().ok();
                         let mut report = |task, error: &dyn std::fmt::Display, again: bool| {
                             stale |= again;
                             crate::report::failure(task, error, Some(source.clone()))
@@ -1068,8 +1068,9 @@ fn session(
                                 })
                             })
                             .inspect(|_| {
-                                if let Some(kept) = &kept {
-                                    crate::runner_demand::store(&project, kept, &demand);
+                                if let Some(record) = &record {
+                                    crate::runner_demand::store(&project, record, &demand);
+                                    kept.run_on(record);
                                 }
                             })
                             .and_then(|mut built| {
@@ -1638,6 +1639,9 @@ fn prepare_on_lane(
             Ok(built) => {
                 if let Some(record) = &record {
                     crate::runner_demand::store(&project, record, &demand);
+                    if let Some(kept) = kept.as_deref_mut() {
+                        kept.run_on(record);
+                    }
                 }
                 built
             }

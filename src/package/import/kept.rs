@@ -58,17 +58,17 @@ impl Kept {
         self.crate_indexes = Some(find);
     }
 
-    /// Ask `runner`, the native items of the runner the program last ran
-    /// on, whether it holds each crate generic use a check settles
-    /// (D1120.2): a use it doesn't hold runs from source the next round.
-    /// `None` on a start with no runner, which builds one from the
-    /// program's own demand.
+    /// Ask `runner`, the native items of the runner a live session runs
+    /// the program on, whether it holds each crate generic use a check
+    /// settles (D1120.2): a use it doesn't hold runs from source the next
+    /// round. `None` on a start, which builds a runner from the program's
+    /// own demand.
     #[doc(hidden)]
     pub fn hold_runner(&mut self, runner: Option<std::sync::Arc<rawr_import::surface::Kept>>) {
         self.runner = runner;
     }
 
-    /// The native items of the runner the program last ran on.
+    /// The native items of the runner the session runs the program on.
     pub(super) fn runner(&self) -> Option<&std::sync::Arc<rawr_import::surface::Kept>> {
         self.runner.as_ref()
     }
