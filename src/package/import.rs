@@ -486,7 +486,11 @@ impl crate::Engine {
                 crate_program,
                 &symbolic.uses,
                 None,
-                |_| false,
+                |using| {
+                    !crossing_impls(&using.types, &impls, symbolic.programs.source(using.source))
+                        .is_empty()
+                },
+                |_| true,
             );
             if !interpreted.is_empty()
                 && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")

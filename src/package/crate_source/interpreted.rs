@@ -79,12 +79,23 @@ impl Program {
 }
 
 /// The instances among `uses` the next round runs from source: each use
-/// at type arguments whose item runs from source and that `covered` says
-/// the runner holds no contract for.
+/// at type arguments whose item runs from source and that the runner's
+/// stand-ins don't serve by themselves.
+///
+/// A use stays native where the stand-ins of its program types meet its
+/// bounds on their own: through the traits a holder carries, program
+/// functions crossing as callable adapters, and native arguments. A use
+/// that `crosses` needs a program impl to cross with it, as a crate's
+/// `Tint: From<S>` met by the program's `From<Mood> for Tint`: the
+/// stand-in proves no impl selection of the real type's, so it is
+/// interpreted. Any other use is native where `covered` says the runner
+/// holds it. A start with no runner builds one from the program's own
+/// demand, so its `covered` holds every use.
 pub(crate) fn of_uses(
     program: &Program,
     uses: &[ImportedUse],
     store: Option<&Path>,
+    crosses: impl Fn(&ImportedUse) -> bool,
     covered: impl Fn(&ImportedUse) -> bool,
 ) -> Vec<Instance> {
     let generic = uses
@@ -102,7 +113,8 @@ pub(crate) fn of_uses(
     for using in generic {
         let path = using.path.split("::").map(String::from).collect::<Vec<_>>();
         let item = configuration.item(&path, namespace(&using.selector));
-        let interpreted = item.as_ref().is_some_and(|item| item.from_source) && !covered(using);
+        let interpreted = item.as_ref().is_some_and(|item| item.from_source)
+            && (crosses(using) || !covered(using));
         if verbose {
             eprintln!(
                 "rawr: crate use {} at {:?} ({} functions, {} slots{}): {}",

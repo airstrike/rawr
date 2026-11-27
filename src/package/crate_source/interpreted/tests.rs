@@ -28,11 +28,14 @@ fn called(path: &str, types: &[Type]) -> ImportedUse {
     }
 }
 
-/// A round of `tinted_shaded.rs` gives the next round `shade` at a `u8`
-/// and at the program's `Mood`, `draw` at `Mood` and the generic method
-/// `Style::retinted`, each from its source. `plain` and `shaded` are
-/// concrete, a use the runner covers stays native, and `std::mem::take`
-/// is no crate item.
+/// Rule C on a round of `tinted_shaded.rs`. `shade`, `draw` and the
+/// generic method `Style::retinted` at the program's `Mood` need its
+/// `From<Mood> for Tint` to cross, so the next round runs each from its
+/// source. `tallied` at `Mood` asks nothing of it a stand-in lacks, and
+/// `shade` at a `u8` and `coats` at a `Tint` are at native types, so a
+/// start's runner holds them. A later save whose runner lacks `shade` at
+/// a `u8` runs it from source too. `plain` is concrete, and
+/// `std::mem::take` is no crate item.
 #[test]
 fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("import-cli/tests/fixtures/crossing");
@@ -67,20 +70,34 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
             "events::tinted::Style::retinted",
             std::slice::from_ref(&mood),
         ),
+        called("events::tinted::tallied", std::slice::from_ref(&mood)),
         called("events::tinted::plain", &[]),
         called("events::tinted::coats", &[Type::Unit]),
         called("std::mem::take", &[Type::Unit]),
     ];
-    let interpreted = of_uses(&program, &uses, None, |using| {
-        using.path.as_str() == "events::tinted::coats"
+    // The program's `From<Mood> for Tint` crosses with each use at `Mood`
+    // whose bounds it meets; `tallied` bounds its `S` by nothing.
+    let crosses = |using: &ImportedUse| {
+        using.types.contains(&mood) && using.path.as_str() != "events::tinted::tallied"
+    };
+    let names = |instances: &[super::Instance]| {
+        instances
+            .iter()
+            .map(|instance| instance.item.canonical.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let started = of_uses(&program, &uses, None, crosses, |_| true);
+    assert_eq!(names(&started), ["shade", "draw", "impl#2::retinted"]);
+    assert_eq!(*started[0].types, *std::slice::from_ref(&mood));
+    let saved = of_uses(&program, &uses, None, crosses, |using| {
+        using.path.as_str() != "events::tinted::shade"
     });
-    let names = interpreted
-        .iter()
-        .map(|instance| instance.item.canonical.name.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(names, ["shade", "shade", "draw", "impl#2::retinted"]);
-    assert_eq!(*interpreted[0].types, [Type::Builtin(Builtin::U8)]);
-    assert!(of_uses(&program, &uses[4..5], None, |_| false).is_empty());
+    assert_eq!(
+        names(&saved),
+        ["shade", "shade", "draw", "impl#2::retinted"]
+    );
+    assert_eq!(*saved[0].types, [Type::Builtin(Builtin::U8)]);
+    assert!(of_uses(&program, &uses[5..6], None, |_| true, |_| false).is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
 
