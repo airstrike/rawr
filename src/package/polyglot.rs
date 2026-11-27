@@ -485,6 +485,24 @@ pub(crate) fn cfg_resolved(text: &str, features: &Enabled) -> String {
     while index < bare.len() {
         let at_items = item_depths.last() == Some(&depth);
         match bare[index] {
+            // A module file's own `#![cfg(..)]`, as rustc reads it: the
+            // module holds nothing when it fails, and it says nothing more
+            // when it holds.
+            Token::Punct(b'#')
+                if depth == 0
+                    && bare.get(index + 1) == Some(&Token::Punct(b'!'))
+                    && bare.get(index + 2) == Some(&Token::Punct(b'['))
+                    && matches!(bare.get(index + 3), Some(Token::Ident("cfg", _))) =>
+            {
+                let (said, end) = attribute(&bare, index, features);
+                if said.disabled {
+                    blank.push(placed[index].1..text.len());
+                    break;
+                }
+                blank.push(placed[index].1..byte_end(end - 1));
+                index = end;
+                continue;
+            }
             Token::Punct(b'#') if at_items && bare.get(index + 1) == Some(&Token::Punct(b'[')) => {
                 let is_cfg = matches!(bare.get(index + 2), Some(Token::Ident("cfg", _)));
                 let (said, end) = attribute(&bare, index, features);
@@ -1901,6 +1919,16 @@ mod tests {
     /// A Linux target with the feature `x`, as rustc and Cargo give them.
     fn features() -> Enabled {
         Enabled::of_lines(["feature=\"x\"", "target_os=\"linux\"", "unix"])
+    }
+
+    /// A module file's own `#![cfg(..)]` goes when it holds, and takes the
+    /// whole module with it when it fails, as rustc reads it.
+    #[test]
+    fn a_module_files_own_cfg_is_read_under_its_crates_features() {
+        let held = super::cfg_resolved("#![cfg(feature = \"x\")]\nfn on() {}\n", &features());
+        assert_eq!(held.trim(), "fn on() {}");
+        let failed = super::cfg_resolved("#![cfg(feature = \"y\")]\nfn off() {}\n", &features());
+        assert_eq!(failed.trim(), "");
     }
 
     /// An item whose `cfg` fails under the crate's features goes, at the
