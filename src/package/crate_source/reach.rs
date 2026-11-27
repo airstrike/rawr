@@ -126,6 +126,12 @@ impl Reach {
         for &package_index in within {
             walk.seed_generic(package_index);
         }
+        // D1123.3's measurement seeds every nameable item too, by hand.
+        if std::env::var_os("RAWR_PREPARED_NAMEABLE").is_some_and(|on| on == "1") {
+            for item in crates.nameable().1 {
+                walk.visit(Node::Item(item));
+            }
+        }
         walk.run();
         walk.into_reach()
     }
@@ -136,11 +142,26 @@ impl Reach {
     /// the configuration alone. On iced it is 67 packages and 13k items,
     /// so the runner links the program's own set (`linked`) and rebuilds
     /// an owning crate a later save first needs; this walk measures it.
-    #[cfg(test)]
     pub(crate) fn configured(crates: &Crates) -> Self {
         let mut walk = Walk::new(crates, Follow::Generic);
         for package_index in crates.nameable_packages() {
             walk.seed_generic(package_index);
+        }
+        walk.run();
+        walk.into_reach()
+    }
+
+    /// What every item the program's direct dependencies make nameable
+    /// reaches (D1123.1): each nameable item, concrete or generic, by its
+    /// canonical identity, then every body that may run from source, in
+    /// any package, unioned with the program's own reach. This walk
+    /// measures D1123.3's seeds.
+    #[cfg(test)]
+    pub(crate) fn nameable(crates: &Crates) -> Self {
+        let mut walk = Walk::new(crates, Follow::Generic);
+        walk.seed();
+        for item in crates.nameable().1 {
+            walk.visit(Node::Item(item));
         }
         walk.run();
         walk.into_reach()

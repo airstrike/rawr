@@ -97,19 +97,36 @@ fn touched(program: &Program, path_dependencies: &[ImmutableString]) -> Vec<Stri
     let Some(crates) = Crates::new(graph.clone(), &program.modules(), None) else {
         return Vec::new();
     };
-    let reach = Reach::linked(&crates);
+    // D1122.4's first measurement links every package the
+    // configuration's walk reaches a from-source item of, by hand.
+    let reach = if std::env::var_os("RAWR_LINK_CONFIGURED").is_some_and(|on| on == "1") {
+        Reach::configured(&crates)
+    } else {
+        Reach::linked(&crates)
+    };
     let generic = reach
         .items
         .iter()
         .filter(|item| item.generic)
         .map(|item| item.canonical.package.as_str())
         .collect::<BTreeSet<_>>();
+    // A crate the configuration holds at two versions can't take one
+    // `[patch]` for both without D1121.5's key fix, so it keeps its source.
+    let mut named = std::collections::BTreeMap::<&str, usize>::new();
+    for id in &generic {
+        if let Some(index) = graph.index_of(id) {
+            *named.entry(graph.package(index).name.as_str()).or_default() += 1;
+        }
+    }
     let mut lines = Vec::new();
     for id in generic {
         let Some(index) = graph.index_of(id) else {
             continue;
         };
         if graph.package(index).source.is_some() {
+            if named.get(graph.package(index).name.as_str()) > Some(&1) {
+                continue;
+            }
             lines.push(format!("{TREE}{id}"));
             continue;
         }

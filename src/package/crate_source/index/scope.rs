@@ -124,7 +124,6 @@ impl Crates {
     /// each package a public module of one reaches by a public `use`, in
     /// turn, as iced's `pub use iced_widget::*` makes iced_widget's
     /// nameable (D1121.5).
-    #[cfg(test)]
     pub(crate) fn nameable_packages(&self) -> std::collections::BTreeSet<usize> {
         self.nameable().0
     }
@@ -134,7 +133,6 @@ impl Crates {
     /// canonical identity, once: every public item of a public module the
     /// walk reaches from a direct dependency's root, and every item a
     /// public `use` of one names, whichever crate defines it.
-    #[cfg(test)]
     pub(crate) fn nameable(&self) -> (std::collections::BTreeSet<usize>, Vec<ItemId>) {
         let mut packages = std::collections::BTreeSet::new();
         let mut modules = std::collections::BTreeSet::new();
@@ -360,6 +358,19 @@ impl Crates {
         let found = self.look_up(module, name, namespace, from);
         self.lookups.borrow_mut().insert(key, found.clone());
         found
+    }
+
+    /// How many lookups are remembered, and how many of them have
+    /// another module than the one they look in as the module they are
+    /// made from: a measurement of where a walk's memory goes.
+    #[cfg(test)]
+    pub(crate) fn lookups_kept(&self) -> (usize, usize) {
+        let lookups = self.lookups.borrow();
+        let foreign = lookups
+            .keys()
+            .filter(|(module, _, _, from)| module != from)
+            .count();
+        (lookups.len(), foreign)
     }
 
     /// [`Crates::lookup`], before it is remembered.

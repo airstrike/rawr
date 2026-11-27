@@ -220,6 +220,12 @@ fn key(graph: &super::located::Graph, within: &BTreeSet<usize>) -> String {
     use sha2::Digest as _;
     let mut digest = sha2::Sha256::new();
     digest.update(FORMAT.to_le_bytes());
+    // The measurement switches give another set (D1122.4, D1123.3).
+    for switch in ["RAWR_LINK_CONFIGURED", "RAWR_PREPARED_NAMEABLE"] {
+        if std::env::var_os(switch).is_some_and(|on| on == "1") {
+            digest.update(switch);
+        }
+    }
     digest.update(super::canonical::FORMAT.to_le_bytes());
     digest.update(std::env::consts::ARCH);
     digest.update(std::env::consts::OS);

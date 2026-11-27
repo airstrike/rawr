@@ -149,7 +149,10 @@ fn the_configured_walk_reaches_what_no_program_names() {
 /// with the time it took, each package's index kept under
 /// `$RAWR_REACH_STORE` when it is set, through the linked set's walk when
 /// `$RAWR_REACH_LINKED` is set, or the configuration's (D1121.5) when
-/// `$RAWR_REACH_CONFIGURED` is. A measurement, run by hand.
+/// `$RAWR_REACH_CONFIGURED` is, or the prepared walk over the packages
+/// that one reaches when `$RAWR_REACH_PREPARED` is, or from every
+/// nameable item (D1123) when `$RAWR_REACH_NAMEABLE` is. A measurement,
+/// run by hand.
 #[test]
 #[ignore = "measures a project named by the environment"]
 fn measure() {
@@ -164,8 +167,25 @@ fn measure() {
     let started = std::time::Instant::now();
     let graph = located::graph(&project.join("Cargo.toml")).expect("cargo metadata");
     let graphed = started.elapsed();
-    let crates = Crates::new(graph, &[(Vec::new(), main, &text)], store).unwrap();
-    let reach = if std::env::var_os("RAWR_REACH_CONFIGURED").is_some() {
+    let crates = Crates::new(graph.clone(), &[(Vec::new(), main, &text)], store).unwrap();
+    let reach = if std::env::var_os("RAWR_REACH_PREPARED").is_some() {
+        // The prepared walk over every package the configuration's walk
+        // reaches a from-source item of (D1122.4's third measurement).
+        let within = Reach::configured(&crates)
+            .items
+            .iter()
+            .filter(|item| item.generic)
+            .filter_map(|item| graph.index_of(&item.canonical.package))
+            .collect::<std::collections::BTreeSet<_>>();
+        eprintln!(
+            "configured walk {:.3} s, {} packages",
+            (started.elapsed() - graphed).as_secs_f64(),
+            within.len()
+        );
+        Reach::prepared(&crates, &within)
+    } else if std::env::var_os("RAWR_REACH_NAMEABLE").is_some() {
+        Reach::nameable(&crates)
+    } else if std::env::var_os("RAWR_REACH_CONFIGURED").is_some() {
         Reach::configured(&crates)
     } else if std::env::var_os("RAWR_REACH_LINKED").is_some() {
         Reach::linked(&crates)
@@ -173,6 +193,8 @@ fn measure() {
         Reach::of(&crates)
     };
     let reached = started.elapsed();
+    let (lookups, foreign) = crates.lookups_kept();
+    eprintln!("{lookups} lookups kept, {foreign} made from another module");
     let mut by_package = std::collections::BTreeMap::<String, (usize, usize)>::new();
     let mut files = std::collections::BTreeSet::new();
     let mut from_source = 0;
