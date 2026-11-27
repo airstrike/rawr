@@ -57,6 +57,8 @@ pub(crate) mod interpreted;
 pub(crate) mod linked;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) mod located;
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) mod prepared;
 pub(crate) mod provided;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 #[cfg_attr(
@@ -76,6 +78,23 @@ pub(crate) mod reach;
     )
 )]
 pub(crate) mod written;
+
+/// The concrete items a runner is prepared with, by the program's path to
+/// each one's module: an item by its name, an impl's member as
+/// `impl#N::name`, `N` the impl's place among its module's impls
+/// (`prepared`, D1120.5).
+#[derive(Debug, Default)]
+pub(crate) struct Prepared {
+    pub(crate) modules:
+        std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>,
+}
+
+impl Prepared {
+    /// Whether a module binds the type `name`.
+    pub(crate) fn binds_type(&self, name: &str) -> bool {
+        self.modules.values().any(|names| names.contains(name))
+    }
+}
 
 /// The variable that names the crate modules rawr reads generic code from.
 pub(crate) const VARIABLE: &str = "RAWR_CRATE_SOURCE";

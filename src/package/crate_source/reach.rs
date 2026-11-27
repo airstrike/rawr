@@ -47,6 +47,9 @@ pub(crate) struct Reached {
     /// features select its items.
     pub(crate) file: PathBuf,
     pub(crate) bytes: Range<usize>,
+    /// Whether it is a member of a trait impl, which reach reaches whole
+    /// once its types are, though no body names the member.
+    pub(crate) of_trait_impl: bool,
 }
 
 /// One thing reach visits.
@@ -607,6 +610,7 @@ impl Walk<'_> {
                         generic: self.crates.item_from_source(id),
                         file: module.file.clone(),
                         bytes: item.bytes.clone(),
+                        of_trait_impl: false,
                     });
                 }
                 Node::Member(impl_, index) => {
@@ -618,6 +622,7 @@ impl Walk<'_> {
                         generic: member.generic || self.impl_from_source(impl_),
                         file: module.file.clone(),
                         bytes: member.bytes.clone(),
+                        of_trait_impl: module.impls[impl_.impl_].trait_path.is_some(),
                     });
                 }
                 Node::Provided(trait_item, index) => {
@@ -631,6 +636,7 @@ impl Walk<'_> {
                         generic: true,
                         file: module.file.clone(),
                         bytes: item.members[index].bytes.clone(),
+                        of_trait_impl: false,
                     });
                 }
                 Node::Impl(_) | Node::Header(_) => {}

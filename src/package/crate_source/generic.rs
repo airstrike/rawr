@@ -12,7 +12,8 @@
 /// item it can't parse is no error. The binding functions bind the
 /// derives of the types the module names from elsewhere too, `imported`.
 /// A runner's program, whose runner is built, takes no binding functions
-/// ([`Bindings::Left`]). A generic item stays only when `reached` has its
+/// ([`Bindings::Left`]), and a check's binds only the concrete items
+/// `bound` names (`prepared`). A generic item stays only when `reached` has its
 /// name (`polyglot::reached_names`). `registry` is the program's path to
 /// the module's forwarders in its crate's canonical copy (`canonical`),
 /// whose glob gives its bodies the module's private items as rustc lets
@@ -24,6 +25,7 @@ pub(crate) fn text<S: AsRef<str>>(
     bindings: Bindings,
     imported: &[super::bound::Derived],
     reached: &dyn Fn(&str) -> bool,
+    bound: &dyn Fn(&str) -> bool,
 ) -> String {
     let items = super::super::polyglot::generic_items(text, reached);
     let mut generic = String::with_capacity(text.len());
@@ -46,7 +48,7 @@ pub(crate) fn text<S: AsRef<str>>(
         generic.push_str(&format!("use {}::*;\n", joined(registry)));
     }
     if bindings == Bindings::Written {
-        generic.push_str(&super::bound::functions(text, imported));
+        generic.push_str(&super::bound::functions(text, imported, bound));
     }
     generic
 }
@@ -106,6 +108,7 @@ mod tests {
             super::Bindings::Written,
             &[],
             &|_| true,
+            &|_| true,
         );
         let (kept, bound) = generic
             .split_once("\n#[allow(dead_code)]")
@@ -149,6 +152,7 @@ mod tests {
             super::Bindings::Written,
             &[],
             &|_| true,
+            &|_| true,
         );
         let (kept, bound) = generic
             .split_once("\n#[allow(dead_code)]")
@@ -189,6 +193,7 @@ mod tests {
             super::Bindings::Left,
             &[],
             &|_| true,
+            &|_| true,
         );
         for declared in [
             "impl __rawr_inherent__Tally for Tally {",
@@ -220,6 +225,7 @@ mod tests {
             super::Bindings::Left,
             &[],
             &|_| true,
+            &|_| true,
         );
         assert!(
             generic.contains("impl<M> Diffed<M> for Label {"),
@@ -238,6 +244,7 @@ mod tests {
             super::Bindings::Left,
             &[],
             &|name| name != "Label",
+            &|_| true,
         );
         assert!(!unreached.contains("for Label {"), "{unreached}");
     }

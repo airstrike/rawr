@@ -3128,6 +3128,10 @@ impl<'a> Resolver<'a> {
                 name: module.clone(),
             };
             self.tables.declaration(&address)?;
+            // A module prepared alone keeps every item native (D1120.5).
+            if self.tables.crate_source_prepared(context.package, &module) {
+                return None;
+            }
             // The module a crate module is globbed into keeps its other
             // items native: only the crate module's own are the program's.
             // A name that is a macro there too stays the crate's, as

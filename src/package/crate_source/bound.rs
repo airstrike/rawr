@@ -198,6 +198,11 @@ pub(crate) fn derived(
 }
 
 impl Derived {
+    /// The type's name.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
     /// Each concrete trait impl of the type with no binding, by its header,
     /// with the rule that leaves it out.
     #[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
@@ -295,10 +300,13 @@ fn derived_traits(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> Vec<&
     derives
 }
 
-/// The functions that bind `text`'s concrete items, one per item, and the
-/// derives of its concrete types and of those it names from elsewhere,
-/// `imported`.
-pub(crate) fn functions(text: &str, imported: &[Derived]) -> String {
+/// The functions that bind those of `text`'s concrete items `wanted` names,
+/// one per item, and the derives of its concrete types `wanted` names and
+/// of those it names from elsewhere, `imported`. `wanted` names an item by
+/// its name, and an impl's member as `impl#N::name`, `N` the impl's place
+/// among the module's impls (`prepared`): a generic body of the crate
+/// names each one, never the module as a whole (D1120.5).
+pub(crate) fn functions(text: &str, imported: &[Derived], wanted: &dyn Fn(&str) -> bool) -> String {
     let tokens = polyglot::placed(text);
     let mut bound = Bound {
         text,
@@ -321,19 +329,29 @@ pub(crate) fn functions(text: &str, imported: &[Derived]) -> String {
             .iter()
             .any(|(token, _)| matches!(token, Token::Ident(name, _) if private.contains(name)))
     };
+    let mut impls = 0;
     for item in &items {
+        if item.keyword == "impl" {
+            impls += 1;
+        }
         if item.generic {
             continue;
         }
         let public = public(&tokens, item);
+        let named = item.name.is_some_and(wanted);
         match item.keyword {
-            "fn" => bound.function(&tokens, item, None, &unnamed),
-            "static" if public => bound.static_item(&tokens, item, &unnamed),
-            "struct" if public => bound.literal(&tokens, item, &unnamed),
-            "impl" => bound.methods(&tokens, item, &unnamed),
+            "fn" if named => bound.function(&tokens, item, None, &unnamed),
+            "static" if public && named => bound.static_item(&tokens, item, &unnamed),
+            "struct" if public && named => bound.literal(&tokens, item, &unnamed),
+            "impl" => {
+                let at = impls - 1;
+                let member = |name: &str| wanted(&format!("impl#{at}::{name}"));
+                bound.methods(&tokens, item, &unnamed, &member);
+            }
             _ => {}
         }
-        if let (Some(name), "struct" | "enum", true) = (item.name, item.keyword, public)
+        if let (Some(name), "struct" | "enum", true, true) =
+            (item.name, item.keyword, public, named)
             && let Some(derives) = derives_of(&tokens, item)
         {
             // The module's own trait impls are bound as its items.
@@ -761,6 +779,7 @@ impl Bound<'_> {
         tokens: &[(Token<'_>, usize)],
         item: &ModuleItem<'_>,
         unnamed: &dyn Fn(&str) -> bool,
+        wanted: &dyn Fn(&str) -> bool,
     ) {
         let Some(owner) = self.impl_owner(tokens, item) else {
             return;
@@ -770,7 +789,7 @@ impl Bound<'_> {
         }
         let body = &tokens[item.header.end + 1..item.end];
         for method in polyglot::module_items(self.text, body) {
-            if method.keyword == "fn" && !method.generic {
+            if method.keyword == "fn" && !method.generic && method.name.is_some_and(wanted) {
                 self.function(body, &method, Some(&owner), unnamed);
             }
         }
@@ -1078,7 +1097,11 @@ mod tests {
         assert!(super::derived(border, "Wrap", &spell).is_none());
         // `Frame` alone is `Frame<f32>`, whose derives the module binds.
         let frame = |name: &str| (name == "Frame").then(|| "Frame".to_owned());
-        let framed = super::functions("", &[super::derived(border, "Frame", &frame).unwrap()]);
+        let framed = super::functions(
+            "",
+            &[super::derived(border, "Frame", &frame).unwrap()],
+            &|_| true,
+        );
         assert!(
             framed.contains("() -> Frame {\n    <Frame as Default>::default()\n}"),
             "{framed}"
@@ -1090,7 +1113,7 @@ mod tests {
                 ("Shade for Border".to_owned(), super::PROJECTED),
             ]
         );
-        let bound = super::functions(text, &[imported]);
+        let bound = super::functions(text, &[imported], &|_| true);
         for expected in [
             "() -> &'static Counter {\n    &SHADED\n}",
             "(__a0: Tint, __a1: usize) -> Style {\n    Style { tint: __a0, order: __a1 }\n}",

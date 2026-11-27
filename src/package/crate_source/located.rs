@@ -57,8 +57,10 @@ pub(crate) struct Located {
     /// own. One it reaches only through others, as `iced_core` behind
     /// `iced`, it names by its hidden dependency on it ([`Located::alias`]).
     pub(crate) named: bool,
-    /// Whether the defining crate is a dependency of the program's own.
-    direct: bool,
+    /// The name the program's own dependency on the defining crate binds,
+    /// when it has one: the program then links the crate under that name
+    /// alone, never beside a hidden dependency (D1120.4).
+    direct: Option<ImmutableString>,
 }
 
 /// A package of the program's graph, as `cargo metadata` describes it.
@@ -290,13 +292,15 @@ pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Locate
     if module.path.is_empty() {
         return None;
     }
-    let direct = graph.index(&graph.root).is_some_and(|root| {
-        graph.node(root).is_some_and(|node| {
+    let direct = graph
+        .index(&graph.root)
+        .and_then(|root| graph.node(root))
+        .and_then(|node| {
             node.dependencies
                 .iter()
-                .any(|edge| graph.index(&edge.package) == Some(module.package))
+                .find(|edge| graph.index(&edge.package) == Some(module.package))
         })
-    });
+        .map(|edge| ImmutableString::from(edge.name.as_str()));
     let package = graph.packages[module.package].clone();
     let siblings: Vec<Package> = graph
         .packages
@@ -486,9 +490,18 @@ pub(crate) fn hidden_name(name: &str) -> ImmutableString {
 impl Located {
     /// The name of the program's dependency on the defining crate, which
     /// the module's `crate::` names: `__rawr_source_iced_widget`.
+    /// A crate the program depends on itself is named by that dependency.
     pub(crate) fn alias(&self) -> Option<ImmutableString> {
+        if let Some(direct) = &self.direct {
+            return Some(direct.clone());
+        }
         let library = self.package.library.as_ref()?;
         Some(hidden_name(&library.name))
+    }
+
+    /// The name the program's own dependency on the defining crate binds.
+    pub(crate) fn direct(&self) -> Option<&ImmutableString> {
+        self.direct.as_ref()
     }
 
     /// The program's dependency on the defining crate, by [`Located::alias`]:
@@ -497,14 +510,16 @@ impl Located {
     /// path package the program reaches only through another crate. `None`
     /// for a path package the program names itself.
     pub(crate) fn dependency(&self) -> Option<Dependency> {
+        // A crate the program depends on itself is linked by that
+        // dependency, its canonical copy patched in (D1120.4).
+        if self.direct.is_some() {
+            return None;
+        }
         let source = match self.package.source.as_deref() {
             Some(source) => source,
             // A path package the program reaches only through another
             // crate, as the fixture's `parts` behind `events`, by its path.
-            None if !self.direct => {
-                return self.hidden(Source::Path(self.package.directory.clone()));
-            }
-            None => return None,
+            None => return self.hidden(Source::Path(self.package.directory.clone())),
         };
         let source = if source.starts_with("registry+") {
             Source::Registry {

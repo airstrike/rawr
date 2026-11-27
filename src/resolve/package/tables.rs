@@ -389,6 +389,12 @@ impl Tables {
         self.packages[package.index()].crate_source_module(spelled)
     }
 
+    /// Whether the program module `module` of `package` holds only
+    /// prepared bindings (`Package::crate_source_prepared`).
+    pub(super) fn crate_source_prepared(&self, package: graph::Id, module: &str) -> bool {
+        self.packages[package.index()].crate_source_prepared(module)
+    }
+
     /// Whether the program module `module` of `package` stands for the
     /// module its crate module is globbed into
     /// (`Package::crate_source_mounted`).

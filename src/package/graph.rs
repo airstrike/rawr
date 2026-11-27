@@ -127,6 +127,11 @@ struct CrateSourceRoot {
     /// `iced_widget`'s `crate::core::widget::tree` of `iced_core`'s, which
     /// another program module of a crate module spells so.
     spelled: Option<Box<[ImmutableString]>>,
+    /// Whether the program module holds only bindings of the crate
+    /// module's concrete items, prepared ahead of time (D1120.5), and
+    /// none of its generic items: every program path into the crate
+    /// module stays native.
+    prepared: bool,
 }
 
 /// One `use` declaration of a marked module that a native module's path
@@ -386,6 +391,14 @@ impl Package {
             .any(|root| root.module.as_str() == module && root.mounted)
     }
 
+    /// Whether the program module `module` holds only prepared bindings,
+    /// so no program path into its crate module goes through it.
+    pub(crate) fn crate_source_prepared(&self, module: &str) -> bool {
+        self.crate_source_roots
+            .iter()
+            .any(|root| root.module.as_str() == module && root.prepared)
+    }
+
     /// The path from the package's root through the program module of a
     /// crate module's generic items that `spelled`, a program's path into
     /// a crate ([`Package::crate_source_path`]), goes through, when it
@@ -400,6 +413,7 @@ impl Package {
         let (found, taken) = self
             .crate_source_roots
             .iter()
+            .filter(|root| !root.prepared)
             .filter_map(|root| {
                 let own = spelled.len() >= root.root.len() + root.path.len()
                     && spelled.starts_with(&root.root)
@@ -1520,19 +1534,87 @@ impl<'a> Builder<'a> {
         // Those its checks found too (D1120.2), kept in a Cargo package's
         // Rawr directory.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        let modules = match &self.packages[package.0].cargo {
-            Some(_) => super::crate_source::modules_in(
-                &rawr_import::location::rawr_directory_here(&self.packages[package.0].root),
-                &program_key(&self.sources, &self.packages[package.0].name),
-            ),
-            None => super::crate_source::modules(),
+        let (modules, prepared) = match &self.packages[package.0].cargo {
+            Some(cargo) => {
+                let rawr =
+                    rawr_import::location::rawr_directory_here(&self.packages[package.0].root);
+                let name = &self.packages[package.0].name;
+                let key = program_key(&self.sources, name);
+                // The concrete items the linked crates' generic bodies
+                // name, which the runner is prepared with from the first
+                // start (D1120.5).
+                let program = super::crate_source::interpreted::Program::own(
+                    &cargo.path,
+                    &self.sources,
+                    name,
+                );
+                let dependencies = self.packages[package.0]
+                    .rust
+                    .as_ref()
+                    .map(|config| config.dependencies.as_ref())
+                    .unwrap_or_default();
+                let path_dependencies = dependencies
+                    .iter()
+                    .filter(|dependency| {
+                        matches!(dependency.source, manifest::rust::Source::Path(_))
+                    })
+                    .map(|dependency| dependency.alias.clone())
+                    .collect::<Vec<_>>();
+                let linked = super::crate_source::linked::linked_in(
+                    &rawr,
+                    &key,
+                    Some(&program),
+                    !dependencies.is_empty(),
+                    &path_dependencies,
+                );
+                (
+                    super::crate_source::modules_in(&rawr, &key),
+                    super::crate_source::prepared::prepared(&program, &linked),
+                )
+            }
+            None => (super::crate_source::modules(), Default::default()),
         };
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-        let modules = super::crate_source::modules();
-        for path in modules {
+        let (modules, prepared) = (
+            super::crate_source::modules(),
+            super::crate_source::Prepared::default(),
+        );
+        // The kept modules, whose generic items a round runs from source,
+        // then each other module with a prepared item, whose generic items
+        // stay native.
+        let kept = modules.len();
+        let modules = modules
+            .into_iter()
+            .chain(
+                // A crate's root is never a program module, as no kept
+                // module is (`crate_source::modules_in`).
+                prepared
+                    .modules
+                    .keys()
+                    .filter(|path| path.len() >= 2)
+                    .cloned(),
+            )
+            .collect::<Vec<_>>();
+        // Each prepared module's items, by its file and its path in its
+        // crate, which a kept module of it shares whatever path the
+        // program reaches it by.
+        let mut prepared_at = BTreeMap::new();
+        for (path, names) in &prepared.modules {
+            if let Some(found) = self.crate_module_file(package, path) {
+                prepared_at.insert((found.file, found.module), names.clone());
+            }
+        }
+        let mut places = Vec::new();
+        for (index, path) in modules.into_iter().enumerate() {
             let Some(found) = self.crate_module_file(package, &path) else {
                 continue;
             };
+            let place = (found.file.clone(), found.module.clone());
+            if places.contains(&place) {
+                continue;
+            }
+            let bound = prepared_at.get(&place).cloned().unwrap_or_default();
+            places.push(place);
             let Ok(text) = self.read_to_string(&found.file) else {
                 continue;
             };
@@ -1559,7 +1641,7 @@ impl<'a> Builder<'a> {
                 ),
                 None => text.clone(),
             };
-            opened.push((path, found, text, selected));
+            opened.push((path, found, text, selected, (index < kept, bound)));
         }
         if !opened.is_empty()
             && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")
@@ -1586,11 +1668,21 @@ impl<'a> Builder<'a> {
             .collect::<Vec<_>>();
         let modules = opened
             .iter()
-            .map(|(_, _, _, selected)| selected.as_str())
+            .filter(|(_, _, _, _, (kept, _))| *kept)
+            .map(|(_, _, _, selected, _)| selected.as_str())
             .collect::<Vec<_>>();
         let reached = super::polyglot::reached_names(&program, &modules);
         let reached = |name: &str| reached.contains(name);
-        for (path, found, text, selected) in opened {
+        let unreached = |_: &str| false;
+        for (path, found, text, selected, (kept, bound)) in opened {
+            let reached: &dyn Fn(&str) -> bool = if kept { &reached } else { &unreached };
+            let imported = found
+                .imported
+                .iter()
+                .filter(|derived| prepared.binds_type(derived.name()))
+                .cloned()
+                .collect::<Vec<_>>();
+            let bound = |name: &str| bound.contains(name);
             let file = found.file;
             let bindings = if self.snapshot.is_some() {
                 super::crate_source::generic::Bindings::Left
@@ -1616,12 +1708,7 @@ impl<'a> Builder<'a> {
             #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
             let registry = None;
             let generic = super::crate_source::generic::text(
-                &selected,
-                &path,
-                registry,
-                bindings,
-                &found.imported,
-                &reached,
+                &selected, &path, registry, bindings, &imported, reached, &bound,
             );
             self.packages[package.0]
                 .crate_sources
@@ -1634,6 +1721,7 @@ impl<'a> Builder<'a> {
                     path: found.module,
                     mounted,
                     spelled: found.spelled,
+                    prepared: !kept,
                 });
             let module_root = file.parent().unwrap_or(&root).to_path_buf();
             self.load_module_text(
@@ -1733,6 +1821,8 @@ impl<'a> Builder<'a> {
         let (first, rest) = path.split_first()?;
         let first = if located.named {
             first.clone()
+        } else if let Some(direct) = located.direct() {
+            direct.clone()
         } else {
             super::crate_source::located::hidden_name(first)
         };
