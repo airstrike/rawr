@@ -10,6 +10,12 @@ use std::ops::Range;
 
 use crate::package::polyglot::{self, ModuleItem, Token};
 
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+mod forwarded;
+
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(super) use forwarded::{cfgs, forwarders};
+
 /// The prefix of each function that binds a concrete item.
 pub(super) const BINDING: &str = "__rawr_bind_";
 
@@ -296,19 +302,36 @@ pub(crate) fn functions(text: &str, imported: &[Derived]) -> String {
         written: String::new(),
         count: 0,
     };
-    for item in polyglot::module_items(text, &tokens) {
+    let items = polyglot::module_items(text, &tokens);
+    // The module's private types, which no other crate names (D1120.3):
+    // nothing of theirs is bound, nor anything whose signature names one.
+    let private = items
+        .iter()
+        .filter(|item| {
+            matches!(item.keyword, "struct" | "enum" | "union" | "type" | "trait")
+                && !public(&tokens, item)
+        })
+        .filter_map(|item| item.name)
+        .collect::<Vec<_>>();
+    let unnamed = |written: &str| {
+        polyglot::placed(written)
+            .iter()
+            .any(|(token, _)| matches!(token, Token::Ident(name, _) if private.contains(name)))
+    };
+    for item in &items {
         if item.generic {
             continue;
         }
+        let public = public(&tokens, item);
         match item.keyword {
-            "fn" => bound.function(&tokens, &item, None),
-            "static" => bound.static_item(&tokens, &item),
-            "struct" => bound.literal(&tokens, &item),
-            "impl" => bound.methods(&tokens, &item),
+            "fn" => bound.function(&tokens, item, None, &unnamed),
+            "static" if public => bound.static_item(&tokens, item, &unnamed),
+            "struct" if public => bound.literal(&tokens, item, &unnamed),
+            "impl" => bound.methods(&tokens, item, &unnamed),
             _ => {}
         }
-        if let (Some(name), "struct" | "enum") = (item.name, item.keyword)
-            && let Some(derives) = derives_of(&tokens, &item)
+        if let (Some(name), "struct" | "enum", true) = (item.name, item.keyword, public)
+            && let Some(derives) = derives_of(&tokens, item)
         {
             // The module's own trait impls are bound as its items.
             bound.derives(&Derived {
@@ -323,6 +346,63 @@ pub(crate) fn functions(text: &str, imported: &[Derived]) -> String {
         bound.derives(derived);
     }
     bound.written
+}
+
+/// The index of `item`'s first token in `tokens`.
+pub(super) fn first(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> usize {
+    tokens.partition_point(|(_, at)| *at < item.bytes.start)
+}
+
+/// The index of the `]` that closes the attribute whose `#` is at `index`.
+pub(super) fn attribute_close(tokens: &[(Token<'_>, usize)], index: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (at, (token, _)) in tokens.iter().enumerate().skip(index + 1) {
+        match token {
+            Token::Punct(b'[') => depth += 1,
+            Token::Punct(b']') => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            Token::Punct(b'!') if depth == 0 => {}
+            _ if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether `item` is declared `pub`, which other crates may name where
+/// its module is public: `pub(crate)`, `pub(super)` and `pub(in ..)` are
+/// not.
+pub(super) fn public(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool {
+    let mut index = first(tokens, item);
+    while let Some((Token::Punct(b'#'), _)) = tokens.get(index) {
+        let Some(close) = attribute_close(tokens, index) else {
+            return false;
+        };
+        index = close + 1;
+    }
+    matches!(tokens.get(index), Some((Token::Ident("pub", _), _)))
+        && !matches!(tokens.get(index + 1), Some((Token::Punct(b'('), _)))
+}
+
+/// The last segment of the type `ty` an impl is for, when it is a plain
+/// path.
+pub(super) fn ident(ty: &str) -> Option<&str> {
+    let last = ty.rsplit("::").next()?.trim();
+    (!last.is_empty()
+        && !raw(last)
+        && last
+            .chars()
+            .all(|character| character.is_alphanumeric() || character == '_'))
+    .then_some(last)
+}
+
+/// Whether `name` is a raw identifier, which no forwarder's name extends.
+pub(super) fn raw(name: &str) -> bool {
+    name.starts_with("r#")
 }
 
 /// How an impl's method is called: through its owner, or its trait.
@@ -435,15 +515,33 @@ impl Bound<'_> {
     }
 
     /// A call of the function `item`, a method of `owner` when given.
+    /// One whose signature `unnamed` finds a name in is left out: its
+    /// type is the module's private one. A method that isn't `pub` is
+    /// called through its forwarder (`forwarders`).
     fn function(
         &mut self,
         tokens: &[(Token<'_>, usize)],
         item: &ModuleItem<'_>,
         owner: Option<&Owner>,
+        unnamed: &dyn Fn(&str) -> bool,
     ) {
-        if let Some(binding) = self.binding(tokens, item, owner) {
-            self.write(&binding);
+        let Some(mut binding) = self.binding(tokens, item, owner) else {
+            return;
+        };
+        let signature = format!("{} {}", binding.parameters.join(", "), binding.output);
+        if unnamed(&signature) {
+            return;
         }
+        if let (Some(owner), Some(name)) = (owner, item.name)
+            && owner.qualified.is_none()
+            && !public(tokens, item)
+        {
+            let Some(ident) = ident(&owner.ty) else {
+                return;
+            };
+            binding.path = format!("{ident}__{name}");
+        }
+        self.write(&binding);
     }
 
     /// The binding function of `binding`, named next.
@@ -565,7 +663,12 @@ impl Bound<'_> {
     }
 
     /// A borrow of the static `item`.
-    fn static_item(&mut self, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) {
+    fn static_item(
+        &mut self,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
+        unnamed: &dyn Fn(&str) -> bool,
+    ) {
         let Some(name) = item.name.filter(|name| *name != "mut") else {
             return;
         };
@@ -583,6 +686,9 @@ impl Bound<'_> {
             return;
         };
         let ty = self.text[colon + 1..*equals].trim().to_owned();
+        if unnamed(&ty) {
+            return;
+        }
         let binding = self.next_name();
         let _ = writeln!(
             self.written,
@@ -591,7 +697,14 @@ impl Bound<'_> {
     }
 
     /// A literal of the named-field struct `item`.
-    fn literal(&mut self, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) {
+    /// A struct with a field that isn't `pub` has no literal other crates
+    /// may write, nor one whose field's type `unnamed` finds a name in.
+    fn literal(
+        &mut self,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
+        unnamed: &dyn Fn(&str) -> bool,
+    ) {
         let Some(name) = item.name else {
             return;
         };
@@ -609,9 +722,20 @@ impl Bound<'_> {
             let Some(colon) = top_colon(written) else {
                 return;
             };
-            let Some(field_name) = written[..colon].split_whitespace().last() else {
+            let head = written[..colon].trim();
+            let Some(field_name) = head.split_whitespace().last() else {
                 return;
             };
+            let public = head
+                .rsplit(']')
+                .next()
+                .unwrap_or(head)
+                .trim_start()
+                .strip_prefix("pub")
+                .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+            if !public || unnamed(&written[colon + 1..]) {
+                return;
+            }
             let argument = format!("__a{}", fields.len());
             parameters.push(format!("{argument}: {}", written[colon + 1..].trim()));
             fields.push(format!("{field_name}: {argument}"));
@@ -626,14 +750,22 @@ impl Bound<'_> {
     }
 
     /// A call of each function of the concrete impl `item`.
-    fn methods(&mut self, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) {
+    fn methods(
+        &mut self,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
+        unnamed: &dyn Fn(&str) -> bool,
+    ) {
         let Some(owner) = self.impl_owner(tokens, item) else {
             return;
         };
+        if unnamed(&owner.ty) {
+            return;
+        }
         let body = &tokens[item.header.end + 1..item.end];
         for method in polyglot::module_items(self.text, body) {
             if method.keyword == "fn" && !method.generic {
-                self.function(body, &method, Some(&owner));
+                self.function(body, &method, Some(&owner), unnamed);
             }
         }
     }
@@ -890,7 +1022,8 @@ fn top_colon(written: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     /// A module's static, struct, function, inherent method and trait
-    /// impl's method each get a function that names it, and so does each
+    /// impl's method each get a function that names it, a private method
+    /// by its forwarder and nothing of a private type, and so does each
     /// derive of its concrete types and of a type it names from elsewhere,
     /// and each method of that type's concrete trait impls, its names
     /// spelled by the module's paths to them. An impl with a name the
@@ -898,11 +1031,15 @@ mod tests {
     /// out with its rule.
     #[test]
     fn each_concrete_item_is_named_by_a_function() {
-        let text = "static SHADED: Counter = Counter { count: 0 };\n\
+        let text = "pub static SHADED: Counter = Counter { count: 0 };\n\
                     #[derive(Debug, Clone, Default)]\n\
-                    struct Style { tint: Tint, order: usize }\n\
+                    pub struct Style { pub tint: Tint, pub order: usize }\n\
                     fn darken(tint: Tint) -> Tint { tint }\n\
-                    impl Style { pub fn order(&self) -> usize { self.order } }\n\
+                    impl Style { pub fn order(&self) -> usize { self.order } fn kept(&self) -> usize { 0 } }\n\
+                    #[derive(Clone)]\n\
+                    struct Cache { hit: bool }\n\
+                    impl Cache { pub fn hit(&self) -> bool { self.hit } }\n\
+                    fn cached() -> Cache { Cache { hit: true } }\n\
                     impl From<[u8; 3]> for Tint { fn from([r, g, b]: [u8; 3]) -> Self { Tint { r, g, b } } }\n";
         let border = "#[derive(Debug, Clone, Copy, PartialEq, Default)]\n\
                       pub struct Border { pub width: f32 }\n\
@@ -952,6 +1089,7 @@ mod tests {
             "(__a0: Tint, __a1: usize) -> Style {\n    Style { tint: __a0, order: __a1 }\n}",
             "(__a0: Tint) -> Tint {\n    darken(__a0)\n}",
             "(__a0: &Style) -> usize {\n    Style::order(__a0)\n}",
+            "(__a0: &Style) -> usize {\n    Style__kept(__a0)\n}",
             "(__a0: &Style) -> Style {\n    <Style as Clone>::clone(__a0)\n}",
             "() -> Style {\n    <Style as Default>::default()\n}",
             "(__a0: [u8; 3]) -> Tint {\n    <Tint as From<[u8; 3]>>::from(__a0)\n}",
@@ -967,7 +1105,9 @@ mod tests {
         ] {
             assert!(bound.contains(expected), "{expected}\nin\n{bound}");
         }
-        // A generic impl is left to the program's uses.
+        // A generic impl is left to the program's uses, and nothing of a
+        // private type is bound.
         assert!(!bound.contains("Vec"), "{bound}");
+        assert!(!bound.contains("Cache"), "{bound}");
     }
 }

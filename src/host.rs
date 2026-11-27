@@ -1417,6 +1417,9 @@ impl Registry {
             names.sort_unstable();
             names.dedup();
         }
+        // A canonical copy's registry is no name of the crate as written
+        // (D1120.3).
+        names.retain(|name| name.as_str() != crate::package::crate_source::REGISTRY);
         names
     }
 

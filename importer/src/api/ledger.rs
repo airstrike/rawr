@@ -558,6 +558,11 @@ pub struct Index {
 /// root of the crate defining the macro, which the driver finds.
 pub const CRATE_SEGMENT: &str = "__rawr_crate_";
 
+/// The module at the root of rawr's canonical copy of a crate that names
+/// the forwarders of its modules' private items (rawr's D1120.3), which
+/// no lookup of a program's path finds.
+pub const REGISTRY: &str = "__rawr_registry";
+
 /// What a name index says about a Rust path below its root alias.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Lookup {
@@ -609,7 +614,12 @@ impl Index {
         }
         for (position, segment) in path.iter().enumerate() {
             let children = self.children(module);
-            let mut found = children.iter().filter(|name| &*name.name == *segment);
+            // A canonical copy's registry is no name of the crate as
+            // written, so a program's path to it misses as rustc's does.
+            let mut found = children
+                .iter()
+                .filter(|name| &*name.name == *segment)
+                .filter(|_| position > 0 || *segment != REGISTRY);
             let Some(first) = found.next() else {
                 let parent = std::iter::once(&*self.root_alias)
                     .chain(path[..position].iter().copied())
@@ -618,6 +628,7 @@ impl Index {
                 let limit = (segment.len() / 3).max(1);
                 let suggestion = children
                     .iter()
+                    .filter(|name| &*name.name != REGISTRY)
                     .filter_map(|name| Some((distance(segment, &name.name, limit)?, &name.name)))
                     .min()
                     .map(|(_, name)| name.clone());
@@ -671,4 +682,46 @@ fn distance(left: &str, right: &str, limit: usize) -> Option<usize> {
     }
     let distance = previous[right.len()];
     (distance <= limit).then_some(distance)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Index, Lookup, Name};
+
+    /// One name edge of an index.
+    fn name(parent: &str, name: &str, kind: &str, id: &str) -> Name {
+        Name {
+            parent: parent.into(),
+            name: name.into(),
+            kind: kind.into(),
+            id: id.into(),
+        }
+    }
+
+    /// A program's path through a canonical copy's registry misses at the
+    /// registry, as it does in the crate as written, and a path below a
+    /// module of the same name elsewhere is found.
+    #[test]
+    fn a_programs_path_through_the_registry_misses_at_it() {
+        let mut names = vec![
+            name("", "", "module", "root"),
+            name("root", "__rawr_registry", "module", "registry"),
+            name("registry", "tinted", "module", "tinted"),
+            name("root", "tinted", "module", "real"),
+            name("real", "__rawr_registry", "module", "inner"),
+        ];
+        names.sort();
+        let index = Index {
+            root_alias: "events".into(),
+            names: names.into_boxed_slice(),
+        };
+        assert!(matches!(
+            index.lookup(&["__rawr_registry", "tinted"]),
+            Lookup::Missing { missing, suggestion: None, .. } if &*missing == "__rawr_registry"
+        ));
+        assert_eq!(
+            index.lookup(&["tinted", "__rawr_registry"]),
+            Lookup::Present
+        );
+    }
 }

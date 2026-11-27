@@ -212,7 +212,12 @@ impl Graph {
                     }
                     _ => path.iter().map(String::as_str).collect::<Vec<_>>(),
                 };
-                if declared(&segments) {
+                // A canonical copy's registry is only a crate-source
+                // module's to name (D1120.3): a program's path to it is
+                // never demanded, and misses as rustc's does.
+                let registry =
+                    opened.is_none() && segments.get(1) == Some(&super::crate_source::REGISTRY);
+                if declared(&segments) && !registry {
                     paths.push(segments.join("::"));
                 }
             }
@@ -470,13 +475,15 @@ impl Copies {
 }
 
 /// `config` with each path dependency whose modules rawr reads generic code
-/// from for the program `key` names (`crate_source::modules_in`) named through the runner's copy of it, written
-/// beside the runner as `opened-<name>` in the project's Rawr directory:
-/// the crate with those modules' items and fields public
-/// (`crate_source::opened`), which their generic items, run as the
-/// program's, reach as rustc lets them. Both the runner and the bindings
-/// read that copy, so the program's own `cargo build` keeps the crate as
-/// written.
+/// from for the program `key` names (`crate_source::modules_in`) named
+/// through the runner's canonical copy of it (`crate_source::canonical`),
+/// written beside the runner as `opened-<name>` in the project's Rawr
+/// directory, and the `[patch]` of each other crate's source tree with
+/// such a module, whose copy is shared in rawr's home. A copy is the
+/// crate as written with the forwarders of its private items, so it is
+/// the same whatever modules the program reaches of it. Both the runner
+/// and the bindings read that copy, so the program's own `cargo build`
+/// keeps the crate as written.
 fn opened_crates(
     entry: &super::graph::Package,
     key: &str,
@@ -501,24 +508,20 @@ fn opened_crates(
             continue;
         }
         let directory = rawr.join(format!("opened-{}", dependency.alias));
-        let paths = modules
-            .iter()
-            .filter(|path| path.first() == Some(&dependency.alias))
-            .map(|path| &path[1..])
-            .collect::<Vec<_>>();
-        let files = super::crate_source::opened::files(crate_directory, &directory, &paths)
-            .map_err(|source| rawr_import::Error::Io {
+        let files = super::crate_source::canonical::files(crate_directory, &directory).map_err(
+            |source| rawr_import::Error::Io {
                 operation: "read crate",
                 path: crate_directory.clone(),
                 source,
-            })?;
+            },
+        )?;
         write_changed(files, &mut copies.written)?;
         dependency.source = Source::Path(directory);
     }
     // A module of a crate no path dependency is, as a registry or git
-    // crate, or one reached through another crate's re-exports: a linked
-    // copy of its source tree, one per tree with each of its modules
-    // opened, patched in for every crate that uses it.
+    // crate, or one reached through another crate's re-exports: the
+    // canonical copy of its source tree, its packages instrumented and
+    // every other file linked, patched in for every crate that uses it.
     let mut trees: Vec<Tree> = Vec::new();
     for path in &modules {
         let direct = dependencies.iter().any(|dependency| {
@@ -535,30 +538,31 @@ fn opened_crates(
             continue;
         };
         let root = located.package.copy_root();
-        match trees.iter_mut().find(|tree| tree.root == root) {
-            Some(tree) => tree.opened.push(located.file),
-            None => trees.push(Tree {
+        if trees.iter().all(|tree| tree.root != root) {
+            trees.push(Tree {
                 root,
                 source,
-                opened: vec![located.file],
                 packages: located.siblings,
-            }),
+            });
         }
     }
     for Tree {
         root,
         source,
-        opened,
         packages,
     } in trees
     {
-        let destination = opened_tree(&root, &opened);
+        let destination = canonical_tree(&root);
         let io = |error| rawr_import::Error::Io {
             operation: "link crate",
             path: root.clone(),
             source: error,
         };
-        super::crate_source::opened::linked(&root, &destination, &opened).map_err(io)?;
+        let instrumented = packages
+            .iter()
+            .flat_map(|package| super::crate_source::canonical::instrumented(&package.directory))
+            .collect();
+        super::crate_source::canonical::linked(&root, &destination, &instrumented).map_err(io)?;
         // Every package of the tree comes from the copy, so a sibling its
         // manifest names by a workspace path is the one its other
         // dependents use.
@@ -577,38 +581,33 @@ fn opened_crates(
     Ok((config, patches))
 }
 
-/// Where the linked copy of the source tree at `root` that opens `opened`
-/// lives: in rawr's home, outside every project, since the tree is a
-/// workspace of its own, as a git checkout's is, which the runner names by
-/// its path as Cargo names any package outside the project's workspace.
-/// Projects that open the same files of one tree share it.
-fn opened_tree(root: &Path, opened: &[std::path::PathBuf]) -> std::path::PathBuf {
+/// Where the canonical copy of the source tree at `root` lives: in rawr's
+/// home, outside every project, since the tree is a workspace of its own,
+/// as a git checkout's is, which the runner names by its path as Cargo
+/// names any package outside the project's workspace. The copy is a
+/// function of the tree and the copy's format, so every project shares it.
+fn canonical_tree(root: &Path) -> std::path::PathBuf {
     use std::hash::{Hash, Hasher};
-    let mut files = opened.to_vec();
-    files.sort();
     let mut hasher = std::hash::DefaultHasher::new();
-    files.hash(&mut hasher);
+    root.hash(&mut hasher);
+    super::crate_source::canonical::FORMAT.hash(&mut hasher);
     let name: Vec<_> = root
         .iter()
         .rev()
         .take(2)
         .map(|component| component.to_string_lossy())
         .collect();
-    super::manifest::script::home().join("opened").join(format!(
-        "{}-{:016x}",
-        name.join("-"),
-        hasher.finish()
-    ))
+    super::manifest::script::home()
+        .join("canonical")
+        .join(format!("{}-{:016x}", name.join("-"), hasher.finish()))
 }
 
-/// A source tree whose linked copy opens some of its crates' modules.
+/// A source tree whose canonical copy holds a crate-source module.
 struct Tree {
     /// The tree: a git checkout's root, or a registry package.
     root: std::path::PathBuf,
     /// Its `[patch]` source.
     source: String,
-    /// The files of the modules it opens.
-    opened: Vec<std::path::PathBuf>,
     /// The packages of the program's graph it holds.
     packages: Vec<super::crate_source::located::Package>,
 }

@@ -13,10 +13,14 @@
 /// derives of the types the module names from elsewhere too, `imported`.
 /// A runner's program, whose runner is built, takes no binding functions
 /// ([`Bindings::Left`]). A generic item stays only when `reached` has its
-/// name (`polyglot::reached_names`).
+/// name (`polyglot::reached_names`). `registry` is the program's path to
+/// the module's forwarders in its crate's canonical copy (`canonical`),
+/// whose glob gives its bodies the module's private items as rustc lets
+/// the module's own name them.
 pub(crate) fn text<S: AsRef<str>>(
     text: &str,
     path: &[S],
+    registry: Option<&[S]>,
     bindings: Bindings,
     imported: &[super::bound::Derived],
     reached: &dyn Fn(&str) -> bool,
@@ -38,6 +42,9 @@ pub(crate) fn text<S: AsRef<str>>(
     }
     generic.push_str(&items.declared);
     generic.push_str(&glob(path));
+    if let Some(registry) = registry {
+        generic.push_str(&format!("use {}::*;\n", joined(registry)));
+    }
     if bindings == Bindings::Written {
         generic.push_str(&super::bound::functions(text, imported));
     }
@@ -59,12 +66,15 @@ pub(crate) enum Bindings {
 /// program module of its generic items ends with. In that module the
 /// crate's name is the native crate's (`resolve::package`).
 fn glob<S: AsRef<str>>(path: &[S]) -> String {
-    let path = path
-        .iter()
+    format!("\npub use {}::*;\n", joined(path))
+}
+
+/// `path` written with `::` between its segments.
+fn joined<S: AsRef<str>>(path: &[S]) -> String {
+    path.iter()
         .map(AsRef::as_ref)
         .collect::<Vec<_>>()
-        .join("::");
-    format!("\npub use {path}::*;\n")
+        .join("::")
 }
 
 #[cfg(test)]
@@ -92,6 +102,7 @@ mod tests {
         let generic = super::text(
             text,
             &["events", "tinted"],
+            None,
             super::Bindings::Written,
             &[],
             &|_| true,
@@ -134,6 +145,7 @@ mod tests {
         let generic = super::text(
             text,
             &["events", "tinted"],
+            None,
             super::Bindings::Written,
             &[],
             &|_| true,
@@ -173,6 +185,7 @@ mod tests {
         let generic = super::text(
             text,
             &["events", "tinted"],
+            None,
             super::Bindings::Left,
             &[],
             &|_| true,
@@ -203,6 +216,7 @@ mod tests {
         let generic = super::text(
             text,
             &["events", "tinted"],
+            None,
             super::Bindings::Left,
             &[],
             &|_| true,
@@ -220,6 +234,7 @@ mod tests {
         let unreached = super::text(
             text,
             &["events", "tinted"],
+            None,
             super::Bindings::Left,
             &[],
             &|name| name != "Label",

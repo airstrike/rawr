@@ -1601,9 +1601,24 @@ impl<'a> Builder<'a> {
             // stands for that path.
             let mounted = found.mount.is_some();
             let path = found.mount.or(found.hidden).unwrap_or(path);
+            // The module's forwarders, at its path from its crate's root
+            // in the crate's canonical copy.
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            let registry = found
+                .root
+                .iter()
+                .cloned()
+                .chain([ImmutableString::from(super::crate_source::REGISTRY)])
+                .chain(found.module.iter().cloned())
+                .collect::<Vec<_>>();
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            let registry = Some(registry.as_slice());
+            #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
+            let registry = None;
             let generic = super::crate_source::generic::text(
                 &selected,
                 &path,
+                registry,
                 bindings,
                 &found.imported,
                 &reached,
