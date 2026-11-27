@@ -4,9 +4,10 @@
 //! one where rustc lets them be called. A child module sees its parent's
 //! private items, so the crate's own visibility stays as written. A
 //! function is forwarded under its own name, an inherent method as
-//! `Type__method`, a private field as the accessors `Type__field` and
-//! `Type__field_mut`, a struct with a private field as the literal
-//! `Type__new`, and a private static as a static of its name that lends
+//! `Type__method`, a private field as its shared and mutable accessors, a
+//! struct with a private field as its literal and as one literal per field
+//! that takes the others from a base (`crate_source::field`, `literal`,
+//! `updated`), and a private static as a static of its name that lends
 //! it, `&'static T`, which the importer reads as the place of the crate's
 //! one static.
 //!
@@ -431,6 +432,7 @@ fn fields(
     let mut parameters = Vec::new();
     let mut literal = Vec::new();
     let mut accessors = Vec::new();
+    let mut every = Vec::new();
     for field in split(body, 1, body.len() - 1) {
         let mut declared = text[field].trim();
         // Its attributes, which a `cfg` among would leave the literal
@@ -467,6 +469,10 @@ fn fields(
         };
         parameters.push(format!("{argument}: {ty}"));
         literal.push(format!("{field_name}: {value}"));
+        let Some(updated) = private.argument("value", &ty) else {
+            return;
+        };
+        every.push((field_name, ty, updated));
     }
     if accessors.is_empty() {
         return;
@@ -485,21 +491,39 @@ fn fields(
         };
         let _ = writeln!(
             written,
-            "{cfgs}pub fn {name}__{field_name}(value: &{name}) -> &{ty} {{ {shared} }}\n\
-             {cfgs}pub fn {name}__{field_name}_mut(value: &mut {name}) -> &mut {ty} {{ {mutable} }}"
+            "{cfgs}pub fn {}(value: &{name}) -> &{ty} {{ {shared} }}\n\
+             {cfgs}pub fn {}(value: &mut {name}) -> &mut {ty} {{ {mutable} }}",
+            crate::package::crate_source::field(name, field_name, false),
+            crate::package::crate_source::field(name, field_name, true),
         );
     }
-    let built = format!("super::{name} {{ {} }}", literal.join(", "));
-    let built = if wrapped {
-        format!("{name}({built})")
-    } else {
-        built
+    let wrap = |built: String| {
+        if wrapped {
+            format!("{name}({built})")
+        } else {
+            built
+        }
     };
+    let names = every.iter().map(|(field, ..)| *field).collect::<Vec<_>>();
     let _ = writeln!(
         written,
-        "{cfgs}pub fn {name}__new({}) -> {name} {{ {built} }}",
+        "{cfgs}pub fn {}({}) -> {name} {{ {} }}",
+        crate::package::crate_source::literal(name, &names),
         parameters.join(", "),
+        wrap(format!("super::{name} {{ {} }}", literal.join(", "))),
     );
+    // A literal that takes its other fields from a base, one field at a
+    // time, as `Style { tint, ..self }` writes.
+    for (field_name, ty, value) in &every {
+        let _ = writeln!(
+            written,
+            "{cfgs}pub fn {}(base: {name}, value: {ty}) -> {name} {{ {} }}",
+            crate::package::crate_source::updated(name, field_name),
+            wrap(format!(
+                "super::{name} {{ {field_name}: {value}, ..base{inner} }}"
+            )),
+        );
+    }
 }
 
 /// The type of the constant `item`, as written.

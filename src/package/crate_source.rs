@@ -106,6 +106,45 @@ pub(crate) fn provided(trait_name: &str, member: &str) -> String {
     format!("{PROVIDED}{trait_name}__{member}")
 }
 
+/// The prefixes of the forwarders of a struct's private fields
+/// (`bound::forwarders`), which no name a crate writes starts with.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const FIELD: &str = "__rawr_field__";
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const FIELD_MUT: &str = "__rawr_field_mut__";
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const LITERAL: &str = "__rawr_new__";
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const UPDATED: &str = "__rawr_with__";
+
+/// The forwarder that lends the field `field` of the struct `owner`,
+/// `fn(&Owner) -> &Field`, or with `mutable` its `&mut`.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn field(owner: &str, field: &str, mutable: bool) -> String {
+    let prefix = if mutable { FIELD_MUT } else { FIELD };
+    format!("{prefix}{owner}__{field}")
+}
+
+/// The forwarder that builds the struct `owner` from each of its `fields`,
+/// in declared order, which its name spells: a literal that names a
+/// private field, as the struct's module may write.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn literal(owner: &str, fields: &[&str]) -> String {
+    let mut name = format!("{LITERAL}{owner}");
+    for field in fields {
+        name.push_str("__");
+        name.push_str(field);
+    }
+    name
+}
+
+/// The forwarder that builds the struct `owner` from a base and a new value
+/// of its field `field`, `Owner { field: value, ..base }`.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn updated(owner: &str, field: &str) -> String {
+    format!("{UPDATED}{owner}__{field}")
+}
+
 /// Whether the function `name` holds a crate trait's provided method
 /// (`provided`).
 pub(crate) fn is_provided(name: &str) -> bool {
