@@ -56,6 +56,11 @@ pub(crate) struct Located {
     /// declares as `mod helpers; pub use helpers::*;`. The program names
     /// its items only there.
     pub(crate) mount: Option<Box<[ImmutableString]>>,
+    /// Whether the program can name the module at its path, as rustc lets
+    /// another crate: each segment a `pub` module or a public re-export of
+    /// one. iced's `mod error;` it can't, so a program module of it reaches
+    /// its items through the canonical copy's registry alone.
+    pub(crate) nameable: bool,
     /// Whether the program names the module's crate by a dependency of its
     /// own. One it reaches only through others, as `iced_core` behind
     /// `iced`, it names by its hidden dependency on it ([`Located::alias`]).
@@ -162,6 +167,8 @@ struct Declared {
     name: String,
     /// Whether it is `pub` (of any reach).
     public: bool,
+    /// Whether it is `pub` with no restriction, so another crate can name it.
+    exported: bool,
     /// An inline module's text, by its bytes in its parent's text.
     inline: Option<std::ops::Range<usize>>,
 }
@@ -189,6 +196,7 @@ impl Parsed {
                 Some(Declared {
                     name: item.name?.to_owned(),
                     public: public(item),
+                    exported: super::bound::public(&tokens, item),
                     inline: (tokens[item.end].0 == Token::Punct(b'}'))
                         .then(|| tokens[item.header.end].1 + 1..tokens[item.end].1),
                 })
@@ -319,6 +327,7 @@ pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Locate
         .then(|| path[..path.len() - 1].into());
     Some(Located {
         features: graph.features(module.package).to_vec(),
+        nameable: mount.is_some() || graph.nameable(path),
         mount,
         named,
         direct,
@@ -1040,6 +1049,59 @@ impl Graph {
                         globbed.package == module.package && globbed.path == module.path
                     })
         })
+    }
+
+    /// Whether another crate can name the module the program's `path`
+    /// names, as rustc resolves it: each segment past the crate's is a
+    /// `pub` module, or a name a public `use` binds or globs.
+    fn nameable(&self, path: &[ImmutableString]) -> bool {
+        let Some((first, rest)) = path.split_first() else {
+            return false;
+        };
+        let Some(mut module) = self.index(&self.root).and_then(|root| {
+            self.root_module(
+                self.dependency(root, first)
+                    .or_else(|| self.reached(first))?,
+            )
+        }) else {
+            return false;
+        };
+        for segment in rest {
+            if !self.exports(&module, segment, HOPS) {
+                return false;
+            }
+            let Some(child) = self.child(&module, segment, HOPS) else {
+                return false;
+            };
+            module = child;
+        }
+        true
+    }
+
+    /// Whether `module` gives another crate its child module `name`: a
+    /// `pub` declaration of it, a public `use` that binds it, or a public
+    /// glob of a module that gives it.
+    fn exports(&self, module: &Module, name: &str, hops: usize) -> bool {
+        let Some(hops) = hops.checked_sub(1) else {
+            return false;
+        };
+        let parsed = self.parsed(module);
+        if let Some(declared) = parsed.modules.iter().find(|item| item.name == name) {
+            return declared.exported;
+        }
+        let bound = |import: &&Import| matches!(&import.bound, Bound::Name(bound) if bound == name);
+        if parsed.public_imports.iter().any(|import| bound(&import)) {
+            return true;
+        }
+        if parsed.imports.iter().any(|import| bound(&import)) {
+            return false;
+        }
+        parsed
+            .public_imports
+            .iter()
+            .filter(|import| matches!(import.bound, Bound::Glob))
+            .filter_map(|import| self.resolve(module, &import.path, hops))
+            .any(|globbed| self.exports(&globbed, name, hops))
     }
 
     /// The module that declares `module`.

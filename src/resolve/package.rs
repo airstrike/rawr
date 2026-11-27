@@ -2397,6 +2397,11 @@ impl<'a> Resolver<'a> {
                         let mut active = BTreeSet::new();
                         match self.resolve_any_path(context, &path, name.span, &mut active) {
                             Ok(target) => target,
+                            // A module opened for its prepared items alone
+                            // binds only what its bindings name (D1120.5): an
+                            // import that resolves to nothing the program
+                            // reaches binds nothing there.
+                            Err(_) if self.prepared_module(context) => continue,
                             Err(failure) => {
                                 #[cfg(feature = "rust-import")]
                                 let missed = failure.error.clone();
@@ -3087,6 +3092,14 @@ impl<'a> Resolver<'a> {
                 || first == "self" && path.len() > 1
                 || self.is_child_module(context, first)
         }) || self.crate_source_path(context, path).is_some()
+    }
+
+    /// Whether `context` is a program module that holds a crate module's
+    /// prepared bindings alone (`Package::crate_source_prepared`).
+    fn prepared_module(&self, context: &Context) -> bool {
+        matches!(context.namespace.modules.as_ref(), [module]
+            if crate::package::crate_source::is_name(module)
+                && self.tables.crate_source_prepared(context.package, module))
     }
 
     /// `path` from the program module that stands for a crate module whose

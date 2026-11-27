@@ -176,9 +176,20 @@ impl Import {
         }
     }
 
-    /// The namespace the import binds its name in.
-    pub(crate) const fn namespace(&self) -> Namespace {
+    /// The namespace the import binds its name in. A crate's item that is
+    /// a macro alone, as `pub use crate::text_macro as text;` re-exports a
+    /// `macro_rules!`, is in the macro namespace, beside a function of its
+    /// name, as rustc binds it.
+    pub(crate) fn namespace(&self) -> Namespace {
         match self {
+            Self::Item { definitions, .. }
+                if !definitions.is_empty()
+                    && definitions
+                        .iter()
+                        .all(|definition| definition.kind().is_macro()) =>
+            {
+                Namespace::Macro
+            }
             Self::Module
             | Self::ScriptType { .. }
             | Self::Type { .. }

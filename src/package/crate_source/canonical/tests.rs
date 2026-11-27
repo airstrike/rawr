@@ -30,7 +30,7 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
                 }\n\
                 mod c;\n\
                 mod gone;\n";
-    let file = super::file(text, true, &|path| path == ["c"]);
+    let file = super::file(text, true, &|path| path == ["c"], &|path| path == ["b"]);
     let (before, after) = text.split_once("mod b {").unwrap_or_default();
     assert!(file.starts_with(before), "{file}");
     assert!(after.ends_with("}\nmod c;\nmod gone;\n"), "{text}");
@@ -66,6 +66,7 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
         "__rawr_field__Tinted__cache",
         "fn held",
         "mod gone",
+        "__rawr_items",
     ] {
         assert!(!generated.contains(absent), "{absent}\n{file}");
     }
@@ -73,6 +74,7 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
     assert!(
         file.contains(
             "pub(super) mod __rawr {\n#[allow(unused_imports)]\nuse super::*;\n\
+             pub mod __rawr_items { pub use super::super::*; }\n\
              pub fn deeper(__a0: &super::super::Tinted) -> u8 { super::deeper(__a0) }\n}\n}"
         ),
         "{file}"

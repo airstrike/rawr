@@ -61,6 +61,12 @@ pub(super) struct Tables {
     pub(super) workspace: Option<std::sync::Arc<crate::project::cargo::Workspace>>,
     pub(super) imports:
         BTreeMap<(crate::program::source::Id, ImmutableString), crate::resolve::item::Binding>,
+    /// Each source's module imports in the macro namespace of a name an
+    /// item of the source declares in another, as rustc binds `pub use
+    /// crate::text_macro as text;` beside `fn text`: only a `name!` call
+    /// reads them.
+    pub(super) macro_imports:
+        BTreeMap<(crate::program::source::Id, ImmutableString), crate::resolve::item::Binding>,
     /// Each source's original imports and their lexical scopes (D652).
     pub(super) lexical: BTreeMap<crate::program::source::Id, Box<[crate::item::Use]>>,
     /// The crate traits each source's `use`s put in scope, each with the
@@ -488,6 +494,7 @@ impl Models {
         let mut functions = BTreeMap::new();
         let mut functions_by_key = BTreeMap::new();
         let mut imports = BTreeMap::<_, item::Binding>::new();
+        let mut macro_imports = BTreeMap::<_, item::Binding>::new();
         let mut block_nominals = Blocks::new();
         let mut block_functions = Blocks::new();
         let mut block_imports = Blocks::<item::Binding>::new();
@@ -598,6 +605,11 @@ impl Models {
                             .position(|(scope, _)| *scope == block)
                             .map(|index| bound.remove(index).1);
                         bound.push((block, join(previous)));
+                    }
+                    None if binding.target.namespace() == item::Namespace::Macro
+                        && declared.contains(&key) =>
+                    {
+                        macro_imports.insert(key.clone(), binding.clone());
                     }
                     None => {
                         let joined = join(imports.remove(&key));
@@ -1083,6 +1095,7 @@ impl Models {
             editions: program.editions().into(),
             workspace: program.workspace().cloned(),
             imports,
+            macro_imports,
             lexical: program.lexical.clone(),
             trait_imports: trait_imports(&program.items),
             placements: program.placements.clone(),
@@ -1899,6 +1912,14 @@ impl Models {
                 .get(&(self.context, name.into()))
                 .filter(|_| self.in_scope(name, self.at))
         })
+    }
+
+    /// The binding a `name!` call reads: the module's import of `name` in
+    /// the macro namespace beside an item of that name, else its import.
+    pub(super) fn macro_import(&self, name: &str) -> Option<&crate::resolve::item::Binding> {
+        self.macro_imports
+            .get(&(self.context, name.into()))
+            .or_else(|| self.import(name))
     }
 
     /// Whether the crate trait `name` is in scope at the lowering's place

@@ -1847,7 +1847,7 @@ impl<'a> Parser<'a> {
         }
 
         if matches!(self.peek(), Token::Bang) {
-            let Some(binding) = self.models.import(&name).cloned() else {
+            let Some(binding) = self.models.macro_import(&name).cloned() else {
                 let scope =
                     match self
                         .models

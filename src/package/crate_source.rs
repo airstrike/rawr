@@ -105,6 +105,12 @@ pub(crate) const VARIABLE: &str = "RAWR_CRATE_SOURCE";
 /// it (D1120.3): only a from-source body's lowering reaches it.
 pub(crate) const REGISTRY: &str = "__rawr_registry";
 
+/// The module in each module's generated child of a canonical copy that
+/// re-exports the module's public items (`canonical`): a program module
+/// of a module the program can't name reaches them there, through the
+/// registry.
+pub(crate) const ITEMS: &str = "__rawr_items";
+
 /// The prefix of a program module that holds a crate module's generic items.
 const PREFIX: &str = "__rawr_crate";
 

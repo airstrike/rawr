@@ -18,13 +18,13 @@ use std::path::{Path, PathBuf};
 
 use toml_edit::{DocumentMut, Item, TableLike};
 
-use super::index::package::Package;
-use super::REGISTRY;
+use super::index::package::{Kind, Package, Visibility};
+use super::{ITEMS, REGISTRY};
 use crate::package::polyglot::{self, Token};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 4;
+pub(crate) const FORMAT: u32 = 5;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -146,6 +146,7 @@ pub(crate) fn instrumented(directory: &Path) -> BTreeMap<PathBuf, String> {
     };
     let read = |file: &Path| std::fs::read_to_string(file).ok().map(std::rc::Rc::from);
     let package = Package::read(&root, &read);
+    let unnamed = unnamed(&package);
     let mut instrumented = BTreeMap::new();
     for (index, module) in package.modules.iter().enumerate() {
         let inline = module
@@ -169,9 +170,46 @@ pub(crate) fn instrumented(directory: &Path) -> BTreeMap<PathBuf, String> {
                     && child.file.is_file()
             })
         };
-        instrumented.insert(module.file.clone(), file(&text, index == 0, &children));
+        let unnamed = |relative: &[&str]| {
+            let mut path = module.path.clone();
+            path.extend(relative.iter().map(|segment| (*segment).to_owned()));
+            unnamed.contains(&path)
+        };
+        instrumented.insert(
+            module.file.clone(),
+            file(&text, index == 0, &children, &unnamed),
+        );
     }
     instrumented
+}
+
+/// The path of each module of `package` another crate can't name, as
+/// rustc resolves it: one its parent declares other than `pub`, unless the
+/// parent re-exports it whole by a public glob (`mod helpers; pub use
+/// helpers::*;`), or a child of such a module.
+fn unnamed(package: &Package) -> std::collections::BTreeSet<Vec<String>> {
+    let mut unnamed = std::collections::BTreeSet::new();
+    for (index, module) in package.modules.iter().enumerate() {
+        let (Some(parent), Some(name)) = (module.parent, module.path.last()) else {
+            continue;
+        };
+        let parent = &package.modules[parent];
+        let declared = parent.items.iter().any(|item| {
+            item.kind == Kind::Module
+                && item.module == Some(index)
+                && item.visibility == Visibility::Public
+        });
+        let globbed = parent.imports.iter().any(|import| {
+            import.bound.is_none()
+                && import.visibility == Visibility::Public
+                && matches!(import.path.as_slice(), [only] if only == name)
+                    | matches!(import.path.as_slice(), [this, only] if this == "self" && only == name)
+        });
+        if unnamed.contains(&parent.path) || !(declared || globbed) {
+            unnamed.insert(module.path.clone());
+        }
+    }
+    unnamed
 }
 
 /// The file of the library root of the package at `directory`, as its
@@ -201,11 +239,17 @@ fn library_root(directory: &Path) -> Option<PathBuf> {
 /// The module file `text` with its generated child after it, and the
 /// registry after that when it is its crate's root. `children` says
 /// whether the module at a path from the file's module has a file of its
-/// own that the copy instruments.
-pub(crate) fn file(text: &str, root: bool, children: &dyn Fn(&[&str]) -> bool) -> String {
+/// own that the copy instruments, and `unnamed` whether another crate
+/// can't name it.
+pub(crate) fn file(
+    text: &str,
+    root: bool,
+    children: &dyn Fn(&[&str]) -> bool,
+    unnamed: &dyn Fn(&[&str]) -> bool,
+) -> String {
     let tokens = polyglot::placed(text);
     let mut inserts = Vec::new();
-    let body = module(text, &tokens, &[], children, &mut inserts);
+    let body = module(text, &tokens, &[], children, unnamed, &mut inserts);
     let visibility = if root { "pub(crate)" } else { "pub(super)" };
     let mut instrumented = text.to_owned();
     inserts.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
@@ -213,7 +257,7 @@ pub(crate) fn file(text: &str, root: bool, children: &dyn Fn(&[&str]) -> bool) -
         instrumented.insert_str(at, &inserted);
     }
     instrumented.push('\n');
-    instrumented.push_str(&child(visibility, &body));
+    instrumented.push_str(&child(visibility, &body, unnamed(&[])));
     if root {
         let _ = write!(
             instrumented,
@@ -232,6 +276,7 @@ fn module(
     tokens: &[(Token<'_>, usize)],
     path: &[&str],
     children: &dyn Fn(&[&str]) -> bool,
+    unnamed: &dyn Fn(&[&str]) -> bool,
     inserts: &mut Vec<(usize, String)>,
 ) -> String {
     // The child declares a module of each child module's name, which
@@ -254,8 +299,11 @@ fn module(
             && tokens[item.end].0 == Token::Punct(b'}');
         if inline {
             let inner = &tokens[item.header.end + 1..item.end];
-            let inner_body = module(text, inner, &at, children, inserts);
-            inserts.push((tokens[item.end].1, child("pub(super)", &inner_body)));
+            let inner_body = module(text, inner, &at, children, unnamed, inserts);
+            inserts.push((
+                tokens[item.end].1,
+                child("pub(super)", &inner_body, unnamed(&at)),
+            ));
         } else if !children(&at) {
             continue;
         }
@@ -300,10 +348,18 @@ fn through_parent(body: &str, modules: &[&str]) -> String {
 
 /// A module's generated child, of `visibility`, holding `body`. Its
 /// wrappers' casts are its only unsafe code, which a crate's denied
-/// `unsafe_code` allows there.
-fn child(visibility: &str, body: &str) -> String {
+/// `unsafe_code` allows there. With `items`, for a module no other crate
+/// can name, as iced's `mod error;`, its [`ITEMS`] re-exports the module's
+/// public items, their one route. A module another crate names has none,
+/// so its items keep the paths they are named by.
+fn child(visibility: &str, body: &str, items: bool) -> String {
+    let items = if items {
+        format!("pub mod {ITEMS} {{ pub use super::super::*; }}\n")
+    } else {
+        String::new()
+    };
     format!(
-        "#[doc(hidden)]\n#[allow(warnings, missing_docs, non_snake_case, unused, unsafe_code, clippy::all)]\n{visibility} mod {CHILD} {{\n#[allow(unused_imports)]\nuse super::*;\n{body}}}\n"
+        "#[doc(hidden)]\n#[allow(warnings, missing_docs, non_snake_case, unused, unsafe_code, clippy::all)]\n{visibility} mod {CHILD} {{\n#[allow(unused_imports)]\nuse super::*;\n{items}{body}}}\n"
     )
 }
 

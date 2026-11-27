@@ -4,7 +4,8 @@
 /// The crate module's file `text` with only its generic items, its `use`
 /// declarations and its `macro_rules!` definitions at their places
 /// (`polyglot::generic_items`), everything else blank but its line breaks,
-/// and a glob import of the crate module at `path` after them, then a
+/// and a glob import of the crate module at `path` after them, when the
+/// program can name it (`located::Located::nameable`), then a
 /// function that binds each concrete item (`bound`). The generic inherent
 /// methods of the crate's concrete types are their trait's, which is
 /// declared after the module's text (`crate_source::inherent`). Rawr
@@ -17,10 +18,12 @@
 /// name (`polyglot::reached_names`). `registry` is the program's path to
 /// the module's forwarders in its crate's canonical copy (`canonical`),
 /// whose glob gives its bodies the module's private items as rustc lets
-/// the module's own name them.
+/// the module's own name them. A module the program can't name takes its
+/// public items there too ([`super::ITEMS`]): each module has one route to
+/// its items.
 pub(crate) fn text<S: AsRef<str>>(
     text: &str,
-    path: &[S],
+    path: Option<&[S]>,
     registry: Option<&[S]>,
     bindings: Bindings,
     imported: &[super::bound::Derived],
@@ -43,14 +46,44 @@ pub(crate) fn text<S: AsRef<str>>(
         generic.replace_range(range, &written);
     }
     generic.push_str(&items.declared);
-    generic.push_str(&glob(path));
+    if let Some(path) = path {
+        generic.push_str(&glob(path));
+    }
     if let Some(registry) = registry {
         generic.push_str(&format!("use {}::*;\n", joined(registry)));
+        if path.is_none() {
+            generic.push_str(&format!("use {}::{}::*;\n", joined(registry), super::ITEMS));
+        }
     }
     if bindings == Bindings::Written {
         generic.push_str(&super::bound::functions(text, imported, bound));
     }
     generic
+}
+
+/// `text` with each of its public `use` declarations blank but its line
+/// breaks. A module opened for its prepared items alone (`prepared`)
+/// binds no generic item, and its glob of the native module re-exports
+/// every public name, so a re-export through a private child module, as
+/// iced's `layout` has `mod limits; pub use limits::Limits;`, needn't
+/// resolve from the program module.
+pub(crate) fn without_reexports(text: &str) -> String {
+    let tokens = super::super::polyglot::placed(text);
+    let mut kept = text.to_owned();
+    for item in super::super::polyglot::module_items(text, &tokens) {
+        if item.keyword != "use" || !super::bound::public(&tokens, &item) {
+            continue;
+        }
+        let blank = text[item.bytes.clone()]
+            .chars()
+            .map(|character| match character {
+                '\n' | '\r' => character.to_string(),
+                _ => " ".repeat(character.len_utf8()),
+            })
+            .collect::<String>();
+        kept.replace_range(item.bytes.clone(), &blank);
+    }
+    kept
 }
 
 /// Whether a program module of a crate module's generic items has the
@@ -103,7 +136,7 @@ mod tests {
                     pub type Named<'a> = &'a str;\n";
         let generic = super::text(
             text,
-            &["events", "tinted"],
+            Some(&["events", "tinted"][..]),
             None,
             super::Bindings::Written,
             &[],
@@ -147,7 +180,7 @@ mod tests {
                     }\n";
         let generic = super::text(
             text,
-            &["events", "tinted"],
+            Some(&["events", "tinted"][..]),
             None,
             super::Bindings::Written,
             &[],
@@ -188,7 +221,7 @@ mod tests {
                     }\n";
         let generic = super::text(
             text,
-            &["events", "tinted"],
+            Some(&["events", "tinted"][..]),
             None,
             super::Bindings::Left,
             &[],
@@ -220,7 +253,7 @@ mod tests {
                     impl<T> Meta for Option<T> where T: Meta {}\n";
         let generic = super::text(
             text,
-            &["events", "tinted"],
+            Some(&["events", "tinted"][..]),
             None,
             super::Bindings::Left,
             &[],
@@ -239,7 +272,7 @@ mod tests {
         // One for a type the program reaches by no name stays native.
         let unreached = super::text(
             text,
-            &["events", "tinted"],
+            Some(&["events", "tinted"][..]),
             None,
             super::Bindings::Left,
             &[],

@@ -6,9 +6,8 @@
 //! registry or git package through its source tree's copy.
 //!
 //! A program that touches no crate generic links none, and keeps the
-//! crates as written. The set only grows within a project: a crate once
-//! linked stays linked, so a save that reaches less never switches the
-//! runner back.
+//! crates as written. The set is a function of the program alone: another
+//! program run in the same project leaves nothing in it.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -18,9 +17,9 @@ use super::interpreted::Program;
 use super::reach::Reach;
 use crate::ImmutableString;
 
-/// The file in a project's Rawr directory that names the linked crates:
-/// the key of the program they were found for on its first line, then one
-/// crate per line: a path dependency by the name the program writes it
+/// The file in a project's Rawr directory that names the last program's
+/// linked crates: the key of the program they were found for on its first
+/// line, then one crate per line: a path dependency by the name the program writes it
 /// by, or `tree <package id>` for a registry or git package.
 const LINKED: &str = "crate-source-linked";
 
@@ -38,9 +37,8 @@ pub(crate) struct Linked {
 
 /// The crates of the program `key` names, in the project whose Rawr
 /// directory is `rawr`, whose canonical copy the runner links: those
-/// linked for an earlier program of the project, and those whose generic
-/// items this program's own paths reach, which is walked once per
-/// program. `path_dependencies` are the names the program writes its path
+/// whose generic items this program's own paths reach, which is walked
+/// once per program. `path_dependencies` are the names the program writes its path
 /// dependencies by. With `dependencies` false, the program has none, and
 /// nothing is walked.
 pub(crate) fn linked_in(
@@ -57,8 +55,10 @@ pub(crate) fn linked_in(
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     let mut lines = text.lines();
     let found_for = lines.next();
-    let mut linked = lines.map(str::to_owned).collect::<BTreeSet<_>>();
-    if found_for != Some(key) {
+    let mut linked = BTreeSet::new();
+    if found_for == Some(key) {
+        linked.extend(lines.map(str::to_owned));
+    } else {
         if let Some(program) = program {
             linked.extend(touched(program, path_dependencies));
         }

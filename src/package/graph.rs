@@ -109,6 +109,9 @@ struct CrateModule {
     /// The bytes of an inline module's items in the file it shares with
     /// its parent (`crate_source::located::Located::inline`).
     inline: Option<std::ops::Range<usize>>,
+    /// Whether the program can name the module
+    /// (`crate_source::located::Located::nameable`).
+    nameable: bool,
 }
 
 /// Where a program module of a crate module's generic items
@@ -1711,6 +1714,7 @@ impl<'a> Builder<'a> {
             // A module whose items the program names at its parent's path
             // stands for that path.
             let mounted = found.mount.is_some();
+            let nameable = found.nameable;
             let path = found.mount.or(found.hidden).unwrap_or(path);
             // The module's forwarders, at its path from its crate's root
             // in the crate's canonical copy.
@@ -1726,8 +1730,19 @@ impl<'a> Builder<'a> {
             let registry = Some(registry.as_slice());
             #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
             let registry = None;
+            let selected = if kept {
+                selected
+            } else {
+                super::crate_source::generic::without_reexports(&selected)
+            };
             let generic = super::crate_source::generic::text(
-                &selected, &path, registry, bindings, &imported, reached, &bound,
+                &selected,
+                nameable.then_some(&*path),
+                registry,
+                bindings,
+                &imported,
+                reached,
+                &bound,
             );
             self.packages[package.0]
                 .crate_sources
@@ -1791,13 +1806,13 @@ impl<'a> Builder<'a> {
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
         let imported = Vec::new();
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        let mount = self.packages[package.0]
+        let (mount, nameable) = self.packages[package.0]
             .cargo
             .as_ref()
             .and_then(|cargo| super::crate_source::located::locate(&cargo.path, path))
-            .and_then(|located| located.mount);
+            .map_or((None, true), |located| (located.mount, located.nameable));
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-        let mount = None;
+        let (mount, nameable) = (None, true);
         let found = |file| CrateModule {
             file,
             root: Box::new([alias.clone()]),
@@ -1809,6 +1824,7 @@ impl<'a> Builder<'a> {
             hidden: None,
             inline: None,
             spelled: None,
+            nameable,
         };
         let flat = file.with_extension("rs");
         if self.is_file(&flat) {
@@ -1858,6 +1874,7 @@ impl<'a> Builder<'a> {
             hidden,
             spelled,
             inline: located.inline,
+            nameable: located.nameable,
         })
     }
 
