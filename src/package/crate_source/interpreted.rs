@@ -87,11 +87,12 @@ impl Program {
 ///
 /// A use stays native where the stand-ins of its program types meet its
 /// bounds on their own: through the traits a holder carries, program
-/// functions crossing as callable adapters, and native arguments. A use
-/// that `crosses` needs a program impl to cross with it, as a crate's
-/// `Tint: From<S>` met by the program's `From<Mood> for Tint`: the
-/// stand-in proves no impl selection of the real type's, so it is
-/// interpreted. Any other use is native where `covered` says the runner
+/// functions crossing as callable adapters, program impls the stand-ins
+/// forward (D594), and native arguments. A use that `crosses` needs a
+/// program impl no stand-in carries, as a crate's `Tint: From<S>` met by
+/// the program's `From<Mood> for Tint`: the impl is the crate type's, and
+/// no stand-in proves its selection, so the use is interpreted. Any other
+/// use is native where `covered` says the runner
 /// holds it. A start with no runner builds one from the program's own
 /// demand, so its `covered` holds every use.
 pub(crate) fn of_uses(

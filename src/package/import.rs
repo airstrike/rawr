@@ -501,8 +501,11 @@ impl crate::Engine {
                 &symbolic.uses,
                 || crate_indexes.and_then(|find| find()),
                 |using| {
-                    !crossing_impls(&using.types, &impls, symbolic.programs.source(using.source))
-                        .is_empty()
+                    no_stand_in_carries(&crossing_impls(
+                        &using.types,
+                        &impls,
+                        symbolic.programs.source(using.source),
+                    ))
                 },
                 |_| true,
             );
@@ -929,6 +932,22 @@ pub(crate) fn crossing_impls(
         .filter(|native| *native.program == *program && found.contains(&native.owner.as_ref()))
         .map(|native| native.script.clone())
         .collect()
+}
+
+/// Whether one of `crossing`, the program impls a crate generic use
+/// crosses with, is one no runner stand-in can carry (D1120.2): an impl
+/// of a std or foreign trait for a crate type at a program type, as
+/// `From<Mood> for Tint`. Such a use is interpreted. An impl for a
+/// program type, of a crate trait (`impl canvas::Program for Arc`, a
+/// custom `Widget`) or a std one, is forwarded by the type's stand-in
+/// (D594), so it leaves the use native.
+fn no_stand_in_carries(crossing: &[rawr_import::surface::instance::ScriptImpl]) -> bool {
+    crossing.iter().any(|script| {
+        !matches!(
+            script.owner(),
+            representability::convert::Type::Script { .. }
+        )
+    })
 }
 
 /// The failure that asks rustc to resolve each of `unresolved`, the
