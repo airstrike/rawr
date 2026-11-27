@@ -681,14 +681,32 @@ impl Bound<'_> {
             let argument = format!("__a{}", arguments.len());
             if receiver == "self" || receiver == "mut self" {
                 let owner = owner?;
-                let borrow = if written.starts_with("&mut") {
-                    "&mut "
-                } else if written.starts_with('&') {
-                    "&"
-                } else {
-                    ""
+                // `&'a mut self` keeps its lifetime, which the method's
+                // other inputs and its output may share.
+                let (borrow, lifetime) = match written.strip_prefix('&') {
+                    Some(rest) => {
+                        let rest = rest.trim_start();
+                        let (lifetime, rest) = match rest.strip_prefix('\'') {
+                            Some(named) => {
+                                let (name, rest) = named.split_once(' ').unwrap_or((named, ""));
+                                (format!("'{name} "), rest.trim_start())
+                            }
+                            None => (String::new(), rest),
+                        };
+                        let borrow = if rest.starts_with("mut") {
+                            "&mut "
+                        } else {
+                            "&"
+                        };
+                        (borrow, lifetime)
+                    }
+                    None => ("", String::new()),
                 };
-                parameters.push(format!("{argument}: {borrow}{}", owner.ty));
+                let ty = match borrow {
+                    "" => owner.ty.clone(),
+                    _ => format!("&{lifetime}{}{}", &borrow[1..], owner.ty),
+                };
+                parameters.push(format!("{argument}: {ty}"));
                 taken = Some(borrow);
             } else {
                 let colon = top_colon(&self.text[parameter.clone()])?;

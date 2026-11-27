@@ -24,7 +24,7 @@ use crate::package::polyglot::{self, Token};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 2;
+pub(crate) const FORMAT: u32 = 4;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -234,7 +234,15 @@ fn module(
     children: &dyn Fn(&[&str]) -> bool,
     inserts: &mut Vec<(usize, String)>,
 ) -> String {
-    let mut body = super::bound::forwarders(text, tokens);
+    // The child declares a module of each child module's name, which
+    // shadows the parent's in a forwarder's written types: those name the
+    // parent's (`palette::Seed` in iced's `theme`).
+    let declared = polyglot::module_items(text, tokens)
+        .into_iter()
+        .filter(|item| item.keyword == "mod")
+        .filter_map(|item| item.name)
+        .collect::<Vec<_>>();
+    let mut body = through_parent(&super::bound::forwarders(text, tokens), &declared);
     for item in polyglot::module_items(text, tokens) {
         let ("mod", Some(name)) = (item.keyword, item.name) else {
             continue;
@@ -260,10 +268,42 @@ fn module(
     body
 }
 
-/// A module's generated child, of `visibility`, holding `body`.
+/// `body` with each path that starts at one of `modules` started at the
+/// parent's (`super::`).
+fn through_parent(body: &str, modules: &[&str]) -> String {
+    if modules.is_empty() {
+        return body.to_owned();
+    }
+    let tokens = polyglot::placed(body);
+    let mut through = String::with_capacity(body.len());
+    let mut copied = 0;
+    for (index, (token, at)) in tokens.iter().enumerate() {
+        let Token::Ident(name, _) = token else {
+            continue;
+        };
+        let after_path = index >= 2
+            && tokens[index - 1].0 == Token::Punct(b':')
+            && tokens[index - 2].0 == Token::Punct(b':');
+        let starts_path = matches!(
+            tokens.get(index + 1..index + 3),
+            Some([(Token::Punct(b':'), _), (Token::Punct(b':'), _)])
+        );
+        if !after_path && starts_path && modules.contains(name) {
+            through.push_str(&body[copied..*at]);
+            through.push_str("super::");
+            copied = *at;
+        }
+    }
+    through.push_str(&body[copied..]);
+    through
+}
+
+/// A module's generated child, of `visibility`, holding `body`. Its
+/// wrappers' casts are its only unsafe code, which a crate's denied
+/// `unsafe_code` allows there.
 fn child(visibility: &str, body: &str) -> String {
     format!(
-        "#[doc(hidden)]\n#[allow(warnings, missing_docs, non_snake_case, unused, clippy::all)]\n{visibility} mod {CHILD} {{\n#[allow(unused_imports)]\nuse super::*;\n{body}}}\n"
+        "#[doc(hidden)]\n#[allow(warnings, missing_docs, non_snake_case, unused, unsafe_code, clippy::all)]\n{visibility} mod {CHILD} {{\n#[allow(unused_imports)]\nuse super::*;\n{body}}}\n"
     )
 }
 
