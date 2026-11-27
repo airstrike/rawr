@@ -86,18 +86,22 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
             .map(|instance| instance.item.canonical.name.clone())
             .collect::<Vec<_>>()
     };
-    let started = of_uses(&program, &uses, None, crosses, |_| true);
+    let started = of_uses(&program, &uses, || None, crosses, |_| true);
     assert_eq!(names(&started), ["shade", "draw", "impl#2::retinted"]);
     assert_eq!(*started[0].types, *std::slice::from_ref(&mood));
-    let saved = of_uses(&program, &uses, None, crosses, |using| {
-        using.path.as_str() != "events::tinted::shade"
-    });
+    let saved = of_uses(
+        &program,
+        &uses,
+        || None,
+        crosses,
+        |using| using.path.as_str() != "events::tinted::shade",
+    );
     assert_eq!(
         names(&saved),
         ["shade", "shade", "draw", "impl#2::retinted"]
     );
     assert_eq!(*saved[0].types, [Type::Builtin(Builtin::U8)]);
-    assert!(of_uses(&program, &uses[5..6], None, |_| true, |_| false).is_empty());
+    assert!(of_uses(&program, &uses[5..6], || None, |_| true, |_| false).is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
 

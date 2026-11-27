@@ -972,6 +972,8 @@ fn prepare_resolving(
                         &mut own_copies,
                     ),
                 };
+                // The crates' indexes are kept in rawr's home (D1120.4).
+                checked.find_crate_indexes(rawr_import::bindings::format::crate_indexes_here);
                 let (api, classification) = match kept_api {
                     Some(kept) => (
                         kept.graph(api).map_err(Error::cache)?,
@@ -1061,6 +1063,14 @@ fn prepare_resolving(
                         completed
                     }
                     Ok(completed) => completed,
+                    // A round found crate generic instances the program runs
+                    // from source (D1120.2): the next loads their modules,
+                    // and its API reads the runner's copy that opens them.
+                    Err(rawr_import::checked::Evaluation::Transform(Error::Rawr(error)))
+                        if error.crate_sources_grew() =>
+                    {
+                        return prepare(build, target, None, revision, scope, cargo, kept);
+                    }
                     // rustc expands a crate's derive on a program type, and
                     // the expansion is program code (D740): kept beside its
                     // item, the next load reads it.

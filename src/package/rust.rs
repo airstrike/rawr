@@ -29,7 +29,13 @@ impl Graph {
         };
         script_project(entry)?;
         let mut copies = Copies::default();
-        let (config, patches) = opened_crates(entry, config, &environment, &mut copies)?;
+        let (config, patches) = opened_crates(
+            entry,
+            &self.crate_source_key(),
+            config,
+            &environment,
+            &mut copies,
+        )?;
         let app = app_crate(self, &environment, &mut copies)?;
         request(
             entry,
@@ -69,7 +75,13 @@ impl Graph {
             (None, None) => return Ok(None),
         };
         script_project(entry)?;
-        let (config, patches) = opened_crates(entry, &config, &environment, copies)?;
+        let (config, patches) = opened_crates(
+            entry,
+            &self.crate_source_key(),
+            &config,
+            &environment,
+            copies,
+        )?;
         let app = app_crate(self, &environment, copies)?;
         request(
             entry,
@@ -101,7 +113,13 @@ impl Graph {
             return Ok(None);
         };
         script_project(entry)?;
-        let (config, patches) = opened_crates(entry, config, &environment, copies)?;
+        let (config, patches) = opened_crates(
+            entry,
+            &self.crate_source_key(),
+            config,
+            &environment,
+            copies,
+        )?;
         let app = app_crate(self, &environment, copies)?;
         request_inventory(entry, &config, &patches, environment, app, closure, limits).map(Some)
     }
@@ -452,7 +470,7 @@ impl Copies {
 }
 
 /// `config` with each path dependency whose modules rawr reads generic code
-/// from (`crate_source`) named through the runner's copy of it, written
+/// from for the program `key` names (`crate_source::modules_in`) named through the runner's copy of it, written
 /// beside the runner as `opened-<name>` in the project's Rawr directory:
 /// the crate with those modules' items and fields public
 /// (`crate_source::opened`), which their generic items, run as the
@@ -461,18 +479,19 @@ impl Copies {
 /// written.
 fn opened_crates(
     entry: &super::graph::Package,
+    key: &str,
     config: &Config,
     environment: &Environment,
     copies: &mut Copies,
 ) -> rawr_import::Result<(Config, Vec<Patch>)> {
-    let crates = super::crate_source::crates();
-    let modules = super::crate_source::modules();
+    let rawr = copies.rawr_directory(entry.root(), environment);
+    let modules = super::crate_source::modules_in(&rawr, key);
+    let crates = super::crate_source::crates(&modules);
     let mut config = config.clone();
     let mut patches = Vec::new();
     if crates.is_empty() {
         return Ok((config, patches));
     }
-    let rawr = copies.rawr_directory(entry.root(), environment);
     let mut dependencies = config.dependencies.into_vec();
     for dependency in &mut dependencies {
         let Source::Path(crate_directory) = &dependency.source else {

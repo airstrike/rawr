@@ -119,6 +119,14 @@ pub fn crate_indexes(home: &Path) -> PathBuf {
     current(home, Base::Home).join(CRATE_INDEXES)
 }
 
+/// [`crate_indexes`] under the home Cargo's home gives, as Cargo finds
+/// it; `None` when Cargo finds no home.
+#[must_use]
+pub fn crate_indexes_here() -> Option<PathBuf> {
+    let cargo_home = crate::host::cargo_home().ok()?;
+    Some(crate_indexes(&crate::store::home(&cargo_home)))
+}
+
 /// The shared crates' classification records of this rawr's protocol
 /// beside its `bindings` directory, one directory per classification
 /// version.

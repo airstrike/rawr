@@ -139,17 +139,106 @@ pub(crate) fn modules() -> Vec<Box<[ImmutableString]>> {
         .collect()
 }
 
-/// The crates whose modules [`VARIABLE`] names, by the names the program
-/// writes them by.
+/// The crates `modules` are of, by the names the program writes them by.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn crates() -> Vec<ImmutableString> {
-    let mut crates = modules()
-        .into_iter()
+pub(crate) fn crates(modules: &[Box<[ImmutableString]>]) -> Vec<ImmutableString> {
+    let mut crates = modules
+        .iter()
         .filter_map(|path| path.first().cloned())
         .collect::<Vec<_>>();
     crates.sort();
     crates.dedup();
     crates
+}
+
+/// The directory in a project's Rawr directory that keeps the crate
+/// modules its checks found a program runs generic instances of from
+/// source (D1120.2): one file per program, named by [`program_key`], each
+/// module a path from the crate's name on its own line. Only the last
+/// program's file is kept.
+///
+/// This is the interim carrier of a round's instances to the next: the
+/// next round mounts each module as [`VARIABLE`]'s are mounted. D1120.3's
+/// source package per defining crate replaces both.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const KEPT: &str = "crate-source-modules";
+
+/// The key of the program whose own sources are `sources`, each by its
+/// path and text: the modules a check finds are a function of it.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn program_key<'a>(
+    sources: impl Iterator<Item = (&'a std::path::Path, &'a str)>,
+) -> String {
+    use sha2::Digest as _;
+    let mut sources = sources.collect::<Vec<_>>();
+    sources.sort_unstable();
+    let mut digest = sha2::Sha256::new();
+    for (path, text) in sources {
+        digest.update(path.as_os_str().as_encoded_bytes());
+        digest.update([0]);
+        digest.update(text.as_bytes());
+        digest.update([0]);
+    }
+    digest.finalize()[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The crate modules rawr reads generic code from for the program `key`
+/// names, in the project whose Rawr directory is `rawr`: those
+/// [`VARIABLE`] names, then those its checks found and kept there.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn modules_in(rawr: &std::path::Path, key: &str) -> Vec<Box<[ImmutableString]>> {
+    let mut modules = modules();
+    let Ok(text) = std::fs::read_to_string(rawr.join(KEPT).join(key)) else {
+        return modules;
+    };
+    for line in text.lines() {
+        let path = line
+            .split("::")
+            .map(ImmutableString::from)
+            .collect::<Box<[_]>>();
+        if path.len() >= 2 && !modules.contains(&path) {
+            modules.push(path);
+        }
+    }
+    modules
+}
+
+/// Keep `found` with the crate modules kept for the program `key` names in
+/// `rawr`, and whether that grew them. Another program's are dropped.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn keep_in(rawr: &std::path::Path, key: &str, found: &[Box<[ImmutableString]>]) -> bool {
+    let directory = rawr.join(KEPT);
+    let file = directory.join(key);
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let mut kept = text.lines().map(str::to_owned).collect::<Vec<_>>();
+    let before = kept.len();
+    for path in found {
+        let line = path.join("::");
+        if !kept.contains(&line) {
+            kept.push(line);
+        }
+    }
+    if kept.len() == before {
+        return false;
+    }
+    kept.sort_unstable();
+    let mut written = kept.join("\n");
+    written.push('\n');
+    if let Ok(entries) = std::fs::read_dir(&directory) {
+        for entry in entries.flatten() {
+            if entry.file_name() != key {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let partial = directory.join(format!("{key}.partial"));
+    std::fs::create_dir_all(&directory)
+        .and_then(|()| std::fs::write(&partial, written))
+        .and_then(|()| std::fs::rename(&partial, &file))
+        .is_ok()
 }
 
 /// Whether `module` is the name of a program module that holds a crate

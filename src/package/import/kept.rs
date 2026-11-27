@@ -13,6 +13,9 @@ use crate::{host, Shared};
 pub struct Kept {
     installed: Option<Installed>,
     lowerings: crate::resolve::lower_nominal::Lowerings,
+    /// What finds the directory the crates' indexes are kept in (D1120.4),
+    /// which a check calls only when it reads a crate's index.
+    crate_indexes: Option<fn() -> Option<std::path::PathBuf>>,
 }
 
 /// One registry with a contract's facades installed.
@@ -42,6 +45,19 @@ impl Kept {
     #[doc(hidden)]
     pub fn named(&mut self) -> &mut rawr_import::expand::kept::Named {
         self.lowerings.named()
+    }
+
+    /// Find the directory the crates' indexes are kept in with `find`,
+    /// when a check first reads one (D1120.4). A rawr built without the
+    /// driver's store reads each index again.
+    #[doc(hidden)]
+    pub fn find_crate_indexes(&mut self, find: fn() -> Option<std::path::PathBuf>) {
+        self.crate_indexes = Some(find);
+    }
+
+    /// What finds the directory the crates' indexes are kept in.
+    pub(super) fn crate_indexes(&self) -> Option<fn() -> Option<std::path::PathBuf>> {
+        self.crate_indexes
     }
 
     /// What its checks keep of each source's check, which the next check

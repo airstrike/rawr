@@ -119,6 +119,11 @@ impl Crates {
         })
     }
 
+    /// The package the program names `name` by, of its own dependencies.
+    pub(crate) fn program_dependency(&self, name: &str) -> Option<usize> {
+        self.graph.dependency_named(self.root, name)
+    }
+
     /// Whether `package` is the program's own.
     pub(crate) fn is_program(&self, package: usize) -> bool {
         package == self.root

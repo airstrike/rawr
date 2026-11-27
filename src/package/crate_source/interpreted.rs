@@ -9,7 +9,7 @@
 //! use at type arguments, so a program with no crate generics starts as
 //! it would without it.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use rawr_import::classify::representability::convert::Type;
@@ -19,10 +19,11 @@ use super::fetch::{Configuration, Fetched};
 use super::index::package::Namespace;
 use super::index::scope::Crates;
 use crate::resolve::lower_nominal::ImportedUse;
-use crate::Span;
+use crate::{ImmutableString, Span};
 
 /// One use a round settled that the next round runs from source: its
-/// item, its type arguments in declared order, and its call's span.
+/// item, the path the program reaches the item's module by, its type
+/// arguments in declared order, and its call's span.
 #[derive(Clone, Debug)]
 #[allow(
     dead_code,
@@ -30,6 +31,7 @@ use crate::Span;
 )]
 pub(crate) struct Instance {
     pub(crate) item: Rc<Fetched>,
+    pub(crate) module: Box<[ImmutableString]>,
     pub(crate) types: Box<[Type]>,
     pub(crate) source: crate::program::source::Id,
     pub(crate) span: Span,
@@ -80,7 +82,8 @@ impl Program {
 
 /// The instances among `uses` the next round runs from source: each use
 /// at type arguments whose item runs from source and that the runner's
-/// stand-ins don't serve by themselves.
+/// stand-ins don't serve by themselves. The crates' indexes are kept
+/// where `store` finds, which it is asked only when a use is generic.
 ///
 /// A use stays native where the stand-ins of its program types meet its
 /// bounds on their own: through the traits a holder carries, program
@@ -94,7 +97,7 @@ impl Program {
 pub(crate) fn of_uses(
     program: &Program,
     uses: &[ImportedUse],
-    store: Option<&Path>,
+    store: impl FnOnce() -> Option<PathBuf>,
     crosses: impl Fn(&ImportedUse) -> bool,
     covered: impl Fn(&ImportedUse) -> bool,
 ) -> Vec<Instance> {
@@ -105,7 +108,7 @@ pub(crate) fn of_uses(
     if generic.is_empty() {
         return Vec::new();
     }
-    let Some(configuration) = program.configuration(store.map(Path::to_path_buf)) else {
+    let Some(configuration) = program.configuration(store()) else {
         return Vec::new();
     };
     let verbose = std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1");
@@ -132,8 +135,14 @@ pub(crate) fn of_uses(
             );
         }
         if let (Some(item), true) = (item, interpreted) {
+            let module = configuration
+                .module_path(&item, &path)
+                .into_iter()
+                .map(ImmutableString::from)
+                .collect();
             instances.push(Instance {
                 item,
+                module,
                 types: using.types.clone(),
                 source: using.source,
                 span: using.span,

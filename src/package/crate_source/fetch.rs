@@ -75,6 +75,28 @@ impl Configuration {
         self.crates.text(fetched.module.package, &fetched.file)
     }
 
+    /// The path the program reaches the module that defines `fetched` by,
+    /// from `path`, the program's path to it: the module's own path in its
+    /// crate, under `path`'s first segment, when that names the defining
+    /// crate; else `path` with the item's own segments dropped, as a crate
+    /// that re-exports another's module reaches it.
+    pub(crate) fn module_path(&self, fetched: &Fetched, path: &[String]) -> Vec<String> {
+        let Some(first) = path.first() else {
+            return Vec::new();
+        };
+        if self.crates.program_dependency(first) == Some(fetched.module.package) {
+            return std::iter::once(first.clone())
+                .chain(fetched.canonical.module.iter().cloned())
+                .collect();
+        }
+        let own = if fetched.canonical.name.contains("::") {
+            2
+        } else {
+            1
+        };
+        path[..path.len().saturating_sub(own)].to_vec()
+    }
+
     fn find(&self, path: &[String], namespace: Namespace) -> Option<Fetched> {
         let root = self.crates.program_root()?;
         match self.crates.resolve(root, path, namespace)? {

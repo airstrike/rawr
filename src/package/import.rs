@@ -110,6 +110,14 @@ pub enum Error {
         /// Closed semantic operation selector.
         selector: rawr_import::surface::identity::Selector,
     },
+    /// A round found crate generic instances the program runs from source
+    /// in crate modules no round loaded yet (D1120.2): the next round loads
+    /// them, against a runner's copy that opens them.
+    #[error("the program runs {count} more crate generic instances from source; check it again")]
+    CrateSourcesGrew {
+        /// How many instances the round found.
+        count: usize,
+    },
     /// Imported contract lookup evidence could not reserve its exact capacity.
     #[error("out of memory while reading the program's dependencies")]
     Allocation,
@@ -227,6 +235,10 @@ impl crate::Engine {
             return Err(super::Error::import(Error::SnapshotMismatch { path }));
         }
         took("loading");
+        // The program's own sources as loaded, before any expansion, which
+        // keys the crate modules its rounds find (D1120.2).
+        #[cfg(not(target_arch = "wasm32"))]
+        let crate_source_key = graph.crate_source_key();
 
         let mut allocation = contract
             .allocation(limits)
@@ -271,6 +283,8 @@ impl crate::Engine {
         // instances this round finds the next runs from source (D1120.2).
         #[cfg(not(target_arch = "wasm32"))]
         let crate_program = super::crate_source::interpreted::Program::of(&graph);
+        #[cfg(not(target_arch = "wasm32"))]
+        let crate_indexes = kept.as_deref().and_then(Kept::crate_indexes);
         let resolved = expanded.and_then(|()| crate::resolve::package::resolve(graph, &registry));
         let mut program = match resolved {
             Ok(program) => program,
@@ -485,20 +499,35 @@ impl crate::Engine {
             let interpreted = super::crate_source::interpreted::of_uses(
                 crate_program,
                 &symbolic.uses,
-                None,
+                || crate_indexes.and_then(|find| find()),
                 |using| {
                     !crossing_impls(&using.types, &impls, symbolic.programs.source(using.source))
                         .is_empty()
                 },
                 |_| true,
             );
-            if !interpreted.is_empty()
-                && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")
+            // Until D1120.3's source package, the next round reads each
+            // instance's module as `RAWR_CRATE_SOURCE`'s are read.
+            let modules = interpreted
+                .iter()
+                .map(|instance| instance.module.clone())
+                .collect::<Vec<_>>();
+            if !modules.is_empty()
+                && super::crate_source::keep_in(
+                    &rawr_import::location::rawr_directory_here(&project),
+                    &crate_source_key,
+                    &modules,
+                )
             {
-                eprintln!(
-                    "rawr: {} crate generic instances run from source next round",
-                    interpreted.len()
-                );
+                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                    eprintln!(
+                        "rawr: {} crate generic instances run from source next round",
+                        interpreted.len()
+                    );
+                }
+                return Err(super::Error::import(Error::CrateSourcesGrew {
+                    count: interpreted.len(),
+                }));
             }
         }
         for used in symbolic.uses {

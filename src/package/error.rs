@@ -240,6 +240,18 @@ impl Error {
         )
     }
 
+    /// Whether a round found crate generic instances the program runs from
+    /// source in modules no round loaded yet (D1120.2), so preparing the
+    /// program again loads them.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub const fn crate_sources_grew(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Import(super::import::Error::CrateSourcesGrew { .. })
+        )
+    }
+
     /// The file a save changed while the program was compiled, when
     /// [`Self::source_changed`].
     #[cfg(feature = "rust-import")]

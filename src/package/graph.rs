@@ -666,6 +666,13 @@ impl Graph {
         self.rawr = Some(directory);
     }
 
+    /// The key of the program's own sources, which the crate modules its
+    /// checks found are kept by (`crate_source::program_key`).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_source_key(&self) -> String {
+        program_key(&self.sources, self.entry_package().name())
+    }
+
     /// The project's Rawr directory: the one kept, or resolved now.
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(crate) fn rawr_directory(&self) -> PathBuf {
@@ -1510,7 +1517,19 @@ impl<'a> Builder<'a> {
     fn load_crate_sources(&mut self, package: Id) -> Result<(), Error> {
         let mut opened = Vec::new();
         let finding = std::time::Instant::now();
-        for path in super::crate_source::modules() {
+        // Those its checks found too (D1120.2), kept in a Cargo package's
+        // Rawr directory.
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        let modules = match &self.packages[package.0].cargo {
+            Some(_) => super::crate_source::modules_in(
+                &rawr_import::location::rawr_directory_here(&self.packages[package.0].root),
+                &program_key(&self.sources, &self.packages[package.0].name),
+            ),
+            None => super::crate_source::modules(),
+        };
+        #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
+        let modules = super::crate_source::modules();
+        for path in modules {
             let Some(found) = self.crate_module_file(package, &path) else {
                 continue;
             };
@@ -3223,4 +3242,23 @@ impl Direction<'_> {
         target.extend(absolute[length + 1..].iter().cloned());
         self.re_exported(&target, chain)
     }
+}
+
+/// The key of the program `package` names among `sources`: its own
+/// sources, not the crate modules mounted beside them
+/// (`crate_source::program_key`).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn program_key(sources: &[source::Source], package: &str) -> String {
+    super::crate_source::program_key(
+        sources
+            .iter()
+            .filter(|source| {
+                source.package() == package
+                    && !source
+                        .modules()
+                        .first()
+                        .is_some_and(|module| super::crate_source::is_name(module))
+            })
+            .map(|source| (source.path(), source.text())),
+    )
 }

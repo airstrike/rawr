@@ -277,7 +277,7 @@ impl View {
 }
 
 /// Cargo's home, as Cargo finds it.
-fn cargo_home() -> crate::Result<PathBuf> {
+pub(crate) fn cargo_home() -> crate::Result<PathBuf> {
     match std::env::var_os("CARGO_HOME") {
         Some(home) => Ok(PathBuf::from(home)),
         None => Ok(PathBuf::from(std::env::var_os("HOME").ok_or_else(|| {
