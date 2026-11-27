@@ -1709,12 +1709,15 @@ impl<'a> Parser<'a> {
         operands: &[(Ty, Span, bool)],
         span: Span,
     ) -> Result<(), Error> {
+        if item.imported_identity().is_none() {
+            return Ok(());
+        }
+        self.prove_member_impl(item, operands);
         let signature = item.signature();
-        if item.imported_identity().is_none()
-            || signature
-                .relations()
-                .iter()
-                .all(|relation| relation.trait_identity().is_none())
+        if signature
+            .relations()
+            .iter()
+            .all(|relation| relation.trait_identity().is_none())
         {
             return Ok(());
         }
@@ -1787,6 +1790,53 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(())
+    }
+
+    /// A crate trait impl's member called on a receiver whose type is still
+    /// open proves the impl's where-clause, as rustc's obligations do:
+    /// `framed(swatch(..)).drawing()` at `Framed<Swatch<_>>` selects `impl<S:
+    /// Drawn<Canvas>> Drawn<Canvas> for Framed<S>`, whose `S: Drawn<Canvas>`
+    /// fixes the swatch's canvas, as iced's `container(text(..))` gives the
+    /// text the container's `Theme`. The member's own signature holds no
+    /// bound of the impl's. No fit, or more than one, leaves it to rustc.
+    #[cfg(feature = "rust-import")]
+    fn prove_member_impl(
+        &mut self,
+        item: &crate::host::item::Definition,
+        operands: &[(Ty, Span, bool)],
+    ) {
+        let (Some(identity), Some((receiver, _, true))) = (item.trait_of(), operands.first())
+        else {
+            return;
+        };
+        let receiver = match self.inference.resolve(receiver) {
+            Ty::Reference { target, .. } => self.inference.resolve(&target),
+            receiver => receiver,
+        };
+        if !matches!(receiver, Ty::Host { .. }) || !contains_inference(&receiver) {
+            return;
+        }
+        let Some(trait_name) = self.models.host.trait_name(identity) else {
+            return;
+        };
+        let Some(header) = crate::host::path::Path::parse(&trait_name)
+            .ok()
+            .and_then(|path| self.models.host.trait_header(&path))
+            .cloned()
+        else {
+            return;
+        };
+        let owner = self.models.host.type_owner(&trait_name).cloned();
+        let arguments = header
+            .parameters
+            .iter()
+            .map(|_| self.inference.fresh())
+            .collect::<Vec<_>>();
+        let checkpoint = self.inference.checkpoint();
+        match self.select_impl(&receiver, header.identity, &arguments, owner.as_ref(), 0) {
+            Ok(()) => self.inference.commit(checkpoint),
+            Err(_) => self.inference.rollback(checkpoint),
+        }
     }
 
     /// Keeps `value`, what a call of a program's function gives, when the
