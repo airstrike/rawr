@@ -486,17 +486,24 @@ fn opened_crates(
         .filter(|dependency| matches!(dependency.source, Source::Path(_)))
         .map(|dependency| dependency.alias.clone())
         .collect::<Vec<_>>();
-    let program = super::crate_source::interpreted::Program::of(graph);
-    for linked in
-        super::crate_source::linked::linked_in(&rawr, &key, program.as_ref(), &path_dependencies)
-    {
-        if !crates.contains(&linked) {
-            crates.push(linked);
+    let program = entry.cargo_manifest().map(|(manifest, _)| {
+        super::crate_source::interpreted::Program::own(manifest, graph.sources(), entry.name())
+    });
+    let linked = super::crate_source::linked::linked_in(
+        &rawr,
+        &key,
+        program.as_ref(),
+        !config.dependencies.is_empty(),
+        &path_dependencies,
+    );
+    for name in linked.path {
+        if !crates.contains(&name) {
+            crates.push(name);
         }
     }
     let mut config = config.clone();
     let mut patches = Vec::new();
-    if crates.is_empty() {
+    if crates.is_empty() && linked.trees.is_empty() {
         return Ok((config, patches));
     }
     let mut dependencies = config.dependencies.into_vec();
@@ -523,6 +530,32 @@ fn opened_crates(
     // canonical copy of its source tree, its packages instrumented and
     // every other file linked, patched in for every crate that uses it.
     let mut trees: Vec<Tree> = Vec::new();
+    // A registry or git package whose generic items the program's own
+    // paths reach is linked from the first start on, as a path
+    // dependency is.
+    if !linked.trees.is_empty()
+        && let Some(located) = program
+            .as_ref()
+            .and_then(|program| super::crate_source::located::graph(program.manifest()))
+    {
+        for id in &linked.trees {
+            let Some(index) = located.index_of(id) else {
+                continue;
+            };
+            let package = located.package(index);
+            let Some(source) = package.patch_source() else {
+                continue;
+            };
+            let root = package.copy_root();
+            if trees.iter().all(|tree| tree.root != root) {
+                trees.push(Tree {
+                    root,
+                    source,
+                    packages: located.siblings(index),
+                });
+            }
+        }
+    }
     for path in &modules {
         let direct = dependencies.iter().any(|dependency| {
             matches!(dependency.source, Source::Path(_)) && path.first() == Some(&dependency.alias)

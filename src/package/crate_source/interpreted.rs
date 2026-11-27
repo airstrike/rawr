@@ -67,6 +67,38 @@ impl Program {
         })
     }
 
+    /// The own modules of the Cargo package `name` whose manifest is
+    /// `manifest`, of `sources`: none that holds a crate module's generic
+    /// items, which a round may add (`crate_source::name`), so what a
+    /// walk of them finds is the program's alone (`linked`, `prepared`).
+    pub(crate) fn own(
+        manifest: &std::path::Path,
+        sources: &[crate::package::source::Source],
+        name: &str,
+    ) -> Self {
+        let modules = sources
+            .iter()
+            .filter(|source| {
+                source.package() == name
+                    && !source
+                        .modules()
+                        .first()
+                        .is_some_and(|module| super::is_name(module))
+            })
+            .map(|source| {
+                (
+                    source.modules().iter().map(ToString::to_string).collect(),
+                    source.path().to_path_buf(),
+                    Rc::from(source.text()),
+                )
+            })
+            .collect();
+        Self {
+            manifest: manifest.to_path_buf(),
+            modules,
+        }
+    }
+
     /// The program's manifest.
     pub(crate) fn manifest(&self) -> &std::path::Path {
         &self.manifest

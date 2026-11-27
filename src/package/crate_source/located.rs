@@ -345,6 +345,32 @@ impl Graph {
         self.index(&self.root)
     }
 
+    /// The id of each package of the graph.
+    pub(crate) fn package_ids(&self) -> impl Iterator<Item = &str> {
+        self.packages.iter().map(|package| package.id.as_str())
+    }
+
+    /// The package whose id is `id`, by its index.
+    pub(crate) fn index_of(&self, id: &str) -> Option<usize> {
+        self.index(id)
+    }
+
+    /// The packages of the graph in the source tree of the registry or
+    /// git package at `index` (`Package::copy_root`), itself among them.
+    pub(crate) fn siblings(&self, index: usize) -> Vec<Package> {
+        let package = &self.packages[index];
+        let root = package.copy_root();
+        self.packages
+            .iter()
+            .filter(|other| {
+                other.source.is_some()
+                    && other.source == package.source
+                    && other.directory.starts_with(&root)
+            })
+            .cloned()
+            .collect()
+    }
+
     /// The package at `index`.
     pub(crate) fn package(&self, index: usize) -> &Package {
         &self.packages[index]

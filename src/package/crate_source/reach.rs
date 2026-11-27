@@ -64,10 +64,52 @@ enum Node {
 }
 
 impl Reach {
-    /// What the program of `crates` reaches.
+    /// What the program of `crates` reaches, through every body that may
+    /// run from source.
     pub(crate) fn of(crates: &Crates) -> Self {
-        let mut walk = Walk {
+        Self::walked(crates, Follow::Generic)
+    }
+
+    /// What the program of `crates` reaches through its own text and the
+    /// macros it expands, reading only the signatures of the crate items
+    /// it names (D1120.3, the linked set): a crate generic the program
+    /// calls at its own types is held native at their stand-ins (rule C),
+    /// so its body is native code's, as `iced::run`'s is. Its items are
+    /// the crate generics the program's own paths name, after
+    /// re-exports, and the members their values give it.
+    pub(crate) fn linked(crates: &Crates) -> Self {
+        Self::walked(crates, Follow::Program)
+    }
+
+    /// What every generic body of the packages `within` names, by their
+    /// indexes in `crates`' graph, read in its own module's scope (D1120.5):
+    /// the concrete items a body may call natively whatever instance runs
+    /// it from source, which the runner is prepared with. No body of
+    /// another package is read.
+    pub(crate) fn prepared(crates: &Crates, within: &BTreeSet<usize>) -> Self {
+        let mut walk = Walk::new(crates, Follow::Generic);
+        walk.within = Some(within.clone());
+        for &package_index in within {
+            walk.seed_generic(package_index);
+        }
+        walk.run();
+        walk.into_reach()
+    }
+
+    fn walked(crates: &Crates, follow: Follow) -> Self {
+        let mut walk = Walk::new(crates, follow);
+        walk.seed();
+        walk.run();
+        walk.into_reach()
+    }
+}
+
+impl<'c> Walk<'c> {
+    fn new(crates: &'c Crates, follow: Follow) -> Self {
+        Walk {
             crates,
+            follow,
+            within: None,
             reached: BTreeSet::new(),
             pending: Vec::new(),
             types: BTreeSet::new(),
@@ -78,15 +120,24 @@ impl Reach {
             inherent: BTreeMap::new(),
             waiting: BTreeMap::new(),
             missing: BTreeMap::new(),
-        };
-        walk.seed();
-        walk.run();
-        walk.into_reach()
+        }
     }
+}
+
+/// Which crate bodies a walk reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Follow {
+    /// Each body that may run from source.
+    Generic,
+    /// None but macros': a crate item's signature alone.
+    Program,
 }
 
 struct Walk<'c> {
     crates: &'c Crates,
+    follow: Follow,
+    /// The packages whose bodies and impls the walk reads, when not all.
+    within: Option<BTreeSet<usize>>,
     reached: BTreeSet<Node>,
     pending: Vec<Node>,
     /// The types and traits reached so far.
@@ -135,6 +186,57 @@ impl Walk<'_> {
         }
     }
 
+    /// Every generic item, generic impl, generic member of a concrete impl
+    /// and trait's provided member of the package at `index`.
+    fn seed_generic(&mut self, index: usize) {
+        let package = self.crates.package(index);
+        for (module_index, module) in package.modules.iter().enumerate() {
+            let module_id = ModuleId {
+                package: index,
+                module: module_index,
+            };
+            for (item_index, item) in module.items.iter().enumerate() {
+                let id = ItemId {
+                    module: module_id,
+                    item: item_index,
+                };
+                if self.crates.item_from_source(id) {
+                    self.visit(Node::Item(id));
+                }
+                if item.kind == Kind::Trait {
+                    for (member, declared) in item.members.iter().enumerate() {
+                        if declared.provided {
+                            self.visit(Node::Provided(id, member));
+                        }
+                    }
+                }
+            }
+            for (impl_index, block) in module.impls.iter().enumerate() {
+                let id = ImplId {
+                    module: module_id,
+                    impl_: impl_index,
+                };
+                if self.impl_from_source(id) {
+                    self.visit(Node::Impl(id));
+                    continue;
+                }
+                for (member, declared) in block.members.iter().enumerate() {
+                    if declared.generic {
+                        self.visit(Node::Member(id, member));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the walk reads the bodies and impls of the package at
+    /// `index`.
+    fn reads(&self, index: usize) -> bool {
+        self.within
+            .as_ref()
+            .is_none_or(|within| within.contains(&index))
+    }
+
     fn visit(&mut self, node: Node) {
         if self.reached.insert(node) {
             self.pending.push(node);
@@ -154,7 +256,10 @@ impl Walk<'_> {
     }
 
     fn item(&mut self, id: ItemId) {
-        self.touch(id.module.package);
+        let reads = self.reads(id.module.package);
+        if reads {
+            self.touch(id.module.package);
+        }
         let package = self.crates.package(id.module.package);
         let module = &package.modules[id.module.module];
         let item = &module.items[id.item];
@@ -175,11 +280,17 @@ impl Walk<'_> {
             }
             self.unblock(id);
         }
+        if !reads {
+            return;
+        }
         // A concrete function's body is native code's; its signature
         // gives the program its values, whose members it may call.
+        let signature_only = !program && (self.follow == Follow::Program || !item.generic);
         let bytes = match item.kind {
             Kind::Module | Kind::Trait => None,
-            Kind::Fn if !item.generic && !program => Some(item.bytes.start..item.signature),
+            Kind::Fn if signature_only => Some(item.bytes.start..item.signature),
+            Kind::Macro => Some(item.bytes.clone()),
+            _ if !program && self.follow == Follow::Program => None,
             _ => Some(item.bytes.clone()),
         };
         if let Some(bytes) = bytes {
@@ -312,7 +423,7 @@ impl Walk<'_> {
     }
 
     fn header(&mut self, impl_: ImplId) {
-        if !self.impl_from_source(impl_) {
+        if !self.impl_from_source(impl_) || !self.reads(impl_.module.package) {
             return;
         }
         let package = self.crates.package(impl_.module.package);
@@ -331,16 +442,20 @@ impl Walk<'_> {
 
     fn member(&mut self, impl_: ImplId, index: usize) {
         self.visit(Node::Header(impl_));
+        if !self.reads(impl_.module.package) {
+            return;
+        }
         let package = self.crates.package(impl_.module.package);
         let module = &package.modules[impl_.module.module];
         let block = &module.impls[impl_.impl_];
         let member = &block.members[index];
         // A native member's signature alone, as a concrete function's.
-        let bytes = if member.generic || self.impl_from_source(impl_) {
-            member.bytes.clone()
-        } else {
-            member.bytes.start..member.signature
-        };
+        let bytes =
+            if self.follow == Follow::Generic && (member.generic || self.impl_from_source(impl_)) {
+                member.bytes.clone()
+            } else {
+                member.bytes.start..member.signature
+            };
         let mut parameters = block.parameters.clone();
         parameters.extend(member.parameters.iter().cloned());
         let self_type = self.self_type(impl_);
@@ -348,19 +463,20 @@ impl Walk<'_> {
     }
 
     fn provided(&mut self, trait_item: ItemId, index: usize) {
+        if !self.reads(trait_item.module.package) {
+            return;
+        }
         let package = self.crates.package(trait_item.module.package);
         let module = &package.modules[trait_item.module.module];
         let item = &module.items[trait_item.item];
         let member = &item.members[index];
         let mut parameters = item.parameters.clone();
         parameters.extend(member.parameters.iter().cloned());
-        self.walk(
-            trait_item.module,
-            &module.file,
-            member.bytes.clone(),
-            &parameters,
-            None,
-        );
+        let bytes = match self.follow {
+            Follow::Generic => member.bytes.clone(),
+            Follow::Program => member.bytes.start..member.signature,
+        };
+        self.walk(trait_item.module, &module.file, bytes, &parameters, None);
     }
 
     /// Follows what the bytes `bytes` of `file` write, read in the scope of

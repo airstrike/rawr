@@ -36,11 +36,16 @@ fn copy(from: &Path, to: &Path) {
 /// What the program `main` reaches of the fixture's crates, each item as
 /// `module::name`, with `+` when it runs from source.
 fn reached(name: &str, main: &str) -> Vec<String> {
+    walked(name, main, Reach::of)
+}
+
+/// [`reached`], through the walk `walk`.
+fn walked(name: &str, main: &str, walk: fn(&Crates) -> Reach) -> Vec<String> {
     let root = fixture(name, main);
     let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
     let file = root.join("src/main.rs");
     let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
-    let reach = Reach::of(&crates);
+    let reach = walk(&crates);
     let _ = std::fs::remove_dir_all(&root);
     let mut items = reach
         .items
@@ -97,10 +102,31 @@ fn a_program_reaches_the_generic_items_its_paths_and_calls_mean() {
     );
 }
 
+/// The linked set's walk reaches the generic functions the tinted program
+/// calls, but never what their bodies name: the concrete helper `shade`
+/// calls is native code's, as a generic body rule C holds native is.
+#[test]
+fn the_linked_walk_reads_no_crate_body() {
+    let main =
+        include_str!("../../../../import-cli/tests/fixtures/crossing/variants/tinted_shaded.rs");
+    let items = walked("linked", main, Reach::linked);
+    for expected in ["tinted::shade+", "tinted::draw+"] {
+        assert!(
+            items.iter().any(|item| item == expected),
+            "{expected} in {items:#?}"
+        );
+    }
+    assert!(
+        !items.iter().any(|item| item == "tinted::darken"),
+        "{items:#?}"
+    );
+}
+
 /// What the program at `$RAWR_REACH_PROJECT` (a Cargo package whose
 /// program is `src/main.rs`, or the file `$RAWR_REACH_MAIN`) reaches,
 /// with the time it took, each package's index kept under
-/// `$RAWR_REACH_STORE` when it is set. A measurement, run by hand.
+/// `$RAWR_REACH_STORE` when it is set, through the linked set's walk when
+/// `$RAWR_REACH_LINKED` is set. A measurement, run by hand.
 #[test]
 #[ignore = "measures a project named by the environment"]
 fn measure() {
@@ -116,7 +142,11 @@ fn measure() {
     let graph = located::graph(&project.join("Cargo.toml")).expect("cargo metadata");
     let graphed = started.elapsed();
     let crates = Crates::new(graph, &[(Vec::new(), main, &text)], store).unwrap();
-    let reach = Reach::of(&crates);
+    let reach = if std::env::var_os("RAWR_REACH_LINKED").is_some() {
+        Reach::linked(&crates)
+    } else {
+        Reach::of(&crates)
+    };
     let reached = started.elapsed();
     let mut by_package = std::collections::BTreeMap::<String, (usize, usize)>::new();
     let mut files = std::collections::BTreeSet::new();
