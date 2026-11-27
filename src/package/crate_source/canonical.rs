@@ -24,7 +24,7 @@ use crate::package::polyglot::{self, Token};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 5;
+pub(crate) const FORMAT: u32 = 6;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -238,7 +238,8 @@ fn library_root(directory: &Path) -> Option<PathBuf> {
 }
 
 /// The module file `text` with its generated child after it, and the
-/// registry after that when it is its crate's root. `children` says
+/// registry after that when it is its crate's root, its lints
+/// [`relaxed`]. `children` says
 /// whether the module at a path from the file's module has a file of its
 /// own that the copy instruments, and `unnamed` whether another crate
 /// can't name it.
@@ -248,6 +249,8 @@ pub(crate) fn file(
     children: &dyn Fn(&[&str]) -> bool,
     unnamed: &dyn Fn(&[&str]) -> bool,
 ) -> String {
+    let relaxed = relaxed(text);
+    let text = relaxed.as_str();
     let tokens = polyglot::placed(text);
     let mut inserts = Vec::new();
     let body = module(text, &tokens, &[], children, unnamed, &mut inserts);
@@ -266,6 +269,31 @@ pub(crate) fn file(
         );
     }
     instrumented
+}
+
+/// `text` with each inner attribute that denies or forbids lints warning
+/// of them instead, in as many bytes, so the file's positions stay its
+/// own. A lint says how a crate is written, never what it runs, and the
+/// copy's generated items are written as the crate never is: its
+/// `#![deny(missing_docs)]` would fail a module's [`ITEMS`], and its
+/// `#![forbid(unsafe_code)]` a wrapper's casts, which no `allow` lifts.
+fn relaxed(text: &str) -> String {
+    let tokens = polyglot::placed(text);
+    let mut relaxed = text.to_owned();
+    for window in tokens.windows(4) {
+        let [(Token::Punct(b'#'), _), (Token::Punct(b'!'), _), (Token::Punct(b'['), _), (Token::Ident(level, _), at)] =
+            window
+        else {
+            continue;
+        };
+        let warned = match *level {
+            "deny" => "warn",
+            "forbid" => "warn  ",
+            _ => continue,
+        };
+        relaxed.replace_range(*at..*at + level.len(), warned);
+    }
+    relaxed
 }
 
 /// The body of the generated child of the module whose items `tokens`

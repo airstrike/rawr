@@ -32,7 +32,10 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
                 mod gone;\n";
     let file = super::file(text, true, &|path| path == ["c"], &|path| path == ["b"]);
     let (before, after) = text.split_once("mod b {").unwrap_or_default();
-    assert!(file.starts_with(before), "{file}");
+    assert!(
+        file.starts_with(&before.replacen("deny", "warn", 1)),
+        "{file}"
+    );
     assert!(after.ends_with("}\nmod c;\nmod gone;\n"), "{text}");
     assert!(file.contains("}\nmod c;\nmod gone;\n"), "{file}");
     let generated = &file[file.find("pub(crate) mod __rawr").unwrap_or_default()..];
@@ -79,4 +82,24 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
         ),
         "{file}"
     );
+}
+
+/// A crate's inner attributes that deny or forbid lints warn of them in
+/// its copy, in the same bytes, so a copy of a crate that writes
+/// `#![deny(missing_docs)]` or `#![forbid(unsafe_code)]` builds with its
+/// generated items. An outer attribute and any other level stay as written.
+#[test]
+fn a_copys_denied_or_forbidden_lints_warn_in_the_same_bytes() {
+    let text = "#![forbid(unsafe_code)]\n#![deny(missing_docs, warnings)]\n#![allow(dead_code)]\n\
+                //! fixture\n\
+                #[deny(unused)]\n\
+                fn hidden() {}\n";
+    let file = super::file(text, true, &|_| false, &|_| false);
+    let relaxed =
+        "#![warn  (unsafe_code)]\n#![warn(missing_docs, warnings)]\n#![allow(dead_code)]\n\
+                   //! fixture\n\
+                   #[deny(unused)]\n\
+                   fn hidden() {}\n";
+    assert_eq!(relaxed.len(), text.len());
+    assert!(file.starts_with(relaxed), "{file}");
 }
