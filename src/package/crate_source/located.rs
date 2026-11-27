@@ -158,15 +158,14 @@ struct Parsed {
     modules: Vec<Declared>,
     /// Every import its `use` declarations make.
     imports: Vec<Import>,
-    /// The imports of its `pub` `use` declarations.
+    /// The imports of its `use` declarations that are `pub` with no
+    /// restriction, which another crate can name.
     public_imports: Vec<Import>,
 }
 
 /// A `mod` item of a module.
 struct Declared {
     name: String,
-    /// Whether it is `pub` (of any reach).
-    public: bool,
     /// Whether it is `pub` with no restriction, so another crate can name it.
     exported: bool,
     /// An inline module's text, by its bytes in its parent's text.
@@ -177,13 +176,6 @@ impl Parsed {
     fn of(text: &str) -> Self {
         let tokens = polyglot::placed(text);
         let items = polyglot::module_items(text, &tokens);
-        let public = |item: &polyglot::ModuleItem<'_>| {
-            item.header.start >= 2
-                && matches!(
-                    tokens[item.header.start - 2].0,
-                    Token::Ident("pub", _) | Token::Punct(b')')
-                )
-        };
         let declared = items
             .iter()
             .filter(|item| matches!(item.keyword, "struct" | "enum" | "union" | "trait" | "type"))
@@ -195,7 +187,6 @@ impl Parsed {
             .filter_map(|item| {
                 Some(Declared {
                     name: item.name?.to_owned(),
-                    public: public(item),
                     exported: super::bound::public(&tokens, item),
                     inline: (tokens[item.end].0 == Token::Punct(b'}'))
                         .then(|| tokens[item.header.end].1 + 1..tokens[item.end].1),
@@ -204,7 +195,7 @@ impl Parsed {
             .collect();
         let public_imports = items
             .iter()
-            .filter(|item| item.keyword == "use" && public(item))
+            .filter(|item| item.keyword == "use" && super::bound::public(&tokens, item))
             .flat_map(|item| imports(&tokens, std::slice::from_ref(item)))
             .collect();
         Self {
@@ -1064,8 +1055,8 @@ impl Graph {
             .find_map(|globbed| self.home(&globbed, name, hops))
     }
 
-    /// Whether the module that declares `module` declares it privately
-    /// and re-exports its items by a public glob, `mod helpers; pub use
+    /// Whether the module that declares `module` declares it with no
+    /// reach past its crate and re-exports its items by a public glob, `mod helpers; pub use
     /// helpers::*;`, so its items are its parent's to every other crate.
     fn globbed_privately(&self, module: &Module) -> bool {
         let (Some(name), Some(parent)) = (module.path.last(), self.parent(module)) else {
@@ -1075,7 +1066,7 @@ impl Graph {
         let private = parsed
             .modules
             .iter()
-            .any(|item| item.name == name.as_str() && !item.public);
+            .any(|item| item.name == name.as_str() && !item.exported);
         if !private {
             return false;
         }
@@ -1278,5 +1269,40 @@ fn tree_imports(
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A `mod` item is another crate's to name only when it is `pub` with
+    /// no restriction, and so is a `use` item's import, as rustc reads
+    /// their visibility from each item's own first tokens.
+    #[test]
+    fn a_mod_or_use_items_reach_is_read_from_its_own_visibility() {
+        let parsed = super::Parsed::of(
+            "pub mod shown;\nmod kept;\npub(crate) mod near;\n#[doc(hidden)]\npub mod hidden {}\n\
+             pub use kept::*;\npub(crate) use near::*;\nuse shown::Shown;\n",
+        );
+        let exported = parsed
+            .modules
+            .iter()
+            .map(|module| (module.name.as_str(), module.exported))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            exported,
+            [
+                ("shown", true),
+                ("kept", false),
+                ("near", false),
+                ("hidden", true)
+            ]
+        );
+        let public = parsed
+            .public_imports
+            .iter()
+            .map(|import| import.path.join("::"))
+            .collect::<Vec<_>>();
+        assert_eq!(public, ["kept"]);
+        assert_eq!(parsed.imports.len(), 3);
     }
 }
