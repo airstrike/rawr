@@ -121,6 +121,11 @@ fn measure() {
     let mut by_package = std::collections::BTreeMap::<String, (usize, usize)>::new();
     let mut files = std::collections::BTreeSet::new();
     let mut from_source = 0;
+    // Each from-source item rawr's parser can't read on its own: a member
+    // in an impl of its own, as written.
+    let engine = crate::Engine::new_raw();
+    let features = crate::project::cargo::features::Enabled::default();
+    let mut unreadable = Vec::new();
     let mut lines = Vec::new();
     for item in &reach.items {
         let counts = by_package
@@ -130,6 +135,24 @@ fn measure() {
             files.insert(item.file.clone());
             from_source += item.bytes.len();
             counts.0 += 1;
+            let text = std::fs::read_to_string(&item.file).unwrap_or_default();
+            let written = text.get(item.bytes.clone()).unwrap_or_default();
+            let unit = if item.canonical.name.contains("::") {
+                format!("impl __Owner {{\n{written}\n}}")
+            } else {
+                written.to_owned()
+            };
+            if let Err(error) = engine.parse_unit_with(&unit, &features) {
+                unreadable.push(format!(
+                    "{} {}: {error}",
+                    item.canonical
+                        .package
+                        .split('#')
+                        .next_back()
+                        .unwrap_or_default(),
+                    item.canonical.name
+                ));
+            }
         } else {
             counts.1 += 1;
         }
@@ -154,7 +177,14 @@ fn measure() {
         (reached - graphed).as_secs_f64(),
         reach.items.len()
     );
-    eprintln!("{from_source} bytes from source in {} files", files.len());
+    eprintln!(
+        "{from_source} bytes from source in {} files, {} unreadable",
+        files.len(),
+        unreadable.len()
+    );
+    if let Some(out) = std::env::var_os("RAWR_REACH_UNREADABLE") {
+        std::fs::write(out, unreadable.join("\n")).unwrap();
+    }
     for (package, (generic, concrete)) in &by_package {
         eprintln!("{package}: {generic} from source, {concrete} native");
     }
