@@ -960,14 +960,52 @@ impl Graph {
     }
 
     /// The path by which `opening` writes the module `module`.
+    ///
+    /// A module no other crate can name, as iced_core's `mod angle;`, is
+    /// written through its crate's canonical copy, whose registry
+    /// re-exports its public items ([`super::ITEMS`]): the program module
+    /// that writes it is another crate. One its parent globs publicly is
+    /// written as its parent.
     fn module_path(&self, opening: &Module, module: &Module) -> Option<String> {
         let root = self.crate_path(opening, module.package)?;
-        Some(
+        let path = module.path.iter().map(ToString::to_string);
+        let written = if self.named(module) {
+            std::iter::once(root).chain(path).collect::<Vec<_>>()
+        } else if self.globbed_privately(module)
+            && let Some(parent) = self.parent(module)
+            && self.named(&parent)
+        {
+            // Its items are its parent's, as `mod helpers; pub use
+            // helpers::*;` gives them.
             std::iter::once(root)
-                .chain(module.path.iter().map(ToString::to_string))
-                .collect::<Vec<_>>()
-                .join("::"),
-        )
+                .chain(parent.path.iter().map(ToString::to_string))
+                .collect()
+        } else {
+            std::iter::once(root)
+                .chain([super::REGISTRY.to_owned()])
+                .chain(path)
+                .chain([super::ITEMS.to_owned()])
+                .collect()
+        };
+        Some(written.join("::"))
+    }
+
+    /// Whether another crate can name `module` from its crate's root
+    /// ([`Graph::exports`] at each segment).
+    fn named(&self, module: &Module) -> bool {
+        let Some(mut at) = self.root_module(module.package) else {
+            return false;
+        };
+        for segment in &module.path {
+            if !self.exports(&at, segment, HOPS) {
+                return false;
+            }
+            let Some(child) = self.child(&at, segment, HOPS) else {
+                return false;
+            };
+            at = child;
+        }
+        true
     }
 
     /// The path by which `opening` writes the root of the package

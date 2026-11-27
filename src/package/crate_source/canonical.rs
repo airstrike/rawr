@@ -66,7 +66,7 @@ pub(crate) fn files(
                         continue;
                     };
                     if relative == Path::new("Cargo.toml") {
-                        manifest(&text, crate_directory)
+                        documented(&manifest(&text, crate_directory))
                     } else {
                         text
                     }
@@ -108,7 +108,8 @@ pub(crate) fn linked(
                 written(&copy, text.as_bytes())?;
             } else if name == "Cargo.toml" {
                 // Cargo names a package by its manifest's real path.
-                written(&copy, &std::fs::read(&original)?)?;
+                let text = std::fs::read_to_string(&original)?;
+                written(&copy, documented(&text).as_bytes())?;
             } else if copy.symlink_metadata().is_err() {
                 link(&original, &copy)?;
             }
@@ -365,6 +366,34 @@ fn child(visibility: &str, body: &str, items: bool) -> String {
 
 /// `text`, the crate's manifest, with each relative `path` of a dependency
 /// joined to `crate_directory`, the directory it is relative to.
+/// The manifest `text` with each `missing_docs` level it sets allowed,
+/// in its package's lints and its workspace's. A module's [`ITEMS`]
+/// exports public items the crate as written keeps to itself, which that
+/// lint then asks for documentation, as iced's workspace denies it.
+fn documented(text: &str) -> String {
+    let Ok(mut document) = text.parse::<DocumentMut>() else {
+        return text.to_owned();
+    };
+    let mut changed = false;
+    for path in [&["lints", "rust"][..], &["workspace", "lints", "rust"]] {
+        let mut table = Some(document.as_table_mut() as &mut dyn TableLike);
+        for key in path {
+            table = table.and_then(|table| table.get_mut(key)?.as_table_like_mut());
+        }
+        if let Some(table) = table
+            && table.contains_key("missing_docs")
+        {
+            table.insert("missing_docs", toml_edit::value("allow"));
+            changed = true;
+        }
+    }
+    if changed {
+        document.to_string()
+    } else {
+        text.to_owned()
+    }
+}
+
 fn manifest(text: &str, crate_directory: &Path) -> String {
     let Ok(mut document) = text.parse::<DocumentMut>() else {
         return text.to_owned();
