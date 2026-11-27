@@ -24,8 +24,10 @@
 //! generic type the module keeps: its methods act on the type rawr runs.
 //! A function or type that has only lifetime parameters is concrete.
 //!
-//! The modules are named by [`VARIABLE`]: `events::tinted,iced::widget`,
-//! each path starting with the crate's name as the program writes it.
+//! No list names the modules (D1120.1). A round's checks find the crate
+//! generic instances the program runs from source and keep their modules
+//! for the next round (`keep_in`), and the runner is prepared with the
+//! concrete items the linked crates' generic bodies name (`prepared`).
 
 use crate::ImmutableString;
 
@@ -101,9 +103,6 @@ impl Prepared {
         self.modules.values().any(|names| names.contains(name))
     }
 }
-
-/// The variable that names the crate modules rawr reads generic code from.
-pub(crate) const VARIABLE: &str = "RAWR_CRATE_SOURCE";
 
 /// The module at the root of a crate's canonical copy that names each
 /// module's generated child of forwarders by the module's path
@@ -204,21 +203,6 @@ pub(crate) fn inherent(owner: &str, earlier: usize) -> String {
     }
 }
 
-/// The crate modules [`VARIABLE`] names, each as its path from the crate's
-/// name.
-pub(crate) fn modules() -> Vec<Box<[ImmutableString]>> {
-    let Some(named) = std::env::var_os(VARIABLE) else {
-        return Vec::new();
-    };
-    named
-        .to_string_lossy()
-        .split(',')
-        .map(str::trim)
-        .filter(|path| path.contains("::"))
-        .map(|path| path.split("::").map(ImmutableString::from).collect())
-        .collect()
-}
-
 /// The crates `modules` are of, by the names the program writes them by.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn crates(modules: &[Box<[ImmutableString]>]) -> Vec<ImmutableString> {
@@ -238,8 +222,8 @@ pub(crate) fn crates(modules: &[Box<[ImmutableString]>]) -> Vec<ImmutableString>
 /// program's file is kept.
 ///
 /// This is the interim carrier of a round's instances to the next: the
-/// next round mounts each module as [`VARIABLE`]'s are mounted. D1120.3's
-/// source package per defining crate replaces both.
+/// next round mounts each module it names. D1120.3's source package per
+/// defining crate replaces it.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 const KEPT: &str = "crate-source-modules";
 
@@ -266,11 +250,11 @@ pub(crate) fn program_key<'a>(
 }
 
 /// The crate modules rawr reads generic code from for the program `key`
-/// names, in the project whose Rawr directory is `rawr`: those
-/// [`VARIABLE`] names, then those its checks found and kept there.
+/// names, in the project whose Rawr directory is `rawr`: those its checks
+/// found and kept there.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn modules_in(rawr: &std::path::Path, key: &str) -> Vec<Box<[ImmutableString]>> {
-    let mut modules = modules();
+    let mut modules = Vec::new();
     let Ok(text) = std::fs::read_to_string(rawr.join(KEPT).join(key)) else {
         return modules;
     };

@@ -3861,8 +3861,8 @@ fn a_save_that_first_calls_a_macro_named_as_a_module_takes_effect() {
     );
 }
 
-/// A crate module's generic code runs from the crate's own source when
-/// `RAWR_CRATE_SOURCE` names the module: `shade(impl Into<Tint>)` at a
+/// A crate module's generic code runs from the crate's own source, with
+/// no list naming the module: `shade(impl Into<Tint>)` at a
 /// native type and at the program's, `draw` at the
 /// program's `M`, and the generic method `Style::retinted` of a concrete
 /// crate type, the program's own, which runs though the runner's copy
@@ -3903,7 +3903,7 @@ fn a_crate_modules_generic_code_runs_from_its_source_with_no_instance_built() {
 
 /// A crate's generic type at the program's arguments is the program's own
 /// type, read from the crate's source, as rustc compiles it in the
-/// program's crate: `RAWR_CRATE_SOURCE` opens `events::framed`, whose
+/// program's crate: the check opens `events::framed`, whose
 /// `Framed<S>` frames a crate label and the program's own `Shown` type,
 /// and whose `impl<S: Shown> Shown for Framed<S>` the crate's concrete
 /// `shown_all` calls through `Box<dyn Shown>`, beside a plain program
@@ -3935,7 +3935,6 @@ fn a_crate_generic_type_at_the_programs_arguments_crosses_as_a_trait_object() {
         let mut rawr = crate::support::rawr_import();
         rawr.arg("run")
             .arg(root)
-            .env_remove("RAWR_CRATE_SOURCE")
             .env("RAWR_HOME", crate::support::runtime_home());
         let mut cargo = Command::new("cargo");
         cargo.args(["run", "-q"]);
@@ -3997,7 +3996,6 @@ fn a_crate_generic_types_field_of_its_traits_associated_type_is_the_programs() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4008,7 +4006,7 @@ fn a_crate_generic_types_field_of_its_traits_associated_type_is_the_programs() {
 
 /// A crate's generic helper in a private module its root re-exports by a
 /// glob, as iced's `container(..)` is `widget::helpers`'s, runs from the
-/// crate's source when `RAWR_CRATE_SOURCE` names that module beside the
+/// crate's source when the check opens that module beside the
 /// module of the type it returns: `events::framed` is both the module and
 /// `made`'s generic `framed`, whose body calls the `framed` module's
 /// generic code, so a frame of the program's type is the program's
@@ -4038,7 +4036,6 @@ fn a_crate_helper_globbed_into_its_parent_runs_from_its_source() {
         let mut rawr = crate::support::rawr_import();
         rawr.arg("run")
             .arg(root)
-            .env_remove("RAWR_CRATE_SOURCE")
             .env("RAWR_HOME", crate::support::runtime_home());
         let mut cargo = Command::new("cargo");
         cargo.args(["run", "-q"]);
@@ -4091,7 +4088,6 @@ fn a_crate_helpers_qualified_projection_bound_names_its_trait_by_its_path() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4126,7 +4122,6 @@ fn a_crate_helpers_bound_names_a_generic_alias_a_glob_re_exports() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4165,7 +4160,6 @@ fn a_crate_helpers_open_types_are_what_the_body_and_its_output_give() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4201,7 +4195,6 @@ fn a_crate_traits_mut_parameter_input_is_lent_to_the_programs_impl() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4258,7 +4251,6 @@ fn a_program_impls_bound_fixes_what_a_crate_value_in_it_leaves_open() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4286,7 +4278,6 @@ fn framed_and_cargo(root: &std::path::Path) -> (String, String) {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4316,7 +4307,7 @@ fn a_crate_boxed_closure_crosses_from_native_code_and_from_the_program() {
 /// A crate module's generic code that calls another crate's generic code
 /// through its crate's re-export, as iced_widget's `Container::diff` calls
 /// iced_core's `Tree::diff_children` through `crate::core::widget::tree`:
-/// `RAWR_CRATE_SOURCE` opens `events::tally`, which is `parts`' module, so
+/// the check opens `events::tally`, which is `parts`' module, so
 /// `framed`'s `crate::tally::tallied` is that module's program module and
 /// runs from `parts`' source. The runner holds no instance of `tallied`.
 /// The output is `cargo run`'s.
@@ -4339,7 +4330,6 @@ fn a_crate_module_reexported_from_another_crate_runs_from_its_source() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4378,7 +4368,6 @@ fn a_crate_trait_a_source_module_imports_by_name_bounds_its_generic_method() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4414,7 +4403,6 @@ fn a_crate_generic_method_takes_a_field_as_a_slice_and_lends_a_native_field() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4455,7 +4443,6 @@ fn a_call_in_an_instance_takes_an_open_parameter_from_the_callers_bound() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4518,7 +4505,6 @@ fn a_crate_generic_impl_for_a_crate_type_runs_from_source_at_the_programs_argume
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4552,7 +4538,6 @@ fn a_call_through_a_generic_bodys_bound_keeps_the_trait_method_at_each_instance(
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4589,7 +4574,6 @@ fn a_crate_generic_methods_self_call_runs_from_source_at_the_programs_types() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4626,7 +4610,6 @@ fn a_crate_generic_body_reads_a_lent_native_vector_as_its_own() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4672,7 +4655,6 @@ fn a_crate_traits_object_lent_mutably_takes_the_programs_calls() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4712,7 +4694,6 @@ fn a_crate_generic_impl_for_str_runs_its_borrowing_methods_at_the_programs_strin
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4754,7 +4735,6 @@ fn a_crate_iterator_over_a_lent_slice_lends_each_item_to_the_program() {
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4794,7 +4774,6 @@ fn a_crate_traits_provided_method_that_cant_cross_runs_from_the_traits_source() 
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4837,7 +4816,6 @@ fn a_native_output_that_borrows_its_receiver_and_a_lent_node_crosses_back_throug
     let mut rawr = crate::support::rawr_import();
     rawr.arg("run")
         .arg(&*root)
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home());
     let mut cargo = Command::new("cargo");
     cargo.args(["run", "-q"]);
@@ -4864,7 +4842,6 @@ fn a_crate_call_with_an_open_trait_argument_fails_at_check() {
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("RUSTFLAGS")
         .env_remove("RAWR_VERBOSE")
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home())
         .output()
         .unwrap();
@@ -4894,7 +4871,6 @@ fn a_native_call_that_keeps_its_receiver_outside_a_lending_method_fails_at_check
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("RUSTFLAGS")
         .env_remove("RAWR_VERBOSE")
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home())
         .output()
         .unwrap();
@@ -4925,7 +4901,6 @@ fn a_programs_own_call_of_a_method_that_runs_only_where_native_code_lends_fails_
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("RUSTFLAGS")
         .env_remove("RAWR_VERBOSE")
-        .env_remove("RAWR_CRATE_SOURCE")
         .env("RAWR_HOME", crate::support::runtime_home())
         .output()
         .unwrap();
@@ -4951,7 +4926,6 @@ fn a_crate_str_impls_mut_self_method_gives_the_program_its_new_string() {
             .env_remove("CARGO_TARGET_DIR")
             .env_remove("RUSTFLAGS")
             .env_remove("RAWR_VERBOSE")
-            .env_remove("RAWR_CRATE_SOURCE")
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&run.stdout).into_owned();

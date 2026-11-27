@@ -224,8 +224,8 @@ fn measure() {
 }
 
 /// Each program of the crossing tests reaches, from source, an item of
-/// each crate module the tests once named by hand for it
-/// (`RAWR_CRATE_SOURCE`), wherever its crate re-exports it from: `tally`
+/// each crate module the tests once named by hand for it (the module
+/// list D1120.1 retired), wherever its crate re-exports it from: `tally`
 /// is `parts`' module, which `events` re-exports.
 #[test]
 fn each_program_reaches_the_modules_once_named_by_hand() {

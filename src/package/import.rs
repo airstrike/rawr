@@ -986,7 +986,7 @@ pub(crate) fn crossing_impls(
 /// The failure that starts the next round when `instances` add to the
 /// crate code the program in `project`, keyed `key`, runs from source
 /// (D1120.2). Until D1120.3's source package, the next round reads each
-/// instance's module as `RAWR_CRATE_SOURCE`'s are read. `None` when the
+/// instance's module whole (`crate_source::modules_in`). `None` when the
 /// set holds them already.
 #[cfg(not(target_arch = "wasm32"))]
 fn next_round(

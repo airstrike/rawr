@@ -1591,13 +1591,10 @@ impl<'a> Builder<'a> {
                     super::crate_source::prepared::prepared(&program, &linked),
                 )
             }
-            None => (super::crate_source::modules(), Default::default()),
+            None => (Vec::new(), Default::default()),
         };
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-        let (modules, prepared) = (
-            super::crate_source::modules(),
-            super::crate_source::Prepared::default(),
-        );
+        let (modules, prepared) = (Vec::new(), super::crate_source::Prepared::default());
         self.packages[package.0].crate_source_demand = prepared
             .paths
             .iter()
