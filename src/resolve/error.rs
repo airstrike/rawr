@@ -4104,6 +4104,10 @@ impl fmt::Display for CannotCompare<'_> {
 pub struct Unsupported {
     message: ImmutableString,
     help: Option<ImmutableString>,
+    /// The crate generic type whose native instance this is, which the
+    /// runner can't hold exactly, so the next round may run it from
+    /// source (D1120.2).
+    instance: Option<ImmutableString>,
 }
 
 impl Unsupported {
@@ -4112,6 +4116,7 @@ impl Unsupported {
         Self {
             message: format!("{construct} is not supported").into(),
             help: None,
+            instance: None,
         }
     }
 
@@ -4120,6 +4125,7 @@ impl Unsupported {
         Self {
             message: message.into(),
             help: None,
+            instance: None,
         }
     }
 
@@ -4129,6 +4135,7 @@ impl Unsupported {
         Self {
             message: format!("`{found}` is not supported here").into(),
             help: Some(format!("rawr expects {expected} here").into()),
+            instance: None,
         }
     }
 
@@ -4139,6 +4146,24 @@ impl Unsupported {
             help: Some(help.into()),
             ..self
         }
+    }
+
+    /// The same, at a native instance of the crate generic type `path`
+    /// that the runner can't hold exactly (D1120.2).
+    #[must_use]
+    pub(crate) fn at_instance(self, path: impl Into<ImmutableString>) -> Self {
+        Self {
+            instance: Some(path.into()),
+            ..self
+        }
+    }
+
+    /// The crate generic type whose native instance this is, when it is
+    /// one the runner can't hold exactly.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[must_use]
+    pub(crate) fn instance(&self) -> Option<&str> {
+        self.instance.as_deref()
     }
 
     /// The message of the error's `error:` line.

@@ -314,6 +314,19 @@ impl crate::Engine {
                         .with_rust_macro_calls(unexpanded)
                         .with_rust_misses(misses));
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(crate_program) = &crate_program {
+                    let refused = refused_instances(
+                        crate_program,
+                        crate_indexes,
+                        &failure.error,
+                        &paths,
+                        crate::program::source::Id::from_index(failure.primary.index()),
+                    );
+                    if let Some(grew) = next_round(&project, &crate_source_key, &refused) {
+                        return Err(grew);
+                    }
+                }
                 if let Some(report) =
                     imported_resolution_report(&failure, &sources, &paths, &project)
                         .map_err(super::Error::diagnostic)?
@@ -467,6 +480,30 @@ impl crate::Engine {
                     _ => None,
                 };
                 said_misses("lowering", demand.iter().chain(&misses));
+                #[cfg(not(target_arch = "wasm32"))]
+                if let (Some(crate_program), crate::ParseErrorType::Resolution(resolution)) =
+                    (&crate_program, error.err_type())
+                {
+                    let source = match &evidence {
+                        crate::resolve::LoweringEvidence::Original(source)
+                        | crate::resolve::LoweringEvidence::Generated { source, .. } => {
+                            Some(*source)
+                        }
+                        crate::resolve::LoweringEvidence::Unmapped(_) => None,
+                    };
+                    if let Some(source) = source {
+                        let refused = refused_instances(
+                            crate_program,
+                            crate_indexes,
+                            resolution,
+                            &paths,
+                            source,
+                        );
+                        if let Some(grew) = next_round(&project, &crate_source_key, &refused) {
+                            return Err(proving(grew));
+                        }
+                    }
+                }
                 if let Some(report) =
                     imported_lowering_report(&evidence, &error, &sources, &paths, &project)
                         .map_err(super::Error::diagnostic)?
@@ -509,28 +546,8 @@ impl crate::Engine {
                 },
                 |_| true,
             );
-            // Until D1120.3's source package, the next round reads each
-            // instance's module as `RAWR_CRATE_SOURCE`'s are read.
-            let modules = interpreted
-                .iter()
-                .map(|instance| instance.module.clone())
-                .collect::<Vec<_>>();
-            if !modules.is_empty()
-                && super::crate_source::keep_in(
-                    &rawr_import::location::rawr_directory_here(&project),
-                    &crate_source_key,
-                    &modules,
-                )
-            {
-                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
-                    eprintln!(
-                        "rawr: {} crate generic instances run from source next round",
-                        interpreted.len()
-                    );
-                }
-                return Err(super::Error::import(Error::CrateSourcesGrew {
-                    count: interpreted.len(),
-                }));
+            if let Some(grew) = next_round(&project, &crate_source_key, &interpreted) {
+                return Err(grew);
             }
         }
         for used in symbolic.uses {
@@ -932,6 +949,116 @@ pub(crate) fn crossing_impls(
         .filter(|native| *native.program == *program && found.contains(&native.owner.as_ref()))
         .map(|native| native.script.clone())
         .collect()
+}
+
+/// The failure that starts the next round when `instances` add to the
+/// crate code the program in `project`, keyed `key`, runs from source
+/// (D1120.2). Until D1120.3's source package, the next round reads each
+/// instance's module as `RAWR_CRATE_SOURCE`'s are read. `None` when the
+/// set holds them already.
+#[cfg(not(target_arch = "wasm32"))]
+fn next_round(
+    project: &std::path::Path,
+    key: &str,
+    instances: &[super::crate_source::interpreted::Instance],
+) -> Option<super::Error> {
+    let modules = instances
+        .iter()
+        .map(|instance| instance.module.clone())
+        .collect::<Vec<_>>();
+    if modules.is_empty()
+        || !super::crate_source::keep_in(
+            &rawr_import::location::rawr_directory_here(project),
+            key,
+            &modules,
+        )
+    {
+        return None;
+    }
+    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+        eprintln!(
+            "rawr: {} crate generic instances run from source next round",
+            instances.len()
+        );
+    }
+    Some(super::Error::import(Error::CrateSourcesGrew {
+        count: instances.len(),
+    }))
+}
+
+/// The instances the check refused at crate items that run from source
+/// (D1120.2): each item `error` names whose native signature the check
+/// can't take, and the crate generic type whose native instance it can't
+/// hold, which the next round runs from source at `error`'s span in
+/// `source`. The crate indexes are kept where `store` finds.
+#[cfg(not(target_arch = "wasm32"))]
+fn refused_instances(
+    program: &super::crate_source::interpreted::Program,
+    store: Option<fn() -> Option<std::path::PathBuf>>,
+    error: &crate::resolve::Error,
+    paths: &ImportedPaths<'_>,
+    source: crate::program::source::Id,
+) -> Vec<super::crate_source::interpreted::Instance> {
+    use super::crate_source::index::package::Namespace;
+    let mut named = match diagnostic_path(error) {
+        Some((path, namespace)) => paths
+            .outcomes(&path)
+            .filter(|outcome| namespace.accepts(outcome.representability()))
+            .map(|outcome| (path.clone(), outcome))
+            .collect::<Vec<_>>(),
+        None => Vec::new(),
+    };
+    if let crate::resolve::Error::UnknownMember { owner, member, .. } = error {
+        let path = format!("{owner}::{member}");
+        named.extend(paths.outcomes(&path).map(|outcome| (path.clone(), outcome)));
+    }
+    let mut items = named
+        .into_iter()
+        .filter(|(_, outcome)| refusal(*outcome, paths).is_some())
+        .map(|(path, outcome)| match outcome.representability() {
+            Representability::Struct(_) | Representability::Enum(_) => (path, Namespace::Type),
+            _ => (path, Namespace::Value),
+        })
+        .collect::<Vec<_>>();
+    // A native instance of a crate generic type the runner can't hold.
+    if let crate::resolve::Error::UnsupportedNominalSyntax { construct, .. } = error
+        && let Some(path) = construct.instance()
+    {
+        items.push((path.to_owned(), Namespace::Type));
+    }
+    items
+        .into_iter()
+        .filter_map(|(path, namespace)| {
+            super::crate_source::interpreted::refused(
+                program,
+                || store.and_then(|find| find()),
+                &path,
+                namespace,
+                Box::default(),
+                source,
+                error.primary_span(),
+            )
+        })
+        .collect()
+}
+
+/// Why the check can't take `outcome`, a crate item: a signature it
+/// rejects, a callable protocol it can't write, or a type no facade
+/// declares (`names_declared`). `None` when it takes it.
+fn refusal(
+    outcome: rawr_import::classify::Outcome<'_>,
+    paths: &ImportedPaths<'_>,
+) -> Option<&'static str> {
+    match outcome.representability() {
+        Representability::Rejected(reason) => Some(reason.describe()),
+        Representability::Invocation(plan)
+            if !writes_declared(plan.signature(), plan.call(), plan.crossings()) =>
+        {
+            Some(representability::reject::Kind::CallableProtocol.describe())
+        }
+        _ if !names_declared(outcome, &paths.declared()) => Some(UNDECLARED),
+        _ => None,
+    }
 }
 
 /// Whether one of `crossing`, the program impls a crate generic use
@@ -1555,19 +1682,7 @@ fn augment_external(
                 format!("`{}` is exported here", outcome.name()),
             ));
         }
-        let reason = match outcome.representability() {
-            Representability::Rejected(reason) => Some(reason.describe()),
-            Representability::Invocation(plan)
-                if !writes_declared(plan.signature(), plan.call(), plan.crossings()) =>
-            {
-                Some(representability::reject::Kind::CallableProtocol.describe())
-            }
-            // An item whose signature names a type no facade declares is
-            // left out of the facade (`names_declared`).
-            _ if !names_declared(outcome, &paths.declared()) => Some(UNDECLARED),
-            _ => None,
-        };
-        if let Some(reason) = reason {
+        if let Some(reason) = refusal(outcome, paths) {
             reasons.push(format!("`{}` can't be used yet: {reason}", outcome.name()));
         }
     }

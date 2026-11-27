@@ -731,12 +731,22 @@ impl<'a> Parser<'a> {
             // Making a native trait's object of anything else, a borrow or
             // a counted pointer of the program's type, is not done yet.
             if self.models.native_trait(&trait_name) {
+                let construct = crate::resolve::Unsupported::said(format!(
+                    "coercing `{}` to the native trait object `{}` is not supported yet",
+                    concrete.name(&self.models),
+                    Ty::Dyn(trait_name.clone(), bindings.clone(), auto).name(&self.models)
+                ));
+                // A crate generic type's native instance: the runner has
+                // no contract for its unsizing, so the next round may run
+                // the type from source (D1120.2).
+                let construct = match &concrete {
+                    Ty::Host { proof, arguments } if !arguments.is_empty() => {
+                        construct.at_instance(super::ty::host_type_name(proof, &self.models))
+                    }
+                    _ => construct,
+                };
                 return Err(Error::UnsupportedNominalSyntax {
-                    construct: crate::resolve::Unsupported::said(format!(
-                        "coercing `{}` to the native trait object `{}` is not supported yet",
-                        concrete.name(&self.models),
-                        Ty::Dyn(trait_name.clone(), bindings.clone(), auto).name(&self.models)
-                    )),
+                    construct,
                     source: value.span,
                 });
             }

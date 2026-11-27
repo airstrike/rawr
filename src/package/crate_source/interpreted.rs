@@ -91,8 +91,9 @@ impl Program {
 /// forward (D594), and native arguments. A use that `crosses` needs a
 /// program impl no stand-in carries, as a crate's `Tint: From<S>` met by
 /// the program's `From<Mood> for Tint`: the impl is the crate type's, and
-/// no stand-in proves its selection, so the use is interpreted. Any other
-/// use is native where `covered` says the runner
+/// no stand-in proves its selection, so the use is interpreted, as is a
+/// use at a type the check left to rustc to infer. Any other use is
+/// native where `covered` says the runner
 /// holds it. A start with no runner builds one from the program's own
 /// demand, so its `covered` holds every use.
 pub(crate) fn of_uses(
@@ -118,7 +119,7 @@ pub(crate) fn of_uses(
         let path = using.path.split("::").map(String::from).collect::<Vec<_>>();
         let item = configuration.item(&path, namespace(&using.selector));
         let interpreted = item.as_ref().is_some_and(|item| item.from_source)
-            && (crosses(using) || !covered(using));
+            && (crosses(using) || using.types.iter().any(inferred) || !covered(using));
         if verbose {
             eprintln!(
                 "rawr: crate use {} at {:?} ({} functions, {} slots{}): {}",
@@ -151,6 +152,78 @@ pub(crate) fn of_uses(
         }
     }
     instances
+}
+
+/// Whether `ty` names a type the check left to rustc to infer: the
+/// runner's instance would be the one rustc infers in its adapter, which
+/// has no call to infer it from, so the runner holds no exact contract
+/// for the use (D1120.2) and the use is interpreted.
+fn inferred(ty: &Type) -> bool {
+    match ty {
+        Type::Inferred => true,
+        Type::Unit | Type::Never | Type::Builtin(_) | Type::Parameter(_) | Type::Constant(_) => {
+            false
+        }
+        Type::Nominal { arguments, .. }
+        | Type::Tuple(arguments)
+        | Type::Script { arguments, .. } => arguments.iter().any(inferred),
+        Type::Option(inner)
+        | Type::Range(inner)
+        | Type::Borrowed { ty: inner, .. }
+        | Type::Sequence { element: inner, .. }
+        | Type::ConstArray { element: inner, .. }
+        | Type::ProfileMessage { payload: inner, .. } => inferred(inner),
+        Type::Result(ok, err) => inferred(ok) || inferred(err),
+        Type::FunctionItem { input, output } => inferred(input) || inferred(output),
+        Type::Object(object) => object.types().any(inferred),
+    }
+}
+
+/// The instance a round's check refused at the crate item `path`, in
+/// `namespace`, at the types the refusal names and its `span` in
+/// `source`, when the item runs from source (D1120.2). The refusal is the
+/// runner's, never the program's: a native signature the check refuses,
+/// as a slice of `impl Trait`, or a native instance the runner can't hold
+/// exactly. The next round runs it from source, as a use the runner
+/// doesn't cover. `None` when the item is native or no crate's.
+pub(crate) fn refused(
+    program: &Program,
+    store: impl FnOnce() -> Option<PathBuf>,
+    path: &str,
+    namespace: Namespace,
+    types: Box<[Type]>,
+    source: crate::program::source::Id,
+    span: Span,
+) -> Option<Instance> {
+    let configuration = program.configuration(store())?;
+    let path = path.split("::").map(String::from).collect::<Vec<_>>();
+    let item = configuration
+        .item(&path, namespace)
+        .filter(|item| item.from_source);
+    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+        eprintln!(
+            "rawr: refused crate item {} at {types:?}: {}",
+            path.join("::"),
+            if item.is_some() {
+                "from source"
+            } else {
+                "native"
+            }
+        );
+    }
+    let item = item?;
+    let module = configuration
+        .module_path(&item, &path)
+        .into_iter()
+        .map(ImmutableString::from)
+        .collect();
+    Some(Instance {
+        item,
+        module,
+        types,
+        source,
+        span,
+    })
 }
 
 /// The namespace a use's item is in: a type's for a use of the type
