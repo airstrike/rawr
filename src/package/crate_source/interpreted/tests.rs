@@ -36,7 +36,8 @@ fn called(path: &str, types: &[Type]) -> ImportedUse {
 /// `shade` at a `u8` and `coats` at a `Tint` are at native types, so a
 /// start's runner holds them. A later save whose runner lacks `shade` at
 /// a `u8` runs it from source too. `plain` is concrete, and
-/// `std::mem::take` is no crate item.
+/// `std::mem::take` is no crate item. `parts::tally`, which `events`
+/// re-exports, is kept by its own crate's path.
 #[test]
 fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("import-cli/tests/fixtures/crossing");
@@ -118,6 +119,12 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
     let inferred = of_uses(&program, &[open], || None, |_| false, |_| true);
     assert_eq!(names(&inferred), ["tallied"]);
     assert!(of_uses(&program, &[given], || None, |_| false, |_| true).is_empty());
+    // A module `events` re-exports from `parts` is read as `parts`' own,
+    // in `parts`' scope, never as a module of `events`.
+    let tally = called("events::tally::tallied", &[Type::Builtin(Builtin::U8)]);
+    let reexported = of_uses(&program, &[tally], || None, |_| false, |_| false);
+    assert_eq!(names(&reexported), ["tallied"]);
+    assert_eq!(&*reexported[0].module, ["parts", "tally"]);
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -126,8 +126,19 @@ impl Crates {
     /// nameable (D1121.5).
     #[cfg(test)]
     pub(crate) fn nameable_packages(&self) -> std::collections::BTreeSet<usize> {
+        self.nameable().0
+    }
+
+    /// What the program's direct dependencies make nameable (D1123.1):
+    /// the packages of [`Crates::nameable_packages`], and each item by its
+    /// canonical identity, once: every public item of a public module the
+    /// walk reaches from a direct dependency's root, and every item a
+    /// public `use` of one names, whichever crate defines it.
+    #[cfg(test)]
+    pub(crate) fn nameable(&self) -> (std::collections::BTreeSet<usize>, Vec<ItemId>) {
         let mut packages = std::collections::BTreeSet::new();
         let mut modules = std::collections::BTreeSet::new();
+        let mut items = std::collections::BTreeSet::new();
         let mut pending = self
             .graph
             .dependencies_of(self.root)
@@ -140,14 +151,21 @@ impl Crates {
             packages.insert(module.package);
             let package = self.package(module.package);
             let declared = &package.modules[module.module];
-            for item in &declared.items {
-                if item.kind == Kind::Module
-                    && item.visibility == Visibility::Public
-                    && let Some(child) = item.module
-                {
-                    pending.push(ModuleId {
-                        package: module.package,
-                        module: child,
+            for (index, item) in declared.items.iter().enumerate() {
+                if item.visibility != Visibility::Public {
+                    continue;
+                }
+                if item.kind == Kind::Module {
+                    if let Some(child) = item.module {
+                        pending.push(ModuleId {
+                            package: module.package,
+                            module: child,
+                        });
+                    }
+                } else {
+                    items.insert(ItemId {
+                        module,
+                        item: index,
                     });
                 }
             }
@@ -155,19 +173,19 @@ impl Crates {
                 if import.visibility != Visibility::Public {
                     continue;
                 }
-                let reached = self
-                    .resolve(module, &import.path, Namespace::Type)
-                    .or_else(|| self.resolve(module, &import.path, Namespace::Value));
-                match reached {
-                    Some(Resolved::Module(target)) => pending.push(target),
-                    Some(Resolved::Item(item)) | Some(Resolved::Member(item, _)) => {
-                        packages.insert(item.module.package);
+                for namespace in [Namespace::Type, Namespace::Value] {
+                    match self.resolve(module, &import.path, namespace) {
+                        Some(Resolved::Module(target)) => pending.push(target),
+                        Some(Resolved::Item(item) | Resolved::Member(item, _)) => {
+                            packages.insert(item.module.package);
+                            items.insert(item);
+                        }
+                        None => {}
                     }
-                    None => {}
                 }
             }
         }
-        packages
+        (packages, items.into_iter().collect())
     }
 
     /// The package the program names `name` by, of its own dependencies.
@@ -235,6 +253,28 @@ impl Crates {
             package: index,
             module: 0,
         }
+    }
+
+    /// The path a runner names `module` by when it is a module file of its
+    /// own: its crate's library name, then its path in the crate. `None`
+    /// for a crate's root and an inline module, whose file holds its
+    /// parent's imports too, and for the program's own modules.
+    pub(crate) fn own_file_path(&self, module: ModuleId) -> Option<Vec<String>> {
+        if self.is_program(module.package) {
+            return None;
+        }
+        let package = self.package(module.package);
+        let own = &package.modules[module.module];
+        let parent = &package.modules[own.parent?];
+        if own.file == parent.file {
+            return None;
+        }
+        let (library, _) = self.graph.library(module.package)?;
+        Some(
+            std::iter::once(library.to_owned())
+                .chain(own.path.iter().cloned())
+                .collect(),
+        )
     }
 
     /// The module that declares `module`.

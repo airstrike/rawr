@@ -78,8 +78,9 @@ impl Configuration {
     /// The path the program reaches the module that defines `fetched` by,
     /// from `path`, the program's path to it: the module's own path in its
     /// crate, under `path`'s first segment, when that names the defining
-    /// crate; else `path` with the item's own segments dropped, as a crate
-    /// that re-exports another's module reaches it.
+    /// crate; else the module by its crate's library name when it is a
+    /// module file of its own; else `path` with the item's own segments
+    /// dropped, as a crate that re-exports another's module reaches it.
     pub(crate) fn module_path(&self, fetched: &Fetched, path: &[String]) -> Vec<String> {
         let Some(first) = path.first() else {
             return Vec::new();
@@ -88,6 +89,13 @@ impl Configuration {
             return std::iter::once(first.clone())
                 .chain(fetched.canonical.module.iter().cloned())
                 .collect();
+        }
+        // A module file of another crate is read in its own crate's scope
+        // (D1120.4), by the name the runner links that crate by, never as
+        // the module of a crate that re-exports it: a facade's inline
+        // module names crates the program reaches nothing of.
+        if let Some(own) = self.crates.own_file_path(fetched.module) {
+            return own;
         }
         let own = if fetched.canonical.name.contains("::") {
             2
