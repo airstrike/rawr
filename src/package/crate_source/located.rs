@@ -64,7 +64,8 @@ pub(crate) struct Located {
 /// A package of the program's graph, as `cargo metadata` describes it.
 #[derive(Clone, Debug)]
 pub(crate) struct Package {
-    id: String,
+    /// Its package id, which names its source and version.
+    pub(crate) id: String,
     /// Its name.
     pub(crate) name: String,
     /// Its manifest's directory.
@@ -86,7 +87,7 @@ struct Library {
 }
 
 /// The program's package graph.
-struct Graph {
+pub(crate) struct Graph {
     packages: Vec<Package>,
     nodes: Vec<Node>,
     /// The program's own package id.
@@ -316,6 +317,61 @@ pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Locate
         module: module.path.into_boxed_slice(),
         siblings,
     })
+}
+
+/// The program's package graph whose manifest is `manifest`, as Cargo
+/// resolves it offline (the crate index reads it, `crate_source::index`).
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "the check reads the crate index from D1120's next step on"
+    )
+)]
+pub(crate) fn graph(manifest: &Path) -> Option<Rc<Graph>> {
+    Graph::current(manifest)
+}
+
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "the check reads the crate index from D1120's next step on"
+    )
+)]
+impl Graph {
+    /// The program's own package, by its index.
+    pub(crate) fn root_package(&self) -> Option<usize> {
+        self.index(&self.root)
+    }
+
+    /// The package at `index`.
+    pub(crate) fn package(&self, index: usize) -> &Package {
+        &self.packages[index]
+    }
+
+    /// The crate name and root file of the library of the package at
+    /// `index`, which a binary-only package lacks.
+    pub(crate) fn library(&self, index: usize) -> Option<(&str, &Path)> {
+        let library = self.packages[index].library.as_ref()?;
+        Some((&library.name, &library.root))
+    }
+
+    /// The package the package `from` names `name` by.
+    pub(crate) fn dependency_named(&self, from: usize, name: &str) -> Option<usize> {
+        self.dependency(from, name)
+    }
+
+    /// The features Cargo resolved for the package at `index`.
+    pub(crate) fn features_of(&self, index: usize) -> &[String] {
+        self.features(index)
+    }
+
+    /// The text of `file` of the package at `index`, as its features select
+    /// its items, read once while the file holds what it held.
+    pub(crate) fn text_of(&self, index: usize, file: &Path) -> Option<Rc<str>> {
+        self.text(index, file)
+    }
 }
 
 /// The types the crate module at `path` (as [`locate`] takes it) brings

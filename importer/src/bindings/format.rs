@@ -32,6 +32,8 @@ const INVENTORIES: &str = "inventories";
 /// Each crate's classification records, by classification version
 /// (`classify::records`).
 const CLASSIFIED: &str = "classified";
+/// Each package's crate index (`crate_indexes`).
+const CRATE_INDEXES: &str = "crate-index";
 const LOCK: &str = ".lock";
 /// The file digests rawr's home kept before they moved to each project's
 /// target directory; nothing reads it.
@@ -107,6 +109,14 @@ pub(crate) fn bindings(home: &Path) -> PathBuf {
 /// The shared inventories of this rawr's protocol under `home`.
 pub(crate) fn inventories(home: &Path) -> PathBuf {
     current(home, Base::Home).join(INVENTORIES)
+}
+
+/// The crate indexes of this rawr's protocol under `home`: each package's
+/// modules, items, impl headers and imports, which rawr resolves a
+/// program's paths through to the generic items it reaches (D1120.4).
+#[must_use]
+pub fn crate_indexes(home: &Path) -> PathBuf {
+    current(home, Base::Home).join(CRATE_INDEXES)
 }
 
 /// The shared crates' classification records of this rawr's protocol

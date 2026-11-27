@@ -1,0 +1,236 @@
+use std::path::{Path, PathBuf};
+
+use super::Reach;
+use crate::package::crate_source::index::scope::Crates;
+use crate::package::crate_source::located;
+
+/// A fresh copy of the crossing fixture's crates with `main` as the
+/// program, in a directory of its own.
+fn fixture(name: &str, main: &str) -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("import-cli/tests/fixtures/crossing");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    for part in ["Cargo.toml", "events", "parts"] {
+        copy(&source.join(part), &root.join(part));
+    }
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    root
+}
+
+fn copy(from: &Path, to: &Path) {
+    if from.is_dir() {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            copy(&entry.path(), &to.join(entry.file_name()));
+        }
+    } else {
+        std::fs::copy(from, to).unwrap_or_else(|error| panic!("{}: {error}", from.display()));
+    }
+}
+
+/// What the program `main` reaches of the fixture's crates, each item as
+/// `module::name`, with `+` when it runs from source.
+fn reached(name: &str, main: &str) -> Vec<String> {
+    let root = fixture(name, main);
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let reach = Reach::of(&crates);
+    let _ = std::fs::remove_dir_all(&root);
+    let mut items = reach
+        .items
+        .iter()
+        .map(|item| {
+            let mut path = item.canonical.module.clone();
+            path.push(item.canonical.name.clone());
+            format!("{}{}", path.join("::"), if item.generic { "+" } else { "" })
+        })
+        .collect::<Vec<_>>();
+    items.sort();
+    items
+}
+
+/// The tinted program reaches the generic functions it calls and the
+/// generic method of a concrete type it calls on a value, each from
+/// source, and the concrete helper a generic body calls, native. A generic
+/// item it names nowhere stays unreached, though its module is reached.
+#[test]
+fn a_program_reaches_the_generic_items_its_paths_and_calls_mean() {
+    let main =
+        include_str!("../../../../import-cli/tests/fixtures/crossing/variants/tinted_shaded.rs");
+    let items = reached("tinted", main);
+    for expected in [
+        "tinted::shade+",
+        "tinted::draw+",
+        "tinted::coats+",
+        "tinted::darken",
+        "tinted::plain",
+        "tinted::Canvas",
+        "tinted::Style",
+    ] {
+        assert!(
+            items.iter().any(|item| item == expected),
+            "{expected} in {items:#?}"
+        );
+    }
+    assert!(
+        items
+            .iter()
+            .any(|item| item.starts_with("tinted::impl#") && item.ends_with("::retinted+")),
+        "{items:#?}"
+    );
+    for unreached in ["tinted::tallied+", "tinted::Tallied+"] {
+        assert!(
+            !items.iter().any(|item| item == unreached),
+            "{unreached} in {items:#?}"
+        );
+    }
+    // `Tally::of` is a generic method of the module, which no call names.
+    assert!(
+        !items.iter().any(|item| item.ends_with("::of+")),
+        "{items:#?}"
+    );
+}
+
+/// What the program at `$RAWR_REACH_PROJECT` (a Cargo package whose
+/// program is `src/main.rs`, or the file `$RAWR_REACH_MAIN`) reaches,
+/// with the time it took, each package's index kept under
+/// `$RAWR_REACH_STORE` when it is set. A measurement, run by hand.
+#[test]
+#[ignore = "measures a project named by the environment"]
+fn measure() {
+    let Some(project) = std::env::var_os("RAWR_REACH_PROJECT") else {
+        return;
+    };
+    let project = PathBuf::from(project);
+    let main = std::env::var_os("RAWR_REACH_MAIN")
+        .map_or_else(|| project.join("src/main.rs"), PathBuf::from);
+    let text = std::fs::read_to_string(&main).unwrap();
+    let store = std::env::var_os("RAWR_REACH_STORE").map(PathBuf::from);
+    let started = std::time::Instant::now();
+    let graph = located::graph(&project.join("Cargo.toml")).expect("cargo metadata");
+    let graphed = started.elapsed();
+    let crates = Crates::new(graph, &[(Vec::new(), main, &text)], store).unwrap();
+    let reach = Reach::of(&crates);
+    let reached = started.elapsed();
+    let mut by_package = std::collections::BTreeMap::<String, (usize, usize)>::new();
+    let mut files = std::collections::BTreeSet::new();
+    let mut from_source = 0;
+    let mut lines = Vec::new();
+    for item in &reach.items {
+        let counts = by_package
+            .entry(item.canonical.package.clone())
+            .or_default();
+        if item.generic {
+            files.insert(item.file.clone());
+            from_source += item.bytes.len();
+            counts.0 += 1;
+        } else {
+            counts.1 += 1;
+        }
+        let mut path = item.canonical.module.clone();
+        path.push(item.canonical.name.clone());
+        lines.push(format!(
+            "{} {} {:?}{}",
+            item.canonical
+                .package
+                .split('#')
+                .next_back()
+                .unwrap_or_default(),
+            path.join("::"),
+            item.kind,
+            if item.generic { " +" } else { "" }
+        ));
+    }
+    lines.sort();
+    eprintln!(
+        "graph {:.3} s, reach {:.3} s, {} items",
+        graphed.as_secs_f64(),
+        (reached - graphed).as_secs_f64(),
+        reach.items.len()
+    );
+    eprintln!("{from_source} bytes from source in {} files", files.len());
+    for (package, (generic, concrete)) in &by_package {
+        eprintln!("{package}: {generic} from source, {concrete} native");
+    }
+    if let Some(out) = std::env::var_os("RAWR_REACH_OUT") {
+        std::fs::write(out, lines.join("\n")).unwrap();
+    }
+}
+
+/// Each program of the crossing tests reaches, from source, an item of
+/// each crate module the tests once named by hand for it
+/// (`RAWR_CRATE_SOURCE`), wherever its crate re-exports it from: `tally`
+/// is `parts`' module, which `events` re-exports.
+#[test]
+fn each_program_reaches_the_modules_once_named_by_hand() {
+    let cases: &[(&str, &[(&str, &str)])] = &[
+        ("tinted_shaded.rs", &[("events", "tinted")]),
+        ("tinted_warm.rs", &[("events", "tinted")]),
+        ("framed_types.rs", &[("events", "framed")]),
+        ("framed_nested.rs", &[("events", "framed")]),
+        ("framed_painted.rs", &[("events", "framed")]),
+        (
+            "framed_made.rs",
+            &[("events", "framed"), ("events", "made")],
+        ),
+        (
+            "framed_made_nested.rs",
+            &[("events", "framed"), ("events", "made")],
+        ),
+        ("framed_badged.rs", &[("events", "made")]),
+        ("framed_marked.rs", &[("events", "made")]),
+        ("framed_pressed.rs", &[("events", "made")]),
+        ("framed_drawn.rs", &[("events", "framed")]),
+        ("framed_held.rs", &[("events", "framed")]),
+        ("framed_held_more.rs", &[("events", "framed")]),
+        ("framed_drawn_boxed.rs", &[("events", "framed")]),
+        ("framed_tallied.rs", &[("parts", "tally")]),
+        ("tinted_labelled.rs", &[("events", "tinted")]),
+        ("tinted_tallied.rs", &[("events", "tinted")]),
+        ("tinted_noted.rs", &[("events", "tinted")]),
+        ("tinted_marked.rs", &[("events", "tinted")]),
+        ("tinted_widths.rs", &[("events", "tinted")]),
+        ("tinted_rediffed.rs", &[("events", "tinted")]),
+        ("tinted_regrown.rs", &[("events", "tinted")]),
+        ("tinted_visited.rs", &[("events", "tinted")]),
+        ("tinted_texted.rs", &[("events", "tinted")]),
+        ("tinted_walked.rs", &[("events", "tinted")]),
+        ("tinted_lifted.rs", &[("events", "tinted")]),
+        ("tinted_overlaid.rs", &[("events", "tinted")]),
+    ];
+    let variants =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("import-cli/tests/fixtures/crossing/variants");
+    let root = fixture("lists", "");
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let mut missed = Vec::new();
+    for (variant, modules) in cases {
+        let main = std::fs::read_to_string(variants.join(variant)).unwrap();
+        let crates = Crates::new(
+            std::rc::Rc::clone(&graph),
+            &[(Vec::new(), file.clone(), &main)],
+            None,
+        )
+        .unwrap();
+        let reach = Reach::of(&crates);
+        for (package, module) in *modules {
+            let found = reach.items.iter().any(|item| {
+                item.generic
+                    && (item.canonical.package.contains(&format!("/{package}#"))
+                        || item.canonical.package.contains(&format!("#{package}@")))
+                    && item.canonical.module.first().map(String::as_str) == Some(*module)
+            });
+            if !found {
+                missed.push(format!("{variant}: {package}::{module}"));
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(missed.is_empty(), "{missed:#?}");
+}
