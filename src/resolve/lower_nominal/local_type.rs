@@ -980,9 +980,8 @@ impl<'a> Parser<'a> {
         found
     }
 
-    /// The call of the function `member` of the host type at `owner`, an
-    /// opaque type or a crate type a qualified path writes, as its path
-    /// names it.
+    /// The call of the function `member` of the opaque type at the host path
+    /// `owner`, as its path names it.
     #[cfg(feature = "rust-import")]
     pub(super) fn opaque_function_call(
         &mut self,
