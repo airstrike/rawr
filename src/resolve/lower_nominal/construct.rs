@@ -1702,6 +1702,115 @@ impl<'a> Parser<'a> {
         Ok((record && proof.definition.identity().imported().is_some()).then_some(ty))
     }
 
+    /// A literal of the crate struct at `path` that names a private field,
+    /// which a from-source body writes in the struct's own module: a call
+    /// of its literal forwarder in the canonical copy, whose name spells the
+    /// declared field order (`crate_source::literal`), or with `..base` one
+    /// call of a field's update forwarder per written field
+    /// (`crate_source::updated`). The written fields are evaluated first, in
+    /// written order, then the base, as rustc evaluates them. `None` where
+    /// no forwarder is in scope.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    fn private_literal(
+        &mut self,
+        path: &str,
+        name_span: Span,
+    ) -> Result<Option<ParsedExpr>, Error> {
+        let owner = path.rsplit("::").next().unwrap_or(path);
+        let prefix = format!("{}__", crate::package::crate_source::literal(owner, &[]));
+        let Some(literal) = self.models.import_starting(&prefix).cloned() else {
+            return Ok(None);
+        };
+        let order = literal[prefix.len()..]
+            .split("__")
+            .map(ImmutableString::from)
+            .collect::<Vec<_>>();
+        self.expect(Token::LeftBrace, "'{' after a struct name")?;
+        let mut written = Vec::<(ImmutableString, ParsedExpr)>::new();
+        let mut base = None;
+        while !matches!(self.peek(), Token::RightBrace) {
+            if matches!(self.peek(), Token::ExclusiveRange) {
+                self.next();
+                base = Some(self.parse_expr()?);
+                break;
+            }
+            let (field, field_span) = self.expect_name("struct field initializer")?;
+            let value = if matches!(self.peek(), Token::Colon) {
+                self.next();
+                self.parse_expr()?
+            } else {
+                self.parse_name_primary(field.clone(), field_span)?
+            };
+            if !order.contains(&field) || written.iter().any(|(name, _)| *name == field) {
+                return Err(Error::InvalidConstruction {
+                    owner: path.into(),
+                    reason: format!("field `{field}` is unknown or initialized more than once")
+                        .into(),
+                    construction: field_span,
+                });
+            }
+            written.push((field, value));
+            if matches!(self.peek(), Token::Comma) {
+                self.next();
+            }
+        }
+        let end = self.expect(Token::RightBrace, "'}' after struct fields")?;
+        let whole = span(name_span.start(), end);
+        let unbuilt = |reason: String| Error::InvalidConstruction {
+            owner: path.into(),
+            reason: reason.into(),
+            construction: name_span,
+        };
+        let call = |this: &mut Self, forwarder: &str, arguments: Vec<ParsedExpr>| {
+            let target = this
+                .models
+                .import(forwarder)
+                .map(|binding| binding.target.clone());
+            let Some(
+                item::Import::Item { definitions, owner }
+                | item::Import::ModuleItem { definitions, owner },
+            ) = target
+            else {
+                return Err(unbuilt(format!("no forwarder `{forwarder}` is in scope")));
+            };
+            this.call_host_function(&definitions, owner, arguments, whole)
+        };
+        let Some(base) = base else {
+            let mut arguments = Vec::new();
+            for field in &order {
+                let Some(index) = written.iter().position(|(name, _)| name == field) else {
+                    return Err(unbuilt(format!("missing field `{field}` in initializer")));
+                };
+                arguments.push(written.remove(index).1);
+            }
+            return call(self, &literal, arguments).map(Some);
+        };
+        // Each written value into a temporary first, then the base, each
+        // field set on it in turn.
+        let mut source = origin::Fragment::plain("{ ");
+        let mut values = Vec::new();
+        for (field, mut value) in written {
+            let temporary = self.temporary("field");
+            source.push_text(format!("let {temporary} = "));
+            source.push(value.rendered_source());
+            source.push_text("; ");
+            value.prelude = origin::Fragment::default();
+            value.source = origin::Fragment::plain(temporary);
+            values.push((field, value));
+        }
+        let mut built = base;
+        for (field, value) in values {
+            let forwarder = crate::package::crate_source::updated(owner, &field);
+            built = call(self, &forwarder, vec![built, value])?;
+        }
+        source.push(built.rendered_source());
+        source.push_text(" }");
+        built.source = source;
+        built.prelude = origin::Fragment::default();
+        built.span = whole;
+        Ok(Some(built))
+    }
+
     /// The struct expression of the crate's struct `definition` at `path`.
     /// `known` holds its arguments when the path is an alias that fixes
     /// them, as `Owned` of `type Owned = Described<u32>`, and is empty
@@ -1739,6 +1848,10 @@ impl<'a> Parser<'a> {
             });
         }
         if !constructible {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(value) = self.private_literal(&path, name_span)? {
+                return Ok(value);
+            }
             return Err(Error::InvalidConstruction {
                 owner: path,
                 reason: "private Rust fields make this struct non-constructible".into(),

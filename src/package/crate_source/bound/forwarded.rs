@@ -513,15 +513,13 @@ fn fields(
         wrap(format!("super::{name} {{ {} }}", literal.join(", "))),
     );
     // A literal that takes its other fields from a base, one field at a
-    // time, as `Style { tint, ..self }` writes.
+    // time, as `Style { tint, ..self }` writes: the field set on the base,
+    // which a struct with a `Drop` impl allows, as its `..base` doesn't.
     for (field_name, ty, value) in &every {
         let _ = writeln!(
             written,
-            "{cfgs}pub fn {}(base: {name}, value: {ty}) -> {name} {{ {} }}",
+            "{cfgs}pub fn {}(mut base: {name}, value: {ty}) -> {name} {{ base{inner}.{field_name} = {value}; base }}",
             crate::package::crate_source::updated(name, field_name),
-            wrap(format!(
-                "super::{name} {{ {field_name}: {value}, ..base{inner} }}"
-            )),
         );
     }
 }
