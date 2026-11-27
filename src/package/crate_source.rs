@@ -48,6 +48,8 @@ pub(crate) mod generic;
 )]
 pub(crate) mod index;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) mod interpreted;
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) mod located;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) mod opened;

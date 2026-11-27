@@ -267,6 +267,10 @@ impl crate::Engine {
         if let Some(kept) = kept.as_deref_mut() {
             kept.named().append(&mut named);
         }
+        // The program as the crate index reads it, for the crate generic
+        // instances this round finds the next runs from source (D1120.2).
+        #[cfg(not(target_arch = "wasm32"))]
+        let crate_program = super::crate_source::interpreted::Program::of(&graph);
         let resolved = expanded.and_then(|()| crate::resolve::package::resolve(graph, &registry));
         let mut program = match resolved {
             Ok(program) => program,
@@ -476,6 +480,23 @@ impl crate::Engine {
             .map_err(Error::from)
             .map_err(super::Error::import)?;
         let impls = symbolic.impls;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(crate_program) = &crate_program {
+            let interpreted = super::crate_source::interpreted::of_uses(
+                crate_program,
+                &symbolic.uses,
+                None,
+                |_| false,
+            );
+            if !interpreted.is_empty()
+                && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")
+            {
+                eprintln!(
+                    "rawr: {} crate generic instances run from source next round",
+                    interpreted.len()
+                );
+            }
+        }
         for used in symbolic.uses {
             // The script's impls for the script types the instance takes,
             // which cross with them (D594).
