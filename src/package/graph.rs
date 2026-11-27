@@ -1880,6 +1880,14 @@ impl<'a> Builder<'a> {
         } else {
             super::crate_source::located::hidden_name(first)
         };
+        // A module mounted at its parent's path is named as `path` is, as
+        // `__rawr_source_iced_widget` for `iced_widget::helpers` where the
+        // program has no dependency of its own on `iced_widget`.
+        let mount = located.mount.as_deref().map(|mount| {
+            std::iter::once(first.clone())
+                .chain(mount.iter().skip(1).cloned())
+                .collect()
+        });
         let spelled = Some(std::iter::once(first).chain(rest.iter().cloned()).collect());
         Some(CrateModule {
             dependency: located.dependency(),
@@ -1888,7 +1896,7 @@ impl<'a> Builder<'a> {
             module: located.module,
             features: Some(located.features),
             imported: super::crate_source::located::imported(&manifest, path),
-            mount: located.mount,
+            mount,
             hidden,
             spelled,
             inline: located.inline,
