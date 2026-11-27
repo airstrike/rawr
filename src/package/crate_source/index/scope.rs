@@ -477,4 +477,31 @@ impl Crates {
     pub(crate) fn item_kind(&self, item: ItemId) -> Kind {
         self.package(item.module.package).modules[item.module.module].items[item.item].kind
     }
+
+    /// Whether `item` runs from source: it has a type or const parameter,
+    /// or it is a macro, which expands where it is called.
+    pub(crate) fn item_from_source(&self, item: ItemId) -> bool {
+        let package = self.package(item.module.package);
+        let item = &package.modules[item.module.module].items[item.item];
+        item.generic || item.kind == Kind::Macro
+    }
+
+    /// Whether the members of `impl_` run from source: it has a type
+    /// parameter, or it is for a generic type, or it is the program's.
+    pub(crate) fn impl_from_source(&self, impl_: ImplId) -> bool {
+        if self.is_program(impl_.module.package) {
+            return true;
+        }
+        let package = self.package(impl_.module.package);
+        if package.modules[impl_.module.module].impls[impl_.impl_].generic {
+            return true;
+        }
+        self.header(impl_)
+            .and_then(|header| header.self_type)
+            .is_some_and(|self_type| {
+                self.package(self_type.module.package).modules[self_type.module.module].items
+                    [self_type.item]
+                    .generic
+            })
+    }
 }

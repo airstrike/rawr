@@ -28,6 +28,15 @@
 use crate::ImmutableString;
 
 pub(crate) mod bound;
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "the check meets crate items through it from D1120's next step on"
+    )
+)]
+pub(crate) mod fetch;
 pub(crate) mod generic;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 #[cfg_attr(

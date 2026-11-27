@@ -277,23 +277,8 @@ impl Walk<'_> {
         }
     }
 
-    /// Whether the members of `impl_` run from source: it has a type
-    /// parameter, or it is for a generic type, or it is the program's.
     fn impl_from_source(&self, impl_: ImplId) -> bool {
-        if self.crates.is_program(impl_.module.package) {
-            return true;
-        }
-        let package = self.crates.package(impl_.module.package);
-        let block = &package.modules[impl_.module.module].impls[impl_.impl_];
-        if block.generic {
-            return true;
-        }
-        self.self_type(impl_)
-            .is_some_and(|self_type| self.item_generic(self_type))
-    }
-
-    fn item_generic(&self, id: ItemId) -> bool {
-        self.crates.package(id.module.package).modules[id.module.module].items[id.item].generic
+        self.crates.impl_from_source(impl_)
     }
 
     /// The type `impl_` is for, when it is one of the graph's.
@@ -503,7 +488,7 @@ impl Walk<'_> {
                     items.push(Reached {
                         canonical: self.crates.canonical(id),
                         kind: item.kind,
-                        generic: item.generic || item.kind == Kind::Macro,
+                        generic: self.crates.item_from_source(id),
                         file: module.file.clone(),
                         bytes: item.bytes.clone(),
                     });

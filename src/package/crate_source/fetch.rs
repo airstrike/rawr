@@ -1,0 +1,156 @@
+//! The crate item a check meets, found by what it is rather than by the
+//! path that spells it (D1120.4). The check meets a crate item at a path
+//! the program or a crate body writes, as `events::tinted::shade` or
+//! `Style::retinted`. Here that path resolves over the configuration's
+//! crate index ([`Crates`]) to the item's canonical identity, whether it
+//! runs from source (D1119.1: a generic item, a member of a generic impl
+//! or of a generic type, a trait's provided member, or a macro) and where
+//! its source is. The check makes the per-instance choice (D1120.2): only
+//! an instance the runner holds no exact contract for has its body read,
+//! once per source and configuration identity.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use super::index::package::{Kind, Namespace};
+use super::index::scope::{Canonical, Crates, ImplId, ItemId, ModuleId, Resolved};
+
+/// A crate item the check met.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Fetched {
+    pub(crate) canonical: Canonical,
+    pub(crate) kind: Kind,
+    /// Whether it runs from source where the runner holds no instance of
+    /// it. A concrete item is native code's.
+    pub(crate) from_source: bool,
+    /// The module that defines it, whose scope its body is read in.
+    pub(crate) module: ModuleId,
+    /// The impl it is a member of, when it is one.
+    pub(crate) impl_: Option<ImplId>,
+    /// Its file and its bytes in the file's text, as its package's
+    /// features select its items.
+    pub(crate) file: PathBuf,
+    pub(crate) bytes: Range<usize>,
+}
+
+/// What each path a check met names, by the path and its namespace.
+type Found = BTreeMap<(Vec<String>, Namespace), Option<Rc<Fetched>>>;
+
+/// The crate items of one configuration that its checks meet, each found
+/// once.
+pub(crate) struct Configuration {
+    crates: Crates,
+    found: RefCell<Found>,
+}
+
+impl Configuration {
+    pub(crate) fn new(crates: Crates) -> Self {
+        Self {
+            crates,
+            found: RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    /// The crate item `path` names in `namespace` from the program's root,
+    /// or `None` when it names none of the graph's crates' items: a
+    /// program item, a std item, or nothing. `Type::member` names the
+    /// member an inherent impl of the type declares, or the provided
+    /// member of a trait.
+    pub(crate) fn item(&self, path: &[String], namespace: Namespace) -> Option<Rc<Fetched>> {
+        let key = (path.to_vec(), namespace);
+        if let Some(known) = self.found.borrow().get(&key) {
+            return known.clone();
+        }
+        let found = self.find(path, namespace).map(Rc::new);
+        self.found.borrow_mut().insert(key, found.clone());
+        found
+    }
+
+    /// The text of `fetched`'s file, as its package's features select its
+    /// items.
+    pub(crate) fn text(&self, fetched: &Fetched) -> Option<Rc<str>> {
+        self.crates.text(fetched.module.package, &fetched.file)
+    }
+
+    fn find(&self, path: &[String], namespace: Namespace) -> Option<Fetched> {
+        let root = self.crates.program_root()?;
+        match self.crates.resolve(root, path, namespace)? {
+            Resolved::Module(_) => None,
+            Resolved::Item(item) => self.of_item(item),
+            Resolved::Member(owner, member) => self.of_member(owner, &member),
+        }
+    }
+
+    fn of_item(&self, id: ItemId) -> Option<Fetched> {
+        if self.crates.is_program(id.module.package) {
+            return None;
+        }
+        let package = self.crates.package(id.module.package);
+        let module = &package.modules[id.module.module];
+        let item = &module.items[id.item];
+        Some(Fetched {
+            canonical: self.crates.canonical(id),
+            kind: item.kind,
+            from_source: self.crates.item_from_source(id),
+            module: id.module,
+            impl_: None,
+            file: module.file.clone(),
+            bytes: item.bytes.clone(),
+        })
+    }
+
+    /// The member `name` of `owner`: one an inherent impl of the type
+    /// `owner` declares, or a provided member of the trait `owner`.
+    fn of_member(&self, owner: ItemId, name: &str) -> Option<Fetched> {
+        if self.crates.is_program(owner.module.package) {
+            return None;
+        }
+        if self.crates.item_kind(owner) == Kind::Trait {
+            let package = self.crates.package(owner.module.package);
+            let module = &package.modules[owner.module.module];
+            let member = module.items[owner.item]
+                .members
+                .iter()
+                .find(|member| member.name == name)?;
+            let mut canonical = self.crates.canonical(owner);
+            canonical.name = format!("{}::{name}", canonical.name);
+            return Some(Fetched {
+                canonical,
+                kind: member.kind,
+                from_source: member.provided,
+                module: owner.module,
+                impl_: None,
+                file: module.file.clone(),
+                bytes: member.bytes.clone(),
+            });
+        }
+        let headers = self.crates.headers(owner.module.package);
+        let package = self.crates.package(owner.module.package);
+        headers
+            .iter()
+            .filter(|header| header.self_type == Some(owner))
+            .find_map(|header| {
+                let module = &package.modules[header.id.module.module];
+                let block = &module.impls[header.id.impl_];
+                if block.trait_path.is_some() {
+                    return None;
+                }
+                let member = block.members.iter().find(|member| member.name == name)?;
+                Some(Fetched {
+                    canonical: self.crates.member_canonical(header.id, name),
+                    kind: member.kind,
+                    from_source: member.generic || self.crates.impl_from_source(header.id),
+                    module: header.id.module,
+                    impl_: Some(header.id),
+                    file: module.file.clone(),
+                    bytes: member.bytes.clone(),
+                })
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests;
