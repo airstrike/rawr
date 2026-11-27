@@ -87,6 +87,12 @@ pub(crate) mod written;
 pub(crate) struct Prepared {
     pub(crate) modules:
         std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>,
+    /// The program's path to each generic item a linked crate's generic
+    /// bodies reach, which the crates' API is resolved for from the first
+    /// start: a later save that runs a module from source names none the
+    /// runner's API wasn't resolved for, so it needs no other runner
+    /// (D1120.5).
+    pub(crate) paths: std::collections::BTreeSet<String>,
 }
 
 impl Prepared {

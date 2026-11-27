@@ -79,6 +79,10 @@ pub struct Package {
     /// the module's path from that root, which its `crate::` and
     /// `super::` go through.
     crate_source_roots: Vec<CrateSourceRoot>,
+    /// The program's paths to the generic items its linked crates' generic
+    /// bodies reach (`crate_source::Prepared::paths`), which the crates'
+    /// API is resolved for from the first start (D1120.5).
+    crate_source_demand: Vec<Box<str>>,
 }
 
 /// The file of a crate module a program names (`crate_source`).
@@ -335,6 +339,14 @@ impl Package {
     #[must_use]
     pub fn crate_sources(&self) -> &[(PathBuf, String)] {
         &self.crate_sources
+    }
+
+    /// The program's paths to the generic items its linked crates'
+    /// generic bodies reach, which the crates' API is resolved for from
+    /// the first start (D1120.5).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_source_demand(&self) -> &[Box<str>] {
+        &self.crate_source_demand
     }
 
     /// The program's path that a program module of a crate module's
@@ -1390,6 +1402,7 @@ impl<'a> Builder<'a> {
             below: super::island::Below::new(),
             crate_sources: Vec::new(),
             crate_source_roots: Vec::new(),
+            crate_source_demand: Vec::new(),
         });
 
         let module_root = request
@@ -1585,6 +1598,11 @@ impl<'a> Builder<'a> {
             super::crate_source::modules(),
             super::crate_source::Prepared::default(),
         );
+        self.packages[package.0].crate_source_demand = prepared
+            .paths
+            .iter()
+            .map(|path| Box::from(path.as_str()))
+            .collect();
         // The kept modules, whose generic items a round runs from source,
         // then each other module with a prepared item, whose generic items
         // stay native.

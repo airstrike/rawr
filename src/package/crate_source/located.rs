@@ -1083,7 +1083,7 @@ impl Graph {
     /// Whether another crate can name the module the program's `path`
     /// names, as rustc resolves it: each segment past the crate's is a
     /// `pub` module, or a name a public `use` binds or globs.
-    fn nameable(&self, path: &[ImmutableString]) -> bool {
+    pub(super) fn nameable(&self, path: &[ImmutableString]) -> bool {
         let Some((first, rest)) = path.split_first() else {
             return false;
         };

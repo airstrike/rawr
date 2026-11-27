@@ -154,6 +154,37 @@ struct Slot {
     key: Option<crate::item::Key>,
 }
 
+/// The function `parsed` at `slot`, when it binds a crate-source module's
+/// concrete item (`crate_source::bound`).
+#[cfg(feature = "rust-import")]
+fn binding_of<'a>(
+    slot: &Slot,
+    parsed: &'a crate::item::Parsed,
+) -> Option<&'a crate::item::Function> {
+    let key = slot.key.as_ref()?;
+    match parsed {
+        crate::item::Parsed::Function(function)
+            if crate::package::crate_source::is_binding(key.modules(), key.name()) =>
+        {
+            Some(function)
+        }
+        _ => None,
+    }
+}
+
+/// `binding` with no receiver, parameters or output: a binding that takes
+/// and gives nothing, whose body no longer lowers, so it binds nothing.
+#[cfg(feature = "rust-import")]
+fn unbound(binding: &crate::item::Function) -> crate::item::Parsed {
+    crate::item::Parsed::Function(crate::item::Function {
+        receiver: None,
+        receiver_lifetime: None,
+        parameters: Box::default(),
+        output: None,
+        ..binding.clone()
+    })
+}
+
 struct Resolver<'a> {
     #[cfg(feature = "rust-import")]
     native: Option<std::rc::Rc<super::native::Capture>>,
@@ -1515,22 +1546,46 @@ impl<'a> Resolver<'a> {
                     })?;
                 parsed
             };
-            let shell = super::resolve_item(
-                slot.id,
-                program::source::Id::from_index(context.source.index()),
-                slot.key.clone(),
-                uses[index].clone(),
-                parsed,
-                types,
-                self.host,
-                #[cfg(feature = "rust-import")]
-                self.native.as_deref().map(|capture| {
-                    capture
-                        .at(program::source::Id::from_index(context.source.index()))
-                        .with_names(&_occupied)
-                }),
-            )
-            .map_err(|error| {
+            // A function that binds a crate-source module's concrete item
+            // binds nothing when rawr can't take the item's signature, as
+            // when it can't lower its body (D1120.4): nothing calls it, and
+            // interpreted code that reaches the item fails at its use. A
+            // miss is asked for, as any signature's is.
+            #[cfg(feature = "rust-import")]
+            let unbound = binding_of(slot, &parsed).map(unbound);
+            let resolve = |parsed| {
+                super::resolve_item(
+                    slot.id,
+                    program::source::Id::from_index(context.source.index()),
+                    slot.key.clone(),
+                    uses[index].clone(),
+                    parsed,
+                    types,
+                    self.host,
+                    #[cfg(feature = "rust-import")]
+                    self.native.as_deref().map(|capture| {
+                        capture
+                            .at(program::source::Id::from_index(context.source.index()))
+                            .with_names(&_occupied)
+                    }),
+                )
+            };
+            let resolved = resolve(parsed);
+            #[cfg(feature = "rust-import")]
+            let resolved = match (resolved, unbound) {
+                (Err(error), Some(unbound))
+                    if !self.native.as_deref().is_some_and(|capture| {
+                        capture.matches(
+                            program::source::Id::from_index(context.source.index()),
+                            &error,
+                        )
+                    }) =>
+                {
+                    resolve(unbound)
+                }
+                (resolved, _) => resolved,
+            };
+            let shell = resolved.map_err(|error| {
                 let restated = self.unresolved_type(context, &modules, error.clone());
                 #[cfg(feature = "rust-import")]
                 if let Some(capture) = self.native.as_deref() {

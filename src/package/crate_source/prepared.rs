@@ -20,7 +20,7 @@ use super::Prepared;
 use crate::ImmutableString;
 
 /// The format of a prepared set's file, which [`key`] covers.
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 6;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
@@ -116,6 +116,53 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
             .or_default()
             .insert(item.canonical.name.clone());
     }
+    // Each generic item the walk reaches in a module another crate can
+    // name, by the program's path to it, as a program module that runs a
+    // body naming it from source names it.
+    for item in reach
+        .items
+        .iter()
+        .filter(|item| item.generic && item.trait_impl.is_none() && own_file(item))
+    {
+        let Some((index, crate_root)) = graph
+            .index_of(&item.canonical.package)
+            .and_then(|index| Some((index, roots.get(&index)?)))
+        else {
+            continue;
+        };
+        let module = std::iter::once(crate_root.clone())
+            .chain(
+                item.canonical
+                    .module
+                    .iter()
+                    .map(|segment| segment.as_str().into()),
+            )
+            .collect::<Vec<_>>();
+        if graph.nameable(&module) {
+            // An inherent impl's member by its type, as `Held::new`.
+            let name = match item.canonical.name.split_once("::") {
+                Some((at, member)) if at.starts_with("impl#") => {
+                    let Some(owner) = at["impl#".len()..]
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|at| inherent_owner(&crates, index, &item.canonical.module, at))
+                    else {
+                        continue;
+                    };
+                    format!("{owner}::{member}")
+                }
+                _ => item.canonical.name.clone(),
+            };
+            let mut path = module
+                .iter()
+                .map(ImmutableString::as_str)
+                .collect::<Vec<_>>()
+                .join("::");
+            path.push_str("::");
+            path.push_str(&name);
+            prepared.paths.insert(path);
+        }
+    }
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
         let left_out = reach
             .items
@@ -124,10 +171,11 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
             .count();
         eprintln!(
             "rawr: the runner's prepared items were found in {:.1} s: {} in {} modules, \
-             {left_out} of crate roots and inline modules left out",
+             {left_out} of crate roots and inline modules left out, {} generic paths",
             started.elapsed().as_secs_f64(),
             prepared.modules.values().map(BTreeSet::len).sum::<usize>(),
-            prepared.modules.len()
+            prepared.modules.len(),
+            prepared.paths.len()
         );
     }
     let partial = file.with_extension("partial");
@@ -137,6 +185,20 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
         .and_then(|()| std::fs::write(&partial, written(&prepared)))
         .and_then(|()| std::fs::rename(&partial, &file));
     prepared
+}
+
+/// The type the `at`th impl of the module at `module` of the package at
+/// `index` is for, when it is an inherent impl of a named type.
+fn inherent_owner(crates: &Crates, index: usize, module: &[String], at: usize) -> Option<String> {
+    let package = crates.package(index);
+    let impl_ = package
+        .modules
+        .iter()
+        .find(|own| own.path == module)?
+        .impls
+        .get(at)?;
+    impl_.trait_path.is_none().then_some(())?;
+    impl_.self_path.as_ref()?.last().cloned()
 }
 
 /// The key of the prepared set of the packages `within` of `graph`: the
@@ -216,6 +278,10 @@ fn written(prepared: &Prepared) -> String {
             text.push('\n');
         }
     }
+    for path in &prepared.paths {
+        text.push_str(path);
+        text.push('\n');
+    }
     text
 }
 
@@ -224,6 +290,7 @@ fn read(text: &str) -> Prepared {
     let mut prepared = Prepared::default();
     for line in text.lines() {
         let Some((module, name)) = line.split_once('\t') else {
+            prepared.paths.insert(line.to_owned());
             continue;
         };
         let path = module.split("::").map(ImmutableString::from).collect();

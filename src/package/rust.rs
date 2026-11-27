@@ -204,6 +204,15 @@ impl Graph {
                 }
             }
         }
+        // Each generic item the linked crates' generic bodies reach, so a
+        // save that runs one of their modules from source names no path
+        // the runner's API wasn't resolved for (D1120.5).
+        paths.extend(
+            entry
+                .crate_source_demand()
+                .iter()
+                .map(|path| path.to_string()),
+        );
         // An async `main`'s entry, whose registration the compiler writes
         // (D513.4).
         if let (Some(app), Some(_)) = (app, entry.entry()) {

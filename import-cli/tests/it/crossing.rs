@@ -3878,6 +3878,9 @@ fn a_save_that_first_calls_a_macro_named_as_a_module_takes_effect() {
 /// them and gives `shade` new native inputs, a `Tint` and a `[u8; 3]`,
 /// prints `cargo run`'s output with no new runner build: the session's
 /// runner holds no instance at them, so they run from source (D1120.2).
+/// The runner is prepared with the concrete `untinted` a generic body
+/// names, whose `std::iter::Empty` rawr can't take: its binding binds
+/// nothing, and no program here reaches it (D1120.4).
 #[test]
 fn a_crate_modules_generic_code_runs_from_its_source_with_no_instance_built() {
     let root = lane(Some("tinted_shaded.rs"));
