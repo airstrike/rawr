@@ -21662,8 +21662,22 @@ fn render_take_input(
         } = &lent
         && is_made_for_call(lent)
     {
+        // A `&Vec<T>` is made as a `&[T]` is, from the values, never by
+        // taking a native vector's place: the call only borrows it.
+        let made = match &**lent {
+            convert::Type::Sequence {
+                element,
+                owned: true,
+                length: None,
+            } => convert::Type::Sequence {
+                element: element.clone(),
+                owned: false,
+                length: None,
+            },
+            lent => lent.clone(),
+        };
         let mut converted = String::new();
-        render_from_dynamic(lent, "value", 0, &mut converted)?;
+        render_from_dynamic(&made, "value", 0, &mut converted)?;
         if LENT_ARGUMENTS.get() && place::available(lent) {
             let rust = concrete_type(lent)
                 .ok_or_else(|| request::drift("a shared native sequence input's type"))?;
