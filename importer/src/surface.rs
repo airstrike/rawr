@@ -45,17 +45,17 @@ fn has_unresolved_structural_parameters(
     }
 }
 
-/// Whether `identity` is a trait's member through its `Self`
-/// (`surface::member`), which has its types only from an instance: with
-/// none, rustc can't name the call or its output (E0282).
-fn needs_instance(contract: &Contract<Classified>, identity: &identity::Identity) -> bool {
-    identity.implementation().is_some_and(|implementation| {
-        contract.outcomes().any(|outcome| {
-            outcome.identity().definition().is_some_and(|definition| {
-                identity::Implementation::self_members(&definition) == implementation
-            })
-        })
-    })
+/// Each trait's members through its `Self` (`surface::member`) among the
+/// outcomes of `contract`, which have their types only from an instance:
+/// with none, rustc can't name the call or its output (E0282).
+fn self_members(
+    contract: &Contract<Classified>,
+) -> std::collections::BTreeSet<identity::Implementation> {
+    contract
+        .outcomes()
+        .filter_map(|outcome| outcome.identity().definition())
+        .map(|definition| identity::Implementation::self_members(&definition))
+        .collect()
 }
 
 /// Uninhabited marker proving canonical demand sealing completed.
@@ -264,6 +264,9 @@ pub struct Compiler<'contract, B> {
     event_projection: Option<crate::profile::contract::EventProjectionRules>,
     item_limit: usize,
     byte_limit: usize,
+    /// The contract's [`self_members`], found once, at the first identity
+    /// the compiler asks about.
+    self_members: std::cell::OnceCell<std::collections::BTreeSet<identity::Implementation>>,
 }
 
 /// A classified outcome of a contract and a selector it takes, as only
@@ -641,11 +644,22 @@ impl Contract<Classified> {
             event_projection: None,
             item_limit: limits.items,
             byte_limit: limits.json_bytes,
+            self_members: std::cell::OnceCell::new(),
         })
     }
 }
 
 impl<'contract, B> Compiler<'contract, B> {
+    /// Whether `identity` is a trait's member through its `Self`
+    /// ([`self_members`]).
+    fn needs_instance(&self, identity: &identity::Identity) -> bool {
+        identity.implementation().is_some_and(|implementation| {
+            self.self_members
+                .get_or_init(|| self_members(self.contract))
+                .contains(&implementation)
+        })
+    }
+
     /// Bind the exact selected profile projection rule used only to prove a
     /// mapper-bearing invocation. This does not install a facade projection.
     #[doc(hidden)]
@@ -696,7 +710,7 @@ impl<'contract, B> Compiler<'contract, B> {
             return Err(Error::NotDemandable);
         }
         if has_unresolved_structural_parameters(outcome.representability())
-            || needs_instance(self.contract, &identity)
+            || self.needs_instance(&identity)
         {
             return Err(Error::UnconstrainedGeneric);
         }
@@ -747,7 +761,7 @@ impl<'contract, B> Compiler<'contract, B> {
         let (outcome, selector) = accepted.into_parts();
         let base = outcome.identity();
         if has_unresolved_structural_parameters(outcome.representability())
-            || needs_instance(self.contract, base)
+            || self.needs_instance(base)
         {
             return Err(Error::UnconstrainedGeneric);
         }
