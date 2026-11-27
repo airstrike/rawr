@@ -1660,15 +1660,25 @@ fn resolution_outcomes<'contract>(
     Ok(outcomes)
 }
 
-/// Whether `miss` names a crate item the importer was asked for and
-/// refuses (`refusal`), so asking again gives nothing new. A crate-source
-/// binding that misses one binds nothing (D1120.4).
+/// Whether `miss` names a crate item the importer was already asked for:
+/// its own path has outcomes, so the lowering that still misses it can't
+/// hold it, and asking again gives nothing new. A crate-source binding
+/// that misses one binds nothing (D1120.4).
 fn refuses(miss: &crate::resolve::Error, paths: &ImportedPaths<'_>) -> bool {
-    resolution_outcomes(miss, paths).is_ok_and(|outcomes| {
-        outcomes
-            .into_iter()
-            .any(|outcome| refusal(outcome, paths).is_some())
-    })
+    use crate::resolve::Error as R;
+    let path = match miss {
+        R::UnknownMember { owner, member, .. } | R::NoItem { owner, member, .. } => {
+            format!("{owner}::{member}")
+        }
+        R::NotInModule { module, item, .. } => format!("{module}::{item}"),
+        R::UnknownImport { path, .. } => path.to_string(),
+        R::UnknownImports { imports } => {
+            return imports.first().is_some_and(|first| refuses(first, paths));
+        }
+        R::UnknownType { name, .. } => name.to_string(),
+        _ => return false,
+    };
+    paths.outcomes(&path).next().is_some()
 }
 
 fn imported_lowering_report(
