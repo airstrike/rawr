@@ -60,6 +60,7 @@ pub(super) fn read(
     for seed in seeds.iter().chain(defaulted(program).iter()) {
         impl_templates(program, seed.index, &seed.fixed, &mut pending);
     }
+    pending.extend(defaulted_templates(program));
     // Only an opened module's impls are seeds; the templates their bodies
     // call are read whoever declares them.
     pending.retain(|(template, _)| opened(template));
@@ -211,6 +212,170 @@ fn defaulted(program: &Program) -> Vec<Seed> {
         }
     }
     seeds
+}
+
+/// Each template of an opened module whose signature writes a parameter
+/// at a defaulted position, at its fixed arguments (D1121.8 (a′)): a
+/// parameter takes the default of each position it fills, read through the
+/// alias that declares it there (`item::Generic::position_defaults`) or
+/// from the struct that does, once the parameters that default names are
+/// fixed. Positions that disagree leave it open, and so does none: an open
+/// parameter is read through its bounds, as the runner's stand-in for it
+/// is. Each template is one instance, which its read keeps
+/// failure-tolerant (`statement.rs::tolerant`).
+fn defaulted_templates(program: &Program) -> Vec<(crate::item::Key, Vec<(ImmutableString, Ty)>)> {
+    let declared = program
+        .items
+        .iter()
+        .filter_map(|shell| match &shell.kind {
+            item::Kind::Struct(declared) => Some((declared.definition, &declared.generics[..])),
+            _ => None,
+        })
+        .collect::<BTreeMap<_, _>>();
+    let functions = program.items.iter().filter_map(|shell| match &shell.kind {
+        item::Kind::Function(definition) => Some((
+            shell.key.as_ref()?,
+            &definition.generics[..],
+            definition
+                .parameters
+                .iter()
+                .map(|parameter| &parameter.ty)
+                .chain(definition.output.as_ref())
+                .collect::<Vec<_>>(),
+        )),
+        _ => None,
+    });
+    let methods = program.methods.iter().map(|definition| {
+        (
+            definition.key(),
+            definition.generics(),
+            definition
+                .parameters()
+                .iter()
+                .map(|parameter| &parameter.ty)
+                .chain(std::iter::once(definition.output()))
+                .collect::<Vec<_>>(),
+        )
+    });
+    let mut templates = Vec::new();
+    for (key, generics, signature) in functions.chain(methods) {
+        if generics.is_empty() || !opened(key) || !program.instances.templates.contains_key(key) {
+            continue;
+        }
+        let mut candidates = generics
+            .iter()
+            .map(|generic| {
+                (
+                    generic.name.text.clone(),
+                    generic.position_defaults.to_vec(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        for ty in signature {
+            struct_position_defaults(ty, &declared, &mut candidates);
+        }
+        let fixed = fixed_defaults(&candidates);
+        if !fixed.is_empty() {
+            templates.push((key.clone(), fixed));
+        }
+    }
+    templates
+}
+
+/// Each parameter `ty` writes bare at a position whose struct declares a
+/// default there, with that default added to its `candidates`, as `Theme`
+/// of `-> Button<'a, Message, Theme>` takes `Button`'s `Theme =
+/// crate::Theme`.
+fn struct_position_defaults(
+    ty: &type_ref::Type,
+    declared: &BTreeMap<crate::type_def::Id, &[item::Generic]>,
+    candidates: &mut BTreeMap<ImmutableString, Vec<type_ref::Type>>,
+) {
+    let path = match ty {
+        type_ref::Type::Unit(_) => return,
+        type_ref::Type::Tuple { members, .. } => {
+            for member in members.iter() {
+                struct_position_defaults(member, declared, candidates);
+            }
+            return;
+        }
+        type_ref::Type::Reference { target, .. } => {
+            return struct_position_defaults(target, declared, candidates);
+        }
+        type_ref::Type::Path(path) => path,
+    };
+    let written = path
+        .arguments
+        .iter()
+        .filter_map(|argument| match argument {
+            type_ref::Argument::Type(ty) => Some(ty),
+            type_ref::Argument::Lifetime(_) => None,
+        })
+        .collect::<Vec<_>>();
+    for argument in &written {
+        struct_position_defaults(argument, declared, candidates);
+    }
+    let type_ref::Target::Script { definition, .. } = &path.target else {
+        return;
+    };
+    let Some(generics) = declared.get(definition) else {
+        return;
+    };
+    let named = generics
+        .iter()
+        .zip(&written)
+        .map(|(generic, ty)| (generic.name.text.clone(), (*ty).clone()))
+        .collect::<Vec<_>>();
+    for (generic, argument) in generics.iter().zip(&written) {
+        let (Some(default), type_ref::Type::Path(argument)) = (&generic.default, argument) else {
+            continue;
+        };
+        if argument.target != type_ref::Target::Parameter || !argument.arguments.is_empty() {
+            continue;
+        }
+        if let Some(found) = candidates.get_mut(&argument.name) {
+            found.push(substitute_parameters(default, &named));
+        }
+    }
+}
+
+/// The parameters `candidates` fix: each whose candidate defaults agree
+/// once the parameters they name are fixed, in turn, as long as one more
+/// is.
+fn fixed_defaults(
+    candidates: &BTreeMap<ImmutableString, Vec<type_ref::Type>>,
+) -> Vec<(ImmutableString, Ty)> {
+    let mut fixed = Vec::<(ImmutableString, type_ref::Type)>::new();
+    loop {
+        let mut grew = false;
+        for (name, defaults) in candidates {
+            if defaults.is_empty() || fixed.iter().any(|(done, _)| done == name) {
+                continue;
+            }
+            let at = defaults
+                .iter()
+                .map(|default| substitute_parameters(default, &fixed))
+                .collect::<Vec<_>>();
+            if at.iter().any(super::mentions_parameter) {
+                continue;
+            }
+            let first = Ty::from_resolved(&at[0]);
+            if at[1..]
+                .iter()
+                .all(|other| Ty::from_resolved(other) == first)
+            {
+                fixed.push((name.clone(), at[0].clone()));
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    fixed
+        .into_iter()
+        .map(|(name, ty)| (name, Ty::from_resolved(&ty)))
+        .collect()
 }
 
 /// Whether `key` is an item of an opened module's program module.
@@ -465,4 +630,53 @@ fn read_one(
         .expect_output(instance.output.as_ref())
         .and_then(|()| parser.parse_function_body(&instance));
     Some(finish(&mut parser, bound))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fixed_defaults, Ty};
+    use crate::resolve::type_ref::{Argument, Path, Target, Type};
+    use crate::{ImmutableString, Span};
+    use std::collections::BTreeMap;
+
+    fn path(name: &str, target: Target, arguments: Vec<Type>) -> Type {
+        Type::Path(Path {
+            name: name.into(),
+            target,
+            arguments: arguments.into_iter().map(Argument::Type).collect(),
+            span: Span::NONE,
+        })
+    }
+
+    /// A parameter whose defaults agree is fixed at them, one whose default
+    /// names another is fixed once that one is, one whose defaults disagree
+    /// stays open, and so does one with none (D1121.8).
+    #[test]
+    fn defaults_fix_a_parameter_only_where_they_agree() {
+        let int = || path("i64", Target::Builtin, Vec::new());
+        let float = || path("f64", Target::Builtin, Vec::new());
+        let parameter = |name: &str| path(name, Target::Parameter, Vec::new());
+        let candidates = [
+            ("A", vec![int(), int()]),
+            (
+                "B",
+                vec![path("Vec", Target::Builtin, vec![parameter("A")])],
+            ),
+            ("C", vec![int(), float()]),
+            ("D", vec![parameter("C")]),
+            ("E", Vec::new()),
+        ]
+        .into_iter()
+        .map(|(name, defaults)| (ImmutableString::from(name), defaults))
+        .collect::<BTreeMap<_, _>>();
+        let fixed = fixed_defaults(&candidates)
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(fixed.len(), 2, "{fixed:?}");
+        assert_eq!(fixed["A"], Ty::from_resolved(&int()));
+        assert_eq!(
+            fixed["B"],
+            Ty::from_resolved(&path("Vec", Target::Builtin, vec![int()]))
+        );
+    }
 }

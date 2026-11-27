@@ -479,6 +479,122 @@ pub(super) fn resolve(
     }
 }
 
+/// Each of `parameters` that `parsed` writes bare at a position of a type
+/// alias whose declaration defaults that position, with the default at the
+/// arguments written before it (D1121.8): `Theme` of `fn text<'a,
+/// Theme>(..) -> Text<'a, Theme>` takes `crate::Theme` from iced_widget's
+/// `type Text<'a, Theme = crate::Theme, ..>`. A default that names an
+/// argument still open names that parameter.
+pub(super) fn alias_position_defaults(
+    parsed: &item::type_ref::Type,
+    parameters: &[ImmutableString],
+    (types, host): (&BTreeMap<ImmutableString, Target>, &host::Registry),
+    #[cfg(feature = "rust-import")] native: Option<super::native::Site<'_>>,
+    found: &mut Vec<(ImmutableString, Type)>,
+) {
+    let path = match parsed {
+        item::type_ref::Type::Unit(_) => return,
+        item::type_ref::Type::Tuple { members, .. } => {
+            for member in members.iter() {
+                alias_position_defaults(
+                    member,
+                    parameters,
+                    (types, host),
+                    #[cfg(feature = "rust-import")]
+                    native,
+                    found,
+                );
+            }
+            return;
+        }
+        item::type_ref::Type::Reference { target, .. } => {
+            return alias_position_defaults(
+                target,
+                parameters,
+                (types, host),
+                #[cfg(feature = "rust-import")]
+                native,
+                found,
+            );
+        }
+        item::type_ref::Type::Path(path) => path,
+    };
+    let written_arguments = path
+        .segments
+        .iter()
+        .flat_map(|segment| segment.arguments.iter())
+        .filter_map(|argument| match argument {
+            item::type_ref::Argument::Type(ty) => Some(ty),
+            item::type_ref::Argument::Lifetime(_) => None,
+        })
+        .collect::<Vec<_>>();
+    for argument in &written_arguments {
+        alias_position_defaults(
+            argument,
+            parameters,
+            (types, host),
+            #[cfg(feature = "rust-import")]
+            native,
+            found,
+        );
+    }
+    let Ok(scoped) = through_scope(path.clone(), types) else {
+        return;
+    };
+    let scoped = std_reexported(scoped, host);
+    let written = scoped
+        .segments
+        .iter()
+        .map(|segment| segment.name.text.as_str())
+        .collect::<Vec<_>>()
+        .join("::");
+    let host_alias = (!types.contains_key(written.as_str()))
+        .then(|| match host.entry(&super::std_reexport(&written, host)) {
+            Some(host::Entry::TypeAlias(alias)) => Alias::host(alias, host, path.span),
+            _ => None,
+        })
+        .flatten();
+    let alias = match (&host_alias, types.get(written.as_str())) {
+        (Some(alias), _) | (None, Some(Target::Alias(alias))) => alias,
+        _ => return,
+    };
+    for (index, argument) in written_arguments.iter().enumerate() {
+        let item::type_ref::Type::Path(argument) = argument else {
+            continue;
+        };
+        let [segment] = &*argument.segments else {
+            continue;
+        };
+        if argument.global
+            || !segment.arguments.is_empty()
+            || !parameters.contains(&segment.name.text)
+        {
+            continue;
+        }
+        let Some(Some(default)) = alias.defaults.get(index) else {
+            continue;
+        };
+        let Ok(before) = written_arguments[..index]
+            .iter()
+            .map(|ty| {
+                resolve(
+                    (*ty).clone(),
+                    types,
+                    host,
+                    #[cfg(feature = "rust-import")]
+                    native,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            continue;
+        };
+        let mut default = default.clone();
+        substitute(&mut default, &alias.params[..index], &before, path.span);
+        found.push((segment.name.text.clone(), default));
+    }
+}
+
 /// `S::Ok` where `S` is a dependency's trait method's type parameter, which
 /// names the opaque type native code fills it with (`resolve::
 /// opaque_generics`): the opaque type of its associated type (#593).

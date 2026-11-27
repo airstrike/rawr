@@ -278,6 +278,13 @@ pub(crate) struct Generic {
     /// lifted parameter is: a call checks the bounds of the type, and the
     /// body assumes them.
     pub fixed: Option<type_ref::Type>,
+    /// The default of each position a function's signature writes this
+    /// parameter bare at, read through the alias declaring it there, as
+    /// `Theme` of `fn text<'a, Theme>(..) -> Text<'a, Theme>` takes
+    /// `crate::Theme` from iced_widget's `type Text<'a, Theme =
+    /// crate::Theme, ..>` (D1121.8). A default may name another parameter.
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    pub position_defaults: Box<[type_ref::Type]>,
 }
 
 impl Generic {

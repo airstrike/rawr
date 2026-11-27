@@ -1595,17 +1595,41 @@ fn resolve_aliases<P: std::borrow::Borrow<crate::item::Parsed>>(
             for generic in alias.generics.iter() {
                 scope.insert(generic.name.text.clone(), type_ref::Target::Parameter);
             }
+            // `type Text<'a, Theme = crate::Theme>`: each default, which
+            // may name the parameters before it.
+            let defaults = alias
+                .generics
+                .iter()
+                .map(|generic| {
+                    generic
+                        .default
+                        .clone()
+                        .map(|default| {
+                            type_ref::resolve(
+                                default,
+                                &scope,
+                                host,
+                                #[cfg(feature = "rust-import")]
+                                None,
+                            )
+                        })
+                        .transpose()
+                })
+                .collect::<Result<Box<[_]>, _>>();
             match type_ref::resolve(
                 alias.target.clone(),
                 &scope,
                 host,
                 #[cfg(feature = "rust-import")]
                 None,
-            ) {
-                Ok(target) => {
+            )
+            .and_then(|target| Ok((target, defaults?)))
+            {
+                Ok((target, defaults)) => {
                     if let Some(type_ref::Target::Alias(declared)) = types.get_mut(&alias.name.text)
                     {
                         declared.target = Some(Box::new(target));
+                        declared.defaults = defaults;
                     }
                 }
                 Err(error) => {
@@ -3114,6 +3138,43 @@ fn facade_traits(
         .collect()
 }
 
+/// The default of each position a signature's `parameters` and `output`
+/// write one of `generics` bare at, read through the alias declaring it
+/// there (`type_ref::alias_position_defaults`), each by its parameter.
+fn position_defaults(
+    (parameters, output): (
+        &[crate::item::Parameter],
+        Option<&crate::item::type_ref::Type>,
+    ),
+    generics: &[item::Generic],
+    scope: (
+        &BTreeMap<ImmutableString, type_ref::Target>,
+        &host::Registry,
+    ),
+    #[cfg(feature = "rust-import")] native: Option<native::Site<'_>>,
+) -> Vec<(ImmutableString, type_ref::Type)> {
+    let names = generics
+        .iter()
+        .map(|generic| generic.name.text.clone())
+        .collect::<Vec<_>>();
+    let mut found = Vec::new();
+    for written in parameters
+        .iter()
+        .map(|parameter| &parameter.ty)
+        .chain(output)
+    {
+        type_ref::alias_position_defaults(
+            written,
+            &names,
+            scope,
+            #[cfg(feature = "rust-import")]
+            native,
+            &mut found,
+        );
+    }
+    found
+}
+
 fn resolve_function(
     mut parsed: crate::item::Function,
     source: program::source::Id,
@@ -3154,6 +3215,13 @@ fn resolve_function(
         native,
     )?;
     let types = scope.as_ref().unwrap_or(types);
+    let position_defaults = position_defaults(
+        (&parsed.parameters, parsed.output.as_ref()),
+        &generics,
+        (types, host),
+        #[cfg(feature = "rust-import")]
+        native,
+    );
 
     let mut parameters = Vec::with_capacity(parsed.parameters.len());
     let mut parameter_names = BTreeMap::new();
@@ -3230,6 +3298,11 @@ fn resolve_function(
 
     let mut generics = generics;
     for generic in &mut generics {
+        generic.position_defaults = position_defaults
+            .iter()
+            .filter(|(name, _)| *name == generic.name.text)
+            .map(|(_, default)| default.clone())
+            .collect();
         if let Some(bounds) = crate_bounded.get(&generic.name.text) {
             generic.native_traits = native_traits(bounds, host);
             generic.crate_bounds = bounds
@@ -5990,6 +6063,7 @@ fn generic_scope(
             crate_bounds: Box::default(),
             lifted: parameter.lifted,
             fixed: None,
+            position_defaults: Box::default(),
         });
     }
     // `trait Add<Rhs = Self>`: a default may name `Self` and the earlier
@@ -7741,4 +7815,63 @@ mod tests {
     }
 
     struct Column;
+
+    /// A function's parameter written bare where an alias defaults the
+    /// position takes the alias's default there, at the arguments written
+    /// before it (D1121.8): `T` of `label` takes `Plain` from `Labeled`, and
+    /// `U` of `pair` takes `Wrapped<T>` from `Paired`'s second position.
+    /// Each position counts, so `both`'s `T` has two defaults to agree on.
+    #[test]
+    fn a_parameter_at_an_aliases_defaulted_position_takes_its_default() {
+        let engine = Engine::new();
+        let unit = engine
+            .parse_unit(
+                "struct Plain; struct Other; struct Wrapped<T>(T); struct Label<T>(T); \
+                 struct Pair<T, U>(T, U);
+                 type Labeled<T = Plain> = Label<T>;
+                 type Marked<T = Other> = Label<T>;
+                 type Paired<T, U = Wrapped<T>> = Pair<T, U>;
+                 fn label<T>(value: T) -> Labeled<T> { Label(value) }
+                 fn pair<T, U>(pair: Paired<T, U>) -> Paired<T, U> { pair }
+                 fn both<T>(value: Labeled<T>) -> Marked<T> { value }",
+            )
+            .unwrap();
+        let program = resolve(unit, &host::Registry::new()).unwrap();
+        let defaults = |name: &str| {
+            program
+                .items()
+                .iter()
+                .find_map(|shell| match &shell.kind {
+                    Kind::Function(function) if function.name.text == name => Some(
+                        function
+                            .generics
+                            .iter()
+                            .map(|generic| {
+                                let names = generic
+                                    .position_defaults
+                                    .iter()
+                                    .map(|default| format!("{default:?}"))
+                                    .collect::<Vec<_>>();
+                                (generic.name.text.to_string(), names)
+                            })
+                            .collect::<Vec<_>>(),
+                    ),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let label = defaults("label");
+        assert_eq!(label[0].1.len(), 1, "{label:?}");
+        assert!(label[0].1[0].contains("\"Plain\""), "{label:?}");
+        let pair = defaults("pair");
+        assert!(pair[0].1.is_empty(), "{pair:?}");
+        assert_eq!(pair[1].1.len(), 2, "{pair:?}");
+        assert!(
+            pair[1].1[0].contains("\"Wrapped\"") && pair[1].1[0].contains("\"T\""),
+            "{pair:?}"
+        );
+        let both = defaults("both");
+        assert_eq!(both[0].1.len(), 2, "{both:?}");
+        assert!(both[0].1[0].contains("\"Plain\"") && both[0].1[1].contains("\"Other\""));
+    }
 }

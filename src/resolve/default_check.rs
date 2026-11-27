@@ -140,6 +140,7 @@ fn check(
         lifted: false,
         constant: None,
         fixed: None,
+        position_defaults: Box::default(),
     };
     let generics = std::iter::once(bounded)
         .chain(declared.generics.iter().cloned())

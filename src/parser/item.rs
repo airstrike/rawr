@@ -3847,10 +3847,11 @@ fn parse_generics(
             } else {
                 Vec::new()
             };
-            // `Rhs = Self`: a default type, which only traits take.
+            // `Rhs = Self`: a default type. One that ends in `>>`, as
+            // `U = Wrapped<T>>`, closes the list with its second `>`.
             let default = if split.is_none() && matches!(input.peek(), Some((Token::Equals, _))) {
                 input.next();
-                Some(parse_type(input)?)
+                Some(parse_type_split(input, &mut split)?)
             } else {
                 None
             };
