@@ -33,6 +33,7 @@ fn symbolic_imported(
         &engine.host_registry.share(),
         &mut allocation,
         None,
+        &|_| false,
     )
     .map(|output| output.uses)
 }

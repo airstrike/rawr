@@ -382,6 +382,7 @@ impl crate::Engine {
             &registry,
             &mut allocation,
             kept.map(Kept::lowerings),
+            &|miss| refuses(miss, &paths),
         ) {
             Ok(uses) => match unresolved_uses(&sources, &unresolved) {
                 Some(error) => return Err(error),
@@ -1638,16 +1639,12 @@ fn diagnostic_path(error: &crate::resolve::Error) -> Option<(String, ImportedNam
     }
 }
 
-fn imported_lowering_report(
-    evidence: &crate::resolve::LoweringEvidence,
-    error: &crate::ParseError,
-    sources: &[diagnostic::Source],
-    paths: &ImportedPaths<'_>,
-    project: &std::path::Path,
-) -> Result<Option<diagnostic::Report>, diagnostic::Error> {
-    let crate::ParseErrorType::Resolution(resolution) = error.err_type() else {
-        return Ok(None);
-    };
+/// The crate items `resolution` names that the importer saw, whose
+/// outcomes say why the check can't take them.
+fn resolution_outcomes<'contract>(
+    resolution: &crate::resolve::Error,
+    paths: &'contract ImportedPaths<'contract>,
+) -> Result<Vec<rawr_import::classify::Outcome<'contract>>, diagnostic::Error> {
     let mut outcomes = match diagnostic_path(resolution) {
         Some((path, namespace)) => diagnostic_outcomes(paths, &path, namespace)?,
         None => Vec::new(),
@@ -1660,6 +1657,31 @@ fn imported_lowering_report(
             .map_err(|_| diagnostic::Error::Allocation)?;
         outcomes.extend(retained);
     }
+    Ok(outcomes)
+}
+
+/// Whether `miss` names a crate item the importer was asked for and
+/// refuses (`refusal`), so asking again gives nothing new. A crate-source
+/// binding that misses one binds nothing (D1120.4).
+fn refuses(miss: &crate::resolve::Error, paths: &ImportedPaths<'_>) -> bool {
+    resolution_outcomes(miss, paths).is_ok_and(|outcomes| {
+        outcomes
+            .into_iter()
+            .any(|outcome| refusal(outcome, paths).is_some())
+    })
+}
+
+fn imported_lowering_report(
+    evidence: &crate::resolve::LoweringEvidence,
+    error: &crate::ParseError,
+    sources: &[diagnostic::Source],
+    paths: &ImportedPaths<'_>,
+    project: &std::path::Path,
+) -> Result<Option<diagnostic::Report>, diagnostic::Error> {
+    let crate::ParseErrorType::Resolution(resolution) = error.err_type() else {
+        return Ok(None);
+    };
+    let outcomes = resolution_outcomes(resolution, paths)?;
     if outcomes.is_empty() {
         return Ok(None);
     }

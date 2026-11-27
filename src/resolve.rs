@@ -613,9 +613,10 @@ pub(crate) fn lower_imported(
     host: &crate::Shared<host::Registry>,
     allocation: &mut rawr_import::contract::Allocation,
     mut kept: Option<&mut lower_nominal::Lowerings>,
+    refused: &dyn Fn(&Error) -> bool,
 ) -> Result<lower_nominal::ImportedOutput, ImportedFailure> {
     lower_nominal::reveal(engine, program, host, allocation, kept.as_deref_mut())?;
-    lower_nominal::imported(engine, program, host, allocation, kept)
+    lower_nominal::imported(engine, program, host, allocation, kept, refused)
 }
 
 /// Files a host ships with the programs it runs, by the exact path a

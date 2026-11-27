@@ -119,6 +119,7 @@ fn parity(engine: &Engine, source: &str) -> (crate::program::Executable, Importe
         &engine.host_registry.share(),
         &mut symbolic_allocation,
         None,
+        &|_| false,
     )
     .unwrap_or_else(|failure| panic!("symbolic fixture: {}", failure.into_error()));
     let mut actual_allocation = host::TestImportAllocation::default();

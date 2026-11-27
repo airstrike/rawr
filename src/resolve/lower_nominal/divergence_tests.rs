@@ -4399,6 +4399,7 @@ fn crate_lowered(source: &str) -> String {
         &engine.host_registry.share(),
         &mut allocation,
         None,
+        &|_| false,
     ) {
         Ok(_) => String::new(),
         Err(failure) => {

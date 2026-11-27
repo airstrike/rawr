@@ -36,6 +36,7 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
     host: &Shared<crate::host::Registry>,
     allocation: &mut A,
     mut kept: Option<&mut kept::Lowerings>,
+    refused: &dyn Fn(&Error) -> bool,
 ) -> Result<ImportedOutput, crate::resolve::ImportedFailure> {
     let runtime = crate::program::model::Model::new(crate::program::GenerationId::issue(), program)
         .mirroring(program, host);
@@ -130,9 +131,10 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
         // A function that binds a crate-source module's concrete item
         // binds nothing when rawr can't hold the item: nothing calls it,
         // and interpreted code that reaches the item fails at its call. A
-        // miss is asked for, as any body's is.
+        // miss is asked for, as any body's is, and one the importer was
+        // asked for and refuses (`refused`) binds nothing too.
         if let Err(error) = &lowered
-            && LoweringFailure::miss_of(error).is_none()
+            && LoweringFailure::miss_of(error).is_none_or(refused)
             && checked.key.is_some_and(|key| {
                 crate::package::crate_source::is_binding(key.modules(), key.name())
             })
