@@ -5,6 +5,8 @@
 //! and never less: reach may visit an item a program never runs, and
 //! never misses one it does.
 
+use std::collections::BTreeSet;
+
 use crate::package::polyglot::Token;
 
 /// What one item's text writes.
@@ -189,7 +191,7 @@ impl Written {
         tokens: &[(Token<'_>, usize)],
         at: usize,
         parameters: &[String],
-        locals: &[&str],
+        locals: &BTreeSet<&str>,
         first: &str,
     ) -> usize {
         let mut segments = vec![first.to_owned()];
@@ -232,7 +234,13 @@ impl Written {
     /// Keeps a path, but one that starts at a type parameter or a local,
     /// which names a member of what the parameter is (`T::default()`) or
     /// nothing of an item.
-    fn record(&mut self, segments: Vec<String>, used: Use, parameters: &[String], locals: &[&str]) {
+    fn record(
+        &mut self,
+        segments: Vec<String>,
+        used: Use,
+        parameters: &[String],
+        locals: &BTreeSet<&str>,
+    ) {
         let Some(first) = segments.first() else {
             return;
         };
@@ -244,7 +252,7 @@ impl Written {
         }
         if segments.len() == 1
             && used == Use::Other
-            && (locals.contains(&first.as_str()) || matches!(first.as_str(), "self" | "_"))
+            && (locals.contains(first.as_str()) || matches!(first.as_str(), "self" | "_"))
         {
             return;
         }
@@ -255,8 +263,8 @@ impl Written {
 /// The names a pattern binds in `tokens`: a `let`'s, a closure's and a
 /// function's parameters, a `for` loop's and a match arm's. A name only
 /// a local is never an item's path; a call of it may be an item's.
-fn locals<'t>(tokens: &[(Token<'t>, usize)]) -> Vec<&'t str> {
-    let mut locals = Vec::new();
+fn locals<'t>(tokens: &[(Token<'t>, usize)]) -> BTreeSet<&'t str> {
+    let mut locals = BTreeSet::new();
     for (index, (token, _)) in tokens.iter().enumerate() {
         let next = tokens.get(index + 1).map(|(token, _)| *token);
         match (token, next) {
@@ -267,16 +275,18 @@ fn locals<'t>(tokens: &[(Token<'t>, usize)]) -> Vec<&'t str> {
                         .checked_sub(1)
                         .is_none_or(|before| tokens[before].0 != Token::Punct(b':')) =>
             {
-                locals.push(*name);
+                locals.insert(*name);
             }
             (Token::Ident("let" | "for" | "mut" | "ref", _), Some(Token::Ident(name, _))) => {
-                locals.push(name);
+                locals.insert(name);
             }
-            (Token::Punct(b'|'), Some(Token::Ident(name, _))) => locals.push(name),
+            (Token::Punct(b'|'), Some(Token::Ident(name, _))) => {
+                locals.insert(name);
+            }
             (Token::Punct(b','), Some(Token::Ident(name, _)))
                 if tokens.get(index + 2).map(|(token, _)| *token) == Some(Token::Punct(b'|')) =>
             {
-                locals.push(name);
+                locals.insert(name);
             }
             _ => {}
         }
