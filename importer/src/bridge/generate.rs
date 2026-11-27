@@ -15217,7 +15217,7 @@ fn render_adapter_steps(
                             let copied = copied_back(signature, substitutions)?;
                             writeln!(
                                 output,
-                                "    let _ = receiver_given;\n    let receiver_copy = Dynamic::from(ImmutableString::from(receiver_place));\n    let given = (|| -> Result<Dynamic, Error> {{\n{given}    }})()?;\n    Ok(Dynamic::from_array(vec![given, receiver_copy{copied}]))"
+                                "    let _ = receiver_given;\n    let receiver_copy = Dynamic::from(ImmutableString::from(receiver_place));\n    let given = (|| -> Result<Dynamic, Error> {{\n{given}    }})()?;\n    let given = attest_read(arguments.arena, given, &output_witness())?;\n    Ok(Dynamic::from_array(vec![given, receiver_copy{copied}]))"
                             )
                             .map_err(request::unwritable)?;
                         }
@@ -24901,6 +24901,10 @@ fn render_give_with(
         );
     }
     // The call's value, then each `&mut` array it changed (D558 slice 2).
+    // The value takes the call's output witness here: the runner attests
+    // only an output that is a native value itself, never one in this
+    // list, as `tally_of(&mut note)` gives a `Tally` beside the program's
+    // `Note` it took through its proxy.
     let mut given = Vec::new();
     render_give(
         &substituted(signature.output(), signature, substitutions)?,
@@ -24910,7 +24914,7 @@ fn render_give_with(
     let given = String::from_utf8(given).map_err(request::unwritable)?;
     writeln!(
         output,
-        "    let given = (|| -> Result<Dynamic, Error> {{\n{given}    }})()?;\n    Ok(Dynamic::from_array(vec![given{copied}]))"
+        "    let given = (|| -> Result<Dynamic, Error> {{\n{given}    }})()?;\n    let given = attest_read(arguments.arena, given, &output_witness())?;\n    Ok(Dynamic::from_array(vec![given{copied}]))"
     )
     .map_err(request::unwritable)
 }
