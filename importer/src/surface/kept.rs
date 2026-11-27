@@ -55,6 +55,16 @@ impl Kept {
             .filter(|kept| kept.schema == SCHEMA)
     }
 
+    /// Whether the runner this demand names holds `identity`, an item or
+    /// an instance at its types (D1120.2).
+    #[must_use]
+    pub fn holds(&self, identity: &identity::Identity) -> bool {
+        self.stored
+            .entries
+            .iter()
+            .any(|entry| entry.identity == *identity)
+    }
+
     /// Whether `key` names the kept runner.
     #[must_use]
     pub fn names(&self, key: &BuildRequestKey) -> bool {

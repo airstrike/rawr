@@ -4552,10 +4552,11 @@ fn a_program_value_boxed_as_a_crate_object_with_no_stand_in_fails_at_check() {
 }
 
 /// A crate's generic impl of its trait for a concrete crate type, `impl<M>
-/// Diffed<M> for Label` in a module the program opens, runs from source at
-/// the program's `Note` over native labels, as cargo runs it, and the
-/// runner binds no instance of it: iced's `impl<Message, ..> Widget<..>
-/// for Text` at the program's message is the same.
+/// Diffed<M> for Label`, at the program's `Note` over native labels, runs
+/// as cargo runs it. The program's `Note` meets the impl's bounds through
+/// its stand-in, which forwards the program's own `Diffed` impl (D594), so
+/// the instance is native at the stand-in (D1120.2): iced's `impl<Message,
+/// ..> Widget<..> for Text` at the program's message is the same.
 #[test]
 fn a_crate_generic_impl_for_a_crate_type_runs_from_source_at_the_programs_arguments() {
     let root = lane(Some("tinted_marked.rs"));
@@ -4582,12 +4583,6 @@ fn a_crate_generic_impl_for_a_crate_type_runs_from_source_at_the_programs_argume
     let (rawr, cargo) = (output(rawr), output(cargo));
     assert_eq!(rawr, cargo);
     assert_eq!(rawr, "[\"calm\", \"deep\"]\n[\"note\"]\n[calm]\n[[deep]]\n");
-    let adapters = root.join("target/rawr/runner/rawr-crates/adapters-events/src");
-    let mut bound = String::new();
-    for entry in fs::read_dir(&adapters).into_iter().flatten() {
-        bound.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
-    }
-    assert!(!bound.contains("Diffed"), "Diffed is bound:\n{bound}");
 }
 
 /// A crate impl's generic body calls its parameter's bound method,

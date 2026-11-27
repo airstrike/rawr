@@ -10948,6 +10948,26 @@ main();
 }
 
 #[test]
+fn an_impl_iterator_adds_its_bare_iterator_kin() {
+    // `impl DoubleEndedIterator<Item = T> + ExactSizeIterator`, as a
+    // crate's slice walk writes it: the added trait's `Item` is the first's.
+    let output = printed(
+        r#"
+fn ends(v: &[i32]) -> impl DoubleEndedIterator<Item = i32> + ExactSizeIterator + '_ {
+    v.iter().copied()
+}
+fn main() {
+    let v = vec![1, 2, 3];
+    let back: Vec<i32> = ends(&v).rev().collect();
+    println!("{back:?}");
+}
+main();
+"#,
+    );
+    assert_eq!(output, "[3, 2, 1]\n");
+}
+
+#[test]
 fn an_iterator_has_peekable_and_double_ended_methods_only_where_std_gives_them() {
     // `peek` is `Peekable`'s own, and `next_back` and `rev` need a
     // `DoubleEndedIterator`: `v.iter()` has no `peek`, a `take_while` no

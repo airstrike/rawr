@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 pub(crate) struct Last {
     /// The Rust paths its API was resolved for, sorted.
     paths: Vec<Box<str>>,
-    kept: rawr_import::surface::Kept,
+    kept: std::sync::Arc<rawr_import::surface::Kept>,
 }
 
 impl Last {
@@ -32,6 +32,12 @@ impl Last {
     /// The runner's native items.
     pub(crate) fn kept(&self) -> &rawr_import::surface::Kept {
         &self.kept
+    }
+
+    /// The runner's native items, shared with a check that asks whether
+    /// the runner holds each crate generic use (D1120.2).
+    pub(crate) fn shared(&self) -> std::sync::Arc<rawr_import::surface::Kept> {
+        std::sync::Arc::clone(&self.kept)
     }
 }
 
@@ -93,5 +99,8 @@ pub(crate) fn load_in(rawr: &Path) -> Option<Last> {
         .collect::<Vec<_>>();
     paths.sort_unstable();
     paths.dedup();
-    Some(Last { paths, kept })
+    Some(Last {
+        paths,
+        kept: std::sync::Arc::new(kept),
+    })
 }

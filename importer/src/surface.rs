@@ -818,6 +818,14 @@ impl<'contract, B> Compiler<'contract, B> {
         Ok(())
     }
 
+    /// The identity of the item or instance required last, which a
+    /// check asks the last runner about (D1120.2).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn last_identity(&self) -> Option<&identity::Identity> {
+        self.entries.last().map(|entry| &entry.identity)
+    }
+
     /// Canonically sort, deduplicate, encode, and seal this symbolic demand.
     pub fn seal(mut self) -> Result<Demand<Sealed, B>, Error> {
         self.entries.sort_unstable();

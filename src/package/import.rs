@@ -285,6 +285,8 @@ impl crate::Engine {
         let crate_program = super::crate_source::interpreted::Program::of(&graph);
         #[cfg(not(target_arch = "wasm32"))]
         let crate_indexes = kept.as_deref().and_then(Kept::crate_indexes);
+        #[cfg(not(target_arch = "wasm32"))]
+        let runner = kept.as_deref().and_then(Kept::runner).cloned();
         let resolved = expanded.and_then(|()| crate::resolve::package::resolve(graph, &registry));
         let mut program = match resolved {
             Ok(program) => program,
@@ -550,6 +552,9 @@ impl crate::Engine {
                 return Err(grew);
             }
         }
+        // The crate generic uses the last runner doesn't hold (D1120.2).
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut unheld = Vec::new();
         for used in symbolic.uses {
             // The script's impls for the script types the instance takes,
             // which cross with them (D594).
@@ -637,6 +642,8 @@ impl crate::Engine {
                     })?;
                 continue;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            let asked = runner.as_ref().map(|_| used.clone());
             let mut functions = Vec::new();
             functions
                 .try_reserve_exact(used.functions.len())
@@ -784,6 +791,31 @@ impl crate::Engine {
                         used.span,
                     )
                 })?;
+            #[cfg(not(target_arch = "wasm32"))]
+            if let (Some(runner), Some(asked), Some(identity)) =
+                (&runner, asked, compiler.last_identity())
+                && !runner.holds(identity)
+            {
+                unheld.push(asked);
+            }
+        }
+        // A later save runs from source each crate generic use the
+        // runner doesn't hold, rather than building another runner
+        // (D1120.2). A use of a native item still asks for one.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(crate_program) = &crate_program
+            && !unheld.is_empty()
+        {
+            let interpreted = super::crate_source::interpreted::of_uses(
+                crate_program,
+                &unheld,
+                || crate_indexes.and_then(|find| find()),
+                |_| false,
+                |_| false,
+            );
+            if let Some(grew) = next_round(&project, &crate_source_key, &interpreted) {
+                return Err(grew);
+            }
         }
 
         snapshot

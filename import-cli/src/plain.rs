@@ -974,6 +974,9 @@ fn prepare_resolving(
                 };
                 // The crates' indexes are kept in rawr's home (D1120.4).
                 checked.find_crate_indexes(rawr_import::bindings::format::crate_indexes_here);
+                // A crate generic use the last runner doesn't hold runs
+                // from source rather than building another (D1120.2).
+                checked.hold_runner(last.as_ref().map(crate::runner_demand::Last::shared));
                 let (api, classification) = match kept_api {
                     Some(kept) => (
                         kept.graph(api).map_err(Error::cache)?,

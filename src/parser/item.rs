@@ -5868,7 +5868,7 @@ fn parse_iterator_type(
             continue;
         }
         let extra = parse_path_split(input, split)?;
-        if !is_auto_trait(&extra) {
+        if !is_auto_trait(&extra) && !(name == type_ref::ITER_TYPE && is_iterator_kin(&extra)) {
             return Err(PERR::BadInput(crate::LexError::ImproperSymbol(
                 "+".into(),
                 "only lifetimes and auto traits can be added to `impl Iterator`".into(),
@@ -5881,6 +5881,24 @@ fn parse_iterator_type(
 }
 
 /// The builtin iterator type `name` of `item`.
+/// A bare iterator trait another iterator trait's `impl` adds, as
+/// `impl DoubleEndedIterator<Item = T> + ExactSizeIterator`: its `Item` is
+/// the first trait's, and Rawr's iterator is each of them.
+fn is_iterator_kin(path: &type_ref::Path) -> bool {
+    let Some((last, prefix)) = path.segments.split_last() else {
+        return false;
+    };
+    last.arguments.is_empty()
+        && matches!(
+            last.name.text.as_str(),
+            "Iterator" | "DoubleEndedIterator" | "ExactSizeIterator" | "FusedIterator"
+        )
+        && prefix.iter().all(|segment| {
+            segment.arguments.is_empty()
+                && matches!(segment.name.text.as_str(), "std" | "core" | "iter")
+        })
+}
+
 fn iterator_type(name: &str, item: type_ref::Type, span: Span) -> type_ref::Type {
     type_ref::Type::Path(type_ref::Path {
         segments: Box::new([type_ref::Segment {

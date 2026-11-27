@@ -16,6 +16,9 @@ pub struct Kept {
     /// What finds the directory the crates' indexes are kept in (D1120.4),
     /// which a check calls only when it reads a crate's index.
     crate_indexes: Option<fn() -> Option<std::path::PathBuf>>,
+    /// The native items of the runner the program last ran on, which a
+    /// check asks whether it holds each crate generic use (D1120.2).
+    runner: Option<std::sync::Arc<rawr_import::surface::Kept>>,
 }
 
 /// One registry with a contract's facades installed.
@@ -53,6 +56,21 @@ impl Kept {
     #[doc(hidden)]
     pub fn find_crate_indexes(&mut self, find: fn() -> Option<std::path::PathBuf>) {
         self.crate_indexes = Some(find);
+    }
+
+    /// Ask `runner`, the native items of the runner the program last ran
+    /// on, whether it holds each crate generic use a check settles
+    /// (D1120.2): a use it doesn't hold runs from source the next round.
+    /// `None` on a start with no runner, which builds one from the
+    /// program's own demand.
+    #[doc(hidden)]
+    pub fn hold_runner(&mut self, runner: Option<std::sync::Arc<rawr_import::surface::Kept>>) {
+        self.runner = runner;
+    }
+
+    /// The native items of the runner the program last ran on.
+    pub(super) fn runner(&self) -> Option<&std::sync::Arc<rawr_import::surface::Kept>> {
+        self.runner.as_ref()
     }
 
     /// What finds the directory the crates' indexes are kept in.
