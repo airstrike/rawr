@@ -130,6 +130,22 @@ impl Reach {
         walk.into_reach()
     }
 
+    /// What the generic items of the packages the program's direct
+    /// dependencies make nameable reach through every body that may run
+    /// from source, in any package: D1121.5's linked set, a function of
+    /// the configuration alone. On iced it is 67 packages and 13k items,
+    /// so the runner links the program's own set (`linked`) and rebuilds
+    /// an owning crate a later save first needs; this walk measures it.
+    #[cfg(test)]
+    pub(crate) fn configured(crates: &Crates) -> Self {
+        let mut walk = Walk::new(crates, Follow::Generic);
+        for package_index in crates.nameable_packages() {
+            walk.seed_generic(package_index);
+        }
+        walk.run();
+        walk.into_reach()
+    }
+
     fn walked(crates: &Crates, follow: Follow) -> Self {
         let mut walk = Walk::new(crates, follow);
         walk.seed();

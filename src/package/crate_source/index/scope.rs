@@ -119,6 +119,57 @@ impl Crates {
         })
     }
 
+    /// The packages whose items the program's direct dependencies make
+    /// nameable, by their indexes in the graph: each direct dependency, and
+    /// each package a public module of one reaches by a public `use`, in
+    /// turn, as iced's `pub use iced_widget::*` makes iced_widget's
+    /// nameable (D1121.5).
+    #[cfg(test)]
+    pub(crate) fn nameable_packages(&self) -> std::collections::BTreeSet<usize> {
+        let mut packages = std::collections::BTreeSet::new();
+        let mut modules = std::collections::BTreeSet::new();
+        let mut pending = self
+            .graph
+            .dependencies_of(self.root)
+            .map(|(_, index)| self.root_of(index))
+            .collect::<Vec<_>>();
+        while let Some(module) = pending.pop() {
+            if !modules.insert(module) {
+                continue;
+            }
+            packages.insert(module.package);
+            let package = self.package(module.package);
+            let declared = &package.modules[module.module];
+            for item in &declared.items {
+                if item.kind == Kind::Module
+                    && item.visibility == Visibility::Public
+                    && let Some(child) = item.module
+                {
+                    pending.push(ModuleId {
+                        package: module.package,
+                        module: child,
+                    });
+                }
+            }
+            for import in &declared.imports {
+                if import.visibility != Visibility::Public {
+                    continue;
+                }
+                let reached = self
+                    .resolve(module, &import.path, Namespace::Type)
+                    .or_else(|| self.resolve(module, &import.path, Namespace::Value));
+                match reached {
+                    Some(Resolved::Module(target)) => pending.push(target),
+                    Some(Resolved::Item(item)) | Some(Resolved::Member(item, _)) => {
+                        packages.insert(item.module.package);
+                    }
+                    None => {}
+                }
+            }
+        }
+        packages
+    }
+
     /// The package the program names `name` by, of its own dependencies.
     pub(crate) fn program_dependency(&self, name: &str) -> Option<usize> {
         self.graph.dependency_named(self.root, name)

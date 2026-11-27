@@ -122,11 +122,34 @@ fn the_linked_walk_reads_no_crate_body() {
     );
 }
 
+/// The configuration's walk (D1121.5) reaches the generic items of the
+/// program's direct dependencies whether the program names them or not,
+/// and what their bodies name, as the concrete helper `darken` that
+/// `shade` calls.
+#[test]
+fn the_configured_walk_reaches_what_no_program_names() {
+    let main =
+        include_str!("../../../../import-cli/tests/fixtures/crossing/variants/tinted_shaded.rs");
+    let items = walked("configured", main, Reach::configured);
+    for expected in ["tinted::shade+", "tinted::draw+", "tinted::darken"] {
+        assert!(
+            items.iter().any(|item| item == expected),
+            "{expected} in {items:#?}"
+        );
+    }
+    // `Tally::of` is a generic method of the module, which no call names.
+    assert!(
+        items.iter().any(|item| item.ends_with("::of+")),
+        "{items:#?}"
+    );
+}
+
 /// What the program at `$RAWR_REACH_PROJECT` (a Cargo package whose
 /// program is `src/main.rs`, or the file `$RAWR_REACH_MAIN`) reaches,
 /// with the time it took, each package's index kept under
 /// `$RAWR_REACH_STORE` when it is set, through the linked set's walk when
-/// `$RAWR_REACH_LINKED` is set. A measurement, run by hand.
+/// `$RAWR_REACH_LINKED` is set, or the configuration's (D1121.5) when
+/// `$RAWR_REACH_CONFIGURED` is. A measurement, run by hand.
 #[test]
 #[ignore = "measures a project named by the environment"]
 fn measure() {
@@ -142,7 +165,9 @@ fn measure() {
     let graph = located::graph(&project.join("Cargo.toml")).expect("cargo metadata");
     let graphed = started.elapsed();
     let crates = Crates::new(graph, &[(Vec::new(), main, &text)], store).unwrap();
-    let reach = if std::env::var_os("RAWR_REACH_LINKED").is_some() {
+    let reach = if std::env::var_os("RAWR_REACH_CONFIGURED").is_some() {
+        Reach::configured(&crates)
+    } else if std::env::var_os("RAWR_REACH_LINKED").is_some() {
         Reach::linked(&crates)
     } else {
         Reach::of(&crates)
