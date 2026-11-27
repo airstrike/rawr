@@ -17,6 +17,7 @@ fn called(path: &str, types: &[Type]) -> ImportedUse {
             item: Definition::authenticated([0; 32]),
         },
         types: types.into(),
+        open: false,
         constants: Box::default(),
         functions: Box::default(),
         mappers: Box::default(),
@@ -102,14 +103,21 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
     );
     assert_eq!(*saved[0].types, [Type::Builtin(Builtin::U8)]);
     assert!(of_uses(&program, &uses[5..6], || None, |_| true, |_| false).is_empty());
-    // A use at a type the check left to rustc to infer has no exact
-    // instance in the runner, so it runs from source though covered.
-    let inferred = [called(
+    // A use at a type the check left to rustc to infer that no input
+    // names has no exact instance in the runner, so it runs from source
+    // though covered. One an input names, as an opaque value's, is
+    // rustc's to infer from the argument, so it stays native.
+    let given = called(
         "events::tinted::tallied",
         &[Type::Option(Box::new(Type::Inferred))],
-    )];
-    let inferred = of_uses(&program, &inferred, || None, |_| false, |_| true);
+    );
+    let open = ImportedUse {
+        open: true,
+        ..given.clone()
+    };
+    let inferred = of_uses(&program, &[open], || None, |_| false, |_| true);
     assert_eq!(names(&inferred), ["tallied"]);
+    assert!(of_uses(&program, &[given], || None, |_| false, |_| true).is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
 

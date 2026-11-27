@@ -152,6 +152,7 @@ impl<'a> Parser<'a> {
             path,
             selector,
             types: Box::default(),
+            open: false,
             constants: Box::default(),
             functions: Box::default(),
             mappers: Box::default(),
@@ -670,6 +671,22 @@ impl<'a> Parser<'a> {
             self.bind_exact_instances(item, requirements, span);
         }
         let mut types = self.imported_entries(ordered.len())?;
+        // A parameter the crate declares that the check leaves open and
+        // none of the item's inputs names, as `M` of `walked<M>(item: impl
+        // Diffed<M>)`: the runner's adapter has no argument for rustc to
+        // infer it from (D1120.2). One an input names is rustc's to infer
+        // from that argument, and an argument's `impl Trait` the importer
+        // erases, as `impl IntoIterator` given an opaque iterator, is the
+        // adapter's own.
+        let open = ordered.iter().any(|(name, ty, _)| {
+            matches!(self.inference.resolve(ty), Ty::Infer(_))
+                && item.signature().shown(name) == name.as_str()
+                && !item
+                    .signature()
+                    .parameters()
+                    .iter()
+                    .any(|input| input.mentions_parameter(name))
+        });
         for (name, ty, _) in ordered {
             if reaches_param(&self.inference.resolve(ty)) {
                 self.reaches_host = true;
@@ -840,6 +857,7 @@ impl<'a> Parser<'a> {
             path: item.path().into(),
             selector,
             types,
+            open,
             constants,
             functions: functions.into_boxed_slice(),
             mappers: mappers.into_boxed_slice(),

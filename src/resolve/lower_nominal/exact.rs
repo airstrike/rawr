@@ -952,6 +952,7 @@ impl Parser<'_> {
             path,
             selector,
             types: surface,
+            open: false,
             constants: Box::default(),
             functions: Box::default(),
             mappers: Box::default(),

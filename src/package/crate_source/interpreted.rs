@@ -92,7 +92,8 @@ impl Program {
 /// program impl no stand-in carries, as a crate's `Tint: From<S>` met by
 /// the program's `From<Mood> for Tint`: the impl is the crate type's, and
 /// no stand-in proves its selection, so the use is interpreted, as is a
-/// use at a type the check left to rustc to infer. Any other use is
+/// use whose type the check left to rustc to infer where no input of the
+/// item names it (`ImportedUse::open`). Any other use is
 /// native where `covered` says the runner
 /// holds it. A start with no runner builds one from the program's own
 /// demand, so its `covered` holds every use.
@@ -118,8 +119,16 @@ pub(crate) fn of_uses(
     for using in generic {
         let path = using.path.split("::").map(String::from).collect::<Vec<_>>();
         let item = configuration.item(&path, namespace(&using.selector));
-        let interpreted = item.as_ref().is_some_and(|item| item.from_source)
-            && (crosses(using) || using.types.iter().any(inferred) || !covered(using));
+        let reason = if crosses(using) {
+            Some("crosses a program impl no stand-in carries")
+        } else if using.open {
+            Some("open to rustc")
+        } else if !covered(using) {
+            Some("not in the runner")
+        } else {
+            None
+        };
+        let interpreted = item.as_ref().is_some_and(|item| item.from_source) && reason.is_some();
         if verbose {
             eprintln!(
                 "rawr: crate use {} at {:?} ({} functions, {} slots{}): {}",
@@ -130,7 +139,7 @@ pub(crate) fn of_uses(
                 if using.callable { ", callable" } else { "" },
                 match (&item, interpreted) {
                     (None, _) => "no crate item",
-                    (Some(_), true) => "from source",
+                    (Some(_), true) => reason.unwrap_or("from source"),
                     (Some(item), false) if item.from_source => "covered",
                     (Some(_), false) => "native",
                 }
@@ -152,31 +161,6 @@ pub(crate) fn of_uses(
         }
     }
     instances
-}
-
-/// Whether `ty` names a type the check left to rustc to infer: the
-/// runner's instance would be the one rustc infers in its adapter, which
-/// has no call to infer it from, so the runner holds no exact contract
-/// for the use (D1120.2) and the use is interpreted.
-fn inferred(ty: &Type) -> bool {
-    match ty {
-        Type::Inferred => true,
-        Type::Unit | Type::Never | Type::Builtin(_) | Type::Parameter(_) | Type::Constant(_) => {
-            false
-        }
-        Type::Nominal { arguments, .. }
-        | Type::Tuple(arguments)
-        | Type::Script { arguments, .. } => arguments.iter().any(inferred),
-        Type::Option(inner)
-        | Type::Range(inner)
-        | Type::Borrowed { ty: inner, .. }
-        | Type::Sequence { element: inner, .. }
-        | Type::ConstArray { element: inner, .. }
-        | Type::ProfileMessage { payload: inner, .. } => inferred(inner),
-        Type::Result(ok, err) => inferred(ok) || inferred(err),
-        Type::FunctionItem { input, output } => inferred(input) || inferred(output),
-        Type::Object(object) => object.types().any(inferred),
-    }
 }
 
 /// The instance a round's check refused at the crate item `path`, in

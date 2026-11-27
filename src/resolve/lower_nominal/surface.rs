@@ -130,6 +130,11 @@ pub(crate) struct ImportedUse {
     pub(crate) path: ImmutableString,
     pub(crate) selector: rawr_import::surface::identity::Selector,
     pub(crate) types: Box<[rawr_import::classify::representability::convert::Type]>,
+    /// One of `types` is left to rustc to infer with no input of the item
+    /// that names it, so the runner's adapter can't infer it either
+    /// (D1120.2).
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    pub(crate) open: bool,
     /// Its const parameters' values, in declared order, as an array's
     /// length gives `N` (#1330).
     pub(crate) constants: Box<[rawr_import::classify::representability::convert::Constant]>,
