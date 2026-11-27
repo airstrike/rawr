@@ -1600,13 +1600,18 @@ impl Printer {
             .iter()
             .filter(|(round, _, _)| *round == index)
             .collect::<Vec<_>>();
-        let now = Instant::now();
+        // A round's last phase ends where a later round begins, else now.
+        let end = self
+            .marks
+            .iter()
+            .find(|(round, _, _)| *round > index)
+            .map_or_else(Instant::now, |(_, _, began)| *began);
         Phases(
             marks
                 .iter()
                 .enumerate()
                 .map(|(at, (_, phase, began))| {
-                    let ended = marks.get(at + 1).map_or(now, |(_, _, next)| *next);
+                    let ended = marks.get(at + 1).map_or(end, |(_, _, next)| *next);
                     (*phase, ended.duration_since(*began))
                 })
                 .collect(),

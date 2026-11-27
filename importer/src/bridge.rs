@@ -386,6 +386,7 @@ impl<B> GenerationRequestKey<B> {
     {
         // A launch is building its runner from here, a build hit included.
         crate::progress::stage(3);
+        crate::progress::phase("building runner");
         let began = std::time::Instant::now();
         let generated = if matches!(&self.profile, profile::Profile::Historical(_)) {
             generate::cached::materialize_historical(self)
