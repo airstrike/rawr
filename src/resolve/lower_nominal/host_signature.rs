@@ -1760,6 +1760,11 @@ impl<'a> Parser<'a> {
             if matches!(bounded, Ty::Infer(_)) {
                 continue;
             }
+            // The caller's own bound on the value fixes what the impls
+            // leave open, as rustc selects a where-clause before an impl:
+            // `walked(item)` of `fn walked<M>(item: impl Diffed<M>)` with
+            // the caller's `item: impl Diffed<Note>` is at `M = Note`.
+            self.fix_by_param_env(&bounded, identity, &arguments);
             // A script type in the bound is followed even when nothing is
             // open, for the script impls it uses (D629). So is a type the
             // bound's arguments leave open in the bounded value, as the
