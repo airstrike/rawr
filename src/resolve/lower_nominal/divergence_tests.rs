@@ -10968,6 +10968,25 @@ main();
 }
 
 #[test]
+fn a_reference_to_a_reference_type_written_with_one_double_ampersand_parses() {
+    // `&&str` is `& &str`, as rustc splits the `&&` token in a type, as a
+    // derive's `Clone` of a `&str` field takes `&&str`.
+    let output = printed(
+        r#"
+fn first(words: &&str) -> String {
+    words.to_string()
+}
+fn main() {
+    let word = "calm";
+    println!("{}", first(&word));
+}
+main();
+"#,
+    );
+    assert_eq!(output, "calm\n");
+}
+
+#[test]
 fn an_iterator_has_peekable_and_double_ended_methods_only_where_std_gives_them() {
     // `peek` is `Peekable`'s own, and `next_back` and `rev` need a
     // `DoubleEndedIterator`: `v.iter()` has no `peek`, a `take_while` no

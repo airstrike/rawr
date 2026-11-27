@@ -5321,6 +5321,37 @@ fn parse_type_split(
         }));
     }
 
+    // `&&T` is `& &T`, as rustc splits the `&&` token in a type.
+    if let Some((Token::And, position)) = input.peek() {
+        let start = *position;
+        input.next();
+        let lifetime = if matches!(input.peek(), Some((Token::Apostrophe, _))) {
+            Some(parse_lifetime(input)?)
+        } else {
+            None
+        };
+        let mutable = if matches!(input.peek(), Some((Token::Mut, _))) {
+            input.next();
+            true
+        } else {
+            false
+        };
+        let target = Box::new(parse_type_split(input, split)?);
+        let span = Span::new(start, target.span().end());
+        let inner = type_ref::Type::Reference {
+            mutable,
+            lifetime,
+            target,
+            span,
+        };
+        return Ok(type_ref::Type::Reference {
+            mutable: false,
+            lifetime: None,
+            target: Box::new(inner),
+            span,
+        });
+    }
+
     if let Some((Token::Ampersand, position)) = input.peek() {
         let start = *position;
         input.next();
