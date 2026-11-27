@@ -13426,6 +13426,39 @@ main();
     assert_eq!(printed, "dark Theme\n");
 }
 
+/// A struct literal takes the type its expression is expected to have
+/// before its fields, as rustc's expectation reaches it: `Self` of `new`
+/// and the output `Button<T>` of `make` fix the field `T::Class` at the
+/// body's own `T`, which `T::default()` gives.
+#[test]
+fn language_a_struct_literals_projection_field_is_read_at_the_expected_parameter() {
+    let printed = printed(
+        r#"
+trait Catalog {
+    type Class;
+    fn default() -> Self::Class;
+}
+struct Dark;
+impl Catalog for Dark {
+    type Class = &'static str;
+    fn default() -> &'static str { "dark" }
+}
+struct Button<T: Catalog> { class: T::Class }
+impl<T> Button<T> where T: Catalog {
+    fn new() -> Self { Button { class: T::default() } }
+}
+fn make<T: Catalog>() -> Button<T> { Button { class: T::default() } }
+fn main() {
+    let made: Button<Dark> = Button::new();
+    let other: Button<Dark> = make();
+    println!("{} {}", made.class, other.class);
+}
+main();
+"#,
+    );
+    assert_eq!(printed, "dark dark\n");
+}
+
 /// A closure passed straight to a generic function has the parameter
 /// types its `Fn` bound gives, with the generic parameters the arguments
 /// before it fixed, as rustc infers them (T377).

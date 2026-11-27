@@ -985,6 +985,22 @@ impl<'a> Parser<'a> {
 
     /// `S { a: x, b, ..base }`: fields are evaluated in source order, then
     /// `base`, which supplies the fields not named, as in Rust.
+    /// Whether the crate's impls give the associated type `name` of
+    /// `trait_name` once its type is known (`Inference::native`), which
+    /// unification then follows itself.
+    fn native_projection(&self, trait_name: &ImmutableString, name: &ImmutableString) -> bool {
+        #[cfg(feature = "rust-import")]
+        return self
+            .inference
+            .native
+            .contains_key(&(trait_name.clone(), name.clone()));
+        #[cfg(not(feature = "rust-import"))]
+        {
+            let _ = (trait_name, name);
+            false
+        }
+    }
+
     pub(super) fn parse_struct_fields(
         &mut self,
         name: ImmutableString,
@@ -1011,6 +1027,12 @@ impl<'a> Parser<'a> {
         let mut values = BTreeMap::<ImmutableString, (ParsedExpr, Span)>::new();
         let mut order = Vec::new();
         let mut base = None;
+        // A field of an associated type of a parameter the literal leaves
+        // to be inferred, as `T::Class` of `Button { class: T::default() }`
+        // before the output `Button<T>` fixes `T`, takes its value's type
+        // once the body has fixed the parameter, as rustc's deferred
+        // projection does (`finish_bounds`).
+        let mut deferred = BTreeSet::<ImmutableString>::new();
 
         while !matches!(self.peek(), Token::RightBrace) {
             if self.element_left_out()? {
@@ -1035,7 +1057,21 @@ impl<'a> Parser<'a> {
                     .iter()
                     .find(|known| known.name.text == field)
                     .map(|known| instantiate(&Ty::from_resolved(&known.ty), &substitution));
-                self.parse_stored(|parser| parser.parse_expr_expecting(expected.as_ref()))?
+                if let Some(projection @ Ty::Projection(base, trait_name, name)) = &expected
+                    && matches!(self.inference.resolve(base), Ty::Infer(_))
+                    && !self.native_projection(trait_name, name)
+                {
+                    let value = self.parse_stored(|parser| parser.parse_expr_expecting(None))?;
+                    self.pending_projections.push((
+                        projection.clone(),
+                        value.ty.clone(),
+                        value.span,
+                    ));
+                    deferred.insert(field.clone());
+                    value
+                } else {
+                    self.parse_stored(|parser| parser.parse_expr_expecting(expected.as_ref()))?
+                }
             } else {
                 let mut value = self.parse_name_primary(field.clone(), field_span)?;
                 self.store_borrow(&mut value)?;
@@ -1126,7 +1162,9 @@ impl<'a> Parser<'a> {
                 .expect("unknown fields were rejected");
             let written = Ty::from_resolved(&declared.ty);
             let expected = instantiate(&written, &substitution);
-            self.coerce_expr(&expected, value)?;
+            if !deferred.contains(field) {
+                self.coerce_expr(&expected, value)?;
+            }
             self.move_local(value)?;
             self.move_unless_reborrowed(value, Some(&written));
             let temporary = self.temporary("field");
