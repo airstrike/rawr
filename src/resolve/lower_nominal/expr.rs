@@ -248,8 +248,10 @@ impl<'a> Parser<'a> {
     /// as their scope binds them (#1962).
     pub(super) fn parse_expr(&mut self) -> Result<ParsedExpr, Error> {
         let head = self.models.global_head.take();
+        let parameter = self.models.parameter_head.take();
         let value = crate::eval::stack::with_room(|| self.parse_expr_in(false));
         self.models.global_head = head;
+        self.models.parameter_head = parameter;
         value
     }
 
@@ -1290,6 +1292,28 @@ impl<'a> Parser<'a> {
             let source = origin::Fragment::plain(witness_variable(&name));
             return Ok(self.operator_expr(source, ty, name_span));
         }
+        // `T::default()` or `T::name(&t)` of a generic parameter `T`: the
+        // parameter shadows an item or a `use` of its name, as rustc's does,
+        // so iced's `Theme::default()` in `impl<.., Theme, ..>` is
+        // `<Theme as Catalog>::default` beside `use crate::core::Theme`.
+        if matches!(self.peek(), Token::DoubleColon)
+            && self.generics.contains_key(name.as_str())
+            && !self.bindings.contains_key(name.as_str())
+        {
+            return self.parse_generic_parameter_path(name, name_span);
+        }
+        // In an instance the parameter is the instance's type
+        // (`trait_parameters`), which no `use` of its name hides either.
+        if matches!(self.peek(), Token::DoubleColon)
+            && self.trait_parameters.contains_key(name.as_str())
+            && !self.bindings.contains_key(name.as_str())
+            && (self.models.import(&name).is_some() || self.models.get(&name).is_some())
+        {
+            let outer = self.models.parameter_head.replace(name.clone());
+            let value = self.parse_name_primary(name, name_span);
+            self.models.parameter_head = outer;
+            return value;
+        }
         // `Self::new(new)` in an opened module's inherent impl whose trait
         // holds `new` is that generic function from source, as rustc's
         // `Self::new` there is the generic function the module wrote, which
@@ -1901,6 +1925,83 @@ impl<'a> Parser<'a> {
         self.parse_name_value(name, name_span)
     }
 
+    /// `T::default()` for a generic `T: Default`, the default of the type
+    /// its witness names, or `T::name(..)` of a trait bounding `T`.
+    fn parse_generic_parameter_path(
+        &mut self,
+        name: ImmutableString,
+        name_span: Span,
+    ) -> Result<ParsedExpr, Error> {
+        self.next();
+        let param = Ty::param(name.clone());
+        // `T::name(&t)`: a method of a trait bounding `T`, called as
+        // `<T as Trait>::name(&t)` is (T376).
+        if let Some((Token::Identifier(member), position)) = self.input.clone().next()
+            && let Some((trait_name, function)) =
+                self.generic_trait_function(&name, &member, point_span(position))?
+            && function.receiver.is_some()
+        {
+            return self.parse_trait_path_call(
+                Some(param),
+                trait_name,
+                name_span,
+                None,
+                name_span.start(),
+            );
+        }
+        let (member, member_span) = self.expect_member_name()?;
+        // `T::new(..)`: a function without `self` of a trait bounding
+        // `T`, run for the type its witness names.
+        let function = self
+            .generic_trait_function(&name, &member, member_span)?
+            .filter(|(_, function)| function.receiver.is_none());
+        // `T::SIDES`: an associated const is its value for `T`.
+        let (arguments, end) = if function
+            .as_ref()
+            .is_some_and(|(_, function)| function.body.constant)
+        {
+            (Vec::new(), text_end(member_span.start(), &member))
+        } else {
+            self.parse_call_arguments("generic type function arguments")?
+        };
+        let call = span(name_span.start(), end);
+        if let Some((trait_name, function)) = function {
+            let witness = origin::Fragment::plain(witness_variable(&name));
+            self.capture_witnesses();
+            return self.call_static_trait_function(
+                param,
+                witness,
+                &trait_name,
+                &function,
+                arguments,
+                call,
+            );
+        }
+        if member.as_str() != "default" || !arguments.is_empty() {
+            return Err(Error::UnknownMember {
+                owner: name,
+                member,
+                reference: member_span,
+            });
+        }
+        if !self.type_provides(&param, capability::Kind::Default) {
+            return Err(Error::MissingCapability {
+                owner: name,
+                capability: "Default".into(),
+                operation: member_span,
+                derive: false,
+                declared: None,
+                required_by: None,
+                formatted: None,
+                chain: crate::resolve::Chain::default(),
+            });
+        }
+        self.capture_witnesses();
+        let source =
+            origin::Fragment::plain(format!("{DEFAULT_DISPATCHER}({})", witness_variable(&name)));
+        Ok(self.operator_expr(source, param, call))
+    }
+
     /// The rest of [`Self::parse_name_primary`], kept out of its frame: a
     /// nested `column![..]` recurses through that frame once per level.
     #[inline(never)]
@@ -2089,83 +2190,6 @@ impl<'a> Parser<'a> {
             }
             self.expect_close_angle("'>' after turbofish type arguments")?;
             self.pending_turbofish = Some(types);
-        }
-        // `T::default()` for a generic `T: Default`: the default of the type
-        // its witness names.
-        if matches!(self.peek(), Token::DoubleColon)
-            && self.generics.contains_key(name.as_str())
-            && !self.bindings.contains_key(name.as_str())
-        {
-            self.next();
-            let param = Ty::param(name.clone());
-            // `T::name(&t)`: a method of a trait bounding `T`, called as
-            // `<T as Trait>::name(&t)` is (T376).
-            if let Some((Token::Identifier(member), position)) = self.input.clone().next()
-                && let Some((trait_name, function)) =
-                    self.generic_trait_function(&name, &member, point_span(position))?
-                && function.receiver.is_some()
-            {
-                return self.parse_trait_path_call(
-                    Some(param),
-                    trait_name,
-                    name_span,
-                    None,
-                    name_span.start(),
-                );
-            }
-            let (member, member_span) = self.expect_member_name()?;
-            // `T::new(..)`: a function without `self` of a trait bounding
-            // `T`, run for the type its witness names.
-            let function = self
-                .generic_trait_function(&name, &member, member_span)?
-                .filter(|(_, function)| function.receiver.is_none());
-            // `T::SIDES`: an associated const is its value for `T`.
-            let (arguments, end) = if function
-                .as_ref()
-                .is_some_and(|(_, function)| function.body.constant)
-            {
-                (Vec::new(), text_end(member_span.start(), &member))
-            } else {
-                self.parse_call_arguments("generic type function arguments")?
-            };
-            let call = span(name_span.start(), end);
-            if let Some((trait_name, function)) = function {
-                let witness = origin::Fragment::plain(witness_variable(&name));
-                self.capture_witnesses();
-                return self.call_static_trait_function(
-                    param,
-                    witness,
-                    &trait_name,
-                    &function,
-                    arguments,
-                    call,
-                );
-            }
-            if member.as_str() != "default" || !arguments.is_empty() {
-                return Err(Error::UnknownMember {
-                    owner: name,
-                    member,
-                    reference: member_span,
-                });
-            }
-            if !self.type_provides(&param, capability::Kind::Default) {
-                return Err(Error::MissingCapability {
-                    owner: name,
-                    capability: "Default".into(),
-                    operation: member_span,
-                    derive: false,
-                    declared: None,
-                    required_by: None,
-                    formatted: None,
-                    chain: crate::resolve::Chain::default(),
-                });
-            }
-            self.capture_witnesses();
-            let source = origin::Fragment::plain(format!(
-                "{DEFAULT_DISPATCHER}({})",
-                witness_variable(&name)
-            ));
-            return Ok(self.operator_expr(source, param, call));
         }
         // `Into::<String>::into(x)`, `From::<N>::from(x)`, `TryFrom::<N>`:
         // a prelude trait's argument written.

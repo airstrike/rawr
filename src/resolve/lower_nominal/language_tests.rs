@@ -13395,6 +13395,37 @@ fn show<T: Named>(t: T) -> String { T::nope(&t) }
     assert!(error.contains("nope"), "{error}");
 }
 
+/// A generic parameter shadows a `use` of its name, as rustc's does:
+/// iced's `class: Theme::default()` in `impl<.., Theme, ..>` beside `use
+/// crate::core::Theme` is `<Theme as Catalog>::default`.
+#[test]
+fn language_a_generic_parameter_shadows_a_use_of_its_name() {
+    let printed = printed(
+        r#"
+mod core {
+    #[derive(Debug, Default)]
+    pub struct Theme;
+}
+use core::Theme;
+trait Catalog {
+    type Class;
+    fn default() -> Self::Class;
+}
+struct Dark;
+impl Catalog for Dark {
+    type Class = &'static str;
+    fn default() -> &'static str { "dark" }
+}
+fn class<Theme: Catalog>() -> Theme::Class { Theme::default() }
+fn main() {
+    println!("{} {:?}", class::<Dark>(), Theme::default());
+}
+main();
+"#,
+    );
+    assert_eq!(printed, "dark Theme\n");
+}
+
 /// A closure passed straight to a generic function has the parameter
 /// types its `Fn` bound gives, with the generic parameters the arguments
 /// before it fixed, as rustc infers them (T377).

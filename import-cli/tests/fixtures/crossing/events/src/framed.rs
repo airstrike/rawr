@@ -189,12 +189,12 @@ where
     classed: bool,
 }
 
-impl<'a, S, P> Painted<'a, S, P>
+impl<'a, S, Ink> Painted<'a, S, Ink>
 where
-    P: Palette,
+    Ink: Palette,
 {
     /// `item` painted by `palette` with `class`.
-    pub fn new(item: S, palette: P, class: P::Class<'a>) -> Self {
+    pub fn new(item: S, palette: Ink, class: Ink::Class<'a>) -> Self {
         Self {
             item,
             palette,
@@ -204,9 +204,11 @@ where
     }
 
     /// `item` painted by `palette` with its default class, as iced's
-    /// `Container::new` takes `Theme::default()`.
-    pub fn plain(item: S, palette: P) -> Self {
-        Self::new(item, palette, P::default())
+    /// `Container::new` takes `Theme::default()`: the impl's parameter
+    /// `Ink` shadows the crate's `Ink`, as iced's `Theme` shadows its `use
+    /// crate::core::Theme`, so this is `<Ink as Palette>::default()`.
+    pub fn plain(item: S, palette: Ink) -> Self {
+        Self::new(item, palette, Ink::default())
     }
 
     /// The edge the frame's class paints, as iced's `Container::draw`
@@ -218,11 +220,11 @@ where
     /// The frame with the class `edge`, as iced's `Container::style` sets
     /// one through a bound on the class.
     #[must_use]
-    pub fn class(mut self, edge: impl Fn(&P) -> char + 'a) -> Self
+    pub fn class(mut self, edge: impl Fn(&Ink) -> char + 'a) -> Self
     where
-        P::Class<'a>: From<EdgeFn<'a, P>>,
+        Ink::Class<'a>: From<EdgeFn<'a, Ink>>,
     {
-        self.class = (Box::new(edge) as EdgeFn<'a, P>).into();
+        self.class = (Box::new(edge) as EdgeFn<'a, Ink>).into();
         self.classed = true;
         self
     }

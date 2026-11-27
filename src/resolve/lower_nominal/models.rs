@@ -23,6 +23,11 @@ pub(super) struct Models {
     /// The first segment of a path being read that starts with `::`
     /// (`::image::ImageReader`): an outside crate, which no `use` shadows.
     pub(super) global_head: Option<ImmutableString>,
+    /// The instance's type parameter whose path is being read, which hides
+    /// the items and imports of its name, as rustc's generic parameter
+    /// does: `Theme::default()` in `impl<.., Theme, ..>` beside `use
+    /// crate::core::Theme`.
+    pub(super) parameter_head: Option<ImmutableString>,
     /// Where the lowering is in the source, which says whether a name a
     /// block's `use` binds is in scope; `NONE` before any token is read.
     pub(super) at: Position,
@@ -1301,6 +1306,7 @@ impl Models {
             context: program.source.entry(),
             tables: Shared::new(tables),
             global_head: None,
+            parameter_head: None,
             at: Position::NONE,
             #[cfg(feature = "rust-import")]
             _imported_owner: None,
@@ -1310,11 +1316,22 @@ impl Models {
     }
 
     pub(super) fn get(&self, name: &str) -> Option<&Nominal> {
+        if self.hidden(name) {
+            return None;
+        }
         self.in_block(&self.block_nominals, name).or_else(|| {
             self.by_name
                 .get(&(self.context, name.into()))
                 .filter(|_| self.in_scope(name, self.at))
         })
+    }
+
+    /// Whether the instance's type parameter `name` hides the items and
+    /// imports of its name (`parameter_head`).
+    fn hidden(&self, name: &str) -> bool {
+        self.parameter_head
+            .as_ref()
+            .is_some_and(|head| head.as_str() == name)
     }
 
     /// What the innermost block around the lowering's place binds `name`
@@ -1904,6 +1921,7 @@ impl Models {
             .global_head
             .as_ref()
             .is_some_and(|head| head.as_str() == name)
+            || self.hidden(name)
         {
             return None;
         }
