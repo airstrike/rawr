@@ -12851,8 +12851,11 @@ fn slice_inputs(plan: &Plan) -> Result<Vec<SliceInput>, request::Error> {
     let mut slices = Vec::new();
     for (index, input) in runtime_inputs(signature, offset) {
         let ty = substituted(input, signature, substitutions)?;
+        // A `&Vec<T>` a native slice fills takes a copy of it, which only
+        // a `Clone` element makes (`render_lent_input`).
         if let Some(element) = lent_slice_element(input, &ty)
             && place::available(element)
+            && (!lends_vec(&ty) || clones(element))
             && let Some(rust) = concrete_type(element)
         {
             slices.push(SliceInput {
@@ -21403,12 +21406,28 @@ fn render_take_input(
         }
         // A native slice place, reached where it is for the call
         // (`with_slice_argument`, #1291).
+        // A `&Vec<T>`, as iced_core's `error_list(errors: &Vec<Error>)`
+        // takes: the lent values' own `Vec`, or a copy of the native slice.
+        let vec = lends_vec(&lent);
+        let lent_type = if vec {
+            format!("&Vec<{item}>")
+        } else {
+            format!("&[{item}]")
+        };
         if sliced {
+            let (copied, reached) = if vec {
+                (
+                    format!("\n    let argument_{local}_copied;"),
+                    format!("{{\n            argument_{local}_copied = slice.to_vec();\n            &argument_{local}_copied\n        }}"),
+                )
+            } else {
+                (String::new(), "slice".to_owned())
+            };
             return writeln!(
                 output,
-                "    let argument_{local}_lent;
-    let argument_{local}: &[{item}] = match slice_{index} {{
-        Some(slice) => slice,
+                "    let argument_{local}_lent;{copied}
+    let argument_{local}: {lent_type} = match slice_{index} {{
+        Some(slice) => {reached},
         None => {{
             argument_{local}_lent = {take};
             &argument_{local}_lent.items
@@ -21422,7 +21441,7 @@ fn render_take_input(
         } else {
             (
                 format!("argument_{local}_lent"),
-                format!("\n    let argument_{local}: &[{item}] = &argument_{local}_lent.items;"),
+                format!("\n    let argument_{local}: {lent_type} = &argument_{local}_lent.items;"),
             )
         };
         return writeln!(output, "    let {name} = {take};{borrow}").map_err(request::unwritable);
@@ -26869,6 +26888,13 @@ fn lent_slice_element<'t>(
         } if lendable(element) => Some(element),
         _ => None,
     }
+}
+
+/// Whether `ty` is a `&Vec<T>`, which a call takes as the `Vec` itself, not
+/// the slice it derefs to.
+fn lends_vec(ty: &convert::Type) -> bool {
+    matches!(ty, convert::Type::Borrowed { mutable: false, ty }
+        if matches!(**ty, convert::Type::Sequence { owned: true, length: None, .. }))
 }
 
 /// Takes an adapter's `&str` arguments pinned for the runner's life while

@@ -37,7 +37,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 332;
+const CLASSIFIER_VERSION: u32 = 334;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -14603,8 +14603,10 @@ impl<'graph> Context<'graph> {
                 }
                 // `&String` or `&Vec<T>` of Rawr's own string or array, as
                 // an `async fn shout(text: &String)` takes: the Rust value
-                // made from it, lent as a `&[T]` is, since Rawr's string and
-                // array don't hold Rust's layout.
+                // made from it, lent, since Rawr's string and array don't
+                // hold Rust's layout. A `&Vec<T>` stays a borrowed `Vec`,
+                // as iced_core's `error_list(errors: &Vec<Error>)` takes
+                // one: a `&[T]` doesn't fill it.
                 model::Type::Definition { .. }
                     if let Ok(
                         made @ (representability::convert::Type::Sequence { .. }
@@ -14613,18 +14615,6 @@ impl<'graph> Context<'graph> {
                         )),
                     ) = self.convert_value(target) =>
                 {
-                    // A `&Vec<T>` is lent as the slice it derefs to, which
-                    // the made `Vec` is.
-                    let made = match made {
-                        representability::convert::Type::Sequence { element, .. } => {
-                            representability::convert::Type::Sequence {
-                                element,
-                                owned: false,
-                                length: None,
-                            }
-                        }
-                        made => made,
-                    };
                     return Ok(representability::convert::Type::Borrowed {
                         mutable: false,
                         ty: Box::new(made),
