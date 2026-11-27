@@ -5,6 +5,29 @@
 use super::*;
 
 impl<'a> Parser<'a> {
+    /// The crate items whose calls in the body so far give a value of the
+    /// crate type `ty`, as `events::made::framed` gives a `Framed<Label>`:
+    /// a native instance the runner can't hold runs from source, and so do
+    /// the calls that make it (D1120.2).
+    fn producers_of(&self, ty: &Ty) -> Vec<ImmutableString> {
+        let ty = self.inference.resolve(ty);
+        let mut producers = self
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Intrinsic { operation }
+                    if operation.item.imported_identity().is_some()
+                        && self.inference.resolve(&operation.output) == ty =>
+                {
+                    Some(ImmutableString::from(operation.item.path()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        producers.sort();
+        producers.dedup();
+        producers
+    }
     /// A call's argument for a parameter declared `parameter`: an `impl
     /// IntoIterator` parameter takes any iterable (a `Vec`, `&Vec`, map,
     /// range) as the iterator over it.
@@ -739,10 +762,12 @@ impl<'a> Parser<'a> {
                 // A crate generic type's native instance: the runner has
                 // no contract for its unsizing, so the next round may run
                 // the type from source (D1120.2).
+                // The crate calls that made the value run from source with
+                // it, as one instance has one representation.
                 let construct = match &concrete {
-                    Ty::Host { proof, arguments } if !arguments.is_empty() => {
-                        construct.at_instance(super::ty::host_type_name(proof, &self.models))
-                    }
+                    Ty::Host { proof, arguments } if !arguments.is_empty() => construct
+                        .at_instance(super::ty::host_type_name(proof, &self.models))
+                        .made_by(self.producers_of(&concrete)),
                     _ => construct,
                 };
                 return Err(Error::UnsupportedNominalSyntax {

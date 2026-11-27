@@ -4108,6 +4108,9 @@ pub struct Unsupported {
     /// runner can't hold exactly, so the next round may run it from
     /// source (D1120.2).
     instance: Option<ImmutableString>,
+    /// The crate items whose calls made that instance's value, which run
+    /// from source with it: one instance has one representation.
+    producers: Box<[ImmutableString]>,
 }
 
 impl Unsupported {
@@ -4117,6 +4120,7 @@ impl Unsupported {
             message: format!("{construct} is not supported").into(),
             help: None,
             instance: None,
+            producers: Box::default(),
         }
     }
 
@@ -4126,6 +4130,7 @@ impl Unsupported {
             message: message.into(),
             help: None,
             instance: None,
+            producers: Box::default(),
         }
     }
 
@@ -4136,6 +4141,7 @@ impl Unsupported {
             message: format!("`{found}` is not supported here").into(),
             help: Some(format!("rawr expects {expected} here").into()),
             instance: None,
+            producers: Box::default(),
         }
     }
 
@@ -4158,12 +4164,29 @@ impl Unsupported {
         }
     }
 
+    /// The same, with the crate items whose calls made the instance's
+    /// value, as iced's `container(..)` makes a `Container` (D1120.2).
+    #[must_use]
+    pub(crate) fn made_by(self, producers: impl IntoIterator<Item = ImmutableString>) -> Self {
+        Self {
+            producers: producers.into_iter().collect(),
+            ..self
+        }
+    }
+
     /// The crate generic type whose native instance this is, when it is
     /// one the runner can't hold exactly.
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     #[must_use]
     pub(crate) fn instance(&self) -> Option<&str> {
         self.instance.as_deref()
+    }
+
+    /// The crate items whose calls made the instance's value.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[must_use]
+    pub(crate) fn producers(&self) -> &[ImmutableString] {
+        &self.producers
     }
 
     /// The message of the error's `error:` line.

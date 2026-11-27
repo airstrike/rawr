@@ -1053,10 +1053,17 @@ fn refused_instances(
         })
         .collect::<Vec<_>>();
     // A native instance of a crate generic type the runner can't hold.
+    // The calls that made its value run from source with it.
     if let crate::resolve::Error::UnsupportedNominalSyntax { construct, .. } = error
         && let Some(path) = construct.instance()
     {
         items.push((path.to_owned(), Namespace::Type));
+        items.extend(
+            construct
+                .producers()
+                .iter()
+                .map(|producer| (producer.to_string(), Namespace::Value)),
+        );
     }
     items
         .into_iter()
