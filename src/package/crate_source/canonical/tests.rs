@@ -2,8 +2,11 @@
 /// `__rawr` with a forwarder of its private function, constant, inherent
 /// method and fields, its inline module's child before that module's
 /// brace, a module naming each child's own, and the registry: a public
-/// item, a private type and a generic function get none, and an item's
-/// `cfg` holds for its forwarder.
+/// item, a private type no forwarder takes or gives and a generic
+/// function get none, and an item's `cfg` holds for its forwarder. A
+/// private type a forwarder takes or gives, or a private static's, crosses
+/// as its wrapper, whose methods are the type's; a forwarder that holds it
+/// any other way is left out.
 #[test]
 fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
     let text = "#![deny(missing_docs)]\n\
@@ -17,6 +20,11 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
                 #[cfg(unix)]\n\
                 const LIMIT: u32 = 3;\n\
                 impl Tinted { fn darker(&self, by: u8) -> u8 { self.inner - by } }\n\
+                struct Counter { count: u32 }\n\
+                impl Counter { fn bump(&self) -> u32 { self.count } }\n\
+                static SHADED: Counter = Counter { count: 0 };\n\
+                fn made() -> Counter { Counter { count: 5 } }\n\
+                fn held(counters: Vec<Counter>) -> usize { counters.len() }\n\
                 mod b {\n\
                     fn deeper(cache: &super::Tinted) -> u8 { 4 }\n\
                 }\n\
@@ -35,7 +43,14 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
         "#[cfg(unix)]\npub const LIMIT: u32 = super::LIMIT;",
         "pub fn Tinted__darker(__a0: &Tinted, __a1: u8) -> u8 { Tinted::darker(__a0, __a1) }",
         "pub fn Tinted__inner(value: &Tinted) -> &u8 { &value.inner }",
-        "pub fn Tinted__new(__a0: u8, __a1: u32) -> Tinted { Tinted { inner: __a0, cache: __a1 } }",
+        "pub fn Tinted__inner_mut(value: &mut Tinted) -> &mut u8 { &mut value.inner }",
+        "pub fn Tinted__new(__a0: u8, __a1: u32) -> Tinted { super::Tinted { inner: __a0, cache: __a1 } }",
+        "pub static SHADED: &'static Counter = unsafe { &*(&super::SHADED as *const super::Counter as *const Counter) };",
+        "pub fn made() -> Counter { Counter(super::made()) }",
+        "pub fn Counter__count(value: &Counter) -> &u32 { &value.0.count }",
+        "pub fn Counter__new(__a0: u32) -> Counter { Counter(super::Counter { count: __a0 }) }",
+        "#[repr(transparent)]\npub struct Counter(super::Counter);",
+        "pub fn bump(&self) -> u32 { super::Counter::bump(&self.0) }",
         "pub mod b { pub use super::super::b::__rawr::*; }",
         "pub mod c { pub use super::super::c::__rawr::*; }",
         "pub mod __rawr_registry { pub use crate::__rawr::*; }",
@@ -47,6 +62,7 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
         "fn picked",
         "Cache",
         "Tinted__cache",
+        "fn held",
         "mod gone",
     ] {
         assert!(!generated.contains(absent), "{absent}\n{file}");

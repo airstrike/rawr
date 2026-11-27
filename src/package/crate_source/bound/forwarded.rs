@@ -4,18 +4,148 @@
 //! one where rustc lets them be called. A child module sees its parent's
 //! private items, so the crate's own visibility stays as written. A
 //! function is forwarded under its own name, an inherent method as
-//! `Type__method`, a private field as the accessor `Type__field` and a
-//! struct with a private field as the literal `Type__new`. A private type
-//! has no forwarder: a value of it can't cross its crate.
+//! `Type__method`, a private field as the accessors `Type__field` and
+//! `Type__field_mut`, a struct with a private field as the literal
+//! `Type__new`, and a private static as a static of its name that lends
+//! it, `&'static T`, which the importer reads as the place of the crate's
+//! one static.
+//!
+//! A value of a private type crosses as its wrapper: the child declares
+//! `#[repr(transparent)] pub struct T(super::T);` under the type's name
+//! for each private type a forwarder takes or gives, and the forwarder
+//! converts at `T`, `&T` and `&mut T`. The wrapper's methods are the
+//! type's own, each calling the type's. The crate's own code only ever
+//! sees its own type, and a forwarder that holds the type any other way
+//! is left out.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::{attribute_close, first, ident, public, raw, split, top_colon, Bound, Owner};
 use crate::package::polyglot::{self, ModuleItem, Token};
 
+/// The private types of a module that a forwarder may take or give as
+/// their wrappers, and those the forwarders written so far do.
+struct Private<'t> {
+    /// The module's concrete private structs and enums, by name.
+    types: BTreeSet<&'t str>,
+    /// Those a forwarder takes or gives, each wrapped.
+    wrapped: BTreeSet<String>,
+    /// The wrapper's methods of each private type, its own methods'.
+    methods: BTreeMap<String, String>,
+}
+
+/// How a forwarder's value of a private type crosses as its wrapper.
+#[derive(Clone, Copy)]
+enum Crossing {
+    Owned,
+    Shared,
+    Mutable,
+}
+
+impl<'t> Private<'t> {
+    /// The concrete private structs and enums among `items`.
+    fn of(tokens: &[(Token<'_>, usize)], items: &[ModuleItem<'t>]) -> Self {
+        let types = items
+            .iter()
+            .filter(|item| matches!(item.keyword, "struct" | "enum") && !item.generic)
+            .filter(|item| !public(tokens, item))
+            .filter_map(|item| item.name.filter(|name| !raw(name)))
+            .collect();
+        Self {
+            types,
+            wrapped: BTreeSet::new(),
+            methods: BTreeMap::new(),
+        }
+    }
+
+    /// How a value of the type `ty`, as the child spells it, crosses: as
+    /// itself (`Some(None)`), or as the wrapper of the private type it is
+    /// or borrows. `None` when it holds a private type any other way.
+    fn crossing<'a>(&self, ty: &'a str) -> Option<Option<(Crossing, &'a str)>> {
+        let ty = ty.trim();
+        let (crossing, rest) = match ty.strip_prefix('&') {
+            Some(rest) => {
+                let rest = rest.trim_start();
+                // A lifetime, as `&'a T`.
+                let rest = match rest.strip_prefix('\'') {
+                    Some(lifetime) => lifetime
+                        .trim_start_matches(|character: char| {
+                            character.is_alphanumeric() || character == '_'
+                        })
+                        .trim_start(),
+                    None => rest,
+                };
+                match rest.strip_prefix("mut ") {
+                    Some(rest) => (Crossing::Mutable, rest.trim()),
+                    None => (Crossing::Shared, rest.trim()),
+                }
+            }
+            None => (Crossing::Owned, ty),
+        };
+        if self.types.contains(rest) {
+            return Some(Some((crossing, rest)));
+        }
+        let names_one = ty
+            .split(|character: char| !(character.is_alphanumeric() || character == '_'))
+            .any(|word| self.types.contains(word));
+        (!names_one).then_some(None)
+    }
+
+    /// `argument`, of the type `ty` the forwarder takes, as the crate's
+    /// own code takes it, its private type unwrapped. `None` when it
+    /// can't cross.
+    fn argument(&mut self, argument: &str, ty: &str) -> Option<String> {
+        Some(match self.crossing(ty)? {
+            None => argument.to_owned(),
+            Some((crossing, name)) => {
+                self.wrapped.insert(name.to_owned());
+                match crossing {
+                    Crossing::Owned => format!("{argument}.0"),
+                    Crossing::Shared => format!("&{argument}.0"),
+                    Crossing::Mutable => format!("&mut {argument}.0"),
+                }
+            }
+        })
+    }
+
+    /// `value`, of the type `ty` the forwarder gives, as the forwarder
+    /// gives it, its private type wrapped. `None` when it can't cross.
+    fn output(&mut self, value: &str, ty: &str) -> Option<String> {
+        Some(match self.crossing(ty)? {
+            None => value.to_owned(),
+            Some((crossing, name)) => {
+                self.wrapped.insert(name.to_owned());
+                match crossing {
+                    Crossing::Owned => format!("{name}({value})"),
+                    Crossing::Shared => format!("{name}::__rawr_of({value})"),
+                    Crossing::Mutable => format!("{name}::__rawr_of_mut({value})"),
+                }
+            }
+        })
+    }
+
+    /// The wrapper of each private type a forwarder takes or gives, with
+    /// its methods.
+    fn wrappers(&self, written: &mut String) {
+        for name in &self.wrapped {
+            let _ = write!(
+                written,
+                "#[repr(transparent)]\npub struct {name}(super::{name});\n\
+                 impl {name} {{\n\
+                 fn __rawr_of(value: &super::{name}) -> &Self {{ unsafe {{ &*(value as *const super::{name} as *const Self) }} }}\n\
+                 fn __rawr_of_mut(value: &mut super::{name}) -> &mut Self {{ unsafe {{ &mut *(value as *mut super::{name} as *mut Self) }} }}\n\
+                 {}}}\n",
+                self.methods.get(name).map_or("", String::as_str)
+            );
+        }
+    }
+}
+
 /// The forwarders of the module items `tokens` holds, a module's text or
 /// an inline module's body, each with its item's `cfg`s, its paths
-/// written from the generated child it is in.
+/// written from the generated child it is in, and the wrappers of the
+/// private types they take or give.
 pub(in crate::package::crate_source) fn forwarders(
     text: &str,
     tokens: &[(Token<'_>, usize)],
@@ -25,18 +155,21 @@ pub(in crate::package::crate_source) fn forwarders(
         written: String::new(),
         count: 0,
     };
+    let items = polyglot::module_items(text, tokens);
+    let mut private = Private::of(tokens, &items);
     let mut written = String::new();
-    for item in polyglot::module_items(text, tokens) {
+    for item in &items {
         if item.generic {
             continue;
         }
-        let cfgs = cfgs(text, tokens, &item);
-        let public = public(tokens, &item);
+        let cfgs = cfgs(text, tokens, item);
+        let public = public(tokens, item);
         match (item.keyword, item.name) {
             ("fn", Some(name)) if !public && !raw(name) => {
-                if let Some(binding) = bound.binding(tokens, &item, None) {
+                if let Some(binding) = bound.binding(tokens, item, None) {
                     forward(
                         &mut written,
+                        &mut private,
                         &cfgs,
                         name,
                         &binding,
@@ -45,7 +178,9 @@ pub(in crate::package::crate_source) fn forwarders(
                 }
             }
             ("const", Some(name)) if !public && !raw(name) => {
-                if let Some(ty) = constant_type(text, tokens, &item) {
+                if let Some(ty) = constant_type(text, tokens, item)
+                    && let Some(None) = private.crossing(&deeper(&ty))
+                {
                     let _ = writeln!(
                         written,
                         "{cfgs}pub const {name}: {ty} = super::{name};",
@@ -53,17 +188,42 @@ pub(in crate::package::crate_source) fn forwarders(
                     );
                 }
             }
+            ("static", Some(name)) if !public && !raw(name) && name != "mut" => {
+                if let Some(ty) = constant_type(text, tokens, item) {
+                    let ty = deeper(&ty);
+                    let lent = match private.crossing(&ty) {
+                        Some(None) => format!("&super::{name}"),
+                        Some(Some((Crossing::Owned, wrapped))) => {
+                            private.wrapped.insert(wrapped.to_owned());
+                            format!(
+                                "unsafe {{ &*(&super::{name} as *const super::{wrapped} as *const {wrapped}) }}"
+                            )
+                        }
+                        _ => continue,
+                    };
+                    let _ = writeln!(written, "{cfgs}pub static {name}: &'static {ty} = {lent};");
+                }
+            }
             ("struct", Some(name)) if !raw(name) => {
-                fields(&mut written, text, tokens, &item, &cfgs)
+                fields(&mut written, &mut private, text, tokens, item, &cfgs);
             }
             ("impl", _) => {
-                if let Some(owner) = bound.impl_owner(tokens, &item) {
-                    methods(&mut written, &bound, tokens, &item, &owner, &cfgs);
+                if let Some(owner) = bound.impl_owner(tokens, item) {
+                    methods(
+                        &mut written,
+                        &mut private,
+                        &bound,
+                        tokens,
+                        item,
+                        &owner,
+                        &cfgs,
+                    );
                 }
             }
             _ => {}
         }
     }
+    private.wrappers(&mut written);
     written
 }
 
@@ -131,34 +291,75 @@ fn deeper(written: &str) -> String {
 }
 
 /// A forwarder named `name` of the call `binding` describes, of `path`,
-/// written from the generated child.
-fn forward(written: &mut String, cfgs: &str, name: &str, binding: &super::Binding, path: &str) {
-    if binding.discarded {
-        return;
+/// written from the generated child: a `pub fn`, its private types
+/// crossing as their wrappers. None when one can't cross.
+fn forward(
+    written: &mut String,
+    private: &mut Private<'_>,
+    cfgs: &str,
+    name: &str,
+    binding: &super::Binding,
+    path: &str,
+) {
+    if let Some(forwarder) = forwarder(private, name, binding, path, false) {
+        let _ = writeln!(written, "{cfgs}{forwarder}");
     }
-    let output = if binding.output.is_empty() {
-        String::new()
-    } else {
-        format!(" -> {}", deeper(&binding.output))
-    };
-    let parameters = binding
+}
+
+/// The text of the forwarder [`forward`] writes, or with `method` its
+/// wrapper's method, which takes the receiver as `self`.
+fn forwarder(
+    private: &mut Private<'_>,
+    name: &str,
+    binding: &super::Binding,
+    path: &str,
+    method: bool,
+) -> Option<String> {
+    if binding.discarded {
+        return None;
+    }
+    let mut parameters = Vec::new();
+    let mut arguments = Vec::new();
+    for (index, (parameter, argument)) in binding
         .parameters
         .iter()
-        .map(|parameter| deeper(parameter))
-        .collect::<Vec<_>>();
-    let _ = writeln!(
-        written,
-        "{cfgs}pub fn {name}{}({}){output} {{ {path}({}) }}",
+        .zip(&binding.arguments)
+        .enumerate()
+    {
+        let parameter = deeper(parameter);
+        match binding.receiver {
+            Some(borrow) if method && index == 0 => {
+                parameters.push(format!("{borrow}self"));
+                arguments.push(format!("{borrow}self.0"));
+            }
+            _ => {
+                let (_, ty) = parameter.split_once(": ")?;
+                arguments.push(private.argument(argument, ty)?);
+                parameters.push(parameter.clone());
+            }
+        }
+    }
+    let call = format!("{path}({})", arguments.join(", "));
+    let (output, value) = if binding.output.is_empty() {
+        (String::new(), call)
+    } else {
+        let output = deeper(&binding.output);
+        let value = private.output(&call, &output)?;
+        (format!(" -> {output}"), value)
+    };
+    Some(format!(
+        "pub fn {name}{}({}){output} {{ {value} }}",
         binding.lifetimes,
         parameters.join(", "),
-        binding.arguments.join(", "),
-    );
+    ))
 }
 
 /// The forwarders of the methods of the inherent impl `item` of `owner`
-/// that aren't `pub`, as `Type__method`.
+/// that aren't `pub`, as `Type__method`, or of every method of a private
+/// type, as its wrapper's.
 fn methods(
     written: &mut String,
+    private: &mut Private<'_>,
     bound: &Bound<'_>,
     tokens: &[(Token<'_>, usize)],
     item: &ModuleItem<'_>,
@@ -171,27 +372,45 @@ fn methods(
     if owner.qualified.is_some() {
         return;
     }
+    let wrapped = owner.ty.trim() == ident && private.types.contains(ident);
     let body = &tokens[item.header.end + 1..item.end];
     for method in polyglot::module_items(bound.text, body) {
         let Some(name) = method.name.filter(|name| !raw(name)) else {
             continue;
         };
-        if method.keyword != "fn" || method.generic || public(body, &method) {
+        if method.keyword != "fn" || method.generic || (!wrapped && public(body, &method)) {
             continue;
         }
         let Some(binding) = bound.binding(body, &method, Some(owner)) else {
             continue;
         };
         let cfgs = format!("{cfgs}{}", self::cfgs(bound.text, body, &method));
-        let path = deeper(&binding.path);
-        forward(written, &cfgs, &format!("{ident}__{name}"), &binding, &path);
+        if wrapped {
+            let path = format!("super::{ident}::{name}");
+            if let Some(forwarder) = forwarder(private, name, &binding, &path, true) {
+                let methods = private.methods.entry(ident.to_owned()).or_default();
+                let _ = writeln!(methods, "{cfgs}{forwarder}");
+            }
+        } else {
+            let path = deeper(&binding.path);
+            forward(
+                written,
+                private,
+                &cfgs,
+                &format!("{ident}__{name}"),
+                &binding,
+                &path,
+            );
+        }
     }
 }
 
 /// The accessors of the named-field struct `item`'s fields that aren't
-/// `pub`, and its literal when it has one, of a concrete struct.
+/// `pub`, shared and mutable, and its literal when it has one, of a
+/// concrete struct. A private struct's take and give its wrapper.
 fn fields(
     written: &mut String,
+    private: &mut Private<'_>,
     text: &str,
     tokens: &[(Token<'_>, usize)],
     item: &ModuleItem<'_>,
@@ -207,9 +426,11 @@ fn fields(
     if body.first().map(|(token, _)| *token) != Some(Token::Punct(b'{')) {
         return;
     }
+    let wrapped = private.types.contains(name);
+    let inner = if wrapped { ".0" } else { "" };
     let mut parameters = Vec::new();
     let mut literal = Vec::new();
-    let mut accessors = String::new();
+    let mut accessors = Vec::new();
     for field in split(body, 1, body.len() - 1) {
         let mut declared = text[field].trim();
         // Its attributes, which a `cfg` among would leave the literal
@@ -238,24 +459,46 @@ fn fields(
             if raw(field_name) {
                 return;
             }
-            let _ = writeln!(
-                accessors,
-                "{cfgs}pub fn {name}__{field_name}(value: &{name}) -> &{ty} {{ &value.{field_name} }}"
-            );
+            accessors.push((field_name, ty.clone()));
         }
         let argument = format!("__a{}", literal.len());
+        let Some(value) = private.argument(&argument, &ty) else {
+            return;
+        };
         parameters.push(format!("{argument}: {ty}"));
-        literal.push(format!("{field_name}: {argument}"));
+        literal.push(format!("{field_name}: {value}"));
     }
     if accessors.is_empty() {
         return;
     }
-    written.push_str(&accessors);
+    if wrapped {
+        private.wrapped.insert(name.to_owned());
+    }
+    for (field_name, ty) in accessors {
+        let shared = private.output(&format!("&value{inner}.{field_name}"), &format!("&{ty}"));
+        let mutable = private.output(
+            &format!("&mut value{inner}.{field_name}"),
+            &format!("&mut {ty}"),
+        );
+        let (Some(shared), Some(mutable)) = (shared, mutable) else {
+            continue;
+        };
+        let _ = writeln!(
+            written,
+            "{cfgs}pub fn {name}__{field_name}(value: &{name}) -> &{ty} {{ {shared} }}\n\
+             {cfgs}pub fn {name}__{field_name}_mut(value: &mut {name}) -> &mut {ty} {{ {mutable} }}"
+        );
+    }
+    let built = format!("super::{name} {{ {} }}", literal.join(", "));
+    let built = if wrapped {
+        format!("{name}({built})")
+    } else {
+        built
+    };
     let _ = writeln!(
         written,
-        "{cfgs}pub fn {name}__new({}) -> {name} {{ {name} {{ {} }} }}",
+        "{cfgs}pub fn {name}__new({}) -> {name} {{ {built} }}",
         parameters.join(", "),
-        literal.join(", "),
     );
 }
 

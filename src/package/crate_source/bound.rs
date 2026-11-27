@@ -124,6 +124,9 @@ struct Binding {
     /// The path of the item it calls.
     path: String,
     arguments: Vec<String>,
+    /// How a method takes its receiver, its first argument: `&`, `&mut `
+    /// or nothing for `self`. `None` for a function with none.
+    receiver: Option<&'static str>,
 }
 
 /// What the concrete type `defined` that `text` defines gives a
@@ -612,6 +615,7 @@ impl Bound<'_> {
         let output = if discarded { "" } else { output };
         let mut parameters = Vec::new();
         let mut arguments = Vec::new();
+        let mut taken = None;
         for parameter in split(header, open + 1, close) {
             let written = self.text[parameter.clone()].trim();
             let receiver = written
@@ -632,6 +636,7 @@ impl Bound<'_> {
                     ""
                 };
                 parameters.push(format!("{argument}: {borrow}{}", owner.ty));
+                taken = Some(borrow);
             } else {
                 let colon = top_colon(&self.text[parameter.clone()])?;
                 // A parameter of one of `Self`'s associated types has no
@@ -659,6 +664,7 @@ impl Bound<'_> {
             discarded,
             path,
             arguments,
+            receiver: taken,
         })
     }
 
@@ -829,6 +835,7 @@ impl Bound<'_> {
                 discarded: binding.discarded,
                 path,
                 arguments: binding.arguments,
+                receiver: binding.receiver,
             });
         }
         Some(Ok(bindings))

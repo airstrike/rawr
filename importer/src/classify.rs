@@ -37,7 +37,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 330;
+const CLASSIFIER_VERSION: u32 = 331;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -10465,6 +10465,19 @@ impl<'graph> Context<'graph> {
             });
         }
         if let Some(plan) = self.lasting_value(ty) {
+            return Ok(plan);
+        }
+        // A `&'static T` of a crate value, as a canonical copy's forwarder
+        // of a private static (D1120.3): the place of the `T` it lends,
+        // which the bridge's `&STATIC` reaches by deref coercion, as a
+        // `LazyLock`'s.
+        if let model::Type::Reference {
+            mutability: model::Mutability::Shared,
+            lifetime: model::Lifetime::Static,
+            ty: target,
+        } = ty
+            && let Some(plan) = self.lasting_value(target)
+        {
             return Ok(plan);
         }
         if let model::Type::Reference {
