@@ -1029,6 +1029,43 @@ impl<'a> Parser<'a> {
             let owner = proof.definition.path().to_string();
             return self.opaque_function_call(&owner, &member, member_span);
         }
+        // `<PlainText as Parser>::new(&settings)` of a crate type's impl
+        // whose function the facades hold neither at the type nor as the
+        // trait's method over its `Self`: the type's function to ask for,
+        // as rustc selects the impl at the written type, never a method of
+        // the first argument.
+        #[cfg(feature = "rust-import")]
+        if let Some(Ty::Host { proof, .. }) = self_ty.as_ref().map(|ty| self.inference.resolve(ty))
+            && turbofish.is_none()
+            && !ufcs
+            && let Some(binding) = self.models.import(&trait_name).cloned()
+            && matches!(binding.target, item::Import::Module)
+            && self
+                .models
+                .host_items(&format!("{}::{member}", binding.qualified))
+                .is_none()
+        {
+            let owner = proof.definition.path().to_string();
+            let held = self
+                .models
+                .host_items(&format!("{owner}::{member}"))
+                .is_some()
+                || self
+                    .models
+                    .host_items(&rawr_import::surface::member::path(
+                        &binding.qualified,
+                        &member,
+                    ))
+                    .is_some();
+            if !held {
+                let error = Error::UnknownMember {
+                    owner: owner.into(),
+                    member,
+                    reference: member_span,
+                };
+                return Err(self.native_miss(true, error));
+            }
+        }
         // `<Look as Tone>::tone` of a crate's trait a `use` names: the
         // method on its first input or argument, as `Tone::tone` is.
         if !ufcs
