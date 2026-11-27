@@ -211,6 +211,7 @@ impl Graph {
             entry
                 .crate_source_demand()
                 .iter()
+                .filter(|path| declared(&path.split("::").collect::<Vec<_>>()))
                 .map(|path| path.to_string()),
         );
         // An async `main`'s entry, whose registration the compiler writes

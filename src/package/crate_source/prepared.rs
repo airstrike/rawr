@@ -20,7 +20,7 @@ use super::Prepared;
 use crate::ImmutableString;
 
 /// The format of a prepared set's file, which [`key`] covers.
-const FORMAT: u32 = 6;
+const FORMAT: u32 = 7;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
@@ -116,6 +116,10 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
             .or_default()
             .insert(item.canonical.name.clone());
     }
+    let direct = graph
+        .dependencies_of(root)
+        .map(|(name, _)| name.to_string())
+        .collect::<BTreeSet<_>>();
     // Each generic item the walk reaches in a module another crate can
     // name, by the program's path to it, as a program module that runs a
     // body naming it from source names it.
@@ -153,9 +157,15 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
                 }
                 _ => item.canonical.name.clone(),
             };
-            let mut path = module
-                .iter()
-                .map(ImmutableString::as_str)
+            // A crate the program names by no dependency of its own is
+            // named by its hidden one (`located::hidden_name`).
+            let alias = if direct.contains(crate_root.as_str()) {
+                crate_root.clone()
+            } else {
+                super::located::hidden_name(crate_root)
+            };
+            let mut path = std::iter::once(alias.as_str())
+                .chain(module[1..].iter().map(ImmutableString::as_str))
                 .collect::<Vec<_>>()
                 .join("::");
             path.push_str("::");
