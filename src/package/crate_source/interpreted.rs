@@ -204,6 +204,32 @@ pub(crate) fn of_uses(
     instances
 }
 
+/// The first crate generic use of `uses` that `covered` doesn't give and
+/// whose item can't run from source, by its path and types: a use a
+/// runner built from the prepared set alone can't run (D1121.7's test
+/// mode). `None` when every such use is covered or runs from source.
+pub(crate) fn outside(
+    program: &Program,
+    uses: &[ImportedUse],
+    store: impl FnOnce() -> Option<PathBuf>,
+    covered: impl Fn(&ImportedUse) -> bool,
+) -> Option<String> {
+    let mut uncovered = uses
+        .iter()
+        .filter(|using| !using.types.is_empty() && !covered(using))
+        .peekable();
+    uncovered.peek()?;
+    let configuration = program.configuration(store())?;
+    uncovered
+        .find(|using| {
+            let path = using.path.split("::").map(String::from).collect::<Vec<_>>();
+            !configuration
+                .item(&path, namespace(&using.selector))
+                .is_some_and(|item| item.from_source)
+        })
+        .map(|using| format!("{} at {:?}", using.path, using.types))
+}
+
 /// The instance a round's check refused at the crate item `path`, in
 /// `namespace`, at the types the refusal names and its `span` in
 /// `source`, when the item runs from source (D1120.2). The refusal is the

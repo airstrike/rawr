@@ -210,14 +210,19 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
     }
     // What the templates' generic reads reach at the crates' own types,
     // bound up front (`Instances::ahead`).
+    let own = uses.len();
     uses.extend(program.instances.ahead.iter().cloned());
     one_spelling(&mut uses);
+    let mut prepared = uses[own..].to_vec();
+    prepared.sort_unstable();
+    prepared.dedup();
     uses.sort_unstable();
     uses.dedup();
     let programs = Programs::of(program);
     let impls = native_impls(program, &models, &programs)?.into_boxed_slice();
     Ok(ImportedOutput {
         uses: uses.into_boxed_slice(),
+        prepared: prepared.into_boxed_slice(),
         impls,
         programs,
     })
@@ -2303,6 +2308,10 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
 #[cfg(feature = "rust-import")]
 pub(crate) struct ImportedOutput {
     pub(crate) uses: Box<[ImportedUse]>,
+    /// Those of `uses` the configuration's prepared set gives whatever the
+    /// program is (`Instances::ahead`), sorted: the uses a runner built
+    /// from the prepared set alone holds (D1121.7).
+    pub(crate) prepared: Box<[ImportedUse]>,
     /// The script's impls of dependencies' traits (D594).
     pub(crate) impls: Box<[NativeImpl]>,
     /// The program each source is in.

@@ -60,7 +60,14 @@ pub(super) fn read(
     for seed in seeds.iter().chain(defaulted(program).iter()) {
         impl_templates(program, seed.index, &seed.fixed, &mut pending);
     }
-    pending.extend(defaulted_templates(program));
+    let templates = defaulted_templates(program);
+    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+        eprintln!(
+            "rawr: {} crate templates are read for demand at their defaulted positions",
+            templates.len()
+        );
+    }
+    pending.extend(templates);
     // Only an opened module's impls are seeds; the templates their bodies
     // call are read whoever declares them.
     pending.retain(|(template, _)| opened(template));

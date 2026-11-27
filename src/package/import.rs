@@ -118,6 +118,14 @@ pub enum Error {
         /// How many instances the round found.
         count: usize,
     },
+    /// A crate generic use the configuration's prepared set doesn't give
+    /// and that can't run from source, in the test mode that holds the
+    /// check to the prepared set alone (D1121.7, `RAWR_PREPARED_ONLY`).
+    #[error("`{use_}` is outside the prepared set, and it can't run from source")]
+    OutsidePrepared {
+        /// The use, by its path and types.
+        use_: String,
+    },
     /// Imported contract lookup evidence could not reserve its exact capacity.
     #[error("out of memory while reading the program's dependencies")]
     Allocation,
@@ -534,6 +542,11 @@ impl crate::Engine {
             .map_err(Error::from)
             .map_err(super::Error::import)?;
         let impls = symbolic.impls;
+        // A test mode holds the check to the configuration's prepared set
+        // alone (D1121.7): a start's runner then holds only what the
+        // prepared set gives, as ruling A's runner would.
+        #[cfg(not(target_arch = "wasm32"))]
+        let prepared_only = std::env::var_os("RAWR_PREPARED_ONLY").is_some_and(|only| only == "1");
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(crate_program) = &crate_program {
             let interpreted = super::crate_source::interpreted::of_uses(
@@ -547,8 +560,20 @@ impl crate::Engine {
                         symbolic.programs.source(using.source),
                     ))
                 },
-                |_| true,
+                |using| !prepared_only || symbolic.prepared.binary_search(using).is_ok(),
             );
+            if prepared_only
+                && let Some(outside) = super::crate_source::interpreted::outside(
+                    crate_program,
+                    &symbolic.uses,
+                    || crate_indexes.and_then(|find| find()),
+                    |using| symbolic.prepared.binary_search(using).is_ok(),
+                )
+            {
+                return Err(super::Error::import(Error::OutsidePrepared {
+                    use_: outside,
+                }));
+            }
             if let Some(grew) = next_round(&project, &crate_source_key, &interpreted) {
                 return Err(grew);
             }

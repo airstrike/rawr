@@ -109,6 +109,7 @@ pub(crate) fn with_uses<A: crate::host::ImportAllocation>(
         lowered,
         ImportedOutput {
             uses: uses.into_boxed_slice(),
+            prepared: Box::default(),
             impls,
             programs,
         },
