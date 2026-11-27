@@ -29,13 +29,7 @@ impl Graph {
         };
         script_project(entry)?;
         let mut copies = Copies::default();
-        let (config, patches) = opened_crates(
-            entry,
-            &self.crate_source_key(),
-            config,
-            &environment,
-            &mut copies,
-        )?;
+        let (config, patches) = opened_crates(self, config, &environment, &mut copies)?;
         let app = app_crate(self, &environment, &mut copies)?;
         request(
             entry,
@@ -75,13 +69,7 @@ impl Graph {
             (None, None) => return Ok(None),
         };
         script_project(entry)?;
-        let (config, patches) = opened_crates(
-            entry,
-            &self.crate_source_key(),
-            &config,
-            &environment,
-            copies,
-        )?;
+        let (config, patches) = opened_crates(self, &config, &environment, copies)?;
         let app = app_crate(self, &environment, copies)?;
         request(
             entry,
@@ -113,13 +101,7 @@ impl Graph {
             return Ok(None);
         };
         script_project(entry)?;
-        let (config, patches) = opened_crates(
-            entry,
-            &self.crate_source_key(),
-            config,
-            &environment,
-            copies,
-        )?;
+        let (config, patches) = opened_crates(self, config, &environment, copies)?;
         let app = app_crate(self, &environment, copies)?;
         request_inventory(entry, &config, &patches, environment, app, closure, limits).map(Some)
     }
@@ -485,15 +467,33 @@ impl Copies {
 /// and the bindings read that copy, so the program's own `cargo build`
 /// keeps the crate as written.
 fn opened_crates(
-    entry: &super::graph::Package,
-    key: &str,
+    graph: &Graph,
     config: &Config,
     environment: &Environment,
     copies: &mut Copies,
 ) -> rawr_import::Result<(Config, Vec<Patch>)> {
+    let entry = graph.entry_package();
     let rawr = copies.rawr_directory(entry.root(), environment);
-    let modules = super::crate_source::modules_in(&rawr, key);
-    let crates = super::crate_source::crates(&modules);
+    let key = graph.crate_source_key();
+    let modules = super::crate_source::modules_in(&rawr, &key);
+    let mut crates = super::crate_source::crates(&modules);
+    // A path dependency whose generic items the program's reach touches
+    // is linked from the first start on, so a later save that runs one
+    // from source keeps the runner (D1120.3).
+    let path_dependencies = config
+        .dependencies
+        .iter()
+        .filter(|dependency| matches!(dependency.source, Source::Path(_)))
+        .map(|dependency| dependency.alias.clone())
+        .collect::<Vec<_>>();
+    let program = super::crate_source::interpreted::Program::of(graph);
+    for linked in
+        super::crate_source::linked::linked_in(&rawr, &key, program.as_ref(), &path_dependencies)
+    {
+        if !crates.contains(&linked) {
+            crates.push(linked);
+        }
+    }
     let mut config = config.clone();
     let mut patches = Vec::new();
     if crates.is_empty() {

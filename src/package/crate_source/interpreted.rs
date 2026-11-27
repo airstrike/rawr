@@ -67,16 +67,25 @@ impl Program {
         })
     }
 
+    /// The program's manifest.
+    pub(crate) fn manifest(&self) -> &std::path::Path {
+        &self.manifest
+    }
+
+    /// Each of the program's own modules, by path, file and text, as the
+    /// crate index reads them (`Crates::new`).
+    pub(crate) fn modules(&self) -> Vec<(Vec<String>, PathBuf, &str)> {
+        self.modules
+            .iter()
+            .map(|(path, file, text)| (path.clone(), file.clone(), &**text))
+            .collect()
+    }
+
     /// The configuration of this program's crates, its indexes kept in
     /// `store` when there is one.
     fn configuration(&self, store: Option<PathBuf>) -> Option<Configuration> {
         let graph = super::located::graph(&self.manifest)?;
-        let modules = self
-            .modules
-            .iter()
-            .map(|(path, file, text)| (path.clone(), file.clone(), &**text))
-            .collect::<Vec<_>>();
-        Crates::new(graph, &modules, store).map(Configuration::new)
+        Crates::new(graph, &self.modules(), store).map(Configuration::new)
     }
 }
 

@@ -362,6 +362,16 @@ impl Graph {
         self.dependency(from, name)
     }
 
+    /// Each package the package `from` depends on, by the name its code
+    /// writes it by and its index.
+    pub(crate) fn dependencies_of(&self, from: usize) -> impl Iterator<Item = (&str, usize)> {
+        self.node(from).into_iter().flat_map(move |node| {
+            node.dependencies
+                .iter()
+                .filter_map(move |edge| Some((edge.name.as_str(), self.index(&edge.package)?)))
+        })
+    }
+
     /// The features Cargo resolved for the package at `index`.
     pub(crate) fn features_of(&self, index: usize) -> &[String] {
         self.features(index)
