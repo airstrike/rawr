@@ -37,7 +37,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 331;
+const CLASSIFIER_VERSION: u32 = 332;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -6364,7 +6364,15 @@ impl<'graph> Context<'graph> {
                 } else if let Some(passed_on) = &passed_on {
                     self.implementations(passed_on, definitions)?
                 } else {
-                    let mut records = self.implementations(export, definitions)?.into_vec();
+                    // A function's members are only those of the opaque type
+                    // it gives (`opaque_implementations`). An impl an
+                    // obligation of the function selects is relevant to it,
+                    // as `impl Meta for Grid<W>` is to iced's `grid`, which
+                    // gives a `Grid<W>`, but is no member of the function.
+                    let mut records = match definition.kind() {
+                        model::Kind::Function { .. } => Vec::new(),
+                        _ => self.implementations(export, definitions)?.into_vec(),
+                    };
                     records.extend(self.opaque_implementations(export, definition)?);
                     records.extend(self.self_member_implementations(export, definition)?);
                     records.extend(self.object_member_implementations(export, definition)?);
