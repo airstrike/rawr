@@ -382,7 +382,7 @@ impl crate::Engine {
             &registry,
             &mut allocation,
             kept.map(Kept::lowerings),
-            &|miss| refuses(miss, &paths),
+            &|miss| refuses(contract, miss, &paths),
         ) {
             Ok(uses) => match unresolved_uses(&sources, &unresolved) {
                 Some(error) => return Err(error),
@@ -1660,25 +1660,34 @@ fn resolution_outcomes<'contract>(
     Ok(outcomes)
 }
 
-/// Whether `miss` names a crate item the importer was already asked for:
-/// its own path has outcomes, so the lowering that still misses it can't
-/// hold it, and asking again gives nothing new. A crate-source binding
-/// that misses one binds nothing (D1120.4).
-fn refuses(miss: &crate::resolve::Error, paths: &ImportedPaths<'_>) -> bool {
+/// Whether asking for `miss` can't give a lowering that still misses it
+/// anything new: no path to it can be asked for (`rust_miss`), as a bare
+/// `Mat4` a crate module names by its own dependency, or its own path
+/// already has outcomes. A crate-source binding that misses one binds
+/// nothing (D1120.4). A crate macro's call is expanded, never refused.
+fn refuses(
+    contract: &rawr_import::Contract<rawr_import::Classified>,
+    miss: &crate::resolve::Error,
+    paths: &ImportedPaths<'_>,
+) -> bool {
     use crate::resolve::Error as R;
     let path = match miss {
+        R::MacroExpansionRequired { .. } => return false,
+        R::UnknownImports { imports } => {
+            return imports
+                .first()
+                .is_some_and(|first| refuses(contract, first, paths));
+        }
         R::UnknownMember { owner, member, .. } | R::NoItem { owner, member, .. } => {
             format!("{owner}::{member}")
         }
         R::NotInModule { module, item, .. } => format!("{module}::{item}"),
         R::UnknownImport { path, .. } => path.to_string(),
-        R::UnknownImports { imports } => {
-            return imports.first().is_some_and(|first| refuses(first, paths));
-        }
         R::UnknownType { name, .. } => name.to_string(),
         _ => return false,
     };
-    paths.outcomes(&path).next().is_some()
+    !matches!(rust_miss(contract, miss), Some(Miss::Demand(..)))
+        || paths.outcomes(&path).next().is_some()
 }
 
 fn imported_lowering_report(
