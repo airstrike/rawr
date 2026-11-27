@@ -142,7 +142,11 @@ impl Written {
                             Some(Token::Ident(..) | Token::Punct(b'>'))
                         ) =>
                 {
-                    at = written.path(tokens, at, parameters, &locals, "");
+                    // A `::` that starts no path, as a macro repetition's
+                    // `$(...)::*` separator, is passed over.
+                    at = written
+                        .path(tokens, at, parameters, &locals, "")
+                        .max(at + 2);
                 }
                 Token::Ident("as", _) => {
                     // `<T as Trait>::member`.
@@ -244,6 +248,9 @@ impl Written {
         let Some(first) = segments.first() else {
             return;
         };
+        if segments.len() == 1 && first.is_empty() {
+            return;
+        }
         if parameters.contains(first) {
             if let Some(member) = segments.get(1) {
                 self.methods.push(member.clone());
@@ -313,6 +320,17 @@ mod tests {
             .iter()
             .map(|path| (path.segments.join("::"), path.used))
             .collect()
+    }
+
+    /// A `::` that starts no path, as a macro repetition's separator, is
+    /// passed over: it names nothing, and the read goes on past it.
+    #[test]
+    fn a_separator_of_colons_starts_no_path() {
+        let body = "macro_rules! joined { ($($segment:ident)::*) => { $($segment)::* }; }\n\
+                    fn after() { done() }";
+        let found = paths(&written(body, &[]));
+        assert!(found.iter().all(|(path, _)| !path.is_empty()), "{found:?}");
+        assert!(found.contains(&("done".to_owned(), Use::Call)), "{found:?}");
     }
 
     /// A body's paths, turbofish arguments read on their own, its method
