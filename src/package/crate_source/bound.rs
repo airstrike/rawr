@@ -300,6 +300,14 @@ fn derived_traits(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> Vec<&
     derives
 }
 
+/// Whether the parameter `written`, `name: Type`, borrows for `'static`.
+fn lends_for_static(written: &str) -> bool {
+    let ty = written.split_once(": ").map_or(written, |(_, ty)| ty);
+    ty.split_whitespace()
+        .collect::<String>()
+        .contains("&'static")
+}
+
 /// The functions that bind those of `text`'s concrete items `wanted` names,
 /// one per item, and the derives of its concrete types `wanted` names and
 /// of those it names from elsewhere, `imported`. `wanted` names an item by
@@ -342,7 +350,12 @@ pub(crate) fn functions(text: &str, imported: &[Derived], wanted: &dyn Fn(&str) 
         match item.keyword {
             "fn" if named => bound.function(&tokens, item, None, &unnamed),
             "static" if public && named => bound.static_item(&tokens, item, &unnamed),
-            "struct" if public && named => bound.literal(&tokens, item, &unnamed),
+            "struct" | "enum" if public && named => {
+                bound.declaration(item);
+                if item.keyword == "struct" {
+                    bound.literal(&tokens, item, &unnamed);
+                }
+            }
             "impl" => {
                 let at = impls - 1;
                 let member = |name: &str| wanted(&format!("impl#{at}::{name}"));
@@ -530,6 +543,19 @@ impl Bound<'_> {
         }
     }
 
+    /// A use of the type `item`'s declaration, which a generic body that
+    /// holds a value of it needs (D1120.5). Its lifetimes are elided.
+    fn declaration(&mut self, item: &ModuleItem<'_>) {
+        let Some(name) = item.name else {
+            return;
+        };
+        let binding = self.next_name();
+        let _ = writeln!(
+            self.written,
+            "\n#[allow(dead_code)]\nfn {binding}(value: &{name}) {{\n    let _: &{name} = value;\n}}"
+        );
+    }
+
     fn next_name(&mut self) -> String {
         self.count += 1;
         format!("{BINDING}{}", self.count)
@@ -551,6 +577,15 @@ impl Bound<'_> {
         };
         let signature = format!("{} {}", binding.parameters.join(", "), binding.output);
         if unnamed(&signature) {
+            return;
+        }
+        // The runner lends a program's value for one call, so no input it
+        // gives can be borrowed for `'static`, as `From<&'static [u8]>`'s.
+        if binding
+            .parameters
+            .iter()
+            .any(|parameter| lends_for_static(parameter))
+        {
             return;
         }
         if let (Some(owner), Some(name)) = (owner, item.name)

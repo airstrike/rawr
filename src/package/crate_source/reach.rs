@@ -47,9 +47,40 @@ pub(crate) struct Reached {
     /// features select its items.
     pub(crate) file: PathBuf,
     pub(crate) bytes: Range<usize>,
-    /// Whether it is a member of a trait impl, which reach reaches whole
-    /// once its types are, though no body names the member.
-    pub(crate) of_trait_impl: bool,
+    /// The trait of the impl it is a member of, when that is a trait
+    /// impl, which reach reaches whole once its types are, though no body
+    /// names the member.
+    pub(crate) trait_impl: Option<TraitImpl>,
+}
+
+/// The trait of a trait impl a [`Reached`] member is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TraitImpl {
+    /// The prelude's `Drop`, whose `drop` no code calls (E0040).
+    Destructor,
+    Other,
+}
+
+impl TraitImpl {
+    /// The trait `impl_` implements, by its written path where no crate
+    /// of the graph defines it: a `Drop` the graph doesn't define is the
+    /// prelude's, as rustc resolves it.
+    fn of(crates: &Crates, impl_: ImplId, written: Option<&[String]>) -> Option<Self> {
+        let written = written?;
+        let defined = crates
+            .header(impl_)
+            .is_some_and(|header| header.trait_item.is_some());
+        let destructor = !defined
+            && matches!(
+                written.iter().map(String::as_str).collect::<Vec<_>>()[..],
+                ["Drop"] | ["std" | "core", "ops", "Drop"]
+            );
+        Some(if destructor {
+            Self::Destructor
+        } else {
+            Self::Other
+        })
+    }
 }
 
 /// One thing reach visits.
@@ -610,7 +641,7 @@ impl Walk<'_> {
                         generic: self.crates.item_from_source(id),
                         file: module.file.clone(),
                         bytes: item.bytes.clone(),
-                        of_trait_impl: false,
+                        trait_impl: None,
                     });
                 }
                 Node::Member(impl_, index) => {
@@ -622,7 +653,11 @@ impl Walk<'_> {
                         generic: member.generic || self.impl_from_source(impl_),
                         file: module.file.clone(),
                         bytes: member.bytes.clone(),
-                        of_trait_impl: module.impls[impl_.impl_].trait_path.is_some(),
+                        trait_impl: TraitImpl::of(
+                            self.crates,
+                            impl_,
+                            module.impls[impl_.impl_].trait_path.as_deref(),
+                        ),
                     });
                 }
                 Node::Provided(trait_item, index) => {
@@ -636,7 +671,7 @@ impl Walk<'_> {
                         generic: true,
                         file: module.file.clone(),
                         bytes: item.members[index].bytes.clone(),
-                        of_trait_impl: false,
+                        trait_impl: None,
                     });
                 }
                 Node::Impl(_) | Node::Header(_) => {}

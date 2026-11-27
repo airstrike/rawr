@@ -47,6 +47,9 @@ pub(crate) struct Located {
     /// The packages of the program's graph from the defining package's
     /// source, itself among them.
     pub(crate) siblings: Vec<Package>,
+    /// The bytes of an inline module's items in the file it shares with
+    /// its parent, of which a program module of it holds only these.
+    pub(crate) inline: Option<std::ops::Range<usize>>,
     /// The program's path to the module whose items its own are, when its
     /// parent declares it privately and re-exports it by a public glob:
     /// `iced::widget` for `iced::widget::helpers`, which `iced_widget`
@@ -262,6 +265,9 @@ struct Module {
     file: PathBuf,
     /// Its text: its file's, or the inside of its braces.
     text: Rc<str>,
+    /// Where its text starts in its file: past its braces for an inline
+    /// module, else 0.
+    offset: usize,
     /// The directory its `mod name;` children's files are in.
     directory: PathBuf,
 }
@@ -316,6 +322,8 @@ pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Locate
         mount,
         named,
         direct,
+        // Only an inline module's text starts past its file's start.
+        inline: (module.offset > 0).then(|| module.offset..module.offset + module.text.len()),
         file: module.file,
         package,
         module: module.path.into_boxed_slice(),
@@ -748,6 +756,7 @@ impl Graph {
             package,
             path: Vec::new(),
             text: self.text(package, &file)?,
+            offset: 0,
             directory: file.parent()?.to_path_buf(),
             file,
         })
@@ -786,6 +795,7 @@ impl Graph {
                     path,
                     file: module.file.clone(),
                     text: module.text[inline.clone()].into(),
+                    offset: module.offset + inline.start,
                     directory,
                 });
             }
@@ -799,6 +809,7 @@ impl Graph {
                 package: module.package,
                 path,
                 text: self.text(module.package, &file)?,
+                offset: 0,
                 file,
                 directory,
             });

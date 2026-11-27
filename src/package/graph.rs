@@ -106,6 +106,9 @@ struct CrateModule {
     /// The path the module is named by through re-exports
     /// ([`CrateSourceRoot::spelled`]).
     spelled: Option<Box<[ImmutableString]>>,
+    /// The bytes of an inline module's items in the file it shares with
+    /// its parent (`crate_source::located::Located::inline`).
+    inline: Option<std::ops::Range<usize>>,
 }
 
 /// Where a program module of a crate module's generic items
@@ -1641,6 +1644,22 @@ impl<'a> Builder<'a> {
                 ),
                 None => text.clone(),
             };
+            // An inline module is its own items alone, at their places in
+            // the file it shares with its parent.
+            let selected = match &found.inline {
+                Some(inline) => {
+                    let mut own = String::with_capacity(selected.len());
+                    for (at, character) in selected.char_indices() {
+                        if inline.contains(&at) || matches!(character, '\n' | '\r') {
+                            own.push(character);
+                        } else {
+                            own.push_str(&" ".repeat(character.len_utf8()));
+                        }
+                    }
+                    own
+                }
+                None => selected,
+            };
             opened.push((path, found, text, selected, (index < kept, bound)));
         }
         if !opened.is_empty()
@@ -1788,6 +1807,7 @@ impl<'a> Builder<'a> {
             imported: imported.clone(),
             mount: mount.clone(),
             hidden: None,
+            inline: None,
             spelled: None,
         };
         let flat = file.with_extension("rs");
@@ -1837,6 +1857,7 @@ impl<'a> Builder<'a> {
             mount: located.mount,
             hidden,
             spelled,
+            inline: located.inline,
         })
     }
 

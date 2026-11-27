@@ -20,7 +20,7 @@ use super::Prepared;
 use crate::ImmutableString;
 
 /// The format of a prepared set's file, which [`key`] covers.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
@@ -72,11 +72,12 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
     };
     let reach = Reach::prepared(&crates, &within);
     let mut prepared = Prepared::default();
-    // A trait impl's member is reached with its impl, not named by a body:
-    // a call through the trait demands it where the check meets it.
-    // A program module holds a crate module's file (`load_crate_sources`),
-    // so an inline module's items, which share their parent's file, are
-    // left out, as a crate's root's are.
+    // A trait impl's member is reached with its impl, as a call through
+    // the trait selects it; a destructor's never is called (E0040).
+    // A crate's root is never a program module (`load_crate_sources`),
+    // so its items are left out, and so are an inline module's: a program
+    // module of one holds its own items alone, but its imports name what
+    // no facade holds (`use parts::geometry::{path, Frame, Path}`).
     let own_file = |item: &super::reach::Reached| {
         let Some(last) = item.canonical.module.last() else {
             return false;
@@ -90,11 +91,11 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
                     .and_then(Path::file_name)
                     .is_some_and(|name| name == last.as_str()))
     };
-    for item in reach
-        .items
-        .iter()
-        .filter(|item| !item.generic && !item.of_trait_impl && own_file(item))
-    {
+    for item in reach.items.iter().filter(|item| {
+        !item.generic
+            && item.trait_impl != Some(super::reach::TraitImpl::Destructor)
+            && own_file(item)
+    }) {
         let Some(index) = graph.index_of(&item.canonical.package) else {
             continue;
         };
@@ -116,8 +117,14 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
             .insert(item.canonical.name.clone());
     }
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+        let left_out = reach
+            .items
+            .iter()
+            .filter(|item| !item.generic && !own_file(item))
+            .count();
         eprintln!(
-            "rawr: the runner's prepared items were found in {:.1} s: {} in {} modules",
+            "rawr: the runner's prepared items were found in {:.1} s: {} in {} modules, \
+             {left_out} of crate roots and inline modules left out",
             started.elapsed().as_secs_f64(),
             prepared.modules.values().map(BTreeSet::len).sum::<usize>(),
             prepared.modules.len()

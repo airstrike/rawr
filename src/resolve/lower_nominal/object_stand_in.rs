@@ -212,10 +212,12 @@ impl Parser<'_> {
             .filter(|relation| relation.parameter() == name)
             .map(|relation| {
                 let identity = relation.trait_identity()?;
-                Some((relation, self.models.host.trait_name(&identity)?))
+                Some((relation, identity, self.models.host.trait_name(&identity)?))
             })
             .collect::<Option<Vec<_>>>()?;
-        bounds.iter().find_map(|(relation, trait_name)| {
+        // A trait is its identity, whichever path spells it: the program's
+        // `events::framed::Meta` or its canonical copy's.
+        bounds.iter().find_map(|(relation, identity, trait_name)| {
             let supertraits = crate::host::path::Path::parse(trait_name)
                 .ok()
                 .and_then(|path| self.models.host.trait_header(&path))?
@@ -223,11 +225,11 @@ impl Parser<'_> {
                 .clone()?;
             bounds
                 .iter()
-                .all(|(_, other)| {
-                    other == trait_name
+                .all(|(_, other, _)| {
+                    other == identity
                         || supertraits
                             .iter()
-                            .any(|(supertrait, _)| within_crate(supertrait) == within_crate(other))
+                            .any(|(_, supertrait)| supertrait == other)
                 })
                 .then(|| (*relation, trait_name.clone()))
         })
@@ -356,14 +358,6 @@ pub(super) fn standing_in(
         }
         surface => surface,
     }
-}
-
-/// The path `path` past its crate's segment, which the runner spells
-/// apart from the program (`::__rawr_crate_events_..::framed::Meta` of
-/// `events::framed::Meta`).
-fn within_crate(path: &str) -> &str {
-    let path = path.trim_start_matches("::");
-    path.split_once("::").map_or(path, |(_, rest)| rest)
 }
 
 /// Whether `ty` names the type parameter `name`, at any depth.
