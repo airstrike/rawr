@@ -1029,6 +1029,47 @@ impl<'a> Parser<'a> {
             let owner = proof.definition.path().to_string();
             return self.opaque_function_call(&owner, &member, member_span);
         }
+        // `<PlainText as Parser>::new(&settings)` of a crate type's impl:
+        // the impl's function without `self`, as rustc selects it at the
+        // written type. Its first argument is no receiver. A member the
+        // facades hold neither at the type nor as the trait's method over
+        // its `Self` is the type's to ask for.
+        #[cfg(feature = "rust-import")]
+        if let Some(Ty::Host { proof, .. }) = self_ty.as_ref().map(|ty| self.inference.resolve(ty))
+            && turbofish.is_none()
+            && !ufcs
+            && let Some(binding) = self.models.import(&trait_name).cloned()
+            && matches!(binding.target, item::Import::Module)
+        {
+            let owner = proof.definition.path().to_string();
+            let at_type = self
+                .models
+                .host_items(&format!("{owner}::{member}"))
+                .map(|items| {
+                    items
+                        .iter()
+                        .all(|item| item.kind() == crate::host::item::Kind::AssociatedFunction)
+                });
+            let method = self
+                .models
+                .host_items(&rawr_import::surface::member::path(
+                    &binding.qualified,
+                    &member,
+                ))
+                .is_some();
+            match at_type {
+                Some(true) => return self.opaque_function_call(&owner, &member, member_span),
+                None if !method => {
+                    let error = Error::UnknownMember {
+                        owner: owner.into(),
+                        member,
+                        reference: member_span,
+                    };
+                    return Err(self.native_miss(true, error));
+                }
+                _ => {}
+            }
+        }
         // `<Look as Tone>::tone` of a crate's trait a `use` names: the
         // method on its first input or argument, as `Tone::tone` is.
         if !ufcs
