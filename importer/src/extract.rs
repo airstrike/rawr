@@ -5592,6 +5592,7 @@ fn shape(
             associated,
             provided,
             generics,
+            visible_path,
         } => model::Kind::Trait {
             unsafe_trait,
             auto_trait,
@@ -5599,6 +5600,10 @@ fn shape(
             associated: ids(associated, catalog, allocation)?,
             provided: ids(provided, catalog, allocation)?,
             generics: generics_of(generics, catalog, limits, allocation)?,
+            visible_path: visible_path
+                .into_iter()
+                .map(String::into_boxed_str)
+                .collect(),
         },
         protocol::Shape::AssociatedType {
             bounds: raw_bounds,

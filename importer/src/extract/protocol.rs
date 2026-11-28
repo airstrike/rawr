@@ -412,6 +412,9 @@ pub(crate) enum Shape {
         associated: Vec<Id>,
         provided: Vec<Id>,
         generics: Generics,
+        /// A sysroot trait's public path (schema 112).
+        #[serde(default)]
+        visible_path: Vec<String>,
     },
     AssociatedType {
         bounds: Vec<Predicate>,

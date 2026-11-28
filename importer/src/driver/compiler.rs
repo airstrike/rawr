@@ -140,8 +140,9 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // writes a const argument's integer value without rustc's type suffix, as
 // `2` of objc2's `MethodFamily<2>` (#2698). Schema 112 marks a struct
 // whose tail is unsized at any arguments, as bytes' `UninitSlice([..])`
-// (#2698). `driver.rs`, `cargo/toolchain.rs` and `extract/protocol.rs` hold
-// the same number and move with it.
+// (#2698), and gives a sysroot trait its public path. `driver.rs`,
+// `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
+// move with it.
 const PROTOCOL_SCHEMA: u32 = 112;
 
 pub(super) struct Invocation {
@@ -566,6 +567,10 @@ enum Shape {
         /// The associated functions with a default body.
         provided: Vec<Id>,
         generics: Generics,
+        /// A sysroot trait's path as rustc prints it through public
+        /// modules, as `core::ops::Add` of `core::ops::arith::Add`.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        visible_path: Vec<String>,
     },
     AssociatedType {
         bounds: Vec<Predicate>,
@@ -3900,6 +3905,14 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             associated,
             provided,
             generics: self.generics(def_id)?,
+            visible_path: if self.is_sysroot_crate(def_id.krate)? {
+                rustc_middle::ty::print::with_no_trimmed_paths!(self.tcx.def_path_str(def_id))
+                    .split("::")
+                    .map(str::to_owned)
+                    .collect()
+            } else {
+                Vec::new()
+            },
         })
     }
 

@@ -87,6 +87,65 @@ fn an_unsized_struct_is_refused() {
     );
 }
 
+/// bytes' `impl From<&'static [u8]> for Bytes`: the runner makes a slice
+/// of rawr's values for one call, so an input `&'static [u8]` is refused,
+/// and `&'a [u8]` is not (#2698).
+#[test]
+fn a_static_slice_of_values_is_refused() {
+    let package = "root 0.1.0 (path+root)";
+    let mut kinds = Vec::new();
+    for lifetime in [json!({"kind":"static"}), json!({"kind":"erased"})] {
+        let hash = "22222222222222222222222222222222";
+        let mut function = function_definition(
+            package,
+            "root",
+            hash,
+            ["take"],
+            json!({"kind":"tuple", "elements":[]}),
+        );
+        function["shape"]["signature"]["inputs"] = json!([{
+            "kind":"reference",
+            "lifetime":lifetime,
+            "mutability":"shared",
+            "ty":{"kind":"slice", "element":{"kind":"primitive", "name":"u8"}}
+        }]);
+        let mut root = fragment(package, "root", Some("root"));
+        root["definitions"] = json!([function]);
+        root["reachable"] = json!([export(
+            "root",
+            ["take"],
+            "value",
+            id(package, "root", hash),
+            [],
+        )]);
+        let contract = graph(std::slice::from_ref(&root), Policy::empty())
+            .publish(crate::input::proof::Proof::fixture())
+            .expect("the slice fixture publishes")
+            .classify(
+                &crate::classify::Policy::standard(),
+                &cargo::Limits::standard(),
+            )
+            .expect("the slice fixture classifies");
+        kinds.extend(
+            contract
+                .outcomes()
+                .map(|outcome| match outcome.representability() {
+                    crate::classify::representability::Representability::Rejected(reason) => {
+                        Some(reason.kind())
+                    }
+                    _ => None,
+                }),
+        );
+    }
+    assert_eq!(
+        kinds,
+        [
+            Some(crate::classify::representability::reject::Kind::ReferenceType),
+            None
+        ]
+    );
+}
+
 #[test]
 fn canonical_evidence_returns_only_scalars_without_cache_publication() {
     let definition = struct_definition(

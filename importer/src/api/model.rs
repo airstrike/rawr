@@ -177,6 +177,10 @@ pub enum Kind {
         provided: Box<[identity::Definition]>,
         /// Type, lifetime, const, bound, and where-clause evidence.
         generics: Generics,
+        /// A sysroot trait's path through public modules, as rustc prints
+        /// it: `core::ops::Add` of `core::ops::arith::Add`.
+        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        visible_path: Box<[Box<str>]>,
     },
     /// An associated type declaration or definition.
     AssociatedType {

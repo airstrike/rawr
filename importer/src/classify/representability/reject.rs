@@ -75,6 +75,9 @@ pub enum Kind {
     /// `UninitSlice([MaybeUninit<u8>])`, which the runner can't hold, move
     /// or reach as a value of its own (#2698).
     UnsizedType,
+    /// `Drop::drop` of a type's impl, which Rust calls only as drop glue
+    /// (E0040).
+    Destructor,
     /// A signature names a std type rawr doesn't take from or give to a
     /// crate yet (D711 step 5, D712.1).
     StdNotRun(crate::classify::std_binding::Unrun),
@@ -148,6 +151,7 @@ impl Kind {
             Self::UnsizedType => {
                 "its signature names a type whose size isn't known at compile time"
             }
+            Self::Destructor => "it is `Drop::drop`, which Rust calls only when a value is dropped",
             Self::StdNotRun(unrun) => unrun.describe(),
         }
     }
@@ -267,10 +271,11 @@ mod tests {
             Kind::MacroRules,
             Kind::ProjectedClosureInput,
             Kind::UnsizedType,
+            Kind::Destructor,
             Kind::StdNotRun(crate::classify::std_binding::Unrun::Rc),
             Kind::StdNotRun(crate::classify::std_binding::Unrun::Other),
         ];
-        assert_eq!(kinds.len(), 48);
+        assert_eq!(kinds.len(), 49);
         let encoded = kinds
             .iter()
             .map(|kind| serde_json::to_string(kind).expect("rejection kind encodes"))

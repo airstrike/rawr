@@ -9162,6 +9162,11 @@ impl<'graph> Context<'graph> {
             model::Kind::TypeAlias { ty, generics } => {
                 self.value(ty, generics).map(Representability::Value)
             }
+            // `Drop::drop` of a type's impl: Rust calls it only as drop
+            // glue (E0040), as tracing's `Span` has it (#2698).
+            model::Kind::Function { .. } if self.drop_member(definition) => {
+                Err(Failure::Reject(reject::Kind::Destructor))
+            }
             model::Kind::Function {
                 signature,
                 generics,
@@ -9197,6 +9202,20 @@ impl<'graph> Context<'graph> {
             }
             Err(Failure::Operational(error)) => Err(error),
         }
+    }
+
+    /// Whether `definition` is a member of an impl of core's `Drop`.
+    fn drop_member(&self, definition: &model::Definition) -> bool {
+        let model::Owner::Implementation(owner) = definition.owner() else {
+            return false;
+        };
+        self.graph
+            .implementation_index(owner)
+            .and_then(|index| self.graph.implementation_at(index))
+            .is_some_and(|implementation| {
+                matches!(implementation.trait_ref(), model::Trait::Trait { id, .. }
+                    if self.is_core_trait(id, "Drop"))
+            })
     }
 
     /// An associated function or method a trait's impl gives, called
@@ -9253,7 +9272,7 @@ impl<'graph> Context<'graph> {
         let signature = signature
             .clone()
             .with_through(Some(through))
-            .with_through_std(self.std_trait_path(id));
+            .with_through_std(self.std_trait_visible_path(id));
         match representability {
             Representability::Method(plan) => {
                 Representability::Method(method::Plan::new(plan.receiver(), signature))
@@ -11761,6 +11780,23 @@ impl<'graph> Context<'graph> {
                 .collect();
             output = replace_parameter(output, synthetic, &fixed);
         }
+        // A `&'static [u8]`, as bytes' `impl From<&'static [u8]> for Bytes`
+        // takes: the runner makes such a slice from rawr's values for the
+        // call alone, so nothing lends it for good (#2698).
+        if static_inputs(signature).iter().any(|&index| {
+            matches!(
+                inputs.get(index as usize),
+                Some(representability::convert::Type::Borrowed { ty, .. })
+                    if matches!(&**ty, representability::convert::Type::Sequence {
+                        element,
+                        owned: false,
+                        ..
+                    } if matches!(**element, representability::convert::Type::Builtin(builtin)
+                        if builtin != representability::convert::Builtin::StaticStr))
+            )
+        }) {
+            return Err(representability::reject::Kind::ReferenceType.into());
+        }
         // A thread's `JoinHandle` the crate takes is of a `T` a program's
         // thread can give, and none is lent.
         if !inputs.iter().all(|input| input.handles_cross(true)) || !output.handles_cross(false) {
@@ -14256,6 +14292,20 @@ impl<'graph> Context<'graph> {
                 .join("::")
                 .into_boxed_str(),
         )
+    }
+
+    /// The path of the std trait `id` through public modules, as
+    /// `core::ops::Add`, which an adapter writes.
+    fn std_trait_visible_path(&self, id: &api::identity::Definition) -> Option<Box<str>> {
+        id.unit().authority().sysroot()?;
+        let definition = self
+            .graph
+            .definition_index(id)
+            .and_then(|index| self.graph.definition_at(index))?;
+        let model::Kind::Trait { visible_path, .. } = definition.kind() else {
+            return None;
+        };
+        (!visible_path.is_empty()).then(|| visible_path.join("::").into_boxed_str())
     }
 
     fn is_core_trait(&self, id: &api::identity::Definition, name: &str) -> bool {
@@ -19933,6 +19983,7 @@ mod tests {
                     associated: Box::default(),
                     provided: Box::default(),
                     generics: empty.clone(),
+                    visible_path: Box::default(),
                 },
                 Kind::Trait,
             ),
