@@ -13,14 +13,14 @@ fn current_version_round_trips_consumed_rejection_and_rejects_old_peers() {
     let received = receive(&mut Cursor::new(&bytes)).expect("decode current version");
     assert_eq!(received.tag(), Tag::HotConsumedRejected);
     assert_eq!(received.payload(), payload);
-    for old in [2_u32, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] {
+    for old in [2_u32, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] {
         let mut old_wire = bytes.clone();
         old_wire[4..8].copy_from_slice(&old.to_be_bytes());
         assert!(
-            matches!(receive(&mut Cursor::new(&old_wire)), Err(Error::Version { expected: 14, actual }) if actual == old)
+            matches!(receive(&mut Cursor::new(&old_wire)), Err(Error::Version { expected: 15, actual }) if actual == old)
         );
         assert!(
-            matches!(Decoder::new().receive(&mut Cursor::new(old_wire)), Err(Error::Version { expected: 14, actual }) if actual == old)
+            matches!(Decoder::new().receive(&mut Cursor::new(old_wire)), Err(Error::Version { expected: 15, actual }) if actual == old)
         );
     }
 }
