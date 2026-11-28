@@ -29294,9 +29294,12 @@ impl TypePaths {
                     // The facade's own value at this path, as a view's
                     // builder takes `iced::Length` (D558 tier 2).
                     let facade = *crate::surface::identity::Definition::facade(&path).as_bytes();
+                    // Rust spells a keyword segment raw, as naga's
+                    // `valid::r#type::Disalignment`.
+                    let spelled = raw_path(&path);
                     values.insert(facade);
-                    paths.entry(facade).or_insert_with(|| path.clone());
-                    paths.entry(*ty.identity()).or_insert(path);
+                    paths.entry(facade).or_insert_with(|| spelled.clone());
+                    paths.entry(*ty.identity()).or_insert(spelled);
                 }
                 // A type the root reaches only through a crate's alias that
                 // passes its parameters on in order, as iced's `widget::Text<
@@ -29324,7 +29327,7 @@ impl TypePaths {
                 for (owner, ty) in through {
                     let path = format!("{}::{}", owner.root(), ty.path());
                     let facade = *crate::surface::identity::Definition::facade(&path).as_bytes();
-                    let spelled = hidden_spelling(&path).unwrap_or_else(|| path.clone());
+                    let spelled = raw_path(&hidden_spelling(&path).unwrap_or_else(|| path.clone()));
                     values.insert(facade);
                     paths.entry(facade).or_insert_with(|| spelled.clone());
                     paths.entry(*ty.identity()).or_insert(spelled);
@@ -29510,7 +29513,7 @@ impl TypePaths {
                     through.push((*header.identity(), path));
                 } else {
                     TYPE_PATHS.with_borrow_mut(|paths| {
-                        paths.entry(*header.identity()).or_insert(path);
+                        paths.entry(*header.identity()).or_insert(raw_path(&path));
                     });
                 }
             }
@@ -29522,7 +29525,7 @@ impl TypePaths {
         TYPE_PATHS.with_borrow_mut(|paths| {
             for (identity, path) in through {
                 if let Some(spelled) = hidden_spelling(&path) {
-                    paths.entry(identity).or_insert(spelled);
+                    paths.entry(identity).or_insert(raw_path(&spelled));
                 }
             }
         });
@@ -30774,12 +30777,18 @@ fn raw_path(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// A keyword segment of a trait's path is written raw (naga's `r#type`).
+    /// A keyword segment of a trait's or a type's path is written raw
+    /// (naga's `r#type`), and a raw segment stays as it is, since a type's
+    /// spelling is raw before a trait's re-export writes it (#2698).
     #[test]
     fn a_keyword_segment_is_written_raw() {
         assert_eq!(
             super::raw_path("__rawr_registry::valid::type"),
             "__rawr_registry::valid::r#type"
+        );
+        assert_eq!(
+            super::raw_path("__rawr_registry::valid::r#type::Disalignment"),
+            "__rawr_registry::valid::r#type::Disalignment"
         );
         assert_eq!(super::raw_path("crate::fmt::Write"), "crate::fmt::Write");
     }
