@@ -1525,11 +1525,6 @@ impl<'a> Resolver<'a> {
         Ok(program)
     }
 
-    /// `parsed_items`, the items of the unit `context`, with the slots and
-    /// block items it declared, resolved: their shells, the type aliases
-    /// the unit names, and the names the blocks around each derive of its
-    /// items bind, by the derive's expansion in `sites`. `entering` holds
-    /// the names the blocks around the derive the unit expands bind.
     /// The first failure of a unit or an item the pass went on past
     /// ([`resolve_tolerating`]), which fails it, the later ones kept
     /// beside it.
@@ -1551,6 +1546,11 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// `parsed_items`, the items of the unit `context`, with the slots and
+    /// block items it declared, resolved: their shells, the type aliases
+    /// the unit names, and the names the blocks around each derive of its
+    /// items bind, by the derive's expansion in `sites`. `entering` holds
+    /// the names the blocks around the derive the unit expands bind.
     fn resolve_unit(
         &self,
         context: &Context,
