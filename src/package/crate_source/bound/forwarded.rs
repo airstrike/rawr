@@ -178,7 +178,8 @@ pub(in crate::package::crate_source) fn forwarders(
                     );
                 }
             }
-            ("const", Some(name)) if !public && !raw(name) => {
+            // An unnamed `const _` is no item a path names.
+            ("const", Some(name)) if !public && !raw(name) && name != "_" => {
                 if let Some(ty) = constant_type(text, tokens, item)
                     && let Some(None) = private.crossing(&deeper(&ty))
                 {

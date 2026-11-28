@@ -24,7 +24,7 @@ use crate::package::polyglot::{self, Token};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 6;
+pub(crate) const FORMAT: u32 = 7;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -160,16 +160,24 @@ pub(crate) fn instrumented(directory: &Path) -> BTreeMap<PathBuf, String> {
             continue;
         };
         let children = |relative: &[&str]| {
-            package.modules.iter().any(|child| {
-                child.file != module.file
-                    && child.path.len() == module.path.len() + relative.len()
-                    && child.path.starts_with(&module.path)
-                    && child.path[module.path.len()..]
-                        .iter()
-                        .zip(relative)
-                        .all(|(segment, relative)| segment == relative)
-                    && child.file.is_file()
-            })
+            package
+                .modules
+                .iter()
+                .find(|child| {
+                    child.file != module.file
+                        && child.path.len() == module.path.len() + relative.len()
+                        && child.path.starts_with(&module.path)
+                        && child.path[module.path.len()..]
+                            .iter()
+                            .zip(relative)
+                            .all(|(segment, relative)| segment == relative)
+                        && child.file.is_file()
+                })
+                .map(|child| {
+                    std::fs::read_to_string(&child.file)
+                        .map(|text| own_cfgs(&text))
+                        .unwrap_or_default()
+                })
         };
         let unnamed = |relative: &[&str]| {
             let mut path = module.path.clone();
@@ -239,14 +247,14 @@ fn library_root(directory: &Path) -> Option<PathBuf> {
 
 /// The module file `text` with its generated child after it, and the
 /// registry after that when it is its crate's root, its lints
-/// [`relaxed`]. `children` says
-/// whether the module at a path from the file's module has a file of its
-/// own that the copy instruments, and `unnamed` whether another crate
-/// can't name it.
+/// [`relaxed`]. `children` gives the module at a path from the file's
+/// module, when it has a file of its own that the copy instruments, that
+/// file's own `#![cfg(..)]`s ([`own_cfgs`]), and `unnamed` says whether
+/// another crate can't name it.
 pub(crate) fn file(
     text: &str,
     root: bool,
-    children: &dyn Fn(&[&str]) -> bool,
+    children: &dyn Fn(&[&str]) -> Option<String>,
     unnamed: &dyn Fn(&[&str]) -> bool,
 ) -> String {
     let relaxed = relaxed(text);
@@ -304,7 +312,7 @@ fn module(
     text: &str,
     tokens: &[(Token<'_>, usize)],
     path: &[&str],
-    children: &dyn Fn(&[&str]) -> bool,
+    children: &dyn Fn(&[&str]) -> Option<String>,
     unnamed: &dyn Fn(&[&str]) -> bool,
     inserts: &mut Vec<(usize, String)>,
 ) -> String {
@@ -326,23 +334,50 @@ fn module(
         let inline = item.header.end < item.end
             && tokens[item.header.end].0 == Token::Punct(b'{')
             && tokens[item.end].0 == Token::Punct(b'}');
-        if inline {
+        // A module file's own `#![cfg(..)]` holds of its whole module, so
+        // the module that names its child is compiled where it is.
+        let own = if inline {
             let inner = &tokens[item.header.end + 1..item.end];
             let inner_body = module(text, inner, &at, children, unnamed, inserts);
             inserts.push((
                 tokens[item.end].1,
                 child("pub(super)", &inner_body, unnamed(&at)),
             ));
-        } else if !children(&at) {
+            String::new()
+        } else if let Some(own) = children(&at) {
+            own
+        } else {
             continue;
-        }
-        let cfgs = super::bound::cfgs(text, tokens, &item);
+        };
+        let cfgs = super::bound::cfgs(text, tokens, &item) + own.as_str();
         let _ = writeln!(
             body,
             "{cfgs}pub mod {name} {{ pub use super::super::{name}::{CHILD}::*; }}"
         );
     }
     body
+}
+
+/// The `#![cfg(..)]`s a module file starts with, each as the outer
+/// `#[cfg(..)]` it is of the module, on a line of its own.
+fn own_cfgs(text: &str) -> String {
+    let tokens = polyglot::placed(text);
+    let mut written = String::new();
+    let mut index = 0;
+    while let (Some((Token::Punct(b'#'), _)), Some((Token::Punct(b'!'), _))) =
+        (tokens.get(index), tokens.get(index + 1))
+    {
+        let Some(close) = super::bound::attribute_close(&tokens, index) else {
+            break;
+        };
+        if matches!(tokens.get(index + 3), Some((Token::Ident("cfg", _), _))) {
+            written.push('#');
+            written.push_str(&text[tokens[index + 2].1..=tokens[close].1]);
+            written.push('\n');
+        }
+        index = close + 1;
+    }
+    written
 }
 
 /// `body` with each path that starts at one of `modules` started at the

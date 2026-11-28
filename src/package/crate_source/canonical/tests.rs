@@ -30,7 +30,12 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
                 }\n\
                 mod c;\n\
                 mod gone;\n";
-    let file = super::file(text, true, &|path| path == ["c"], &|path| path == ["b"]);
+    let file = super::file(
+        text,
+        true,
+        &|path| (path == ["c"]).then(String::new),
+        &|path| path == ["b"],
+    );
     let (before, after) = text.split_once("mod b {").unwrap_or_default();
     assert!(
         file.starts_with(&before.replacen("deny", "warn", 1)),
@@ -94,7 +99,7 @@ fn a_copys_denied_or_forbidden_lints_warn_in_the_same_bytes() {
                 //! fixture\n\
                 #[deny(unused)]\n\
                 fn hidden() {}\n";
-    let file = super::file(text, true, &|_| false, &|_| false);
+    let file = super::file(text, true, &|_| None, &|_| false);
     let relaxed =
         "#![warn  (unsafe_code)]\n#![warn(missing_docs, warnings)]\n#![allow(dead_code)]\n\
                    //! fixture\n\
@@ -102,4 +107,27 @@ fn a_copys_denied_or_forbidden_lints_warn_in_the_same_bytes() {
                    fn hidden() {}\n";
     assert_eq!(relaxed.len(), text.len());
     assert!(file.starts_with(relaxed), "{file}");
+}
+
+/// A child module whose own file starts with `#![cfg(..)]` is named by its
+/// parent's child under that `cfg`, as rustc compiles the module only
+/// where it holds, and an unnamed `const _` gets no forwarder.
+#[test]
+fn a_child_files_own_cfg_holds_for_the_module_that_names_it() {
+    assert_eq!(
+        super::own_cfgs("#![cfg(feature = \"serde\")]\n#![allow(unused)]\nuse x::y;\n"),
+        "#[cfg(feature = \"serde\")]\n"
+    );
+    let text = "mod serde;\nconst _: () = ();\n";
+    let file = super::file(
+        text,
+        true,
+        &|path| (path == ["serde"]).then(|| "#[cfg(feature = \"serde\")]\n".to_owned()),
+        &|_| false,
+    );
+    assert!(
+        file.contains("#[cfg(feature = \"serde\")]\npub mod serde {"),
+        "{file}"
+    );
+    assert!(!file.contains("super::_"), "{file}");
 }
