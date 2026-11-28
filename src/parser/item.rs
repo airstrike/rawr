@@ -2622,6 +2622,50 @@ fn parse_use(
     if global {
         input.next();
     }
+    // `use {a::b, C as D};`: a group with no prefix is each of its
+    // members imported on its own.
+    if let Some((Token::LeftBrace, position)) = input.peek() {
+        let open = *position;
+        input.next();
+        let mut trees = Vec::new();
+        let (members, _) = parse_use_members(input, &[], &mut trees)?;
+        let mut trees = members
+            .into_iter()
+            .map(|member| {
+                let span = member.name.span;
+                crate::item::UseTree::Path(
+                    type_ref::Path {
+                        segments: Box::new([type_ref::Segment {
+                            span,
+                            name: member.name,
+                            arguments: Box::default(),
+                        }]),
+                        span,
+                        global,
+                    },
+                    member.alias,
+                )
+            })
+            .chain(trees)
+            .collect::<Vec<_>>()
+            .into_iter();
+        let Some(tree) = trees.next() else {
+            return Err(PERR::MissingToken(
+                Token::Identifier(Box::default()).into(),
+                "inside an import group".into(),
+            )
+            .into_err(open));
+        };
+        return finish_use(
+            input,
+            attributes,
+            visibility,
+            start,
+            global,
+            tree,
+            trees.collect(),
+        );
+    }
     // `use self::m::Item;` starts at this module.
     let first = match input.peek() {
         Some((Token::SelfValue, position)) if !global => {
@@ -2682,7 +2726,7 @@ fn parse_use(
         global,
     };
 
-    let mut tree = if let Some(star) = glob {
+    let tree = if let Some(star) = glob {
         crate::item::UseTree::Glob {
             span: Span::new(path.span.start(), star.end()),
             prefix: path,
@@ -2711,6 +2755,22 @@ fn parse_use(
         crate::item::UseTree::Path(path, parse_use_alias(input)?)
     };
 
+    finish_use(
+        input, attributes, visibility, start, global, tree, extra_uses,
+    )
+}
+
+/// The import of `tree` and the imports of `extra_uses` beside it, ended
+/// by its `;`.
+fn finish_use(
+    input: &mut TokenStream,
+    attributes: Box<[crate::item::Attribute]>,
+    visibility: Option<crate::item::Visibility>,
+    start: Position,
+    global: bool,
+    mut tree: crate::item::UseTree,
+    mut extra_uses: Vec<crate::item::UseTree>,
+) -> ParseResult<crate::item::Use> {
     // Flattened members retain the root's absolute-path meaning.
     for tree in core::iter::once(&mut tree).chain(extra_uses.iter_mut()) {
         match tree {
@@ -7391,6 +7451,14 @@ fn parse_use_members(
     while !matches!(input.peek(), Some((Token::RightBrace, _))) {
         // `use a::{self, *}`: a glob of the group's prefix.
         if let Some((Token::Multiply, position)) = input.peek() {
+            // `use {*};` globs no module.
+            if prefix.is_empty() {
+                return Err(PERR::MissingToken(
+                    Token::Identifier(Box::default()).into(),
+                    "inside an import group".into(),
+                )
+                .into_err(*position));
+            }
             let star = token_span(*position, "*");
             input.next();
             let span = Span::new(

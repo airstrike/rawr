@@ -354,6 +354,30 @@ mod tests {
         assert_ne!(globs[0].scope, globs[1].scope);
     }
 
+    /// A group with no prefix imports each member on its own, as
+    /// zerocopy's `use {FromZeros as FromZeroes, ..};` does.
+    #[test]
+    fn an_import_group_with_no_prefix_imports_each_member() {
+        let source = "use {Zeros as Zeroes, layout::Ref as Verified};";
+        let unit = Engine::new().parse_unit(source).unwrap();
+        let named = unit
+            .imports()
+            .iter()
+            .flat_map(item::Use::bindings)
+            .map(|(name, path)| {
+                let path = path.iter().map(|part| part.as_str()).collect::<Vec<_>>();
+                (name.text.to_string(), path.join("::"))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            named,
+            [
+                ("Zeroes".to_owned(), "Zeros".to_owned()),
+                ("Verified".to_owned(), "layout::Ref".to_owned()),
+            ]
+        );
+    }
+
     #[test]
     fn lexical_imports_exclude_disabled_items_and_parser_failures_do_not_leak() {
         let engine = Engine::new();
