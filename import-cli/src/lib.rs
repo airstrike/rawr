@@ -217,7 +217,7 @@ pub struct Prepared {
     limits: rawr_import::cargo::Limits,
     settlement: rawr_import::bindings::Settlement,
     /// The Rust paths its crates' API was resolved for.
-    demand: Box<[Box<str>]>,
+    demand: Box<[rawr_import::crate_demand::Demanded]>,
 }
 
 impl Prepared {
@@ -264,14 +264,14 @@ impl Prepared {
     /// This preparation, whose crates' API was resolved for `demand`, the
     /// Rust paths its runner keeps (#1743).
     #[must_use]
-    pub fn with_demand(mut self, demand: Box<[Box<str>]>) -> Self {
+    pub fn with_demand(mut self, demand: Box<[rawr_import::crate_demand::Demanded]>) -> Self {
         self.demand = demand;
         self
     }
 
     /// The Rust paths this preparation's crates' API was resolved for.
     #[must_use]
-    pub fn demand(&self) -> &[Box<str>] {
+    pub fn demand(&self) -> &[rawr_import::crate_demand::Demanded] {
         &self.demand
     }
 
@@ -515,7 +515,8 @@ mod stale {
 }
 
 /// The Rust path a failed compilation missed that a new preparation may
-/// resolve, when not yet demanded: one below a wholesale crate re-export,
+/// resolve at `level`, when not yet demanded at it or above: one below a
+/// wholesale crate re-export,
 /// or one below a crate of `graph`'s import while anything is demanded,
 /// since each crate is then extracted from its own demand alone. A request
 /// that demands nothing extracts each crate whole, with no more to give.
@@ -524,25 +525,29 @@ mod stale {
 #[must_use]
 pub fn new_demand<'error>(
     error: &'error rawr::package::Error,
-    demand: &[Box<str>],
+    demand: &[rawr_import::crate_demand::Demanded],
+    level: rawr_import::crate_demand::Level,
     graph: &rawr::package::Graph,
 ) -> Option<&'error str> {
     error
         .rust_misses()
         .into_iter()
-        .find_map(|(path, through_alias, _)| demandable(path, through_alias, demand, graph))
+        .find_map(|(path, through_alias, _)| demandable(path, through_alias, demand, level, graph))
 }
 
 /// `path`, missed below a wholesale crate re-export when `through_alias`,
-/// when demanding it may give more than `demand` gave.
+/// when demanding it at `level` may give more than `demand` gave.
 pub(crate) fn demandable<'path>(
     path: &'path str,
     through_alias: bool,
-    demand: &[Box<str>],
+    demand: &[rawr_import::crate_demand::Demanded],
+    level: rawr_import::crate_demand::Level,
     graph: &rawr::package::Graph,
 ) -> Option<&'path str> {
     (from_demand(path, through_alias, demand, graph)
-        && !demand.iter().any(|known| **known == *path))
+        && !demand
+            .iter()
+            .any(|known| *known.path == *path && known.level >= level))
     .then_some(path)
 }
 
@@ -552,7 +557,7 @@ pub(crate) fn demandable<'path>(
 pub(crate) fn from_demand(
     path: &str,
     through_alias: bool,
-    demand: &[Box<str>],
+    demand: &[rawr_import::crate_demand::Demanded],
     graph: &rawr::package::Graph,
 ) -> bool {
     through_alias

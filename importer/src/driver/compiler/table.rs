@@ -49,12 +49,12 @@ struct Shared {
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Served {
     session: String,
-    demand: BTreeSet<Vec<String>>,
+    demand: BTreeSet<engine::Demanded>,
     whole: bool,
 }
 
 impl Served {
-    pub(super) fn new(session: &str, demand: &[Vec<String>], memo: &Memo) -> Self {
+    pub(super) fn new(session: &str, demand: &[engine::Demanded], memo: &Memo) -> Self {
         Self {
             session: session.to_owned(),
             demand: demand.iter().cloned().collect(),
@@ -108,7 +108,7 @@ impl Tables {
         &self,
         key: &str,
         session: &str,
-        demand: &[Vec<String>],
+        demand: &[engine::Demanded],
         used: &mut Vec<String>,
     ) -> bool {
         let Some(served) = self.served(key) else {
@@ -300,14 +300,17 @@ fn immutable(source: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::engine::{Memo, Root};
+    use super::super::engine::{self, Memo, Root};
     use super::{Served, Tables, SERVED};
 
-    fn path(segments: &[&str]) -> Vec<String> {
-        segments
-            .iter()
-            .map(|segment| (*segment).to_owned())
-            .collect()
+    fn path(segments: &[&str]) -> engine::Demanded {
+        engine::Demanded {
+            path: segments
+                .iter()
+                .map(|segment| (*segment).to_owned())
+                .collect(),
+            level: engine::Level::Selected,
+        }
     }
 
     #[test]

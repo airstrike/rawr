@@ -4,6 +4,7 @@ use std::path::Path;
 
 use rawr_import::cargo::config::{Dependency, Environment, GitReference as Reference};
 use rawr_import::cargo::{Limits, Request};
+use rawr_import::crate_demand::{Demanded, Level};
 use rawr_import::extract::Policy;
 
 use super::graph::Graph;
@@ -54,7 +55,7 @@ impl Graph {
         &self,
         environment: Environment,
         universe: rawr_import::cargo::universe::Catalog,
-        demand: &[Box<str>],
+        demand: &[Demanded],
         limits: &Limits,
         copies: &mut Copies,
     ) -> rawr_import::Result<Option<Request>> {
@@ -140,12 +141,14 @@ impl Graph {
     /// syntactic pass (`use` items and qualified paths, with `use` bindings
     /// expanded). Only paths below a Cargo dependency alias or the package's
     /// own crate are kept, and a path that only
-    /// qualifies a longer one is dropped: demanding the longer path extracts
-    /// every item on the way. Sorted and deduplicated, so the same source
-    /// gives the same demand. An empty result when the crate imports no Rust.
+    /// qualifies a longer one at its level or above is dropped: demanding
+    /// the longer path extracts every item on the way. A crate module's
+    /// paths are demanded at the middle level and the program's at
+    /// `Selected` (D1127.1). Sorted and joined, so the same source gives the
+    /// same demand. An empty result when the crate imports no Rust.
     #[doc(hidden)]
     #[must_use]
-    pub fn rust_demand_seed(&self) -> Vec<Box<str>> {
+    pub fn rust_demand_seed(&self) -> Vec<Demanded> {
         if self.entry_package().rust.is_none() {
             return Vec::new();
         }
@@ -166,6 +169,12 @@ impl Graph {
             let own = match opened {
                 Some(_) => declared_types(source.text()),
                 None => std::collections::BTreeSet::new(),
+            };
+            // What a crate module's program module names, it names for its
+            // prepared items, which need no more than the middle level.
+            let level = match opened {
+                Some(_) => Level::Headers,
+                None => Level::Selected,
             };
             for path in seed::paths(source.text()) {
                 // A crate module's appended globs would demand every item
@@ -194,7 +203,7 @@ impl Graph {
                             .map(|segment| segment.as_str())
                             .collect::<Vec<_>>();
                         if declared(&segments) {
-                            paths.push(segments.join("::"));
+                            paths.push(Demanded::new(segments.join("::"), level));
                         }
                         continue;
                     }
@@ -212,7 +221,7 @@ impl Graph {
                 let registry =
                     opened.is_none() && segments.get(1) == Some(&super::crate_source::REGISTRY);
                 if declared(&segments) && !registry {
-                    paths.push(segments.join("::"));
+                    paths.push(Demanded::new(segments.join("::"), level));
                 }
             }
         }
@@ -240,8 +249,13 @@ impl Graph {
                 // The glob's module itself, which rustc resolves the glob
                 // to though no name below it is used, as a module whose
                 // every binding was refused (D1120.4).
-                paths.push(glob.clone());
-                paths.extend(demand.names.iter().map(|name| format!("{glob}::{name}")));
+                paths.push(Demanded::new(glob.clone(), Level::Headers));
+                paths.extend(
+                    demand
+                        .names
+                        .iter()
+                        .map(|name| Demanded::new(format!("{glob}::{name}"), Level::Headers)),
+                );
                 paths.extend(
                     demand
                         .relative
@@ -251,7 +265,7 @@ impl Graph {
                                 .next()
                                 .is_some_and(|first| !self.rust_declares(first))
                         })
-                        .map(|path| format!("{glob}::{path}")),
+                        .map(|path| Demanded::new(format!("{glob}::{path}"), Level::Headers)),
                 );
             }
         }
@@ -263,23 +277,26 @@ impl Graph {
                 .crate_source_demand()
                 .iter()
                 .filter(|path| declared(&path.split("::").collect::<Vec<_>>()))
-                .map(|path| path.to_string()),
+                .map(|path| Demanded::new(path.to_string(), Level::Headers)),
         );
         // An async `main`'s entry, whose registration the compiler writes
         // (D513.4).
         if let (Some(app), Some(_)) = (app, entry.entry()) {
-            paths.push(format!("{app}::{}::start", super::entry::MODULE));
+            paths.push(Demanded::selected(format!(
+                "{app}::{}::start",
+                super::entry::MODULE
+            )));
         }
         // Each marked static native code holds, which marked code reads
         // where it is (#1291).
         if let Some(app) = app {
             for path in self.native_statics() {
-                paths.push(
+                paths.push(Demanded::selected(
                     std::iter::once(app)
                         .chain(path.iter().map(crate::ImmutableString::as_str))
                         .collect::<Vec<_>>()
                         .join("::"),
-                );
+                ));
             }
         }
         // Each type of the crate's own an instance native code calls a
@@ -287,24 +304,14 @@ impl Graph {
         if let Some(app) = app {
             for instance in self.native_instances() {
                 for ty in &instance.types {
-                    paths.extend(crate_paths(ty).map(|path| format!("{app}::{path}")));
+                    paths.extend(
+                        crate_paths(ty).map(|path| Demanded::selected(format!("{app}::{path}"))),
+                    );
                 }
             }
         }
-        paths.sort_unstable();
-        paths.dedup();
-        // The paths a path qualifies start with it and `::`, so they sit
-        // together in sorted order, the first at or after that prefix.
-        let qualifies = |short: &str| {
-            let prefix = format!("{short}::");
-            let at = paths.partition_point(|path| path.as_str() < prefix.as_str());
-            paths.get(at).is_some_and(|long| long.starts_with(&prefix))
-        };
-        paths
-            .iter()
-            .filter(|path| !qualifies(path))
-            .map(|path| Box::from(path.as_str()))
-            .collect()
+        rawr_import::crate_demand::join(&mut paths);
+        rawr_import::crate_demand::drop_qualifiers(&paths)
     }
 }
 
@@ -2410,7 +2417,7 @@ fn request(
     environment: Environment,
     universe: Option<rawr_import::cargo::universe::Catalog>,
     app: App,
-    demand: &[Box<str>],
+    demand: &[Demanded],
     limits: &Limits,
 ) -> rawr_import::Result<Request> {
     let mut builder = Request::builder(
@@ -2436,8 +2443,8 @@ fn request(
     if let Some(universe) = universe {
         builder = builder.resolution_universe(universe);
     }
-    for path in demand {
-        builder = builder.demand(path.split("::"));
+    for demanded in demand {
+        builder = builder.demand(demanded.path.split("::"), demanded.level);
     }
     builder.policy(Policy::manifest().seal()).build()
 }

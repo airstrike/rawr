@@ -236,10 +236,10 @@ fn a_remembered_crate_demand_resolves_on_the_first_attempt() {
     fs::write(source.root.join("target/rawr/cache/demand"), "outer\n").expect("a malformed demand file");
     assert!(rawr_import::crate_demand::load(&source.root).is_empty());
 
-    rawr_import::crate_demand::store(&source.root, &[path.into()]);
+    rawr_import::crate_demand::store(&source.root, &[rawr_import::crate_demand::Demanded::selected(path)]);
     let remembered = rawr_import::crate_demand::load(&source.root);
-    assert_eq!(remembered, [Box::<str>::from(path)]);
-    let segments = remembered[0].split("::").collect::<Vec<_>>();
+    assert_eq!(remembered, [rawr_import::crate_demand::Demanded::selected(path)]);
+    let segments = remembered[0].path.split("::").collect::<Vec<_>>();
     let contract = reexport_contract(&mut lane, &source.root, &native, &limits, &segments);
     engine
         .compile_imported(&contract, snapshot(&engine, &source.source))
@@ -335,7 +335,7 @@ fn demand_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &Na
                 .expect("the demand fixture selection is exact"),
         );
     for path in demand {
-        builder = builder.demand(path.split("::"));
+        builder = builder.demand(path.split("::"), rawr_import::crate_demand::Level::Selected);
     }
     builder
         .build()
@@ -361,7 +361,7 @@ fn reexport_contract(lane: &mut rawr_import::cargo::Lane, root: &Path, native: &
                 .expect("the re-exporting fixture selection is exact"),
         );
     if !demand.is_empty() {
-        builder = builder.demand(demand.iter().copied());
+        builder = builder.demand(demand.iter().copied(), rawr_import::crate_demand::Level::Selected);
     }
     builder
         .build()

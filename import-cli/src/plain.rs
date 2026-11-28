@@ -4,6 +4,7 @@
 //! calling its `main`.
 
 use rawr_import::cargo::config::Environment;
+use rawr_import::crate_demand::{Demanded, Level};
 use rawr_import::profile::{self, contract, demand, trusted};
 
 /// Profile operations that select nothing: no evidence, demand or source.
@@ -166,13 +167,14 @@ impl crate::Profile for Plain {
     }
 }
 
-/// Demand every Rust path a failure missed. A member a trait provides arrives
-/// only when named: each method the source calls is demanded on the type
-/// at once, as a builder chain names several.
+/// Demand every Rust path a failure missed, at `level`. A member a trait
+/// provides arrives only when named: each method the source calls is
+/// demanded on the type at once, as a builder chain names several.
 fn demand_more(
     error: &rawr::package::Error,
-    request_demand: &[Box<str>],
-    crate_demand: &mut Vec<Box<str>>,
+    request_demand: &[Demanded],
+    level: Level,
+    crate_demand: &mut Vec<Demanded>,
     graph: &rawr::package::Graph,
 ) {
     // Every miss of the failed pass, its own first (#662). A member called
@@ -184,7 +186,7 @@ fn demand_more(
     // its member is what the next round can give.
     let missed_type = |owner: &str| {
         misses.iter().any(|(path, ..)| *path == owner)
-            && !request_demand.iter().any(|known| **known == *owner)
+            && !request_demand.iter().any(|known| *known.path == *owner)
     };
     let probing = misses
         .iter()
@@ -193,8 +195,10 @@ fn demand_more(
         if owner.is_some_and(missed_type) && !probing {
             continue;
         }
-        crate_demand
-            .extend(crate::demandable(path, through_alias, request_demand, graph).map(Box::from));
+        crate_demand.extend(
+            crate::demandable(path, through_alias, request_demand, level, graph)
+                .map(|path| Demanded::new(path, level)),
+        );
         // A member the type lacks may be its `Deref` target's, which the
         // method probe reaches through its `deref` and `deref_mut` (#762).
         // Only a crate's type is extracted: std's `String` is no crate.
@@ -207,12 +211,11 @@ fn demand_more(
                     .iter()
                     .map(|name| &**name)
                     .chain(["deref", "deref_mut"])
-                    .map(|name| Box::from(format!("{owner}::{name}"))),
+                    .map(|name| Demanded::new(format!("{owner}::{name}"), level)),
             );
         }
     }
-    crate_demand.sort_unstable();
-    crate_demand.dedup();
+    rawr_import::crate_demand::join(crate_demand);
 }
 
 /// Record that a program's check depends on proved applications.
@@ -733,7 +736,7 @@ fn prepare_resolving(
     if let Some(out) = std::env::var_os("RAWR_DEMAND_OUT") {
         let text = seed
             .iter()
-            .map(|path| format!("{path}\n"))
+            .map(|path| rawr_import::crate_demand::line(path) + "\n")
             .collect::<String>();
         let _ = std::fs::write(out, text);
     }
@@ -792,8 +795,7 @@ fn prepare_resolving(
         if instances_retried {
             request_demand.extend(graph.rust_demand_seed());
         }
-        request_demand.sort_unstable();
-        request_demand.dedup();
+        rawr_import::crate_demand::join(&mut request_demand);
         resolved.clone_from(&request_demand);
         let environment = Environment::capture().map_err(Error::other)?;
         let universe = rawr_import::cargo::universe::Catalog::plain().map_err(Error::other)?;
@@ -1086,8 +1088,16 @@ fn prepare_resolving(
                         if error.prepared_missed().is_some() =>
                     {
                         let refused = error.prepared_missed().is_some_and(|count| count > 0);
-                        if crate::new_demand(&error, &request_demand, &graph).is_some() {
-                            demand_more(&error, &request_demand, &mut crate_demand, &graph);
+                        if crate::new_demand(&error, &request_demand, Level::Headers, &graph)
+                            .is_some()
+                        {
+                            demand_more(
+                                &error,
+                                &request_demand,
+                                Level::Headers,
+                                &mut crate_demand,
+                                &graph,
+                            );
                             rawr_import::crate_demand::store_in(&rawr, &crate_demand);
                             if !refused {
                                 continue;
@@ -1123,7 +1133,13 @@ fn prepare_resolving(
                     // whose macro is still unknown after that.
                     Err(rawr_import::checked::Evaluation::Transform(Error::Rawr(error)))
                         if !error.rust_macro_calls().is_empty()
-                            && crate::new_demand(&error, &request_demand, &graph).is_none() =>
+                            && crate::new_demand(
+                                &error,
+                                &request_demand,
+                                Level::Selected,
+                                &graph,
+                            )
+                            .is_none() =>
                     {
                         if !expand_calls(&graph, &error, basis, cargo, &limits)? {
                             return Err(Error::Rawr(error));
@@ -1172,9 +1188,21 @@ fn prepare_resolving(
                             // is demanded as before; demanded already, it
                             // is reported as the miss it is.
                             Err(Proof::Rejected(_))
-                                if crate::new_demand(&error, &request_demand, &graph).is_some() =>
+                                if crate::new_demand(
+                                    &error,
+                                    &request_demand,
+                                    Level::Selected,
+                                    &graph,
+                                )
+                                .is_some() =>
                             {
-                                demand_more(&error, &request_demand, &mut crate_demand, &graph);
+                                demand_more(
+                                    &error,
+                                    &request_demand,
+                                    Level::Selected,
+                                    &mut crate_demand,
+                                    &graph,
+                                );
                                 rawr_import::crate_demand::store_in(&rawr, &crate_demand);
                                 continue;
                             }
@@ -1190,9 +1218,16 @@ fn prepare_resolving(
                         }
                     }
                     Err(rawr_import::checked::Evaluation::Transform(Error::Rawr(error)))
-                        if crate::new_demand(&error, &request_demand, &graph).is_some() =>
+                        if crate::new_demand(&error, &request_demand, Level::Selected, &graph)
+                            .is_some() =>
                     {
-                        demand_more(&error, &request_demand, &mut crate_demand, &graph);
+                        demand_more(
+                            &error,
+                            &request_demand,
+                            Level::Selected,
+                            &mut crate_demand,
+                            &graph,
+                        );
                         rawr_import::crate_demand::store_in(&rawr, &crate_demand);
                         continue;
                     }

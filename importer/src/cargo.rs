@@ -213,7 +213,7 @@ pub struct Builder {
     dependencies: Vec<config::Dependency>,
     policy: Option<crate::extract::Policy>,
     universe: Option<universe::Catalog>,
-    demand: std::collections::BTreeSet<DemandPath>,
+    demand: std::collections::BTreeMap<Box<[Box<str>]>, crate::crate_demand::Level>,
     recorded: Vec<PathBuf>,
     /// Packages the request's `[patch]` names a path for.
     patches: Vec<Patch>,
@@ -228,8 +228,13 @@ struct Patch {
     directory: PathBuf,
 }
 
-/// One Rust path Rawr names, root alias first.
-pub(crate) type DemandPath = Box<[Box<str>]>;
+/// One Rust path Rawr names, root alias first, and how much of what it
+/// names the probe reads (D1127.1).
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize)]
+pub(crate) struct DemandPath {
+    pub(crate) path: Box<[Box<str>]>,
+    pub(crate) level: crate::crate_demand::Level,
+}
 
 /// A canonical root/config/dependency/target/toolchain request proof.
 pub struct Request {
@@ -868,7 +873,7 @@ impl Request {
             dependencies: Vec::new(),
             policy: None,
             universe: None,
-            demand: std::collections::BTreeSet::new(),
+            demand: std::collections::BTreeMap::new(),
             recorded: Vec::new(),
             patches: Vec::new(),
         })
@@ -2503,7 +2508,12 @@ impl Builder {
     /// tables), by the same probe against the existing metadata. Paths
     /// through wholesale crate re-exports (`pub use other_crate;`) resolve
     /// the same way. Order and duplicates do not matter.
-    pub fn demand<'a>(mut self, path: impl IntoIterator<Item = &'a str>) -> Self {
+    /// A path demanded at more than one level is read at the highest.
+    pub fn demand<'a>(
+        mut self,
+        path: impl IntoIterator<Item = &'a str>,
+        level: crate::crate_demand::Level,
+    ) -> Self {
         let mut segments = Vec::new();
         for segment in path {
             assert!(
@@ -2516,7 +2526,11 @@ impl Builder {
             segments.len() >= 2,
             "a demanded Rust path names an item below a crate"
         );
-        self.demand.insert(segments.into_boxed_slice());
+        let held = self
+            .demand
+            .entry(segments.into_boxed_slice())
+            .or_insert(level);
+        *held = (*held).max(level);
         self
     }
 
@@ -2651,7 +2665,7 @@ impl Builder {
         )?;
         let target: Box<str> = config.target().into();
         let inputs = authority_inputs(&authority, &dependencies)?;
-        if let Some(path) = self.demand.iter().find(|path| {
+        if let Some(path) = self.demand.keys().find(|path| {
             !dependencies
                 .iter()
                 .any(|dependency| dependency.alias() == path[0].as_ref())
@@ -2684,7 +2698,11 @@ impl Builder {
             universe,
             parallelism,
             internal,
-            demand: self.demand.into_iter().collect(),
+            demand: self
+                .demand
+                .into_iter()
+                .map(|(path, level)| DemandPath { path, level })
+                .collect(),
             recorded: self.recorded.into_boxed_slice(),
             #[cfg(feature = "rustc-driver")]
             kept: None,
@@ -3401,9 +3419,11 @@ fn versioned_view(
     // Demand changes what the probe extracts. An empty demand keeps
     // every existing identity; v2 is demand-seeded extraction.
     if !request.demand.is_empty() {
-        identity.update(b"demand/v2");
+        identity.update(b"demand/v3");
         identity.update((request.demand.len() as u64).to_le_bytes());
-        for path in &request.demand {
+        for demanded in &request.demand {
+            let path = &demanded.path;
+            identity.update([demanded.level as u8]);
             identity.update((path.len() as u64).to_le_bytes());
             for segment in path {
                 identity.update((segment.len() as u64).to_le_bytes());

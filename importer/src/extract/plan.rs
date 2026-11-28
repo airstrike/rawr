@@ -23,7 +23,7 @@ use crate::cargo::{self, resolution, toolchain, unit};
 use crate::process::{self, Program};
 use crate::{Error, Result};
 
-const PLAN_SCHEMA: u32 = 9;
+const PLAN_SCHEMA: u32 = 10;
 const DIRECTORY: &str = "extraction";
 pub(crate) const PLAN_FILE: &str = "plan.json";
 const PROTOCOL_DIRECTORY: &str = "protocol";
@@ -601,8 +601,11 @@ impl Plan {
     pub(crate) fn demand(mut self, demand: &[cargo::DemandPath]) -> Result<Self> {
         let mut retained = Vec::new();
         self.allocation.reserve(&mut retained, demand.len())?;
-        for path in demand {
-            retained.push(clone_strings(path, &mut self.allocation)?);
+        for demanded in demand {
+            retained.push(cargo::DemandPath {
+                path: clone_strings(&demanded.path, &mut self.allocation)?,
+                level: demanded.level,
+            });
         }
         self.demand = retained.into_boxed_slice();
         Ok(self)
@@ -856,11 +859,19 @@ impl Plan {
         let demand = self
             .demand
             .iter()
-            .filter(|path| {
-                path.first()
+            .filter(|demanded| {
+                demanded
+                    .path
+                    .first()
                     .is_some_and(|first| aliases.iter().any(|alias| **alias == **first))
             })
-            .map(|path| path.iter().map(ToString::to_string).collect::<Vec<_>>())
+            .map(|demanded| engine::Demanded {
+                path: demanded.path.iter().map(ToString::to_string).collect(),
+                level: match demanded.level {
+                    crate::crate_demand::Level::Headers => engine::Level::Headers,
+                    crate::crate_demand::Level::Selected => engine::Level::Selected,
+                },
+            })
             .collect::<Vec<_>>();
         let seed = engine::Seed::of(&self.demand, &demand);
         let question = replayed::Question::new(

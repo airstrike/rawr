@@ -370,7 +370,10 @@ fn extract_selecting(project: &Project, selected: &[(&str, &str)], demand: &[&[&
         );
     }
     for path in demand {
-        request = request.demand(path.iter().copied());
+        request = request.demand(
+            path.iter().copied(),
+            rawr_import::crate_demand::Level::Selected,
+        );
     }
     let mut lane = crate::shared::lane();
     let resolution = request

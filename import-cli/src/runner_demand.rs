@@ -10,24 +10,27 @@
 
 use std::path::{Path, PathBuf};
 
+use rawr_import::crate_demand::{self, Demanded};
+
 /// The last runner's demand.
 pub(crate) struct Last {
-    /// The Rust paths its API was resolved for, sorted.
-    paths: Vec<Box<str>>,
+    /// The Rust paths its API was resolved for, joined.
+    paths: Vec<Demanded>,
     kept: rawr_import::surface::Kept,
 }
 
 impl Last {
-    /// Whether the runner's API was resolved for each of `paths`, so a
-    /// resolution for its paths names nothing more than this program does.
-    pub(crate) fn resolves(&self, paths: &[Box<str>]) -> bool {
+    /// Whether the runner's API was resolved for each of `paths`, each at
+    /// its level or above, so a resolution for its paths names nothing
+    /// more than this program does.
+    pub(crate) fn resolves(&self, paths: &[Demanded]) -> bool {
         paths
             .iter()
-            .all(|path| self.paths.binary_search(path).is_ok())
+            .all(|path| crate_demand::covers(&self.paths, path))
     }
 
     /// The Rust paths the runner's API was resolved for.
-    pub(crate) fn paths(&self) -> &[Box<str>] {
+    pub(crate) fn paths(&self) -> &[Demanded] {
         &self.paths
     }
 
@@ -38,11 +41,10 @@ impl Last {
 }
 
 /// The Rust paths a program resolves on its own: `remembered` and `seed`,
-/// sorted.
-pub(crate) fn own(remembered: &[Box<str>], seed: &[Box<str>]) -> Vec<Box<str>> {
+/// joined.
+pub(crate) fn own(remembered: &[Demanded], seed: &[Demanded]) -> Vec<Demanded> {
     let mut own = remembered.iter().chain(seed).cloned().collect::<Vec<_>>();
-    own.sort_unstable();
-    own.dedup();
+    crate_demand::join(&mut own);
     own
 }
 
@@ -64,11 +66,11 @@ fn location_in(directory: &Path) -> (PathBuf, PathBuf) {
 /// `paths`, the Rust paths its API was resolved for, as the project at
 /// `project`'s. A file that holds them already is not written again. What
 /// can't be kept leaves nothing, and the next request needs its own runner.
-pub(crate) fn store(project: &Path, kept: &[u8], paths: &[Box<str>]) {
+pub(crate) fn store(project: &Path, kept: &[u8], paths: &[Demanded]) {
     let (items, resolved) = location(project);
-    let text = paths
-        .iter()
-        .fold(String::new(), |text, path| text + &**path + "\n");
+    let text = paths.iter().fold(String::new(), |text, path| {
+        text + crate_demand::line(path).as_str() + "\n"
+    });
     let keep = |path: &Path, bytes: &[u8]| {
         std::fs::read(path).is_ok_and(|held| held == bytes) || std::fs::write(path, bytes).is_ok()
     };
@@ -91,9 +93,8 @@ pub(crate) fn load_in(rawr: &Path) -> Option<Last> {
     let mut paths = std::fs::read_to_string(resolved)
         .ok()?
         .lines()
-        .map(Box::from)
-        .collect::<Vec<_>>();
-    paths.sort_unstable();
-    paths.dedup();
+        .map(crate_demand::parse)
+        .collect::<Option<Vec<_>>>()?;
+    crate_demand::join(&mut paths);
     Some(Last { paths, kept })
 }

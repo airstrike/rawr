@@ -34,7 +34,7 @@ mod completion;
     dead_code,
     reason = "shared with the library, which replays recorded units"
 )]
-mod engine;
+pub(super) mod engine;
 
 #[path = "compiler/layout.rs"]
 mod layout;
@@ -140,10 +140,11 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // writes a const argument's integer value without rustc's type suffix, as
 // `2` of objc2's `MethodFamily<2>` (#2698). Schema 112 marks a struct
 // whose tail is unsized at any arguments, as bytes' `UninitSlice([..])`
-// (#2698). Schema 113 gives a sysroot trait its public path. `driver.rs`,
+// (#2698). Schema 113 gives a sysroot trait its public path. Schema 115
+// carries each demanded path's level (D1127.1). `driver.rs`,
 // `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
 // move with it.
-const PROTOCOL_SCHEMA: u32 = 114;
+const PROTOCOL_SCHEMA: u32 = 115;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -153,7 +154,7 @@ pub(super) struct Invocation {
     /// re-exports too), which alone seed its extraction: none when Rawr
     /// names nothing of it, so only its names are extracted. `None` when the
     /// request demands nothing, so every public path seeds it.
-    pub(super) demand: Option<Vec<Vec<String>>>,
+    pub(super) demand: Option<Vec<engine::Demanded>>,
     pub(super) unit_key: String,
     pub(super) dependencies: Vec<String>,
     /// The artifacts of every crate the unit reaches through its
@@ -6706,11 +6707,12 @@ mod tests {
         };
         let step = step.to_str().unwrap();
         let root = PathBuf::from(std::env::var_os(ROOT).unwrap());
-        let path = |segments: &[&str]| {
-            segments
+        let path = |segments: &[&str]| crate::compiler::engine::Demanded {
+            path: segments
                 .iter()
                 .map(|segment| (*segment).to_owned())
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>(),
+            level: crate::compiler::engine::Level::Selected,
         };
         // The whole walk keeps its own tables; the demands share theirs.
         let (cache, demand) = match step {

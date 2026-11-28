@@ -80,10 +80,10 @@ mod wrapper;
 )]
 mod attempt_protocol;
 
-const PLAN_SCHEMA: u32 = 9;
+const PLAN_SCHEMA: u32 = 10;
 // One number in four places: `driver/compiler.rs`, `cargo/toolchain.rs`
 // (`SUPPORTED_PROBE_PROTOCOL`) and `extract/protocol.rs` (`SCHEMA`) move with it.
-const PROTOCOL_SCHEMA: u32 = 114;
+const PROTOCOL_SCHEMA: u32 = 115;
 /// The commit of the nightly this driver was built with, which it reads
 /// metadata of and names in its version.
 const COMPILER_COMMIT: &str = env!("RAWR_RUSTC_COMMIT");
@@ -107,9 +107,10 @@ struct Plan {
     selected_target: String,
     entries: Vec<Entry>,
     dependency_directories: Vec<String>,
-    /// Paths, root alias first, through wholesale crate re-exports.
+    /// Paths, root alias first, through wholesale crate re-exports, each
+    /// at its level.
     #[serde(default)]
-    demand: Vec<Vec<String>>,
+    demand: Vec<compiler::engine::Demanded>,
 }
 
 #[derive(Deserialize)]
@@ -277,9 +278,13 @@ fn execute() -> Result<ExitCode, String> {
             None
         } else {
             let mut demand = Vec::new();
-            for path in plan.demand.iter().filter(|path| aliases.contains(&path[0])) {
-                budget.items(path.len())?;
-                demand.push(path.clone());
+            for demanded in plan
+                .demand
+                .iter()
+                .filter(|demanded| aliases.contains(&demanded.path[0]))
+            {
+                budget.items(demanded.path.len())?;
+                demand.push(demanded.clone());
             }
             Some(demand)
         };
@@ -753,7 +758,7 @@ fn validate_plan(plan: &Plan, budget: &mut compiler::Budget) -> Result<(), Strin
         || plan
             .demand
             .iter()
-            .any(|path| path.len() < 2 || path.iter().any(String::is_empty))
+            .any(|demanded| demanded.path.len() < 2 || demanded.path.iter().any(String::is_empty))
     {
         return Err("metadata probe plan authority is invalid".to_owned());
     }

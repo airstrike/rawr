@@ -208,7 +208,10 @@ fn extract_demanding(
     let native = Native::pinned().expect("the pinned driver toolchain is installed");
     let mut request = request(project, &limits, dependencies);
     for path in demand {
-        request = request.demand(path.iter().copied());
+        request = request.demand(
+            path.iter().copied(),
+            rawr_import::crate_demand::Level::Selected,
+        );
     }
     let resolution = request
         .build()

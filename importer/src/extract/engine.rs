@@ -69,13 +69,24 @@ pub(crate) struct Key {
     pub(crate) namespace: Namespace,
 }
 
-/// How much of a definition the walk needs: its shape, or its shape with
-/// its impl tables and public surface.
+/// How much of a definition the walk needs: its shape; its shape and its
+/// trait impl headers, as a crate module's demand reads it (D1127.1); or
+/// its shape with its impl tables and public surface.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Level {
     Shape,
+    Headers,
     Selected,
+}
+
+/// One path a request demands, its crate's alias first, and the level
+/// the walk reads what it names at.
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Demanded {
+    pub(crate) path: Vec<String>,
+    pub(crate) level: Level,
 }
 
 /// A request for a definition at a level, with its owner as the compiler
@@ -359,13 +370,13 @@ pub(crate) enum Seed<'a> {
     /// request that demands anything extracts each crate from its own
     /// paths alone: one it names nothing of gives its names and nothing
     /// else, and a type the paths' signatures reach comes with them.
-    Paths(&'a [Vec<String>]),
+    Paths(&'a [Demanded]),
 }
 
 impl<'a> Seed<'a> {
     /// The seed of a selected crate whose paths, of every path the request
     /// demands in `requested`, are `paths`.
-    pub(crate) const fn of<T>(requested: &[T], paths: &'a [Vec<String>]) -> Self {
+    pub(crate) const fn of<T>(requested: &[T], paths: &'a [Demanded]) -> Self {
         if requested.is_empty() {
             Self::Whole
         } else {
@@ -374,7 +385,7 @@ impl<'a> Seed<'a> {
     }
 
     /// The paths this seed names: none for a whole walk.
-    pub(crate) const fn paths(self) -> &'a [Vec<String>] {
+    pub(crate) const fn paths(self) -> &'a [Demanded] {
         match self {
             Self::Whole => &[],
             Self::Paths(paths) => paths,
@@ -850,8 +861,8 @@ impl<'o, O: Oracle> Engine<'o, O> {
                 self.walk(segment.root, vec![name], &[], 1, true)?;
             }
         } else {
-            for path in seed.paths() {
-                self.select_path(root, path.get(1..).unwrap_or_default(), 0)?;
+            for demanded in seed.paths() {
+                self.select_path(root, demanded.path.get(1..).unwrap_or_default(), 0)?;
             }
             self.drain()?;
             self.resolve_members()?;
@@ -1733,8 +1744,8 @@ mod tests {
 
     use super::model::{Authority, Binding, Id, Implementation, Namespace, Span};
     use super::{
-        Child, ChildExport, ChildTarget, Class, Emission, Engine, Fault, Hash, Key, Level, Memo,
-        Nested, Oracle, Record, Replay, Request, Root, Seed, Segment, Unit,
+        Child, ChildExport, ChildTarget, Class, Demanded, Emission, Engine, Fault, Hash, Key,
+        Level, Memo, Nested, Oracle, Record, Replay, Request, Root, Seed, Segment, Unit,
     };
 
     /// Units a test spells out; counts how often each is asked.
@@ -1856,6 +1867,17 @@ mod tests {
                 }),
             }],
         );
+    }
+
+    /// `segments`, demanded as a program demands it.
+    fn selected(segments: &[&str]) -> Demanded {
+        Demanded {
+            path: segments
+                .iter()
+                .map(|segment| (*segment).to_owned())
+                .collect(),
+            level: Level::Selected,
+        }
     }
 
     fn root() -> Root {
@@ -2159,7 +2181,7 @@ mod tests {
         let memo = Memo::from_table(
             serde_json::from_slice(&serde_json::to_vec(&memo.to_table(root())).unwrap()).unwrap(),
         );
-        let demand = vec![vec!["renamed".to_owned(), "One".to_owned()]];
+        let demand = vec![selected(&["renamed", "One"])];
         let replayed = Engine::new(
             &mut Replay(&memo),
             root(),
@@ -2221,7 +2243,7 @@ mod tests {
             .unwrap();
             memo
         };
-        let demand = vec![vec!["fixture".to_owned(), own.clone(), "One".to_owned()]];
+        let demand = vec![selected(&["fixture", own.as_str(), "One"])];
         let replay = |memo: &Memo| {
             Engine::new(
                 &mut Replay(memo),
@@ -2326,13 +2348,13 @@ mod tests {
     /// derive of the same name.
     #[test]
     fn a_derive_macro_is_an_unsupported_macro_export_of_its_kind() {
-        let demanded = vec![vec!["fixture".to_owned(), "One".to_owned()]];
+        let demanded = vec![selected(&["fixture", "One"])];
         for demand in [Vec::new(), demanded] {
             derive_reachable(&demand);
         }
     }
 
-    fn derive_reachable(demand: &[Vec<String>]) {
+    fn derive_reachable(demand: &[Demanded]) {
         let mut fixture = Fixture::default();
         exporting(&mut fixture);
         fixture.modules.get_mut(&hash(0)).unwrap()[0].landing = Some(Ok(super::Landing {
@@ -2556,7 +2578,7 @@ mod tests {
                 export("Other", 3, foreign(3), None),
             ],
         );
-        let demand = vec![vec!["fixture".to_owned(), "One".to_owned()]];
+        let demand = vec![selected(&["fixture", "One"])];
         let extracted = Engine::new(
             &mut fixture,
             root(),
