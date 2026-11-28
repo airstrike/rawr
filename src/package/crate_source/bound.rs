@@ -447,23 +447,48 @@ pub(crate) fn forwarder_names(text: &str) -> Vec<String> {
 /// [`functions`] names them) as the path through its type that rustc
 /// resolves it by: `Ty::name` for `impl Ty { fn name }` and for `impl
 /// Trait for Ty { fn name }`, so a demand reads that name of the type
-/// (D1127.2), as a miss of it demands. A member of an impl whose type is
-/// no path, as `&[u8]`, gives none.
+/// (D1127.2), as a miss of it demands, and a prepared type's derived
+/// members as `Ty::default`. A member of an impl whose type is no path, as
+/// `&[u8]`, gives none.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn impl_members<'a>(text: &str, prepared: impl Iterator<Item = &'a str>) -> Vec<String> {
     let tokens = polyglot::placed(text);
-    let owners = polyglot::module_items(text, &tokens)
+    let items = polyglot::module_items(text, &tokens);
+    let owners = items
         .iter()
         .filter(|item| item.keyword == "impl")
         .map(|item| owner_path(&tokens[item.header.clone()]))
         .collect::<Vec<_>>();
-    prepared
+    let prepared = prepared.collect::<Vec<_>>();
+    let mut members = prepared
+        .iter()
         .filter_map(|member| {
             let (at, name) = member.strip_prefix("impl#")?.split_once("::")?;
             let owner = owners.get(at.parse::<usize>().ok()?)?.as_deref()?;
             Some(format!("{owner}::{name}"))
         })
-        .collect()
+        .collect::<Vec<_>>();
+    // A prepared type's derived members, which its bindings call through
+    // their traits (`DERIVES`), as `<Ty as Default>::default()`.
+    for item in &items {
+        let (Some(name), "struct" | "enum") = (item.name, item.keyword) else {
+            continue;
+        };
+        if !prepared.contains(&name) || !public(&tokens, item) {
+            continue;
+        }
+        for derive in derives_of(&tokens, item).unwrap_or_default() {
+            let method = DERIVES
+                .iter()
+                .find(|(written, ..)| *written == derive)
+                .and_then(|(_, _, call)| call.split_once(">::"))
+                .and_then(|(_, call)| call.split_once('('));
+            if let Some((method, _)) = method {
+                members.push(format!("{name}::{method}"));
+            }
+        }
+    }
+    members
 }
 
 /// The type path the impl whose header is `header` is for (`a::Ty` of
@@ -1601,7 +1626,7 @@ mod tests {
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     #[test]
     fn a_prepared_impl_member_is_its_types_path() {
-        let text = "pub struct Clipboard;\n\
+        let text = "#[derive(Clone, Debug)]\npub struct Clipboard;\n\
                     impl Clipboard { pub fn new() -> Self { Clipboard } }\n\
                     impl Default for Clipboard { fn default() -> Self { Clipboard } }\n\
                     impl<'a> view::Set<'a> where Self: Sized { pub fn text(&self) {} }\n\
@@ -1622,7 +1647,12 @@ mod tests {
         );
         assert_eq!(
             members,
-            ["Clipboard::new", "Clipboard::default", "view::Set::text"]
+            [
+                "Clipboard::new",
+                "Clipboard::default",
+                "view::Set::text",
+                "Clipboard::clone"
+            ]
         );
     }
 }
