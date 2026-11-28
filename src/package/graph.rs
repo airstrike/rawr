@@ -1863,7 +1863,14 @@ impl<'a> Builder<'a> {
                     } else {
                         &generic
                     };
-                    super::rust::CrateModuleDemand::of(form, names.iter().map(String::as_str))
+                    // A body run from source reaches its module's forwarders
+                    // through the registry glob by names no text writes, as a
+                    // private struct's literal, so both forms demand each.
+                    let forwarders = super::crate_source::bound::forwarder_names(&selected);
+                    super::rust::CrateModuleDemand::of(
+                        form,
+                        names.iter().chain(&forwarders).map(String::as_str),
+                    )
                 }
                 super::crate_source::generic::Bindings::Left => Default::default(),
             };

@@ -122,6 +122,9 @@ pub(crate) struct Graph {
     /// The files whose state this graph was read from: Cargo's view of the
     /// graph and the texts both follow them ([`Graph::current`]).
     stamps: Vec<(PathBuf, Option<Stamp>)>,
+    /// Each registry package's checksum in the workspace's lock, by its
+    /// package id.
+    checksums: BTreeMap<String, String>,
 }
 
 /// When a file was last changed and how long it is: a file whose stamp
@@ -590,7 +593,44 @@ impl Package {
     }
 }
 
+/// Each registry package's checksum in the lock at `lock`, by its package
+/// id (`source#name@version`).
+fn checksums(lock: &Path) -> BTreeMap<String, String> {
+    let Ok(text) = std::fs::read_to_string(lock) else {
+        return BTreeMap::new();
+    };
+    let Ok(document) = text.parse::<toml_edit::DocumentMut>() else {
+        return BTreeMap::new();
+    };
+    let Some(packages) = document
+        .get("package")
+        .and_then(toml_edit::Item::as_array_of_tables)
+    else {
+        return BTreeMap::new();
+    };
+    packages
+        .iter()
+        .filter_map(|package| {
+            let field = |name: &str| package.get(name).and_then(toml_edit::Item::as_str);
+            Some((
+                format!(
+                    "{}#{}@{}",
+                    field("source")?,
+                    field("name")?,
+                    field("version")?
+                ),
+                field("checksum")?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
 impl Graph {
+    /// The checksum the workspace's lock gives the registry package `id`.
+    pub(crate) fn checksum(&self, id: &str) -> Option<&str> {
+        self.checksums.get(id).map(String::as_str)
+    }
+
     /// `cargo metadata` of the program whose manifest is `manifest`, read
     /// offline.
     fn read(manifest: &Path) -> Option<Self> {
@@ -620,6 +660,7 @@ impl Graph {
         let lock = json["workspace_root"]
             .as_str()
             .map(|root| Path::new(root).join("Cargo.lock"));
+        let checksums = lock.as_deref().map(checksums).unwrap_or_default();
         let stamps = std::iter::once(manifest.to_path_buf())
             .chain(lock)
             .chain(
@@ -644,6 +685,7 @@ impl Graph {
             homes: RefCell::new(BTreeMap::new()),
             imported: RefCell::new(BTreeMap::new()),
             stamps,
+            checksums,
         })
     }
 

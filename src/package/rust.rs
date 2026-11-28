@@ -631,6 +631,10 @@ fn opened_crates(
     // canonical copy of its source tree, its packages instrumented and
     // every other file linked, patched in for every crate that uses it.
     let mut trees: Vec<Tree> = Vec::new();
+    // The program's graph, whose lock pins each copy's original.
+    let lock = program
+        .as_ref()
+        .and_then(|program| super::crate_source::located::graph(program.manifest()));
     // A registry or git package whose generic items the program's own
     // paths reach is linked from the first start on, as a path
     // dependency is.
@@ -706,7 +710,7 @@ fn opened_crates(
             };
             // The copy is the original's content in the copy's format, so
             // the importer shares its tables per machine (D1126.1).
-            if let Some(pin) = pin(&package) {
+            if let Some(pin) = pin(&package, lock.as_deref()) {
                 let file = destination
                     .join(relative)
                     .join(rawr_import::cargo::unit::PIN_FILE);
@@ -747,15 +751,16 @@ fn canonical_tree(root: &Path) -> std::path::PathBuf {
 }
 
 /// The pin of the canonical copy of `package`, a registry or git package:
-/// the copy's format and the original's checksum, from its registry
-/// source's `.cargo-checksum.json`, or its commit. `None` when neither is
+/// the copy's format and the original's checksum in the lock of `graph`,
+/// the program's, or its commit. `None` when neither is
 /// known, and the copy stays the project's.
-fn pin(package: &super::crate_source::located::Package) -> Option<String> {
+fn pin(
+    package: &super::crate_source::located::Package,
+    graph: Option<&super::crate_source::located::Graph>,
+) -> Option<String> {
     let source = package.source.as_deref()?;
     let origin = if source.starts_with("registry+") {
-        let text = std::fs::read_to_string(package.directory.join(".cargo-checksum.json")).ok()?;
-        let checksum = serde_json::from_str::<serde_json::Value>(&text).ok()?;
-        format!("checksum {}", checksum.get("package")?.as_str()?)
+        format!("checksum {}", graph?.checksum(&package.id)?)
     } else {
         let (_, commit) = source.strip_prefix("git+")?.rsplit_once('#')?;
         format!("commit {commit}")

@@ -438,6 +438,20 @@ pub(crate) fn functions(text: &str, imported: &[Derived], wanted: &dyn Fn(&str) 
     readable(&bound.written)
 }
 
+/// The name of each item of the generated child that holds the forwarders
+/// of the module whose text is `text` (`forwarders`): what a body of the
+/// module run from source reaches through its registry glob, as a private
+/// struct's literal, though no text writes it.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn forwarder_names(text: &str) -> Vec<String> {
+    let written = forwarders(text, &polyglot::placed(text));
+    let tokens = polyglot::placed(&written);
+    polyglot::module_items(&written, &tokens)
+        .iter()
+        .filter_map(|item| item.name.map(str::to_owned))
+        .collect()
+}
+
 /// The item the binding function that holds byte `at` of `text`, a
 /// prepared module's program text, binds (`functions`). `None` when `at`
 /// is in no binding.
