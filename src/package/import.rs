@@ -1733,8 +1733,13 @@ fn rust_miss(
         _ => return None,
     };
     // A member of a type not known yet, as a second pass past a miss may
-    // ask for (`_::Image`), names no crate path to demand.
-    if !path.contains("::") || path.split("::").any(|segment| segment == "_") {
+    // ask for (`_::Image`), names no crate path to demand, and neither does
+    // a member of a type no path names (`&[u8]::deref_mut`, `<f32 as
+    // Num>::FromStrRadixErr`): no demand gives it, so it is refused at once.
+    if !path.contains("::")
+        || path.split("::").any(|segment| segment == "_")
+        || !path.starts_with(|first: char| first.is_alphanumeric() || first == '_')
+    {
         return None;
     }
     let through_alias = contract.reaches_through_crate_alias(&path);
