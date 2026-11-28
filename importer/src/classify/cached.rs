@@ -182,6 +182,21 @@ impl node::Value for Product {
         self.encode()
     }
 
+    // The store cuts the product's own encoding into parts, so the
+    // classification of a large graph is never held twice (#2698).
+    fn into_payload(self) -> Result<crate::store::Payload, node::Error> {
+        self.payload()
+    }
+
+    fn payload(&self) -> Result<crate::store::Payload, node::Error> {
+        if self.canonical.is_empty() {
+            return Err(node::Error::Codec("cached generic contract is empty"));
+        }
+        Ok(crate::store::Payload::Shared(std::sync::Arc::clone(
+            &self.canonical,
+        )))
+    }
+
     fn decode(bytes: &[u8]) -> Result<Self, node::Error> {
         Self::decode_owned(bytes.into())
     }

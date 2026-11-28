@@ -10,6 +10,10 @@ pub enum Payload {
     Whole(Box<[u8]>),
     /// The encoding, kept as the manifest of its parts (`super::parts`).
     Parts(Box<[u8]>),
+    /// The encoding the value itself holds, kept as the manifest of its
+    /// parts: the value keeps the one buffer, so publishing copies none of
+    /// it.
+    Shared(std::sync::Arc<[u8]>),
     /// The manifest of a value read back from the store, whose parts the
     /// store already keeps.
     Manifest(Box<[u8]>),
@@ -22,6 +26,7 @@ impl Payload {
         match self {
             Self::Whole(bytes) => Ok(bytes),
             Self::Parts(bytes) => super::parts::write(parts, &bytes),
+            Self::Shared(bytes) => super::parts::write(parts, &bytes),
             Self::Manifest(manifest) => {
                 super::parts::present(parts, &manifest)?;
                 Ok(manifest)
