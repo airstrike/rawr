@@ -41,8 +41,15 @@ pub struct Contract<P: Phase> {
     fingerprint: fingerprint::Fingerprint,
     allocation: Usage,
     chain: Option<crate::node_parts::Chain>,
+    /// Each binding an outcome or one of its associated outcomes has, with
+    /// the outcomes it is under, built once on the first lookup
+    /// ([`Contract::outcome`]).
+    bindings: std::sync::OnceLock<Bindings>,
     phase: std::marker::PhantomData<fn() -> P>,
 }
+
+/// The index of each outcome under which each binding is found.
+type Bindings = std::collections::HashMap<crate::surface::identity::Binding, Vec<u32>>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Usage {
@@ -80,6 +87,7 @@ impl Contract<Classified> {
             fingerprint,
             allocation,
             chain,
+            bindings: std::sync::OnceLock::new(),
             phase: std::marker::PhantomData,
         }
     }
@@ -374,8 +382,39 @@ impl Contract<Classified> {
         &self,
         identity: &crate::surface::identity::Identity,
     ) -> Option<crate::classify::Outcome<'_>> {
-        self.outcomes()
+        let bindings = self.bindings.get_or_init(|| self.index_bindings());
+        bindings
+            .get(&identity.binding())?
+            .iter()
+            .filter_map(|index| self.outcomes.get(*index as usize))
+            .map(|outcome| crate::classify::Outcome::new(outcome, &self.definitions))
             .find_map(|outcome| binding_outcome(outcome, identity))
+    }
+
+    /// Each binding the outcomes and their associated outcomes have, with
+    /// the outcomes, in order, it is found under: one walk of the contract
+    /// in place of one per lookup.
+    fn index_bindings(&self) -> Bindings {
+        fn walk(outcome: crate::classify::Outcome<'_>, index: u32, bindings: &mut Bindings) {
+            let found = bindings.entry(outcome.identity().binding()).or_default();
+            if found.last() != Some(&index) {
+                found.push(index);
+            }
+            for associated in outcome
+                .implementations()
+                .flat_map(crate::classify::ImplementationOutcome::associated)
+            {
+                walk(associated, index, bindings);
+            }
+        }
+        let mut bindings = Bindings::new();
+        for (index, outcome) in self.outcomes().enumerate() {
+            let Ok(index) = u32::try_from(index) else {
+                break;
+            };
+            walk(outcome, index, &mut bindings);
+        }
+        bindings
     }
 
     /// Derive one exact alias-bound operation identity from a classified selector.
@@ -614,6 +653,39 @@ fn binding_outcome<'contract>(
 #[cfg(test)]
 mod tests {
     use super::{fingerprint, Allocation, Usage};
+
+    /// The binding index finds what a walk of every outcome finds, for each
+    /// outcome and each associated outcome of its implementations.
+    #[test]
+    fn an_outcome_is_found_by_its_binding_as_by_a_walk() {
+        let limits = crate::limits::Limits::standard();
+        let contract = crate::test_fixture::graph()
+            .classify(&crate::classify::Policy::standard(), &limits)
+            .expect("the fixture graph classifies");
+        let walked = |identity: &crate::surface::identity::Identity| {
+            contract
+                .outcomes()
+                .find_map(|outcome| super::binding_outcome(outcome, identity))
+                .map(|outcome| outcome.identity().clone())
+        };
+        let mut checked = 0;
+        for outcome in contract.outcomes() {
+            let associated = outcome
+                .implementations()
+                .flat_map(crate::classify::ImplementationOutcome::associated);
+            for each in std::iter::once(outcome).chain(associated) {
+                let identity = each.identity();
+                assert_eq!(
+                    contract
+                        .outcome(identity)
+                        .map(|found| found.identity().clone()),
+                    walked(identity),
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
+    }
 
     const CONTRACT: fingerprint::Fingerprint = fingerprint::Fingerprint([0x43; 32]);
 

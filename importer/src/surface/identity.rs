@@ -259,6 +259,10 @@ impl std::hash::Hash for Selector {
     }
 }
 
+/// The definition, export and implementation an identity binds
+/// ([`Identity::binding`]).
+pub(crate) type Binding = (Option<Definition>, Export, Option<Implementation>);
+
 /// One operation identity independent of graph order and diagnostic position.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Identity {
@@ -807,6 +811,12 @@ impl Identity {
                         .checked_mul(std::mem::size_of::<Implementation>())?,
                 )
             })
+    }
+
+    /// What [`Self::same_binding`] compares: the definition, export and
+    /// implementation, as a key.
+    pub(crate) const fn binding(&self) -> Binding {
+        (self.definition, self.export, self.implementation)
     }
 
     pub(crate) fn same_binding(&self, other: &Self) -> bool {
