@@ -5335,6 +5335,17 @@ fn resolve_projections(
                         .get(&(*definition, path.name.clone()))
                         .cloned()
                         .unwrap_or_default(),
+                    // A crate trait's associated type of a builtin or crate
+                    // type, as `<f32 as Num>::FromStrRadixErr`: the crate's
+                    // impl header gives it at lowering (D1128.2).
+                    type_ref::Target::Builtin | type_ref::Target::Host { .. } => written
+                        .iter()
+                        .filter(|written| {
+                            crate_trait_associated(host, written)
+                                .is_some_and(|associated| associated.contains(&path.name))
+                        })
+                        .cloned()
+                        .collect(),
                     _ => Vec::new(),
                 };
                 // A crate trait written by any of its paths is the bound's.

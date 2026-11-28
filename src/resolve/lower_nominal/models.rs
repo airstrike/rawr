@@ -2170,14 +2170,59 @@ fn laid_out(program: &Program, engine: &Engine) -> LaidOut {
     laid_out
 }
 
-/// The crate traits of `items`' bounds whose headers declare associated
-/// types (`Models::native_projected`).
+/// The crate traits of `items`' bounds and of the projections their
+/// signatures write (`<f32 as Num>::FromStrRadixErr`, D1128.2) whose
+/// headers declare associated types (`Models::native_projected`).
 #[cfg(feature = "rust-import")]
 fn native_projected(items: &[item::Shell], host: &crate::host::Registry) -> Box<[ImmutableString]> {
+    fn projected<'a>(ty: &'a type_ref::Type, found: &mut Vec<&'a ImmutableString>) {
+        match ty {
+            type_ref::Type::Unit(_) => {}
+            type_ref::Type::Tuple { members, .. } => {
+                members.iter().for_each(|member| projected(member, found));
+            }
+            type_ref::Type::Reference { target, .. } => projected(target, found),
+            type_ref::Type::Path(path) => {
+                if let type_ref::Target::Projection(base, trait_name) = &path.target {
+                    projected(base, found);
+                    found.extend(trait_name);
+                }
+                for argument in &path.arguments {
+                    if let type_ref::Argument::Type(ty) = argument {
+                        projected(ty, found);
+                    }
+                }
+            }
+        }
+    }
+    fn signature<'a>(function: &'a item::Function, found: &mut Vec<&'a ImmutableString>) {
+        for parameter in &function.parameters {
+            projected(&parameter.ty, found);
+        }
+        if let Some(output) = &function.output {
+            projected(output, found);
+        }
+    }
+    let mut written = Vec::new();
+    for shell in items {
+        match &shell.kind {
+            item::Kind::Function(function) => signature(function, &mut written),
+            item::Kind::Impl(item) => {
+                item.functions
+                    .iter()
+                    .for_each(|function| signature(function, &mut written));
+                for (_, ty) in &item.associated {
+                    projected(ty, &mut written);
+                }
+            }
+            _ => {}
+        }
+    }
     let mut found = items
         .iter()
         .flat_map(|shell| item_generics(&shell.kind))
         .flat_map(|generic| generic.native_traits.iter())
+        .chain(written)
         .filter(|path| {
             crate::resolve::crate_trait_associated(host, path)
                 .is_some_and(|associated| !associated.is_empty())

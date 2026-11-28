@@ -605,6 +605,66 @@ fn a_trait_method_is_never_an_unread_inherent_ones() {
     }
 }
 
+/// A crate trait's associated type of a builtin type, written `<f64 as
+/// Num>::Err`, is what the crate's impl header for `f64` gives (D1128.2).
+/// With no impl header for `f64`, the declared output is the projection,
+/// which the body's `i64` is not.
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_crate_traits_projection_of_a_builtin_type_is_its_impls_value() {
+    for (implemented, expected) in [(true, true), (false, false)] {
+        let mut builder = facade::Builder::new("imported", facade::Abi::new(1).unwrap()).unwrap();
+        let identity = [0x41; 32];
+        builder
+            .trait_header(
+                "Num",
+                identity,
+                Box::default(),
+                Box::default(),
+                None,
+                None,
+                Box::from(["Err".into()]),
+            )
+            .unwrap();
+        if implemented {
+            builder
+                .impl_header(facade::ImplHeader {
+                    parameters: Box::default(),
+                    trait_identity: identity,
+                    arguments: Box::default(),
+                    self_type: type_ref::Type::builtin(type_ref::Builtin::F64),
+                    bounds: Box::default(),
+                    projections: Box::default(),
+                    associated: Box::from([(
+                        "Err".into(),
+                        type_ref::Type::builtin(type_ref::Builtin::I64),
+                    )]),
+                    defaulted: Box::default(),
+                })
+                .unwrap();
+        }
+        let mut allocation = host::TestImportAllocation::default();
+        let (facade, _) = builder
+            .finish_imported(Box::default(), &mut allocation)
+            .unwrap();
+        let mut engine = Engine::new();
+        engine
+            .register_host_facade(facade)
+            .expect("the facade installs");
+        let program = imported_program(
+            &engine,
+            "fn parse() -> <f64 as imported::Num>::Err { 7 } parse()",
+        );
+        let found = symbolic_imported(&engine, &program);
+        assert_eq!(
+            found.is_ok(),
+            expected,
+            "{:?}",
+            found.err().map(|failure| failure.into_error().to_string())
+        );
+    }
+}
+
 #[cfg(feature = "rust-import")]
 #[test]
 fn imported_structure_and_receiver_failures_keep_rawr_positions() {

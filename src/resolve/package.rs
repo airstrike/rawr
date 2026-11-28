@@ -5719,18 +5719,21 @@ fn qualify_opaque_bounds(
     item: &mut crate::item::Parsed,
     modules: &BTreeMap<ImmutableString, ImmutableString>,
 ) {
-    use crate::item::type_ref::{Argument, Segment, Type, IMPL_TYPE};
+    use crate::item::type_ref::{Argument, Segment, Type, IMPL_TYPE, QUALIFIED_SEGMENT};
     fn qualify(ty: &mut Type, modules: &BTreeMap<ImmutableString, ImmutableString>) {
         match ty {
             Type::Path(path) => {
                 let opaque = matches!(&path.segments[..], [segment]
                     if segment.name.text == IMPL_TYPE);
                 for segment in path.segments.iter_mut() {
+                    // The trait of `<f32 as Num>::FromStrRadixErr` names a
+                    // dependency's trait as an opaque bound does (D1128.2).
+                    let bound_like = opaque || segment.name.text == QUALIFIED_SEGMENT;
                     for argument in segment.arguments.iter_mut() {
                         let Argument::Type(argument) = argument else {
                             continue;
                         };
-                        if opaque
+                        if bound_like
                             && let Type::Path(bound) = argument
                             && !bound.global
                             && let Some(module) = bound
@@ -5818,6 +5821,12 @@ fn qualify_opaque_bounds(
         crate::item::Parsed::Enum(item) => qualify_bounds(&mut item.generics, modules),
         _ => {}
     }
+    // `type FromStrRadixErr = <f32 as Num>::FromStrRadixErr;`.
+    if let crate::item::Parsed::Impl(item) = item {
+        for (_, ty) in item.associated.iter_mut() {
+            qualify(ty, modules);
+        }
+    }
     let functions: Vec<&mut crate::item::Function> = match item {
         crate::item::Parsed::Function(function) => vec![function],
         crate::item::Parsed::Impl(item) => item.functions.iter_mut().collect(),
@@ -5826,6 +5835,9 @@ fn qualify_opaque_bounds(
     for function in functions {
         if let Some(output) = &mut function.output {
             qualify(output, modules);
+        }
+        for parameter in function.parameters.iter_mut() {
+            qualify(&mut parameter.ty, modules);
         }
         // `fn modal(base: impl Widget<Message>)`, whose parameter's `impl`
         // is lifted to a generic parameter bounded by `Widget<Message>`,
