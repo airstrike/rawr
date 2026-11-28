@@ -1067,7 +1067,9 @@ pub(crate) fn module_items<'t>(text: &str, tokens: &[(Token<'t>, usize)]) -> Vec
             .iter()
             .position(|token| match token {
                 Token::Ident(word, _) => KEYWORDS.contains(word),
-                Token::Punct(b'{' | b';') => true,
+                // A macro call's `!`, before the tokens it takes, which
+                // hold no item of the module's (`m!(const N: usize, T)`).
+                Token::Punct(b'{' | b';' | b'!') => true,
                 _ => false,
             })
             .map(|offset| cursor + offset)

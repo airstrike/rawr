@@ -110,6 +110,37 @@ pub(crate) const PROJECTED: &str = "a method's parameter is of an associated typ
 #[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
 pub(crate) const UNCALLED: &str = "a method is unsafe, async, extern or generic";
 
+/// The lifetime a binding names its receiver's borrow by when the method
+/// elides it and its output borrows from it.
+const SELF_LIFETIME: &str = "'__rawr_self";
+
+/// `ty` with each elided lifetime, a `&` with none or `'_`, written as
+/// `lifetime`, or `None` when it elides none.
+fn named_elided(ty: &str, lifetime: &str) -> Option<String> {
+    let mut named = String::with_capacity(ty.len());
+    let mut elided = false;
+    let mut rest = ty;
+    while let Some(character) = rest.chars().next() {
+        rest = &rest[character.len_utf8()..];
+        if character == '&' && !rest.trim_start().starts_with('\'') {
+            named.push('&');
+            named.push_str(lifetime);
+            named.push(' ');
+            elided = true;
+        } else if character == '\''
+            && rest.starts_with('_')
+            && !rest[1..].starts_with(|next: char| next.is_alphanumeric() || next == '_')
+        {
+            named.push_str(lifetime);
+            rest = &rest[1..];
+            elided = true;
+        } else {
+            named.push(character);
+        }
+    }
+    elided.then_some(named)
+}
+
 /// A binding function's signature and body, its name left to the module
 /// it is written in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -714,6 +745,9 @@ impl Bound<'_> {
         let mut parameters = Vec::new();
         let mut arguments = Vec::new();
         let mut taken = None;
+        // Whether the receiver is borrowed at an elided lifetime, which an
+        // elided lifetime of the output is, as rustc reads a method.
+        let mut self_elided = false;
         for parameter in split(header, open + 1, close) {
             let written = self.text[parameter.clone()].trim();
             let receiver = written
@@ -747,6 +781,7 @@ impl Bound<'_> {
                     }
                     None => ("", String::new()),
                 };
+                self_elided = !borrow.is_empty() && lifetime.is_empty();
                 let ty = match borrow {
                     "" => owner.ty.clone(),
                     _ => format!("&{lifetime}{}{}", &borrow[1..], owner.ty),
@@ -773,10 +808,22 @@ impl Bound<'_> {
             Some(owner) => format!("{}::{name}", owner.ty),
             None => name.to_owned(),
         };
+        // A free function's elided output lifetime has no receiver to take,
+        // so the receiver's is named and the output's are it.
+        let mut output = output.to_owned();
+        let mut lifetimes = lifetimes;
+        if self_elided && let Some(named) = named_elided(&output, SELF_LIFETIME) {
+            output = named;
+            parameters[0] = parameters[0].replacen('&', &format!("&{SELF_LIFETIME} "), 1);
+            lifetimes = match lifetimes.strip_prefix('<') {
+                Some(rest) => format!("<{SELF_LIFETIME}, {rest}"),
+                None => format!("<{SELF_LIFETIME}>"),
+            };
+        }
         Some(Binding {
             lifetimes,
             parameters,
-            output: output.to_owned(),
+            output,
             discarded,
             path,
             arguments,
@@ -1161,6 +1208,29 @@ mod tests {
             "{bound}"
         );
         assert!(bound.contains("widened("), "{bound}");
+    }
+
+    /// A method that borrows its receiver at an elided lifetime and gives
+    /// an elided borrow is bound with the receiver's lifetime named, as
+    /// rustc's elision gives the output the receiver's; a macro call's
+    /// tokens hold no item, and a `#[test]` forwarder is `cfg(test)`.
+    #[test]
+    fn a_methods_elided_output_borrow_is_its_receivers() {
+        let text = "pub struct Class { inner: u8 }\n\
+                    impl Class { fn variable(&self, name: &str) -> Option<&u8> { None } }\n\
+                    known!(const N: usize, T => [T; N]);\n\
+                    #[test]\n\
+                    fn checked() {}\n";
+        let forwarders = super::forwarders(text, &crate::package::polyglot::placed(text));
+        assert!(
+            forwarders.contains("Class__variable<'__rawr_self>(__a0: &'__rawr_self Class, __a1: &str) -> Option<&'__rawr_self u8>"),
+            "{forwarders}"
+        );
+        assert!(!forwarders.contains("const N"), "{forwarders}");
+        assert!(
+            forwarders.contains("#[cfg(test)]\npub fn checked()"),
+            "{forwarders}"
+        );
     }
 
     /// A module's static, struct, function, inherent method and trait

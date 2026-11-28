@@ -230,7 +230,7 @@ pub(in crate::package::crate_source) fn forwarders(
 }
 
 /// The `#[cfg(..)]` attributes of `item`, each on a line of its own, so a
-/// forwarder is compiled where its item is.
+/// forwarder is compiled where its item is: a `#[test]` is `#[cfg(test)]`.
 pub(in crate::package::crate_source) fn cfgs(
     text: &str,
     tokens: &[(Token<'_>, usize)],
@@ -254,6 +254,14 @@ pub(in crate::package::crate_source) fn cfgs(
         {
             written.push_str(attribute);
             written.push('\n');
+        }
+        // A `#[test]` function is compiled only under `--test`, as if it
+        // were `#[cfg(test)]`.
+        if inner
+            .strip_prefix("test")
+            .is_some_and(|rest| rest.trim() == "]")
+        {
+            written.push_str("#[cfg(test)]\n");
         }
         index = close + 1;
     }
