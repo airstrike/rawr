@@ -141,10 +141,12 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // `2` of objc2's `MethodFamily<2>` (#2698). Schema 112 marks a struct
 // whose tail is unsized at any arguments, as bytes' `UninitSlice([..])`
 // (#2698). Schema 113 gives a sysroot trait its public path. Schema 115
-// carries each demanded path's level (D1127.1). `driver.rs`,
+// carries each demanded path's level (D1127.1). Schema 116 reads a
+// middle-level path's trait impl headers (`Unit::Headers`) and its
+// inherent items of one name (`Unit::InherentMember`, D1127.2). `driver.rs`,
 // `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
 // move with it.
-const PROTOCOL_SCHEMA: u32 = 115;
+const PROTOCOL_SCHEMA: u32 = 116;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -307,6 +309,9 @@ impl<'tcx> TraitObligation<'tcx> {
 enum AssociatedDemandKind {
     SelectedMember,
     NominalSurface,
+    /// One named item of an inherent impl, its `trait_item`, as a
+    /// middle-level `Type::name` demands it (D1127.2).
+    InherentMember,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -2893,7 +2898,11 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         self.emit_definition(def_id, namespace, &definition, alias)
     }
 
-    fn expand_implementations(&mut self, def_id: DefId) -> Result<(), String> {
+    /// A definition's impl tables. With `members`, a nominal type's
+    /// inherent impls too; without, as the middle level reads it
+    /// (`Unit::Headers`, D1127.1), only its inherent names and its trait
+    /// impl headers.
+    fn expand_implementations(&mut self, def_id: DefId, members: bool) -> Result<(), String> {
         self.budget.items(1)?;
         let kind = self.tcx.def_kind(def_id);
         self.breadcrumb(
@@ -3001,7 +3010,11 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 names.sort_unstable();
                 names.dedup();
                 self.emissions.push(Emission::Inherent { names });
-                let inherent_count = self.tcx.inherent_impls(def_id).len();
+                let inherent_count = if members {
+                    self.tcx.inherent_impls(def_id).len()
+                } else {
+                    0
+                };
                 self.edge(inherent_count)?;
                 self.budget.items(inherent_count)?;
                 let mut inherent = Vec::new();
@@ -3010,7 +3023,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                     .map_err(|error| {
                         format!("inherent implementation allocation failed: {error}")
                     })?;
-                inherent.extend_from_slice(self.tcx.inherent_impls(def_id));
+                inherent.extend_from_slice(&self.tcx.inherent_impls(def_id)[..inherent_count]);
                 inherent.sort_unstable_by_key(|impl_id| {
                     self.tcx.def_path_hash(*impl_id).0.to_le_bytes()
                 });
@@ -3030,11 +3043,21 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                     self.request_implementation(implementation, def_id, nominal_demand)?;
                 }
                 self.ensure_implementation_index(def_id.krate)?;
-                let candidates = self
-                    .implementation_index
-                    .get_mut(&def_id.krate)
-                    .and_then(|index| take_owned_candidate_bucket(index, &def_id))
-                    .unwrap_or_default();
+                // The middle level reads the bucket and leaves it, so the
+                // type's `Implementations`, if it is read at `Selected`
+                // later, requests the same candidates.
+                let candidates = if members {
+                    self.implementation_index
+                        .get_mut(&def_id.krate)
+                        .and_then(|index| take_owned_candidate_bucket(index, &def_id))
+                        .unwrap_or_default()
+                } else {
+                    self.implementation_index
+                        .get(&def_id.krate)
+                        .and_then(|index| index.get(&def_id))
+                        .cloned()
+                        .unwrap_or_default()
+                };
                 for implementation in candidates {
                     self.request_implementation(implementation, def_id, nominal_demand)?;
                 }
@@ -3149,6 +3172,15 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                         }
                     }
                 }
+                for obligation in obligations
+                    .iter()
+                    .filter(|obligation| obligation.kind == AssociatedDemandKind::InherentMember)
+                {
+                    let item = obligation
+                        .trait_item
+                        .ok_or_else(|| "inherent member obligation lost its item".to_owned())?;
+                    self.select_associated_definition(item, &mut selected)?;
+                }
             }
             Some(reference) => {
                 let trait_id: DefId = reference.def_id;
@@ -3196,6 +3228,12 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                                     )?;
                                 }
                             }
+                        }
+                        AssociatedDemandKind::InherentMember => {
+                            return Err(
+                                "inherent member obligation resolved to a trait implementation"
+                                    .to_owned(),
+                            );
                         }
                         AssociatedDemandKind::SelectedMember => {
                             let trait_item = obligation.trait_item.ok_or_else(|| {

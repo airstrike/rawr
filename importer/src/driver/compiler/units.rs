@@ -433,6 +433,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         let kind: u8 = match obligation.kind {
             AssociatedDemandKind::SelectedMember => 0,
             AssociatedDemandKind::NominalSurface => 1,
+            AssociatedDemandKind::InherentMember => 2,
         };
         self.stable(&(
             (kind, obligation.trait_item),
@@ -728,6 +729,41 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
     ) -> Result<Vec<Reached>, String> {
         let tcx = self.tcx;
         Ok(self.scope()?.relevant(tcx, trait_id, self_ty))
+    }
+
+    /// Every public inherent item of `adt` named `member`, each as its
+    /// impl's one demanded item (D1127.2).
+    fn inherent_member(&mut self, adt: DefId, member: &str) -> Result<(), String> {
+        let tcx = self.tcx;
+        let name = Symbol::intern(member);
+        let scope = self.scope()?;
+        let mut implementations = tcx
+            .inherent_impls(adt)
+            .iter()
+            .filter_map(|implementation| scope.reached(*implementation))
+            .collect::<Vec<_>>();
+        implementations.sort_unstable_by_key(|implementation| {
+            tcx.def_path_hash(implementation.id()).0.to_le_bytes()
+        });
+        for implementation in implementations {
+            let items = tcx
+                .associated_items(implementation.id())
+                .filter_by_name_unhygienic(name)
+                .filter(|item| tcx.visibility(item.def_id).is_public())
+                .map(|item| item.def_id)
+                .collect::<Vec<_>>();
+            for item in items {
+                self.edge(1)?;
+                let obligation = AssociatedObligation {
+                    kind: AssociatedDemandKind::InherentMember,
+                    trait_item: Some(item),
+                    arguments: None,
+                    param_env: tcx.param_env(adt),
+                };
+                self.request_implementation(implementation, adt, Some(obligation))?;
+            }
+        }
+        Ok(())
     }
 
     /// One demanded `Type::member` that is no inherent member of the type:
@@ -1639,7 +1675,21 @@ impl engine::Oracle for Builder<'_, '_, '_, '_> {
             }
             Unit::Implementations(hash) => {
                 let def_id = self.definition(hash)?;
-                self.expand_implementations(def_id)
+                self.expand_implementations(def_id, true)
+            }
+            // A trait's items are its headers' members: the middle level
+            // reads them, each at the middle level (D1127.1).
+            Unit::Headers(hash) => {
+                let def_id = self.definition(hash)?;
+                self.expand_implementations(def_id, false)?;
+                if self.tcx.def_kind(def_id) == DefKind::Trait {
+                    self.expand_selected_surface(def_id)?;
+                }
+                Ok(())
+            }
+            Unit::InherentMember { owner, name } => {
+                let adt = self.definition(owner)?;
+                self.inherent_member(adt, name)
             }
             Unit::Surface(hash) => {
                 let def_id = self.definition(hash)?;

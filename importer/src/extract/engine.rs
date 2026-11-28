@@ -207,6 +207,17 @@ pub(crate) enum Unit {
     Shape(Key),
     /// A selected definition's impl tables.
     Implementations(#[serde(with = "hex16")] Hash),
+    /// A definition's trait impl headers and its inherent names, as the
+    /// middle level reads them (D1127.1): no inherent member.
+    Headers(#[serde(with = "hex16")] Hash),
+    /// Every inherent item of a type named `name`, for a demanded
+    /// `Type::name` at the middle level, which reads no other inherent
+    /// member (D1127.2).
+    InherentMember {
+        #[serde(with = "hex16")]
+        owner: Hash,
+        name: String,
+    },
     /// A selected definition's public surface.
     Surface(#[serde(with = "hex16")] Hash),
     /// A trait obligation's candidate implementations: those of a concrete
@@ -666,13 +677,16 @@ struct Defined {
 struct Pending {
     class: Class,
     selected: bool,
+    /// The highest level a requester read at ([`Engine::cap`]).
+    cap: Level,
     complete: bool,
 }
 
-#[derive(Default)]
 struct Requested {
     owners: Vec<Hash>,
     associated: BTreeSet<String>,
+    /// The highest level a requester read at ([`Engine::cap`]).
+    cap: Level,
 }
 
 struct ForeignRoot {
@@ -726,6 +740,9 @@ pub(crate) struct Engine<'o, O: Oracle> {
     ready: BTreeSet<Key>,
     definitions: BTreeMap<Key, Defined>,
     implemented: BTreeSet<Hash>,
+    /// The definitions whose trait impl headers were read at the middle
+    /// level.
+    headed: BTreeSet<Hash>,
     surfaced: BTreeSet<Hash>,
     obligations: BTreeMap<String, Pending>,
     queued: usize,
@@ -739,12 +756,16 @@ pub(crate) struct Engine<'o, O: Oracle> {
     reachable: Vec<Export>,
     foreign_roots: Vec<ForeignRoot>,
     crate_roots: Vec<(Hash, String, String)>,
-    members: Vec<(Hash, String)>,
-    trait_members: Vec<(Hash, String)>,
+    members: Vec<(Hash, String, Level)>,
+    trait_members: Vec<(Hash, String, Level)>,
     inherent: BTreeMap<Hash, Vec<String>>,
     /// The definition whose impl tables are being applied.
     current: Option<Hash>,
     active: Level,
+    /// The highest level the unit being applied reads at: `Headers` for a
+    /// unit a middle-level path or definition asked for, whose requests at
+    /// `Selected` it makes at `Headers` (D1127.1); `Selected` otherwise.
+    cap: Level,
     only_names: Option<BTreeSet<Key>>,
     /// The modules the current walk is inside, so a module that re-exports
     /// one of its ancestors, as `pub use super::*` in a child does, is not
@@ -774,6 +795,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
             ready: BTreeSet::new(),
             definitions: BTreeMap::new(),
             implemented: BTreeSet::new(),
+            headed: BTreeSet::new(),
             surfaced: BTreeSet::new(),
             obligations: BTreeMap::new(),
             queued: 0,
@@ -792,6 +814,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
             inherent: BTreeMap::new(),
             current: None,
             active: Level::Shape,
+            cap: Level::Selected,
             only_names: None,
             walking: Vec::new(),
             own_segment: None,
@@ -862,7 +885,11 @@ impl<'o, O: Oracle> Engine<'o, O> {
             }
         } else {
             for demanded in seed.paths() {
-                self.select_path(root, demanded.path.get(1..).unwrap_or_default(), 0)?;
+                self.cap = demanded.level;
+                let selected =
+                    self.select_path(root, demanded.path.get(1..).unwrap_or_default(), 0);
+                self.cap = Level::Selected;
+                selected?;
             }
             self.drain()?;
             self.resolve_members()?;
@@ -988,7 +1015,16 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     owner,
                     associated,
                 } => {
-                    let requested = self.requests.entry(*implementation).or_default();
+                    let cap = self.cap;
+                    let requested =
+                        self.requests
+                            .entry(*implementation)
+                            .or_insert_with(|| Requested {
+                                owners: Vec::new(),
+                                associated: BTreeSet::new(),
+                                cap,
+                            });
+                    requested.cap = requested.cap.max(cap);
                     if !requested.owners.contains(owner) {
                         requested.owners.push(*owner);
                     }
@@ -1105,7 +1141,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
         let level = if self.inventory.is_some() {
             Level::Shape
         } else {
-            request.level
+            request.level.min(self.cap)
         };
         match self.scheduler.get_mut(&request.key) {
             Some(entry) => {
@@ -1144,11 +1180,13 @@ impl<'o, O: Oracle> Engine<'o, O> {
             ));
         }
         let selected = self.active == Level::Selected;
+        let cap = self.cap;
         match self.obligations.get_mut(key) {
             Some(existing) => {
                 if selected {
                     existing.selected = true;
                 }
+                existing.cap = existing.cap.max(cap);
             }
             None => {
                 self.obligations.insert(
@@ -1156,6 +1194,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     Pending {
                         class,
                         selected,
+                        cap,
                         complete: false,
                     },
                 );
@@ -1180,8 +1219,14 @@ impl<'o, O: Oracle> Engine<'o, O> {
                 let level = entry.level;
                 let previous = self.active;
                 self.active = level;
+                self.cap = if level == Level::Headers {
+                    Level::Headers
+                } else {
+                    Level::Selected
+                };
                 let result = self.process(key, level);
                 self.active = previous;
+                self.cap = Level::Selected;
                 result?;
                 let entry = self.scheduler.get_mut(&key).ok_or_else(|| {
                     Fault::Error("traversal scheduler lost an active identity".to_owned())
@@ -1225,6 +1270,14 @@ impl<'o, O: Oracle> Engine<'o, O> {
             if self.surfaced.insert(key.hash) {
                 self.apply(&Unit::Surface(key.hash))?;
             }
+        } else if level == Level::Headers
+            && !self.implemented.contains(&key.hash)
+            && self.headed.insert(key.hash)
+        {
+            self.current = Some(key.hash);
+            let applied = self.apply(&Unit::Headers(key.hash));
+            self.current = None;
+            applied?;
         }
         Ok(())
     }
@@ -1234,11 +1287,11 @@ impl<'o, O: Oracle> Engine<'o, O> {
             .obligations
             .iter()
             .filter(|(_, pending)| !pending.complete)
-            .map(|(key, pending)| (key.clone(), pending.class, pending.selected))
+            .map(|(key, pending)| (key.clone(), pending.class, pending.selected, pending.cap))
             .collect::<Vec<_>>();
         self.draining = true;
         let mut result = Ok(());
-        for (key, class, selected) in pending {
+        for (key, class, selected, cap) in pending {
             // An unselected parameter, or an inert self type, has no
             // candidates to read: the unit would emit nothing.
             let work = match class {
@@ -1246,7 +1299,14 @@ impl<'o, O: Oracle> Engine<'o, O> {
                 Class::Parameter => selected,
                 Class::Inert => false,
             };
-            if work && let Err(error) = self.apply(&Unit::Obligation { key: key.clone() }) {
+            self.cap = cap;
+            let applied = if work {
+                self.apply(&Unit::Obligation { key: key.clone() })
+            } else {
+                Ok(Vec::new())
+            };
+            self.cap = Level::Selected;
+            if let Err(error) = applied {
                 result = Err(error);
                 break;
             }
@@ -1260,6 +1320,17 @@ impl<'o, O: Oracle> Engine<'o, O> {
     }
 
     fn implementation(&mut self, implementation: Hash, requested: Requested) -> Result<(), Fault> {
+        self.cap = requested.cap;
+        let applied = self.implementation_at(implementation, &requested);
+        self.cap = Level::Selected;
+        applied
+    }
+
+    fn implementation_at(
+        &mut self,
+        implementation: Hash,
+        requested: &Requested,
+    ) -> Result<(), Fault> {
         let mut relevance = Vec::new();
         let mut associated = Vec::new();
         let existing = self.implementations.remove(&implementation);
@@ -1315,33 +1386,57 @@ impl<'o, O: Oracle> Engine<'o, O> {
     fn resolve_members(&mut self) -> Result<(), Fault> {
         let mut members = std::mem::take(&mut self.members);
         members.sort_unstable();
-        members.dedup();
-        for (owner, name) in members {
-            // An inherent member needs no trait: the unit would emit nothing.
-            if self
+        members.dedup_by(|later, kept| {
+            if (&later.0, &later.1) != (&kept.0, &kept.1) {
+                return false;
+            }
+            kept.2 = kept.2.max(later.2);
+            true
+        });
+        for (owner, name, level) in members {
+            // An inherent member needs no trait. A type read at `Selected`
+            // read every inherent member; one read at the middle level reads
+            // each item of the demanded name (D1127.2).
+            let inherent = self
                 .inherent
                 .get(&owner)
-                .is_some_and(|names| names.binary_search(&name).is_ok())
-            {
+                .is_some_and(|names| names.binary_search(&name).is_ok());
+            if inherent && self.implemented.contains(&owner) {
                 continue;
             }
-            let session = self.session.clone();
-            self.apply(&Unit::Member {
-                owner,
-                name,
-                session,
-            })?;
+            self.cap = level;
+            let applied = if inherent {
+                self.apply(&Unit::InherentMember { owner, name })
+            } else {
+                let session = self.session.clone();
+                self.apply(&Unit::Member {
+                    owner,
+                    name,
+                    session,
+                })
+            };
+            self.cap = Level::Selected;
+            applied?;
         }
         let mut members = std::mem::take(&mut self.trait_members);
         members.sort_unstable();
-        members.dedup();
-        for (owner, name) in members {
+        members.dedup_by(|later, kept| {
+            if (&later.0, &later.1) != (&kept.0, &kept.1) {
+                return false;
+            }
+            kept.2 = kept.2.max(later.2);
+            true
+        });
+        for (owner, name, level) in members {
             let session = self.session.clone();
-            self.apply(&Unit::TraitMember {
+            self.cap = level;
+            let applied = self.apply(&Unit::TraitMember {
                 owner,
                 name,
                 session,
-            })?;
+            });
+            self.cap = Level::Selected;
+            applied?;
         }
         Ok(())
     }
@@ -1390,10 +1485,10 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     self.select_path(*module, rest, depth.saturating_add(1))?;
                 }
                 (Next::Nominal(owner), [member]) if member != "*" => {
-                    self.members.push((*owner, member.clone()));
+                    self.members.push((*owner, member.clone(), self.cap));
                 }
                 (Next::Trait(owner), [member]) if member != "*" => {
-                    self.trait_members.push((*owner, member.clone()));
+                    self.trait_members.push((*owner, member.clone(), self.cap));
                 }
                 _ => {}
             }
@@ -2146,6 +2241,134 @@ mod tests {
         )
         .run(Seed::Whole);
         assert!(matches!(missing, Err(Fault::Missing(_))));
+    }
+
+    /// A type `One` whose middle level gives its inherent names and one
+    /// trait impl header, and whose inherent `new` is one impl's item,
+    /// whose signature names `2` at `Selected`.
+    fn middle_level() -> Fixture {
+        let mut fixture = Fixture::default();
+        exporting(&mut fixture);
+        fixture.modules.get_mut(&hash(0)).unwrap()[0].landing = Some(Ok(super::Landing {
+            requests: vec![(
+                Request {
+                    key: key(1),
+                    owner: raw(r#"{"kind":"free"}"#),
+                    level: Level::Selected,
+                },
+                None,
+            )],
+            next: super::Next::Nominal(hash(1)),
+        }));
+        fixture
+            .units
+            .insert(Unit::Shape(key(1)), vec![definition(1)]);
+        fixture
+            .units
+            .insert(Unit::Shape(key(2)), vec![definition(2)]);
+        let header = Emission::Implementation {
+            implementation: hash(9),
+            owner: hash(1),
+            associated: Some("header".to_owned()),
+        };
+        fixture.units.insert(
+            Unit::Headers(hash(1)),
+            vec![
+                Emission::Inherent {
+                    names: vec!["new".to_owned(), "other".to_owned()],
+                },
+                header.clone(),
+            ],
+        );
+        fixture.units.insert(
+            Unit::Implementations(hash(1)),
+            vec![
+                Emission::Inherent {
+                    names: vec!["new".to_owned(), "other".to_owned()],
+                },
+                header,
+            ],
+        );
+        fixture.units.insert(
+            Unit::InherentMember {
+                owner: hash(1),
+                name: "new".to_owned(),
+            },
+            vec![Emission::Implementation {
+                implementation: hash(8),
+                owner: hash(1),
+                associated: Some("new".to_owned()),
+            }],
+        );
+        for implementation in [hash(8), hash(9)] {
+            fixture.units.insert(
+                Unit::Base(implementation),
+                vec![Emission::Base {
+                    implementation: None,
+                }],
+            );
+        }
+        fixture.units.insert(
+            Unit::Associated {
+                implementation: hash(8),
+                obligation: "new".to_owned(),
+            },
+            vec![request(2, Level::Selected)],
+        );
+        fixture
+    }
+
+    /// A middle-level `Type::name` reads the type's trait impl headers and
+    /// its inherent items of that name alone, and what they ask for at
+    /// `Selected` arrives at the middle level (D1127.1–2). The same path
+    /// at `Selected` reads every inherent member, as before.
+    #[test]
+    fn a_middle_level_path_reads_headers_and_one_inherent_name() {
+        let path = |level| Demanded {
+            path: ["fixture", "One", "new"].map(str::to_owned).to_vec(),
+            level,
+        };
+        let mut fixture = middle_level();
+        let demand = [path(Level::Headers)];
+        let extracted = Engine::new(
+            &mut fixture,
+            root(),
+            vec!["fixture".to_owned()],
+            String::new(),
+        )
+        .run(Seed::Paths(&demand))
+        .unwrap();
+        assert_eq!(extracted.definitions.len(), 2);
+        let asked = |fixture: &Fixture, unit: Unit| fixture.asked.get(&unit).copied();
+        let member = || Unit::InherentMember {
+            owner: hash(1),
+            name: "new".to_owned(),
+        };
+        assert_eq!(asked(&fixture, Unit::Headers(hash(1))), Some(1));
+        assert_eq!(asked(&fixture, member()), Some(1));
+        assert_eq!(asked(&fixture, Unit::Headers(hash(2))), Some(1));
+        for unit in [
+            Unit::Implementations(hash(1)),
+            Unit::Surface(hash(1)),
+            Unit::Implementations(hash(2)),
+            Unit::Surface(hash(2)),
+        ] {
+            assert_eq!(asked(&fixture, unit), None);
+        }
+        let mut fixture = middle_level();
+        let demand = [path(Level::Selected)];
+        Engine::new(
+            &mut fixture,
+            root(),
+            vec!["fixture".to_owned()],
+            String::new(),
+        )
+        .run(Seed::Paths(&demand))
+        .unwrap();
+        assert_eq!(asked(&fixture, Unit::Implementations(hash(1))), Some(1));
+        assert_eq!(asked(&fixture, Unit::Surface(hash(1))), Some(1));
+        assert_eq!(asked(&fixture, Unit::Headers(hash(1))), None);
+        assert_eq!(asked(&fixture, member()), None);
     }
 
     #[test]
