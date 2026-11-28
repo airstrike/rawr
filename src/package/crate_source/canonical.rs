@@ -24,7 +24,7 @@ use crate::package::polyglot::{self, Token};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 17;
+pub(crate) const FORMAT: u32 = 18;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -112,7 +112,7 @@ pub(crate) fn linked(
                 let text = match text.parse::<DocumentMut>() {
                     Ok(mut document) => {
                         warned(&mut document);
-                        rooted(&mut document, source, &from);
+                        rooted(&mut document, source, destination, &from);
                         document.to_string()
                     }
                     Err(_) => text,
@@ -127,12 +127,13 @@ pub(crate) fn linked(
 }
 
 /// `document`, the manifest of the package in `directory` of the tree at
-/// `tree`, with its workspace's root named when the tree holds it, as
-/// `package.workspace` names it: Cargo then reads that root whatever
-/// directory holds the copy. Unnamed, Cargo looks above the package for
-/// it, and takes a workspace it read already above the copy's own, as
-/// rawr's own is above a home in its `target`.
-fn rooted(document: &mut DocumentMut, tree: &Path, directory: &Path) {
+/// `tree`, copied to `copy`, with its workspace's root named when the
+/// tree holds it, as `package.workspace` names it: Cargo then reads that
+/// root whatever directory holds the copy. Unnamed, Cargo looks above the
+/// package for it, and takes a workspace it read already above the copy's
+/// own, as rawr's own is above a home in its `target`. The root is named
+/// by its copy's path, which holds no `..` for the importer to refuse.
+fn rooted(document: &mut DocumentMut, tree: &Path, copy: &Path, directory: &Path) {
     if document.contains_key("workspace") {
         return;
     }
@@ -150,12 +151,10 @@ fn rooted(document: &mut DocumentMut, tree: &Path, directory: &Path) {
     };
     // The nearest directory above the package, within the tree, whose
     // manifest declares a workspace, as Cargo looks for one.
-    let mut up = PathBuf::new();
     for ancestor in directory.ancestors().skip(1) {
-        up.push("..");
-        if !ancestor.starts_with(tree) {
+        let Ok(within) = ancestor.strip_prefix(tree) else {
             return;
-        }
+        };
         let Some(workspace) = std::fs::read_to_string(ancestor.join("Cargo.toml"))
             .ok()
             .and_then(|text| text.parse::<DocumentMut>().ok())
@@ -165,9 +164,7 @@ fn rooted(document: &mut DocumentMut, tree: &Path, directory: &Path) {
         };
         // A package the root excludes is a root of its own, as Cargo
         // reads it.
-        let member = below
-            .strip_prefix(ancestor.strip_prefix(tree).unwrap_or(Path::new("")))
-            .unwrap_or(below);
+        let member = below.strip_prefix(within).unwrap_or(below);
         let excluded = workspace
             .get("exclude")
             .and_then(Item::as_array)
@@ -178,7 +175,12 @@ fn rooted(document: &mut DocumentMut, tree: &Path, directory: &Path) {
                     .any(|path| member.starts_with(path))
             });
         if !excluded {
-            package.insert("workspace", toml_edit::value(up.display().to_string()));
+            let root = if within.as_os_str().is_empty() {
+                copy.to_path_buf()
+            } else {
+                copy.join(within)
+            };
+            package.insert("workspace", toml_edit::value(root.display().to_string()));
         }
         return;
     }

@@ -194,8 +194,9 @@ fn a_copied_member_names_its_trees_workspace_root() {
     .unwrap();
     super::linked(&tree, &copy, &std::collections::BTreeMap::new()).unwrap();
     let read = |path: &str| std::fs::read_to_string(copy.join(path)).unwrap();
+    let named = format!("workspace = \"{}\"", copy.display());
     assert!(
-        read("dpi/Cargo.toml").contains("workspace = \"..\""),
+        read("dpi/Cargo.toml").contains(&named),
         "{}",
         read("dpi/Cargo.toml")
     );
