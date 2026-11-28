@@ -259,3 +259,28 @@ fn a_laid_out_block_call_keeps_the_file_s_own_text() {
         .unwrap();
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A path through another crate's re-export of a crate module goes
+/// through the path the module is bound at, by its longest spelled prefix
+/// (D1123.1): iced_widget's `core::layout::positioned` is iced_core's.
+#[test]
+fn a_spelled_path_goes_through_its_longest_spelled_prefix() {
+    let spellings: Vec<(Box<str>, Box<str>)> = vec![
+        ("w::core".into(), "c".into()),
+        ("w::core::layout".into(), "c::layout_bound".into()),
+    ];
+    let path = |text: &str| {
+        text.split("::")
+            .map(crate::ImmutableString::from)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        super::respelled(&spellings, &path("w::core::layout::positioned")),
+        Some(path("c::layout_bound::positioned"))
+    );
+    assert_eq!(
+        super::respelled(&spellings, &path("w::core::mouse")),
+        Some(path("c::mouse"))
+    );
+    assert_eq!(super::respelled(&spellings, &path("w::other")), None);
+}

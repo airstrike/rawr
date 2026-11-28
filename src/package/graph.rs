@@ -547,6 +547,26 @@ impl Package {
         &self,
         spelled: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
+        // A path through another crate's re-export of the module, as
+        // iced_widget's `core::layout` is iced_core's `layout`, goes through
+        // the path its items are bound at (D1123.1). Each spelling's bound
+        // path is a first path, so a few steps reach one no spelling
+        // starts.
+        let mut spelled = std::borrow::Cow::Borrowed(spelled);
+        for _ in 0..=self.crate_source_spellings.len() {
+            if let Some(found) = self.crate_source_module_spelled(&spelled) {
+                return Some(found);
+            }
+            spelled = std::borrow::Cow::Owned(respelled(&self.crate_source_spellings, &spelled)?);
+        }
+        None
+    }
+
+    /// [`Package::crate_source_module`] by `spelled` as written.
+    fn crate_source_module_spelled(
+        &self,
+        spelled: &[ImmutableString],
+    ) -> Option<Vec<ImmutableString>> {
         // By the crate's own path to it, or the one its opener names it by.
         let (found, taken) = self
             .crate_source_roots
@@ -3657,6 +3677,26 @@ impl Direction<'_> {
         target.extend(absolute[length + 1..].iter().cloned());
         self.re_exported(&target, chain)
     }
+}
+
+/// `spelled` through the path its longest prefix that is another spelling
+/// of a crate module is bound at, by `spellings` (`Prepared::spellings`),
+/// when one is.
+fn respelled(
+    spellings: &[(Box<str>, Box<str>)],
+    spelled: &[ImmutableString],
+) -> Option<Vec<ImmutableString>> {
+    (1..=spelled.len()).rev().find_map(|split| {
+        let prefix = spelled[..split].join("::");
+        let (_, bound) = spellings.iter().find(|(other, _)| **other == *prefix)?;
+        Some(
+            bound
+                .split("::")
+                .map(ImmutableString::from)
+                .chain(spelled[split..].iter().cloned())
+                .collect(),
+        )
+    })
 }
 
 /// The key of the program `package` names among `sources`: its own

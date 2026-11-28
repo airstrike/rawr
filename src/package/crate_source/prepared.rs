@@ -22,9 +22,10 @@ use crate::ImmutableString;
 /// The format of a prepared set's file, which [`key`] covers. Format 10
 /// seeds every item the direct dependencies make nameable (D1127.5),
 /// format 11 refuses a binding's miss only after its demand (D1127.3), and
-/// format 12 keeps each module's other spellings (D1123.1), and format 13
-/// spells them from the crates named by a hidden dependency too.
-const FORMAT: u32 = 13;
+/// format 12 keeps each module's other spellings (D1123.1), format 13
+/// spells them from the crates named by a hidden dependency too, and
+/// format 14 spells each module above a prepared one.
+const FORMAT: u32 = 14;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
@@ -192,7 +193,14 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
                     .map(|segment| segment.as_str().into()),
             )
             .collect::<Box<[ImmutableString]>>();
-        if !prepared.modules.contains_key(&key) || !graph.nameable(&key) {
+        // A module above a prepared one is spelled too: its spelling is
+        // the prefix of theirs, as iced_widget's `core` is iced_core's root.
+        if !prepared
+            .modules
+            .keys()
+            .any(|module| module.starts_with(&key))
+            || !graph.nameable(&key)
+        {
             continue;
         }
         let alias = if direct.contains(crate_root.as_str()) {
