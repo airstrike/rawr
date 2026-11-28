@@ -730,6 +730,13 @@ fn prepare_resolving(
     let mut settlement = rawr_import::bindings::Settlement::default();
     let mut remembered = !crate_demand.is_empty();
     let seed = graph.rust_demand_seed();
+    if let Some(out) = std::env::var_os("RAWR_DEMAND_OUT") {
+        let text = seed
+            .iter()
+            .map(|path| format!("{path}\n"))
+            .collect::<String>();
+        let _ = std::fs::write(out, text);
+    }
     // The last runner, when this program names no path its API wasn't
     // resolved for: its API is resolved again, and its runner kept while
     // it covers the program's native items (#1743).

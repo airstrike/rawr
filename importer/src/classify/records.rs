@@ -569,8 +569,10 @@ fn read_layer<T: DeserializeOwned>(path: &Path, kind: Kind) -> Option<T> {
 
 /// `contents` as a layer of `kind`.
 fn encode<T: Serialize>(kind: Kind, contents: &T) -> io::Result<Vec<u8>> {
-    let (encoded, units) = api::units::write(|| serde_json::to_string(contents));
-    let contents = encoded.and_then(serde_json::value::RawValue::from_string)?;
+    // The text serde_json writes is JSON: it is kept as written, never
+    // parsed again.
+    let (encoded, units) = api::units::write(|| serde_json::value::to_raw_value(contents));
+    let contents = encoded?;
     Ok(serde_json::to_vec(&Stored {
         schema: kind.schema(),
         units,

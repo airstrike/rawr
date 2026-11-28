@@ -5023,27 +5023,42 @@ impl<P: api::Phase> api::Graph<P> {
                     }
                 })
                 .collect::<Result<Vec<_>, Error>>()?;
-            let outcome_fragments = outcomes
+            // Each outcome's bytes are its own, so they are encoded across
+            // the workers, and the fresh ones kept with their records in
+            // export order.
+            let outcome_work = outcomes
                 .iter()
                 .zip(kept_outcomes)
                 .zip(rejected)
+                .map(|((outcome, kept), rejected)| (outcome, kept, rejected))
+                .collect::<Vec<_>>();
+            let (outcome_fragments, _) = crate::parallel::try_map_with_on(
+                workers,
+                &outcome_work,
+                || (),
+                |(), (outcome, kept, rejected)| match kept {
+                    Some(kept) if *kept.changed == **rejected => Ok((kept.clone(), false)),
+                    _ => items::Fragment::of(
+                        &Laid {
+                            records: *outcome,
+                            implementations: &implementations,
+                        },
+                        rejected.clone(),
+                    )
+                    .map(|fragment| (fragment, true)),
+                },
+            );
+            let outcome_fragments = outcome_fragments?
+                .into_iter()
                 .zip(&exports)
-                .map(|(((outcome, kept), rejected), path)| match kept {
-                    Some(kept) if *kept.changed == *rejected => Ok(kept),
-                    _ => {
+                .map(|((fragment, fresh), path)| {
+                    if fresh {
                         encoded.exports += 1;
-                        let fragment = items::Fragment::of(
-                            &Laid {
-                                records: outcome,
-                                implementations: &implementations,
-                            },
-                            rejected,
-                        )?;
                         gathered.export_fragment(path.key(), fragment.clone());
-                        Ok(fragment)
                     }
+                    fragment
                 })
-                .collect::<Result<Vec<_>, Error>>()?;
+                .collect::<Vec<_>>();
             gathered.encoded(encoded);
             let resolved = outcomes
                 .iter()

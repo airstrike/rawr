@@ -1777,6 +1777,14 @@ impl<'a> Resolver<'a> {
         visibility: &crate::item::Visibility,
     ) -> Result<(), Error> {
         let module = &context.namespace.modules;
+        // A crate module's restriction names its own crate's modules, which
+        // rustc checked there: its program module stands for one of them.
+        if module
+            .first()
+            .is_some_and(|first| crate::package::crate_source::is_name(first))
+        {
+            return Ok(());
+        }
         let (Some(restricted), Some(path)) = (
             visibility.restricted(module),
             visibility.restriction.as_deref(),

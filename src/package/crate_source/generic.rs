@@ -86,6 +86,66 @@ pub(crate) fn without_reexports(text: &str) -> String {
     kept
 }
 
+/// `text`, a prepared module's program text, with each `use` blank whose
+/// names the rest of the text never writes: its items are native, so an
+/// import none of its bindings name does nothing, and one of an item its
+/// crate restricts would name what no other crate can (harfrust's
+/// `pub(crate) use cache::LookupCache;`). A glob stays.
+pub(crate) fn without_unused_imports(text: &str) -> String {
+    use super::super::polyglot::Token;
+    let tokens = super::super::polyglot::placed(text);
+    let items = super::super::polyglot::module_items(text, &tokens);
+    let uses = items
+        .iter()
+        .filter(|item| item.keyword == "use")
+        .collect::<Vec<_>>();
+    // A macro's own text names it, as naga's `macro_rules! resolve` beside
+    // `pub(super) use resolve;`: no binding does.
+    let inside = |at: usize| {
+        items
+            .iter()
+            .any(|item| matches!(item.keyword, "use" | "macro_rules") && item.bytes.contains(&at))
+    };
+    let written = tokens
+        .iter()
+        .filter(|(_, at)| !inside(*at))
+        .filter_map(|(token, _)| match token {
+            Token::Ident(name, _) => Some(*name),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut kept = text.to_owned();
+    for item in &uses {
+        let own = tokens
+            .iter()
+            .filter(|(_, at)| item.bytes.contains(at))
+            .map(|(token, _)| token)
+            .collect::<Vec<_>>();
+        let glob = own.iter().any(|token| **token == Token::Punct(b'*'));
+        let used = own.iter().any(|token| match token {
+            Token::Ident(name, _) => {
+                !matches!(
+                    *name,
+                    "use" | "pub" | "crate" | "super" | "self" | "as" | "in"
+                ) && written.contains(name)
+            }
+            _ => false,
+        });
+        if glob || used {
+            continue;
+        }
+        let blank = text[item.bytes.clone()]
+            .chars()
+            .map(|character| match character {
+                '\n' | '\r' => character.to_string(),
+                _ => " ".repeat(character.len_utf8()),
+            })
+            .collect::<String>();
+        kept.replace_range(item.bytes.clone(), &blank);
+    }
+    kept
+}
+
 /// Whether a program module of a crate module's generic items has the
 /// functions that bind its concrete items.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -114,6 +174,21 @@ fn joined<S: AsRef<str>>(path: &[S]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A prepared module keeps an import its bindings name and a glob,
+    /// and drops the rest.
+    #[test]
+    fn a_prepared_module_drops_the_imports_nothing_names() {
+        let text = "pub(crate) use cache::LookupCache;\nuse super::Plan;\nuse super::*;\n\
+                    macro_rules! resolve { () => { resolve!() } }\npub(super) use resolve;\n\
+                    fn __rawr_bind_0() -> Plan { Plan::new() }\n";
+        let kept = super::without_unused_imports(text);
+        assert!(!kept.contains("LookupCache"), "{kept}");
+        assert!(!kept.contains("use resolve;"), "{kept}");
+        assert!(kept.contains("use super::Plan;"), "{kept}");
+        assert!(kept.contains("use super::*;"), "{kept}");
+        assert_eq!(kept.len(), text.len());
+    }
+
     /// A module's generic function, generic type with each of its impls,
     /// and generic type alias stay at their places with its imports; its
     /// concrete types, their impls, an alias with only lifetime parameters

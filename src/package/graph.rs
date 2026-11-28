@@ -1775,6 +1775,11 @@ impl<'a> Builder<'a> {
                 reached,
                 &bound,
             );
+            let generic = if kept {
+                generic
+            } else {
+                super::crate_source::generic::without_unused_imports(&generic)
+            };
             self.packages[package.0]
                 .crate_sources
                 .push((file.clone(), text));

@@ -182,6 +182,11 @@ pub(crate) fn derived(
     let item = items
         .iter()
         .find(|item| matches!(item.keyword, "struct" | "enum") && item.name == Some(defined))?;
+    // A type its crate restricts, as harfrust's `pub(crate) struct
+    // LookupCache`, no other crate names (D1120.3): nothing of it is bound.
+    if !public(&tokens, item) {
+        return None;
+    }
     let header = &tokens[item.header.clone()];
     let parameters = header
         .first()
@@ -1295,7 +1300,9 @@ mod tests {
                       #[derive(Default)]\n\
                       pub struct Wrap<T>(T);\n\
                       #[derive(Default, Clone)]\n\
-                      pub struct Frame<T = f32> { pub x: T }\n";
+                      pub struct Frame<T = f32> { pub x: T }\n\
+                      #[derive(Default)]\n\
+                      pub(crate) struct Cache { x: u8 }\n";
         // The naming module writes `Border` as `Edge`, and reaches `Pixels`
         // and `fmt` by paths of its own; it has none to `Hidden`.
         let spell = |name: &str| match name {
@@ -1309,6 +1316,9 @@ mod tests {
         };
         let imported = super::derived(border, "Border", &spell).unwrap();
         assert!(super::derived(border, "Wrap", &spell).is_none());
+        // A type its crate restricts is no other crate's to name.
+        let cache = |name: &str| (name == "Cache").then(|| "Cache".to_owned());
+        assert!(super::derived(border, "Cache", &cache).is_none());
         // `Frame` alone is `Frame<f32>`, whose derives the module binds.
         let frame = |name: &str| (name == "Frame").then(|| "Frame".to_owned());
         let framed = super::functions(

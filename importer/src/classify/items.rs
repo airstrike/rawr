@@ -82,13 +82,12 @@ impl Fragment {
     /// The canonical bytes of `value`, a record's value once the passes
     /// changed what `changed` says.
     pub(super) fn of<T: Serialize + ?Sized>(value: &T, changed: Vec<u32>) -> Result<Self, Error> {
-        let text = serde_json::to_string(value).map_err(|_| Error::Encoding)?;
-        let digest = <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes()).into();
-        let bytes = serde_json::value::RawValue::from_string(text)
-            .map_err(|_| Error::Encoding)?
-            .into();
+        // The text serde_json just wrote is JSON: it is kept as written,
+        // never parsed again.
+        let bytes = serde_json::value::to_raw_value(value).map_err(|_| Error::Encoding)?;
+        let digest = <sha2::Sha256 as sha2::Digest>::digest(bytes.get().as_bytes()).into();
         Ok(Self {
-            bytes,
+            bytes: bytes.into(),
             digest,
             changed: changed.into_boxed_slice(),
         })

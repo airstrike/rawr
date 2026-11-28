@@ -161,11 +161,17 @@ impl Graph {
                 .modules()
                 .first()
                 .filter(|module| super::crate_source::is_name(module));
+            // The types a crate module's program module declares, read
+            // once rather than per path.
+            let own = match opened {
+                Some(_) => declared_types(source.text()),
+                None => std::collections::BTreeSet::new(),
+            };
             for path in seed::paths(source.text()) {
                 if let Some(module) = opened {
                     let own = path
                         .first()
-                        .filter(|first| path.len() >= 2 && declares(source.text(), first));
+                        .filter(|first| path.len() >= 2 && own.contains(first.as_str()));
                     let segments = match own {
                         Some(_) => entry.crate_source_own(
                             module,
@@ -242,13 +248,16 @@ impl Graph {
         }
         paths.sort_unstable();
         paths.dedup();
-        let qualifies = |short: &str, long: &str| {
-            long.strip_prefix(short)
-                .is_some_and(|rest| rest.starts_with("::"))
+        // The paths a path qualifies start with it and `::`, so they sit
+        // together in sorted order, the first at or after that prefix.
+        let qualifies = |short: &str| {
+            let prefix = format!("{short}::");
+            let at = paths.partition_point(|path| path.as_str() < prefix.as_str());
+            paths.get(at).is_some_and(|long| long.starts_with(&prefix))
         };
         paths
             .iter()
-            .filter(|path| !paths.iter().any(|long| qualifies(path, long)))
+            .filter(|path| !qualifies(path))
             .map(|path| Box::from(path.as_str()))
             .collect()
     }
@@ -285,20 +294,26 @@ fn crate_paths(ty: &str) -> impl Iterator<Item = String> + '_ {
     .map(str::to_owned)
 }
 
-/// Whether `text` declares a type or trait named `name` at any depth, as
-/// a crate module's program module declares its own (`struct Style`).
-fn declares(text: &str, name: &str) -> bool {
-    ["struct", "enum", "trait", "type", "union"]
-        .iter()
-        .any(|keyword| {
-            text.match_indices(&format!("{keyword} {name}"))
-                .any(|(at, matched)| {
-                    let before = text[..at].chars().next_back();
-                    let after = text[at + matched.len()..].chars().next();
-                    !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
-                        && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
-                })
-        })
+/// Each type or trait `text` declares at any depth, as a crate module's
+/// program module declares its own (`struct Style`): the name after
+/// `struct`, `enum`, `trait`, `type` or `union` and one space, where the
+/// keyword starts a word.
+fn declared_types(text: &str) -> std::collections::BTreeSet<&str> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut names = std::collections::BTreeSet::new();
+    for keyword in ["struct ", "enum ", "trait ", "type ", "union "] {
+        for (at, _) in text.match_indices(keyword) {
+            if text[..at].chars().next_back().is_some_and(word) {
+                continue;
+            }
+            let rest = &text[at + keyword.len()..];
+            let end = rest.find(|c: char| !word(c)).unwrap_or(rest.len());
+            if end > 0 {
+                names.insert(&rest[..end]);
+            }
+        }
+    }
+    names
 }
 
 /// The program's path that `path`, written in the program module `module`
