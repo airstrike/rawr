@@ -11,7 +11,7 @@ use crate::package::crate_source::located;
 
 /// The index's format: a change to what [`Package`] holds or how it is
 /// read takes a new one, so an index of an older format is never read.
-const FORMAT: u32 = 1;
+pub(crate) const FORMAT: u32 = 1;
 
 /// The index of the package at `index` of `graph`: the one `store` keeps
 /// for its configuration, else read from its source and kept there. A
@@ -65,7 +65,7 @@ fn key(graph: &located::Graph, index: usize) -> String {
 /// Writes `bytes` to `file` whole: through a file of its own beside it,
 /// renamed into place, so a reader never sees a part of it. A write that
 /// fails leaves the index to be read again.
-fn keep(file: &Path, bytes: &[u8]) {
+pub(crate) fn keep(file: &Path, bytes: &[u8]) {
     let Some(directory) = file.parent() else {
         return;
     };

@@ -110,6 +110,11 @@ impl Crates {
         })
     }
 
+    /// The graph the index is of.
+    pub(crate) fn graph(&self) -> &located::Graph {
+        &self.graph
+    }
+
     /// The program's root module.
     pub(crate) fn program_root(&self) -> Option<ModuleId> {
         let module = self.program.module_at(&[])?;

@@ -5,4 +5,4 @@
 
 pub(crate) mod package;
 pub(crate) mod scope;
-mod store;
+pub(crate) mod store;

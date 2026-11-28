@@ -240,7 +240,7 @@ fn measure() {
             (started.elapsed() - graphed).as_secs_f64(),
             within.len()
         );
-        Reach::prepared(&crates, &within)
+        Reach::prepared(&crates, &within, None)
     } else if std::env::var_os("RAWR_REACH_NAMEABLE").is_some() {
         Reach::nameable(&crates)
     } else if std::env::var_os("RAWR_REACH_CONFIGURED").is_some() {
@@ -456,4 +456,101 @@ fn measure_rule_c(crates: &Crates, out: &Path) {
         found.len()
     ));
     std::fs::write(out, text).unwrap();
+}
+
+/// A method call whose receiver's type the body fixes is an edge to that
+/// type's inherent member alone (D1129.1): `square.new()` on a `Square`
+/// built by `Square::make` reaches `Square::new`, never `Circle::new`,
+/// though both types are reached. A call on a value of no known type
+/// stays an edge by name to every reached member of the name.
+#[test]
+fn a_typed_method_call_reaches_its_receivers_member_alone() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-typed", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("shapes/src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"typed\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nshapes = { path = \"shapes\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/Cargo.toml"),
+        "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/src/lib.rs"),
+        "pub struct Square<T>(pub T);\n\
+         pub struct Circle<T>(pub T);\n\
+         impl<T: Clone> Square<T> {\n    \
+             pub fn make(value: T) -> Self { Square(value) }\n    \
+             pub fn new(&self) -> Self { Square(self.0.clone()) }\n}\n\
+         impl<T: Clone> Circle<T> {\n    \
+             pub fn new(&self) -> Self { Circle(self.0.clone()) }\n}\n\
+         pub fn typed<T: Clone>(value: T) -> Square<T> {\n    \
+             let square = Square::make(value);\n    square.new()\n}\n\
+         pub fn untyped<T: Clone, U>(value: T, made: impl Fn(T) -> U) -> U {\n    \
+             let shape = made(value);\n    shape.new()\n}\n\
+         pub fn circle<T: Clone>(value: T) -> Circle<T> { Circle(value) }\n",
+    )
+    .unwrap();
+    let main = "fn main() {\n    let _ = shapes::typed(1);\n    let _ = shapes::circle(2);\n    \
+                let _ = shapes::untyped(3, shapes::Square::make);\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let closures = Reach::closures(&crates);
+    let _ = std::fs::remove_dir_all(&root);
+    let news = |name: &str| {
+        let (_, reached) = closures
+            .iter()
+            .find(|(canonical, _)| canonical.name == name)
+            .unwrap_or_else(|| panic!("no use of {name}: {closures:?}"));
+        reached
+            .iter()
+            .filter(|member| member.name.ends_with("::new"))
+            .map(|member| member.name.clone())
+            .collect::<Vec<_>>()
+    };
+    // `Square`'s impl is the first, `Circle`'s the second.
+    assert_eq!(news("typed"), ["impl#0::new"]);
+    assert_eq!(news("untyped"), ["impl#0::new", "impl#1::new"]);
+}
+
+/// The prepared walk keeps each crate's rows in its cell (D1129.1), and a
+/// walk that reads them back reaches what the walk that read the text did.
+#[test]
+fn a_prepared_walk_reads_back_the_rows_its_cells_keep() {
+    let main =
+        include_str!("../../../../import-cli/tests/fixtures/crossing/variants/tinted_shaded.rs");
+    let root = fixture("cells", main);
+    let store = root.join("edges");
+    let walk = || {
+        let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+        let file = root.join("src/main.rs");
+        let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+        let within = (0..crates.graph().package_ids().count())
+            .filter(|index| !crates.is_program(*index))
+            .collect::<std::collections::BTreeSet<_>>();
+        let cells = super::cell::Cells::new(within.clone(), &root, store.clone());
+        let mut items = Reach::prepared(&crates, &within, Some(cells))
+            .items
+            .iter()
+            .map(|item| format!("{:?}", item.canonical))
+            .collect::<Vec<_>>();
+        items.sort();
+        items
+    };
+    let read = walk();
+    let kept = std::fs::read_dir(&store).map_or(0, Iterator::count);
+    let again = walk();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(kept > 0, "no cell kept");
+    assert!(!read.is_empty());
+    assert_eq!(read, again);
 }

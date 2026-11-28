@@ -26,7 +26,7 @@ use std::path::PathBuf;
 
 use super::index::package::{Kind, Namespace};
 use super::index::scope::{Canonical, Crates, Header, ImplId, ItemId, ModuleId, Resolved};
-use super::written::{Use, Written};
+use super::written::{Receiver, Use, Written};
 
 /// The crate items a program reaches.
 #[derive(Debug, Default)]
@@ -119,10 +119,16 @@ impl Reach {
     /// indexes in `crates`' graph, read in its own module's scope (D1120.5):
     /// the concrete items a body may call natively whatever instance runs
     /// it from source, which the runner is prepared with. No body of
-    /// another package is read.
-    pub(crate) fn prepared(crates: &Crates, within: &BTreeSet<usize>) -> Self {
+    /// another package is read. With `cells`, each crate's rows are read
+    /// from its cell and kept there.
+    pub(crate) fn prepared(
+        crates: &Crates,
+        within: &BTreeSet<usize>,
+        cells: Option<cell::Cells>,
+    ) -> Self {
         let mut walk = Walk::new(crates, Follow::Generic);
         walk.within = Some(within.clone());
+        walk.cells = cells;
         for &package_index in within {
             walk.seed_generic(package_index);
         }
@@ -132,6 +138,9 @@ impl Reach {
             walk.visit(Node::Item(item));
         }
         walk.run();
+        if let Some(cells) = walk.cells.as_mut() {
+            cells.write(crates);
+        }
         walk.into_reach()
     }
 
@@ -178,6 +187,30 @@ impl Reach {
         walk.rule_c()
     }
 
+    /// Each crate use of the program of `crates` whose body runs from
+    /// source, with the members its recorded edges close over
+    /// ([`Closures`]).
+    #[cfg(test)]
+    pub(crate) fn closures(crates: &Crates) -> Vec<(Canonical, Vec<Canonical>)> {
+        let mut walk = Walk::new(crates, Follow::Generic);
+        walk.seed();
+        walk.run();
+        let closures = Closures::of(&walk);
+        closures
+            .uses()
+            .into_iter()
+            .map(|start| {
+                let reached = closures
+                    .closure(start)
+                    .into_iter()
+                    .filter(|node| matches!(node, Node::Member(..) | Node::Provided(..)))
+                    .map(|node| walk.node_canonical(node))
+                    .collect();
+                (walk.node_canonical(start), reached)
+            })
+            .collect()
+    }
+
     fn walked(crates: &Crates, follow: Follow) -> Self {
         let mut walk = Walk::new(crates, follow);
         walk.seed();
@@ -203,9 +236,13 @@ impl<'c> Walk<'c> {
             waiting: BTreeMap::new(),
             missing: BTreeMap::new(),
             from: None,
+            level: Level::Headers,
             edges: BTreeMap::new(),
+            wants: BTreeMap::new(),
             calls: BTreeMap::new(),
+            joins: BTreeMap::new(),
             flags: BTreeMap::new(),
+            cells: None,
         }
     }
 }
@@ -242,21 +279,82 @@ struct Walk<'c> {
     waiting: BTreeMap<ItemId, Vec<ImplId>>,
     /// How many types and traits each waiting trait impl waits for.
     missing: BTreeMap<ImplId, usize>,
-    /// The node whose text the walk reads now, which each node it visits
-    /// is an edge from (D1129.1).
+    /// The node whose text the walk reads now, which each node its text
+    /// names is an edge from (D1129.1), and the level it reads it at.
     from: Option<Node>,
-    /// Each node's edges: what its text, its header or its type reaches.
-    edges: BTreeMap<Node, BTreeSet<Node>>,
-    /// Each method name a node's text calls, which reaches every reached
-    /// member of the name.
-    calls: BTreeMap<Node, BTreeSet<String>>,
+    level: Level,
+    /// Each node's edges: what its text, its header or its impl reaches,
+    /// at the level its demand reads it.
+    edges: BTreeMap<Node, BTreeSet<(Node, Level)>>,
+    /// Each associated item a node's text names by its type or trait
+    /// (`Type::new`), which reaches the members of the name.
+    wants: BTreeMap<Node, BTreeSet<(ItemId, String)>>,
+    /// Each method name a node's text calls on a receiver its type isn't
+    /// known for: an upper bound, which reaches members by the name.
+    calls: BTreeMap<Node, BTreeSet<(String, ByName)>>,
+    /// Each trait impl's and-join: the types and traits its header needs,
+    /// every one reached, before it is.
+    joins: BTreeMap<ImplId, Vec<ItemId>>,
     /// What rule C's tests read in a node's own text (D1125.2).
     flags: BTreeMap<Node, Flags>,
+    /// The crates' cells the walk reads its rows from and keeps them in,
+    /// when it keeps them.
+    cells: Option<cell::Cells>,
+}
+
+/// What one node's text writes, resolved where it is (D1129.1): a row of
+/// its crate's cell (`cell`), a function of the crate's key alone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Row {
+    /// The level the text is read at, which each of its edges is.
+    level: Level,
+    edges: Vec<Node>,
+    wants: Vec<(ItemId, String)>,
+    calls: Vec<(String, ByName)>,
+    flags: Flags,
+}
+
+/// How much of an item a demand edge reads (D1127.1), joined by max: a
+/// signature's types at their shapes, a crate body's names at the middle
+/// level (shapes and trait impl headers), and the program's at
+/// `Selected`.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+pub(crate) enum Level {
+    Shape,
+    #[default]
+    Headers,
+    Selected,
+}
+
+/// What a method call by name reaches, an upper bound of what rustc
+/// selects (D1129.1).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub(crate) enum ByName {
+    /// Each reached type's inherent member of the name and each reached
+    /// trait's provided one: the receiver's type isn't known.
+    Every,
+    /// Each reached trait's provided member of the name alone: the
+    /// receiver's type is known and its inherent members of the name are
+    /// edges, but a trait method by value may still be selected first.
+    Provided,
 }
 
 /// What rule C's tests read in one body's text (D1125.2–3), by its tokens:
 /// at least what rustc's instance observes there, and maybe more.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Flags {
     /// A type parameter's value is made with no value of it to read the
     /// type from: `T::default()`, `T::from(..)`, `T::CONST` (test a).
@@ -397,12 +495,21 @@ impl Walk<'_> {
             .is_none_or(|within| within.contains(&index))
     }
 
-    fn visit(&mut self, node: Node) {
+    /// An edge from the node the walk reads now to `node`, at the level
+    /// it reads it, and `node` visited.
+    fn edge(&mut self, node: Node) {
         if let Some(from) = self.from
             && from != node
         {
-            self.edges.entry(from).or_default().insert(node);
+            self.edges
+                .entry(from)
+                .or_default()
+                .insert((node, self.level));
         }
+        self.visit(node);
+    }
+
+    fn visit(&mut self, node: Node) {
         if self.reached.insert(node) {
             self.pending.push(node);
         }
@@ -411,6 +518,11 @@ impl Walk<'_> {
     fn run(&mut self) {
         while let Some(node) = self.pending.pop() {
             self.from = Some(node);
+            self.level = if self.crates.is_program(Self::package_of(node)) {
+                Level::Selected
+            } else {
+                Level::Headers
+            };
             match node {
                 Node::Item(item) => self.item(item),
                 Node::Impl(impl_) => self.whole_impl(impl_),
@@ -461,6 +573,9 @@ impl Walk<'_> {
             _ => Some(item.bytes.clone()),
         };
         if let Some(bytes) = bytes {
+            if signature_only && item.kind == Kind::Fn {
+                self.level = self.level.min(Level::Shape);
+            }
             let parameters = item.parameters.clone();
             self.walk(id.module, &module.file, bytes, &parameters, None);
         }
@@ -530,6 +645,7 @@ impl Walk<'_> {
         needed.extend(header.trait_item);
         needed.sort();
         needed.dedup();
+        self.joins.insert(header.id, needed.clone());
         needed.retain(|item| !self.types.contains(item) && !self.traits.contains(item));
         if needed.is_empty() {
             self.visit(Node::Impl(header.id));
@@ -565,11 +681,11 @@ impl Walk<'_> {
     }
 
     fn whole_impl(&mut self, impl_: ImplId) {
-        self.visit(Node::Header(impl_));
+        self.edge(Node::Header(impl_));
         let package = self.crates.package(impl_.module.package);
         let block = &package.modules[impl_.module.module].impls[impl_.impl_];
         for index in 0..block.members.len() {
-            self.visit(Node::Member(impl_, index));
+            self.edge(Node::Member(impl_, index));
         }
         // The trait's provided members the impl leaves to it.
         let trait_item = self
@@ -583,7 +699,7 @@ impl Walk<'_> {
             for (index, member) in declared.iter().enumerate() {
                 let overridden = block.members.iter().any(|own| own.name == member.name);
                 if member.provided && !overridden {
-                    self.visit(Node::Provided(trait_item, index));
+                    self.edge(Node::Provided(trait_item, index));
                 }
             }
         }
@@ -608,7 +724,7 @@ impl Walk<'_> {
     }
 
     fn member(&mut self, impl_: ImplId, index: usize) {
-        self.visit(Node::Header(impl_));
+        self.edge(Node::Header(impl_));
         if !self.reads(impl_.module.package) {
             return;
         }
@@ -617,12 +733,14 @@ impl Walk<'_> {
         let block = &module.impls[impl_.impl_];
         let member = &block.members[index];
         // A native member's signature alone, as a concrete function's.
-        let bytes =
-            if self.follow == Follow::Generic && (member.generic || self.impl_from_source(impl_)) {
-                member.bytes.clone()
-            } else {
-                member.bytes.start..member.signature
-            };
+        let whole =
+            self.follow == Follow::Generic && (member.generic || self.impl_from_source(impl_));
+        let bytes = if whole {
+            member.bytes.clone()
+        } else {
+            self.level = self.level.min(Level::Shape);
+            member.bytes.start..member.signature
+        };
         let mut parameters = block.parameters.clone();
         parameters.extend(member.parameters.iter().cloned());
         let self_type = self.self_type(impl_);
@@ -647,7 +765,8 @@ impl Walk<'_> {
     }
 
     /// Follows what the bytes `bytes` of `file` write, read in the scope of
-    /// `module`, in an impl for `self_type` when there is one.
+    /// `module`, in an impl for `self_type` when there is one: the row its
+    /// crate's cell keeps for the node, else the row read now.
     fn walk(
         &mut self,
         module: ModuleId,
@@ -656,24 +775,69 @@ impl Walk<'_> {
         parameters: &[String],
         self_type: Option<ItemId>,
     ) {
-        let Some(text) = self.crates.text(module.package, file) else {
+        let Some(from) = self.from else {
             return;
         };
-        let Some(written) = text.get(bytes.clone()) else {
-            return;
+        let kept = self
+            .cells
+            .as_mut()
+            .and_then(|cells| cells.row(self.crates, from));
+        let row = match kept {
+            Some(row) => row,
+            None => {
+                let Some(row) = self.read(module, file, bytes, parameters, self_type) else {
+                    return;
+                };
+                if let Some(cells) = self.cells.as_mut() {
+                    cells.keep(self.crates, from, &row);
+                }
+                row
+            }
         };
-        let tokens = crate::package::polyglot::placed(written);
-        if let Some(from) = self.from {
-            let flags = Flags::of(&tokens, parameters);
-            let known = self.flags.entry(from).or_default();
-            *known = known.join(flags);
+        self.apply(from, &row);
+    }
+
+    /// What `row`, the node `from`'s, reaches.
+    fn apply(&mut self, from: Node, row: &Row) {
+        let known = self.flags.entry(from).or_default();
+        *known = known.join(row.flags);
+        self.level = row.level;
+        for &node in &row.edges {
+            self.edge(node);
         }
+        for (item, member) in &row.wants {
+            self.want(*item, member);
+        }
+        for (name, by_name) in &row.calls {
+            self.call(name, *by_name);
+        }
+    }
+
+    /// The row of what the bytes `bytes` of `file` write, read in the
+    /// scope of `module` at the walk's level, in an impl for `self_type`
+    /// when there is one.
+    fn read(
+        &self,
+        module: ModuleId,
+        file: &std::path::Path,
+        bytes: Range<usize>,
+        parameters: &[String],
+        self_type: Option<ItemId>,
+    ) -> Option<Row> {
+        let text = self.crates.text(module.package, file)?;
+        let written = text.get(bytes)?;
+        let tokens = crate::package::polyglot::placed(written);
+        let mut row = Row {
+            level: self.level,
+            flags: Flags::of(&tokens, parameters),
+            ..Row::default()
+        };
         let written = Written::of(written, &tokens, parameters);
         for path in &written.paths {
             if path.segments.first().is_some_and(|first| first == "Self") {
                 match (self_type, path.segments.get(1)) {
-                    (Some(self_type), Some(member)) => self.want(self_type, member),
-                    (None, Some(member)) => self.call(member),
+                    (Some(self_type), Some(member)) => row.wants.push((self_type, member.clone())),
+                    (None, Some(member)) => row.calls.push((member.clone(), ByName::Every)),
                     _ => {}
                 }
                 continue;
@@ -685,33 +849,193 @@ impl Walk<'_> {
             };
             for namespace in namespaces {
                 match self.crates.resolve(module, &path.segments, *namespace) {
-                    Some(Resolved::Item(item)) => self.visit(Node::Item(item)),
+                    Some(Resolved::Item(item)) => row.edges.push(Node::Item(item)),
                     Some(Resolved::Member(item, member)) => {
-                        self.visit(Node::Item(item));
-                        self.want(item, &member);
+                        row.edges.push(Node::Item(item));
+                        row.wants.push((item, member));
                     }
                     Some(Resolved::Module(_)) | None => {}
                 }
             }
         }
         for method in &written.methods {
-            if let Some(from) = self.from {
-                self.calls.entry(from).or_default().insert(method.clone());
+            let typed = method
+                .receiver
+                .as_ref()
+                .and_then(|receiver| self.receiver_type(module, receiver, parameters, self_type))
+                .map(|type_| self.inherent_named(type_, &method.name))
+                .filter(|members| !members.is_empty());
+            match typed {
+                Some(members) => {
+                    row.edges.extend(
+                        members
+                            .into_iter()
+                            .map(|(impl_, index)| Node::Member(impl_, index)),
+                    );
+                    row.calls.push((method.name.clone(), ByName::Provided));
+                }
+                None => row.calls.push((method.name.clone(), ByName::Every)),
             }
-            self.call(method);
         }
         for (trait_path, member) in &written.qualified {
             if let Some(Resolved::Item(item)) =
                 self.crates.resolve(module, trait_path, Namespace::Type)
             {
-                self.visit(Node::Item(item));
-                self.want(item, member);
+                row.edges.push(Node::Item(item));
+                row.wants.push((item, member.clone()));
+            }
+        }
+        Some(row)
+    }
+
+    /// The type `receiver` is a value of, read in `module` in a body that
+    /// declares `parameters`, in an impl for `self_type` when there is
+    /// one: a struct, enum or union of the graph, never a parameter.
+    fn receiver_type(
+        &self,
+        module: ModuleId,
+        receiver: &Receiver,
+        parameters: &[String],
+        self_type: Option<ItemId>,
+    ) -> Option<ItemId> {
+        match receiver {
+            Receiver::SelfValue => self_type,
+            Receiver::Typed(path) => self.named_type(module, path, parameters, self_type),
+            Receiver::Returned(path) => {
+                if let [first, member] = &path[..]
+                    && first == "Self"
+                {
+                    return self.returned_by_member(self_type?, member);
+                }
+                if parameters.contains(path.first()?) {
+                    return None;
+                }
+                match self.crates.resolve(module, path, Namespace::Value)? {
+                    Resolved::Item(item) => {
+                        let package = self.crates.package(item.module.package);
+                        let module = &package.modules[item.module.module];
+                        let declared = &module.items[item.item];
+                        match declared.kind {
+                            Kind::Fn => self.returned(
+                                item.module,
+                                &module.file,
+                                declared.bytes.start..declared.signature,
+                                &declared.parameters,
+                                None,
+                            ),
+                            Kind::Struct if declared.valued => Some(item),
+                            _ => None,
+                        }
+                    }
+                    Resolved::Member(type_, member) => self.returned_by_member(type_, &member),
+                    Resolved::Module(_) => None,
+                }
+            }
+            Receiver::Method(inner, name) => {
+                let type_ = self.receiver_type(module, inner, parameters, self_type)?;
+                self.returned_by_member(type_, name)
             }
         }
     }
 
+    /// The struct, enum or union `path` names in `module`, where `Self`
+    /// is `self_type` and a parameter names none.
+    fn named_type(
+        &self,
+        module: ModuleId,
+        path: &[String],
+        parameters: &[String],
+        self_type: Option<ItemId>,
+    ) -> Option<ItemId> {
+        if path == ["Self"] {
+            return self_type;
+        }
+        if parameters.contains(path.first()?) {
+            return None;
+        }
+        match self.crates.resolve(module, path, Namespace::Type)? {
+            Resolved::Item(item)
+                if matches!(
+                    self.crates.item_kind(item),
+                    Kind::Struct | Kind::Enum | Kind::Union
+                ) =>
+            {
+                Some(item)
+            }
+            _ => None,
+        }
+    }
+
+    /// The type each inherent member `name` of `type_` returns, when they
+    /// all agree on one.
+    fn returned_by_member(&self, type_: ItemId, name: &str) -> Option<ItemId> {
+        let members = self.inherent_named(type_, name);
+        let mut found = None;
+        for (impl_, index) in members {
+            let package = self.crates.package(impl_.module.package);
+            let module = &package.modules[impl_.module.module];
+            let block = &module.impls[impl_.impl_];
+            let member = &block.members[index];
+            let mut parameters = block.parameters.clone();
+            parameters.extend(member.parameters.iter().cloned());
+            let returned = self.returned(
+                impl_.module,
+                &module.file,
+                member.bytes.start..member.signature,
+                &parameters,
+                Some(type_),
+            )?;
+            if found.is_some_and(|known| known != returned) {
+                return None;
+            }
+            found = Some(returned);
+        }
+        found
+    }
+
+    /// The type the function whose signature is `bytes` of `file`
+    /// returns, read in `module`.
+    fn returned(
+        &self,
+        module: ModuleId,
+        file: &std::path::Path,
+        bytes: Range<usize>,
+        parameters: &[String],
+        self_type: Option<ItemId>,
+    ) -> Option<ItemId> {
+        let text = self.crates.text(module.package, file)?;
+        let signature = text.get(bytes)?;
+        let path = super::written::returned(signature)?;
+        self.named_type(module, &path, parameters, self_type)
+    }
+
+    /// Each inherent member `name` of `type_`, by its impl and its index:
+    /// an inherent impl is in its type's own crate.
+    fn inherent_named(&self, type_: ItemId, name: &str) -> Vec<(ImplId, usize)> {
+        let package = self.crates.package(type_.module.package);
+        let mut found = Vec::new();
+        for header in self.crates.headers(type_.module.package).iter() {
+            let block = &package.modules[header.id.module.module].impls[header.id.impl_];
+            if block.trait_path.is_some() || header.self_type != Some(type_) {
+                continue;
+            }
+            for (index, member) in block.members.iter().enumerate() {
+                if member.name == name {
+                    found.push((header.id, index));
+                }
+            }
+        }
+        found
+    }
+
     /// A path names the associated item `member` of the type or trait `item`.
     fn want(&mut self, item: ItemId, member: &str) {
+        if let Some(from) = self.from {
+            self.wants
+                .entry(from)
+                .or_default()
+                .insert((item, member.to_owned()));
+        }
         if !self.wanted.insert((item, member.to_owned())) {
             return;
         }
@@ -728,7 +1052,15 @@ impl Walk<'_> {
     /// A call names the method `name`, on a receiver reach can't type: each
     /// reached type's inherent member of the name, and each reached trait's
     /// provided one.
-    fn call(&mut self, name: &str) {
+    /// The prepared set stays an upper bound (D1130.1): reach goes by the
+    /// name whatever `by_name` says, which only the recorded edge keeps.
+    fn call(&mut self, name: &str, by_name: ByName) {
+        if let Some(from) = self.from {
+            self.calls
+                .entry(from)
+                .or_default()
+                .insert((name.to_owned(), by_name));
+        }
         if !self.called.insert(name.to_owned()) {
             return;
         }
@@ -805,65 +1137,37 @@ impl Walk<'_> {
     /// Each from-source crate node a program node's edge reaches, with
     /// the flags of its closure ([`Reach::rule_c`]).
     fn rule_c(&self) -> Vec<(Canonical, Flags)> {
-        let mut named = BTreeMap::<String, Vec<Node>>::new();
-        for &node in &self.reached {
-            if let Some(name) = self.member_name(node) {
-                named.entry(name).or_default().push(node);
-            }
-        }
-        let uses = self
-            .reached
-            .iter()
-            .filter(|node| self.crates.is_program(Self::package_of(**node)))
-            .flat_map(|node| self.edges.get(node).into_iter().flatten())
-            .filter(|node| {
-                !self.crates.is_program(Self::package_of(**node)) && self.runs_from_source(**node)
-            })
-            .copied()
-            .collect::<BTreeSet<_>>();
+        let closures = Closures::of(self);
         let mut found = Vec::new();
-        for start in uses {
-            let mut seen = BTreeSet::from([start]);
-            let mut pending = vec![start];
-            let mut flags = Flags::default();
-            while let Some(node) = pending.pop() {
-                if let Some(own) = self.flags.get(&node) {
-                    flags = flags.join(*own);
-                }
-                let by_name = self
-                    .calls
-                    .get(&node)
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|name| named.get(name).into_iter().flatten());
-                for &next in self.edges.get(&node).into_iter().flatten().chain(by_name) {
-                    if !self.crates.is_program(Self::package_of(next))
-                        && self.runs_from_source(next)
-                        && seen.insert(next)
-                    {
-                        pending.push(next);
-                    }
-                }
-            }
-            let canonical = match start {
-                Node::Item(item) => self.crates.canonical(item),
-                Node::Member(impl_, _) | Node::Impl(impl_) | Node::Header(impl_) => {
-                    let name = self.member_name(start).unwrap_or_else(|| "impl".to_owned());
-                    self.crates.member_canonical(impl_, &name)
-                }
-                Node::Provided(item, _) => {
-                    let mut canonical = self.crates.canonical(item);
-                    canonical.name = format!(
-                        "{}::{}",
-                        canonical.name,
-                        self.member_name(start).unwrap_or_default()
-                    );
-                    canonical
-                }
-            };
-            found.push((canonical, flags));
+        for start in closures.uses() {
+            let flags = closures
+                .closure(start)
+                .iter()
+                .filter_map(|node| self.flags.get(node))
+                .fold(Flags::default(), |flags, own| flags.join(*own));
+            found.push((self.node_canonical(start), flags));
         }
         found
+    }
+
+    /// The canonical identity of `node`, a member's by its impl or trait.
+    fn node_canonical(&self, node: Node) -> Canonical {
+        match node {
+            Node::Item(item) => self.crates.canonical(item),
+            Node::Member(impl_, _) | Node::Impl(impl_) | Node::Header(impl_) => {
+                let name = self.member_name(node).unwrap_or_else(|| "impl".to_owned());
+                self.crates.member_canonical(impl_, &name)
+            }
+            Node::Provided(item, _) => {
+                let mut canonical = self.crates.canonical(item);
+                canonical.name = format!(
+                    "{}::{}",
+                    canonical.name,
+                    self.member_name(node).unwrap_or_default()
+                );
+                canonical
+            }
+        }
     }
 
     /// The crate items reached, each once.
@@ -933,5 +1237,128 @@ impl Walk<'_> {
     }
 }
 
+/// The closures of a walk's recorded edges (D1129.1): from a node, over
+/// its edges, the members its wants name, its calls by name as an upper
+/// bound, and each trait impl whose join it completes, with the program's
+/// own types and traits given.
+struct Closures<'w, 'c> {
+    walk: &'w Walk<'c>,
+    /// Each reached member, by its name.
+    named: BTreeMap<String, Vec<Node>>,
+    /// The program's own types and traits, which every instance has.
+    given: BTreeSet<ItemId>,
+}
+
+impl<'w, 'c> Closures<'w, 'c> {
+    fn of(walk: &'w Walk<'c>) -> Self {
+        let mut named = BTreeMap::<String, Vec<Node>>::new();
+        let mut given = BTreeSet::new();
+        for &node in &walk.reached {
+            if let Some(name) = walk.member_name(node) {
+                named.entry(name).or_default().push(node);
+            }
+            if let Node::Item(item) = node
+                && walk.crates.is_program(item.module.package)
+            {
+                given.insert(item);
+            }
+        }
+        Self { walk, named, given }
+    }
+
+    /// Each from-source crate node a program node's edge reaches.
+    fn uses(&self) -> BTreeSet<Node> {
+        let walk = self.walk;
+        walk.reached
+            .iter()
+            .filter(|node| walk.crates.is_program(Walk::package_of(**node)))
+            .flat_map(|node| walk.edges.get(node).into_iter().flatten())
+            .map(|(node, _)| *node)
+            .filter(|node| self.followed(*node))
+            .collect()
+    }
+
+    /// Whether a closure goes on through `node`: a crate node whose body
+    /// runs from source.
+    fn followed(&self, node: Node) -> bool {
+        !self.walk.crates.is_program(Walk::package_of(node)) && self.walk.runs_from_source(node)
+    }
+
+    /// What `start` reaches: each from-source node, and each item named
+    /// on the way, which a trait impl's join may wait for.
+    fn closure(&self, start: Node) -> BTreeSet<Node> {
+        let walk = self.walk;
+        let mut seen = BTreeSet::from([start]);
+        let mut pending = vec![start];
+        // Each trait impl's join that the closure hasn't completed.
+        let mut joins = walk
+            .joins
+            .iter()
+            .map(|(impl_, needed)| {
+                let missing = needed
+                    .iter()
+                    .filter(|item| !self.given.contains(item))
+                    .copied()
+                    .collect::<BTreeSet<_>>();
+                (*impl_, missing)
+            })
+            .collect::<BTreeMap<_, _>>();
+        while let Some(node) = pending.pop() {
+            let mut next = walk
+                .edges
+                .get(&node)
+                .into_iter()
+                .flatten()
+                .map(|(node, _)| *node)
+                .collect::<Vec<_>>();
+            for (item, member) in walk.wants.get(&node).into_iter().flatten() {
+                next.extend(
+                    walk.inherent_named(*item, member)
+                        .into_iter()
+                        .map(|(impl_, index)| Node::Member(impl_, index)),
+                );
+                next.extend(self.provided(*item, member));
+            }
+            for (name, by_name) in walk.calls.get(&node).into_iter().flatten() {
+                let members = self.named.get(name).into_iter().flatten();
+                next.extend(members.filter(|member| {
+                    *by_name == ByName::Every || matches!(member, Node::Provided(..))
+                }));
+            }
+            if let Node::Item(item) = node {
+                for (impl_, missing) in &mut joins {
+                    if missing.remove(&item) && missing.is_empty() {
+                        next.push(Node::Impl(*impl_));
+                    }
+                }
+            }
+            for next in next {
+                let item = matches!(next, Node::Item(_));
+                if (item || self.followed(next)) && seen.insert(next) {
+                    pending.push(next);
+                }
+            }
+        }
+        seen
+    }
+
+    /// The provided member `name` of `item` when it is a trait.
+    fn provided(&self, item: ItemId, name: &str) -> Vec<Node> {
+        let package = self.walk.crates.package(item.module.package);
+        let declared = &package.modules[item.module.module].items[item.item];
+        if declared.kind != Kind::Trait {
+            return Vec::new();
+        }
+        declared
+            .members
+            .iter()
+            .enumerate()
+            .filter(|(_, member)| member.provided && member.name == name)
+            .map(|(index, _)| Node::Provided(item, index))
+            .collect()
+    }
+}
+
+pub(crate) mod cell;
 #[cfg(test)]
 mod tests;

@@ -9,6 +9,10 @@ use std::collections::BTreeSet;
 
 use crate::package::polyglot::Token;
 
+mod receiver;
+
+pub(crate) use receiver::{returned, Receiver};
+
 /// What one item's text writes.
 #[derive(Debug, Default)]
 pub(crate) struct Written {
@@ -17,10 +21,26 @@ pub(crate) struct Written {
     /// Each method a `.name(..)` or `.name::<..>(..)` calls, and each
     /// associated item a path through a type parameter names
     /// (`T::default()`), by its name.
-    pub(crate) methods: Vec<String>,
+    pub(crate) methods: Vec<Call>,
     /// Each `<T as Trait>::member`, by the trait's path and the member's
     /// name.
     pub(crate) qualified: Vec<(Vec<String>, String)>,
+}
+
+/// A method an item calls, with its receiver when the tokens fix one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Call {
+    pub(crate) name: String,
+    pub(crate) receiver: Option<Receiver>,
+}
+
+impl Call {
+    fn named(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            receiver: None,
+        }
+    }
 }
 
 /// A path an item writes: `crate`, `self`, `super`, `Self` and `$crate`
@@ -88,6 +108,7 @@ impl Written {
     pub(crate) fn of(text: &str, tokens: &[(Token<'_>, usize)], parameters: &[String]) -> Self {
         let mut written = Self::default();
         let locals = locals(tokens);
+        let bindings = receiver::Bindings::of(text, tokens, &locals);
         let lifetime = |at: usize| {
             at.checked_sub(1)
                 .is_some_and(|before| text.as_bytes()[before] == b'\'')
@@ -103,7 +124,10 @@ impl Written {
                             Some(Token::Punct(b'(') | Token::Punct(b':'))
                         );
                         if called {
-                            written.methods.push((*name).to_owned());
+                            written.methods.push(Call {
+                                name: (*name).to_owned(),
+                                receiver: bindings.receiver(tokens, at),
+                            });
                         }
                         at += 2;
                         continue;
@@ -131,7 +155,7 @@ impl Written {
                     ) =>
                 {
                     if let Some((Token::Ident(name, _), _)) = tokens.get(at + 3) {
-                        written.methods.push((*name).to_owned());
+                        written.methods.push(Call::named(name));
                     }
                     at += 4;
                 }
@@ -253,7 +277,7 @@ impl Written {
         }
         if parameters.contains(first) {
             if let Some(member) = segments.get(1) {
-                self.methods.push(member.clone());
+                self.methods.push(Call::named(member));
             }
             return;
         }
@@ -374,7 +398,12 @@ mod tests {
             !found.iter().any(|(path, _)| path == "content"),
             "{found:?}"
         );
-        assert_eq!(written.methods, ["padding", "into", "new", "default"]);
+        let methods = written
+            .methods
+            .iter()
+            .map(|call| call.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(methods, ["padding", "into", "new", "default"]);
         assert_eq!(
             written.qualified,
             [(
@@ -382,5 +411,44 @@ mod tests {
                 "size".to_owned()
             )]
         );
+    }
+
+    /// A call's receiver is read where one binding or one callee fixes
+    /// it: `self`, a typed parameter, a `let` of a constructor's call and
+    /// a chain on it. A local bound twice, or by a closure, has none.
+    #[test]
+    fn a_calls_receiver_is_read_where_its_binding_fixes_it() {
+        use super::Receiver;
+        let body = "fn view(&self, panel: &Panel, other: Other) {\n\
+                    let made = Text::new(\"x\").padding(1);\n\
+                    self.draw();\n\
+                    panel.size();\n\
+                    made.layout();\n\
+                    let other = 1;\n\
+                    other.wrap();\n\
+                    items.iter().map(|item| item.shown());\n\
+                    }";
+        let written = written(body, &[]);
+        let receiver = |name: &str| {
+            written
+                .methods
+                .iter()
+                .find(|call| call.name == name)
+                .unwrap_or_else(|| panic!("no call of {name}"))
+                .receiver
+                .clone()
+        };
+        let path = |segments: &[&str]| segments.iter().map(|s| (*s).to_owned()).collect();
+        assert_eq!(receiver("draw"), Some(Receiver::SelfValue));
+        assert_eq!(receiver("size"), Some(Receiver::Typed(path(&["Panel"]))));
+        assert_eq!(
+            receiver("layout"),
+            Some(Receiver::Method(
+                Box::new(Receiver::Returned(path(&["Text", "new"]))),
+                "padding".to_owned()
+            ))
+        );
+        assert_eq!(receiver("wrap"), None);
+        assert_eq!(receiver("shown"), None);
     }
 }

@@ -23,9 +23,10 @@ use crate::ImmutableString;
 /// seeds every item the direct dependencies make nameable (D1127.5),
 /// format 11 refuses a binding's miss only after its demand (D1127.3), and
 /// format 12 keeps each module's other spellings (D1123.1), format 13
-/// spells them from the crates named by a hidden dependency too, and
-/// format 14 spells each module above a prepared one.
-const FORMAT: u32 = 14;
+/// spells them from the crates named by a hidden dependency too, format
+/// 14 spells each module above a prepared one, and format 15 reaches a
+/// typed method call's members whether its type is reached or not.
+const FORMAT: u32 = 15;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
@@ -77,7 +78,12 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
     let Some(crates) = Crates::new(graph.clone(), &program.modules(), None) else {
         return Prepared::default();
     };
-    let reach = Reach::prepared(&crates, &within);
+    let cells = super::reach::cell::Cells::new(
+        within.clone(),
+        directory,
+        crate::package::manifest::script::home().join("edges"),
+    );
+    let reach = Reach::prepared(&crates, &within, Some(cells));
     let mut prepared = Prepared::default();
     // A trait impl's member is reached with its impl, as a call through
     // the trait selects it; a destructor's never is called (E0040). A
@@ -347,7 +353,7 @@ fn key(graph: &super::located::Graph, within: &BTreeSet<usize>, directory: &Path
 /// commit and target (`rustc -vV`) and the target's options (`rustc
 /// --print cfg`), asked once per directory and process. Empty when rustc
 /// can't be asked.
-fn toolchain(directory: &Path) -> std::sync::Arc<str> {
+pub(super) fn toolchain(directory: &Path) -> std::sync::Arc<str> {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};
     static TOOLCHAINS: OnceLock<Mutex<HashMap<std::path::PathBuf, Arc<str>>>> = OnceLock::new();
@@ -403,7 +409,7 @@ pub(crate) fn configuration_key(program: &Program) -> Option<String> {
 }
 
 /// Each Rust file under `directory`, by its path and text, into `digest`.
-fn sources(directory: &Path, digest: &mut sha2::Sha256) {
+pub(super) fn sources(directory: &Path, digest: &mut sha2::Sha256) {
     use sha2::Digest as _;
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
