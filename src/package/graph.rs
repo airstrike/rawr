@@ -515,13 +515,15 @@ impl Package {
         Some(super::crate_source::Bindings { file, modules })
     }
 
-    /// What each program module of a crate module demands below its globs
-    /// (`rust::CrateModuleDemand`).
+    /// Each program module of a crate module, with what it demands below
+    /// its globs (`rust::CrateModuleDemand`).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(crate) fn crate_source_demands(
         &self,
-    ) -> impl Iterator<Item = &super::rust::CrateModuleDemand> {
-        self.crate_source_roots.iter().map(|root| &root.demand)
+    ) -> impl Iterator<Item = (&str, &super::rust::CrateModuleDemand)> {
+        self.crate_source_roots
+            .iter()
+            .map(|root| (root.module.as_str(), &root.demand))
     }
 
     /// Whether the program module `module` holds only prepared bindings,

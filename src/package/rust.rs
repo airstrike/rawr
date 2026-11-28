@@ -219,12 +219,24 @@ impl Graph {
         // What each crate module's program module names below its globs,
         // read from its prepared form, so a module demands the same paths
         // whether it is prepared or runs from source (D1122.2).
-        for demand in entry.crate_source_demands() {
-            for glob in demand
-                .globs
-                .iter()
-                .filter(|glob| declared(&glob.split("::").collect::<Vec<_>>()))
-            {
+        for (module, demand) in entry.crate_source_demands() {
+            // A glob is the program's path its module's own resolves to:
+            // `use backend_dispatch::*;` is the child the module declares,
+            // and `use super::*;` its parent (`crate_source_seed`).
+            let globs = demand.globs.iter().filter_map(|glob| {
+                let written = glob.split("::").collect::<Vec<_>>();
+                if declared(&written) {
+                    return Some(glob.clone());
+                }
+                let written = written.into_iter().map(str::to_owned).collect::<Vec<_>>();
+                let routed = crate_source_seed(entry, module, &written)?;
+                let routed = routed
+                    .iter()
+                    .map(|segment| segment.as_str())
+                    .collect::<Vec<_>>();
+                declared(&routed).then(|| routed.join("::"))
+            });
+            for glob in globs {
                 paths.extend(demand.names.iter().map(|name| format!("{glob}::{name}")));
                 paths.extend(
                     demand
@@ -1672,6 +1684,7 @@ mod seed {
         End,
         Dot,
         Call,
+        Colon,
         Other,
     }
 
@@ -1727,6 +1740,10 @@ mod seed {
                 b':' if bytes.get(index + 1) == Some(&b':') => {
                     tokens.push(Token::Path);
                     index += 2;
+                }
+                b':' => {
+                    tokens.push(Token::Colon);
+                    index += 1;
                 }
                 b'{' => {
                     tokens.push(Token::Open);
@@ -1794,9 +1811,12 @@ mod seed {
         "where", "while", "yield",
     ];
 
-    /// Every name the text writes that could name an item: each
-    /// identifier but a keyword, a path's own start, or one of rawr's
-    /// own, which start with `__rawr` or are a binding's argument (`__a0`).
+    /// Every name the text writes that its module's scope resolves, as
+    /// rustc reads it: each identifier that starts a path, but a keyword,
+    /// a path's own start, or one of rawr's own, which start with `__rawr`
+    /// or are a binding's argument (`__a0`). A name after `.` or `::` is
+    /// its receiver's or its path's, and a name before `:` is a field, an
+    /// argument or a parameter, so none of them is the scope's.
     pub(super) fn names(text: &str) -> impl Iterator<Item = &str> {
         let own = |name: &str| {
             name.starts_with("__rawr")
@@ -1804,18 +1824,27 @@ mod seed {
                     .strip_prefix("__a")
                     .is_some_and(|rest| rest.bytes().all(|byte| byte.is_ascii_digit()))
         };
-        tokens(text)
-            .into_iter()
-            .filter_map(move |token| match token {
-                Token::Ident(name)
-                    if !KEYWORDS.contains(&name)
-                        && !matches!(name, "crate" | "self" | "super" | "Self")
-                        && !own(name) =>
-                {
-                    Some(name)
-                }
-                _ => None,
-            })
+        let tokens = tokens(text);
+        (0..tokens.len()).filter_map(move |at| match tokens[at] {
+            Token::Ident(name)
+                if !KEYWORDS.contains(&name)
+                    && !matches!(name, "crate" | "self" | "super" | "Self")
+                    && !own(name)
+                    && scoped(&tokens, at) =>
+            {
+                Some(name)
+            }
+            _ => None,
+        })
+    }
+
+    /// Whether the identifier at `at` is one its module's scope resolves:
+    /// no `.` or `::` before it, and no `:` after it.
+    fn scoped(tokens: &[Token<'_>], at: usize) -> bool {
+        let qualified = at
+            .checked_sub(1)
+            .is_some_and(|before| matches!(tokens[before], Token::Dot | Token::Path));
+        !qualified && tokens.get(at + 1) != Some(&Token::Colon)
     }
 
     /// One `a::b::c` run starting at `index`, and the index after it.
@@ -2278,11 +2307,11 @@ mod seed {
         /// A prepared module's demand names each item its bindings write
         /// below its globs, never a keyword or a path's own start.
         #[test]
-        fn seed_names_each_identifier_but_keywords() {
-            let text = "fn __rawr_bind_0(a: &Shaper, __a1: u8) -> Option<Plan> { crate::Shaper::plan(a) }\n";
+        fn seed_names_each_path_start_but_keywords() {
+            let text = "fn __rawr_bind_0(a: &Shaper, __a1: u8) -> Option<Plan> { crate::Shaper::plan(a.len()) }\n";
             assert_eq!(
                 super::names(text).collect::<Vec<_>>(),
-                ["a", "Shaper", "u8", "Option", "Plan", "Shaper", "plan", "a"]
+                ["Shaper", "u8", "Option", "Plan", "a"]
             );
         }
     }
