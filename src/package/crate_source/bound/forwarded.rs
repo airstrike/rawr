@@ -340,13 +340,13 @@ fn forwarder(
         match binding.receiver {
             Some(borrow) if method && index == 0 => {
                 // A receiver whose lifetime the output names keeps it.
-                let borrow = match borrow.strip_prefix('&') {
+                let named = match borrow.strip_prefix('&') {
                     Some(rest) if parameter.contains(super::SELF_LIFETIME) => {
                         format!("&{} {rest}", super::SELF_LIFETIME)
                     }
                     _ => borrow.to_owned(),
                 };
-                parameters.push(format!("{borrow}self"));
+                parameters.push(format!("{named}self"));
                 arguments.push(format!("{borrow}self.0"));
             }
             _ => {

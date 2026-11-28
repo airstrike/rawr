@@ -1230,7 +1230,9 @@ mod tests {
             "{forwarders}"
         );
         assert!(
-            forwarders.contains("fn as_str<'__rawr_self>(&'__rawr_self self) -> &'__rawr_self str"),
+            forwarders.contains(
+                "fn as_str<'__rawr_self>(&'__rawr_self self) -> &'__rawr_self str { super::Repr::as_str(&self.0) }"
+            ),
             "{forwarders}"
         );
         assert!(!forwarders.contains("const N"), "{forwarders}");
