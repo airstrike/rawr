@@ -1817,11 +1817,15 @@ impl<'a> Builder<'a> {
             if places.contains(&place) {
                 continue;
             }
-            // A shell no instance included an item of yet opens later, or
-            // as a prepared module below: opened now, it would demand its
-            // forwarders, which an API holds no generic alias of
-            // (rangemap's `inclusive_set::Intersection`).
+            // A shell no instance included an item of yet, with no
+            // prepared item and no parent it stands for, opens later:
+            // opened now, it would demand its forwarders, which an API
+            // holds no generic alias of (rangemap's
+            // `inclusive_set::Intersection`). One with prepared items, or
+            // globbed into its parent, opens now as a prepared module.
             if (kept..kept + shells).contains(&index)
+                && found.mount.is_none()
+                && !prepared_at.contains_key(&place)
                 && included_at
                     .get(&place)
                     .is_none_or(std::collections::BTreeSet::is_empty)
