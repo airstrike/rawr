@@ -49,6 +49,27 @@ pub(super) fn of(tcx: TyCtxt<'_>, def_id: DefId) -> Option<Pointers> {
     Some(pointers)
 }
 
+/// Whether the struct `def_id` is unsized at any arguments: its last
+/// field's type is a slice, `str` or a trait object, or a struct whose tail
+/// is, as bytes' `UninitSlice([MaybeUninit<u8>])`. A tail that is a type
+/// parameter is sized at a sized argument, so it isn't.
+pub(super) fn unsized_tail(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
+    let mut ty = tcx.type_of(def_id).instantiate_identity().skip_norm_wip();
+    for _ in 0..DEEPEST {
+        match ty.kind() {
+            ty::Slice(_) | ty::Str | ty::Dynamic(..) => return true,
+            ty::Adt(definition, arguments) if definition.is_struct() => {
+                let Some(field) = definition.non_enum_variant().tail_opt() else {
+                    return false;
+                };
+                ty = field.ty(tcx, arguments).skip_norm_wip();
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// Add the pointer words of `layout`, a value at `offset`, inside an enum
 /// variant or a union when `varied`.
 fn walk<'tcx>(

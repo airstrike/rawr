@@ -14,7 +14,7 @@ std::thread_local! {
 
 /// The driver's `PROTOCOL_SCHEMA` (`driver.rs`, `driver/compiler.rs`) and
 /// `cargo/toolchain.rs`'s `SUPPORTED_PROBE_PROTOCOL` are the same number.
-pub(crate) const SCHEMA: u32 = 111;
+pub(crate) const SCHEMA: u32 = 112;
 
 #[cfg(all(test, feature = "rustc-driver"))]
 #[test]
@@ -368,6 +368,9 @@ pub(crate) enum Shape {
         non_exhaustive: bool,
         generics: Generics,
         layout: Default<Layout>,
+        /// Whether its tail is unsized at any arguments (schema 112).
+        #[serde(default)]
+        unsized_tail: bool,
     },
     Union {
         field_form: FieldForm,

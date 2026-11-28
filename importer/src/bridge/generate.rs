@@ -12891,6 +12891,23 @@ fn slice_inputs(plan: &Plan) -> Result<Vec<SliceInput>, request::Error> {
 }
 
 /// Whether the input at `position` of `signature`'s runtime inputs
+/// (`runtime_inputs`) is taken by value at a type that names `'static`
+/// (`Signature::lasting`).
+fn lasting_value(
+    signature: &crate::classify::representability::signature::Signature,
+    position: usize,
+) -> bool {
+    signature
+        .inputs()
+        .iter()
+        .enumerate()
+        .filter(|(_, input)| !matches!(input, convert::Type::FunctionItem { .. }))
+        .nth(position)
+        .and_then(|(declared, _)| u32::try_from(declared).ok())
+        .is_some_and(|declared| signature.lasting().contains(&declared))
+}
+
+/// Whether the input at `position` of `signature`'s runtime inputs
 /// (`runtime_inputs`) is a shared reference at `'static`
 /// (`Signature::statics`).
 fn lasting_input(
@@ -12920,6 +12937,11 @@ fn region_inputs(plan: &Plan) -> Result<Vec<usize>, request::Error> {
     let mut region = Vec::new();
     for (index, input) in runtime_inputs(signature, offset) {
         if matches!(input, convert::Type::Borrowed { .. }) {
+            continue;
+        }
+        // A value at a type that names `'static`, as `spawn_obj` takes
+        // `FutureObj<'static, ()>`, outlives any region (`lasting`).
+        if lasting_value(signature, index - offset) {
             continue;
         }
         let ty = substituted(input, signature, substitutions)?;
@@ -21716,9 +21738,24 @@ fn render_take_input(
             )
             .map_err(request::unwritable);
         }
+        // A `&[T]` lends the vector made for it as a slice, so a generic
+        // input it fills is `&[T]`, as `Bytes: From<&'a [u8]>` takes, and
+        // never `&Vec<T>`.
+        let borrow = if matches!(
+            &**lent,
+            convert::Type::Sequence {
+                owned: false,
+                length: None,
+                ..
+            }
+        ) {
+            "[..]"
+        } else {
+            ""
+        };
         return writeln!(
             output,
-            "    let argument_{local}_made = {{ let value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take().flatten(); {converted}? }};\n    let argument_{local} = &argument_{local}_made;"
+            "    let argument_{local}_made = {{ let value = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take().flatten(); {converted}? }};\n    let argument_{local} = &argument_{local}_made{borrow};"
         )
         .map_err(request::unwritable);
     }
@@ -30063,9 +30100,12 @@ fn through_trait(
     else {
         return Ok(None);
     };
+    // A std trait no facade names, as `From` of half's `impl From<u8> for
+    // bf16`, by its std path.
     let Some(path) = TYPE_PATHS
         .with_borrow(|paths| paths.get(definition.as_bytes()).cloned())
         .or_else(|| owner.map(str::to_owned))
+        .or_else(|| signature.through_std().map(str::to_owned))
     else {
         return Ok(None);
     };
@@ -31088,19 +31128,58 @@ mod tests {
         );
     }
 
+    /// half's `impl From<u8> for bf16` beside num-traits' `NumCast::from`:
+    /// a std trait no facade names is called through by its std path,
+    /// `<bf16 as core::convert::From<u8>>::from`, which rustc selects with
+    /// no E0034 (#2698).
+    #[test]
+    fn a_std_trait_no_facade_names_is_called_through_its_std_path() {
+        let trait_identity = crate::surface::identity::Definition::facade("core::convert::From");
+        let signature = Signature::new(Box::default(), Box::default(), Type::Unit).with_through(
+            Some(Type::Nominal {
+                definition: trait_identity,
+                arguments: Box::from([Type::Builtin(Builtin::U8)]),
+            }),
+        );
+        assert_eq!(super::through_trait(&signature, &[], None).unwrap(), None);
+        let signature = signature.with_through_std(Some("core::convert::From".into()));
+        assert_eq!(
+            super::through_trait(&signature, &[], None)
+                .unwrap()
+                .as_deref(),
+            Some("core::convert::From<u8>")
+        );
+    }
+
+    /// futures' `spawn_obj(future: FutureObj<'static, ()>)`: an input the
+    /// classifier marks lasting is never one a region fills (#2698).
+    #[test]
+    fn a_lasting_input_is_no_regions() {
+        let signature = Signature::new(
+            Box::default(),
+            Box::from([Type::Unit, Type::Unit]),
+            Type::Unit,
+        )
+        .with_lasting(Box::from([1]));
+        assert!(!super::lasting_value(&signature, 0));
+        assert!(super::lasting_value(&signature, 1));
+    }
+
     /// T204: `&(f64, f64)` and `&[u8]` lend the Rust value made from
     /// Rawr's tuple or array, and the attestation of a call's output reaches
-    /// into a tuple inside a `Result`.
+    /// into a tuple inside a `Result`. A `&[u8]` lends the vector made for it
+    /// as a slice, so `Bytes::from(argument)` selects `From<&[u8]>` (#2698).
     #[test]
     fn a_tuple_or_slice_reference_lends_the_value_made_for_the_call() {
         let signature = Signature::new(Box::default(), Box::default(), Type::Unit);
-        for (lent, rust) in [
+        for (lent, rust, lends) in [
             (
                 Type::Tuple(Box::from([
                     Type::Builtin(Builtin::F64),
                     Type::Builtin(Builtin::F64),
                 ])),
                 "into_array()",
+                "let argument_2 = &argument_2_made;",
             ),
             (
                 Type::Sequence {
@@ -31109,6 +31188,7 @@ mod tests {
                     length: None,
                 },
                 "int_from::<u8>",
+                "let argument_2 = &argument_2_made[..];",
             ),
         ] {
             let mut take = Vec::new();
@@ -31128,10 +31208,7 @@ mod tests {
             let take = String::from_utf8(take).unwrap();
             assert!(take.contains("let argument_2_made = {"), "{take}");
             assert!(take.contains(rust), "{take}");
-            assert!(
-                take.contains("let argument_2 = &argument_2_made;"),
-                "{take}"
-            );
+            assert!(take.contains(lends), "{take}");
         }
         let runtime = std::str::from_utf8(RUNTIME_SOURCE).unwrap();
         assert!(

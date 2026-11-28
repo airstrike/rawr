@@ -138,10 +138,11 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // to the impl's value at that lifetime (#2698). Schema 110 holds those with
 // the expansion of a macro call through a hidden crate (#2290). Schema 111
 // writes a const argument's integer value without rustc's type suffix, as
-// `2` of objc2's `MethodFamily<2>` (#2698). `driver.rs`,
-// `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
-// move with it.
-const PROTOCOL_SCHEMA: u32 = 111;
+// `2` of objc2's `MethodFamily<2>` (#2698). Schema 112 marks a struct
+// whose tail is unsized at any arguments, as bytes' `UninitSlice([..])`
+// (#2698). `driver.rs`, `cargo/toolchain.rs` and `extract/protocol.rs` hold
+// the same number and move with it.
+const PROTOCOL_SCHEMA: u32 = 112;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -517,6 +518,8 @@ enum Shape {
         non_exhaustive: bool,
         generics: Generics,
         layout: Explicit<Layout>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        unsized_tail: bool,
     },
     Union {
         field_form: FieldForm,
@@ -3675,6 +3678,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                     non_exhaustive: fields.non_exhaustive,
                     generics: self.generics(def_id)?,
                     layout,
+                    unsized_tail: layout::unsized_tail(self.tcx, def_id),
                 }
             }
             DefKind::Union => {

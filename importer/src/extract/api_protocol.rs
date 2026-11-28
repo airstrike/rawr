@@ -46,6 +46,47 @@ fn canonical_evidence_epoch_descends_from_capture_authority() {
     assert_refused(latched.bytes(1));
 }
 
+/// bytes' `UninitSlice([MaybeUninit<u8>])`: a struct the driver marks
+/// unsized at any arguments is refused at classification, since the runner
+/// holds no value of it (#2698).
+#[test]
+fn an_unsized_struct_is_refused() {
+    let package = "root 0.1.0 (path+root)";
+    let hash = "11111111111111111111111111111111";
+    let mut definition = struct_definition(package, "root", hash, ["Slice"], []);
+    definition["shape"]["unsized_tail"] = json!(true);
+    let mut root = fragment(package, "root", Some("root"));
+    root["definitions"] = json!([definition]);
+    root["reachable"] = json!([export(
+        "root",
+        ["Slice"],
+        "type",
+        id(package, "root", hash),
+        [],
+    )]);
+    let contract = graph(std::slice::from_ref(&root), Policy::empty())
+        .publish(crate::input::proof::Proof::fixture())
+        .expect("the unsized fixture publishes")
+        .classify(
+            &crate::classify::Policy::standard(),
+            &cargo::Limits::standard(),
+        )
+        .expect("the unsized fixture classifies");
+    let kinds = contract
+        .outcomes()
+        .filter_map(|outcome| match outcome.representability() {
+            crate::classify::representability::Representability::Rejected(reason) => {
+                Some(reason.kind())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kinds,
+        [crate::classify::representability::reject::Kind::UnsizedType]
+    );
+}
+
 #[test]
 fn canonical_evidence_returns_only_scalars_without_cache_publication() {
     let definition = struct_definition(

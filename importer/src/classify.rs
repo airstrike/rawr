@@ -37,7 +37,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 334;
+const CLASSIFIER_VERSION: u32 = 335;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -9250,7 +9250,10 @@ impl<'graph> Context<'graph> {
             definition: self.graph.surface_definition(id),
             arguments,
         };
-        let signature = signature.clone().with_through(Some(through));
+        let signature = signature
+            .clone()
+            .with_through(Some(through))
+            .with_through_std(self.std_trait_path(id));
         match representability {
             Representability::Method(plan) => {
                 Representability::Method(method::Plan::new(plan.receiver(), signature))
@@ -9291,6 +9294,10 @@ impl<'graph> Context<'graph> {
         let declaration_only = parameters
             .iter()
             .any(|parameter| parameter.default().is_none());
+        // An unsized struct is no value the runner holds (`convert`).
+        if fields.is_unsized() {
+            return Err(representability::reject::Kind::UnsizedType.into());
+        }
         let mut admitted = Vec::new();
         self.retain_array::<representability::structure::Field>(fields.public_fields().len())?;
         admitted
@@ -11785,6 +11792,7 @@ impl<'graph> Context<'graph> {
         .with_scope(scope)
         .with_lends(lends.into_boxed_slice())
         .with_statics(static_inputs(signature))
+        .with_lasting(lasting_inputs(signature))
         .with_regional(self.regional.borrow().clone())
         .with_keep_receiver(kept_receiver(signature))
         .with_lends_receiver(
@@ -12496,6 +12504,14 @@ impl<'graph> Context<'graph> {
                     .definition_at(index)
                     .ok_or(representability::reject::Kind::UnresolvedDefinition)?;
                 definition_is_public(definition)?;
+                // A struct whose tail is unsized, as bytes' `UninitSlice(
+                // [MaybeUninit<u8>])`: the runner holds no value of it, and a
+                // borrow of it is a wide pointer no adapter writes (#2698).
+                if let model::Kind::Struct { fields, .. } = definition.kind()
+                    && fields.is_unsized()
+                {
+                    return Err(representability::reject::Kind::UnsizedType.into());
+                }
                 match std_binding::of(definition) {
                     Some(Std::String) => Type::Builtin(Builtin::String),
                     // Only an input (`convert_input`): Rawr holds no
@@ -17915,6 +17931,19 @@ fn regional_inputs(signature: &model::Signature) -> Box<[u32]> {
         .collect()
 }
 
+/// The inputs of `signature` taken by value at a type whose arguments name
+/// `'static`, as futures' `spawn_obj(future: FutureObj<'static, ()>)`.
+fn lasting_inputs(signature: &model::Signature) -> Box<[u32]> {
+    signature
+        .inputs()
+        .enumerate()
+        .filter(|(_, input)| {
+            !matches!(input, model::Type::Reference { .. }) && type_names_static(input)
+        })
+        .filter_map(|(index, _)| u32::try_from(index).ok())
+        .collect()
+}
+
 fn static_inputs(signature: &model::Signature) -> Box<[u32]> {
     signature
         .inputs()
@@ -18986,6 +19015,49 @@ mod tests {
             super::selector(&definition).expect("support-only selector classification is total"),
             Selector::Unavailable
         );
+    }
+
+    /// futures' `spawn_obj(&self, future: FutureObj<'static, ()>)`: an
+    /// input taken by value at a type that names `'static` is lasting, so
+    /// no scope frame's region fills it, and a borrow or a type at an
+    /// erased lifetime isn't (#2698).
+    #[test]
+    fn an_input_at_a_static_argument_is_lasting() {
+        use crate::api::model;
+
+        let id = crate::test_fixture::graph()
+            .definitions()
+            .next()
+            .expect("fixture definition exists")
+            .id()
+            .clone();
+        let at = |lifetime| model::Type::Definition {
+            id: id.clone(),
+            arguments: Box::from([
+                model::Argument::Lifetime(lifetime),
+                model::Argument::Type(model::Type::Tuple(Box::default())),
+            ]),
+        };
+        let signature = model::Signature::new(
+            model::Safety::Safe,
+            false,
+            false,
+            "\"Rust\"".into(),
+            false,
+            Box::default(),
+            model::Receiver::None,
+            Box::from([
+                at(model::Lifetime::Erased),
+                at(model::Lifetime::Static),
+                model::Type::Reference {
+                    lifetime: model::Lifetime::Static,
+                    mutability: model::Mutability::Shared,
+                    ty: Box::new(at(model::Lifetime::Static)),
+                },
+            ]),
+            model::Type::Tuple(Box::default()),
+        );
+        assert_eq!(&*super::lasting_inputs(&signature), &[1]);
     }
 
     #[test]

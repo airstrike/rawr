@@ -46,6 +46,7 @@ pub(crate) fn text<S: AsRef<str>>(
         generic.replace_range(range, &written);
     }
     generic.push_str(&items.declared);
+    generic.push_str(APPENDED);
     if let Some(path) = path {
         generic.push_str(&glob(path));
     }
@@ -86,6 +87,10 @@ pub(crate) fn without_reexports(text: &str) -> String {
     kept
 }
 
+/// The line before the globs and bindings rawr appends to a module's text
+/// ([`text`]): what follows it is rawr's, never the module's.
+const APPENDED: &str = "\n// rawr: the module's own globs and bindings follow\n";
+
 /// The name a prepared module's `use` that rawr's check refused is kept
 /// by (D1120.4), an import it can't resolve that no binding's text holds,
 /// as glam's `use core::arch::aarch64::*;`: `use` and its tree, written
@@ -94,6 +99,11 @@ pub(crate) fn without_reexports(text: &str) -> String {
 /// any other only in its own, by its start.
 pub(crate) fn refused_import(text: &str, at: usize) -> Option<String> {
     use super::super::polyglot::Token;
+    // A glob rawr appends after the module's text ([`APPENDED`]), as its
+    // registry's, is never the module's own import to refuse.
+    if text.rfind(APPENDED).is_some_and(|start| at >= start) {
+        return None;
+    }
     let tokens = super::super::polyglot::placed(text);
     let item = super::super::polyglot::module_items(text, &tokens)
         .into_iter()
@@ -259,6 +269,13 @@ mod tests {
             Some("use super::Near;@28")
         );
         assert_eq!(super::refused_import(text, 50), None);
+        // The registry glob rawr appends is never refused as the module's.
+        let appended = format!(
+            "{text}{}use crate::__rawr_registry::m::*;\n",
+            super::APPENDED
+        );
+        let glob = appended.rfind("use crate").expect("the appended glob");
+        assert_eq!(super::refused_import(&appended, glob + 4), None);
         let kept =
             super::without_refused_imports(text, &|name| name == "use core::arch::aarch64::*;");
         assert_eq!(kept.len(), text.len());
@@ -332,6 +349,8 @@ mod tests {
                 "pub type Shading<'a, T> = Box<dyn Fn(&T) -> Tint + 'a>;",
                 "",
                 "",
+                "// rawr: the module's own globs and bindings follow",
+                "",
                 "pub use events::tinted::*;",
             ]
         );
@@ -371,6 +390,8 @@ mod tests {
                 "pub trait __rawr_inherent__Style {",
                 "    fn retinted(self, tint: impl Into<Tint>) -> Self;",
                 "}",
+                "",
+                "// rawr: the module's own globs and bindings follow",
                 "",
                 "pub use events::tinted::*;",
             ]

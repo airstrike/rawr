@@ -273,6 +273,10 @@ pub struct FieldSet {
     /// lifetimes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout: Option<Layout>,
+    /// A struct whose tail is unsized at any arguments, as bytes'
+    /// `UninitSlice([MaybeUninit<u8>])`: no value of it is held by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unsized_tail: bool,
 }
 
 /// rustc's layout of a struct, as far as a cycle of body statics of it
@@ -1549,7 +1553,19 @@ impl FieldSet {
             public_complete,
             non_exhaustive,
             layout: None,
+            unsized_tail: false,
         }
+    }
+
+    /// The field set of a struct whose tail is unsized when `unsized_tail`.
+    pub(crate) const fn with_unsized(mut self, unsized_tail: bool) -> Self {
+        self.unsized_tail = unsized_tail;
+        self
+    }
+
+    /// Whether the struct's tail is unsized at any arguments.
+    pub const fn is_unsized(&self) -> bool {
+        self.unsized_tail
     }
 
     /// The field set of a struct rustc lays out as `layout`.

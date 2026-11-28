@@ -5507,6 +5507,7 @@ fn shape(
             non_exhaustive,
             generics,
             layout,
+            unsized_tail,
         } => model::Kind::Struct {
             fields: field_set(
                 field_form,
@@ -5517,7 +5518,8 @@ fn shape(
                 limits,
                 allocation,
             )?
-            .with_layout(layout_of(layout, allocation)?),
+            .with_layout(layout_of(layout, allocation)?)
+            .with_unsized(unsized_tail),
             generics: generics_of(generics, catalog, limits, allocation)?,
         },
         protocol::Shape::Union {

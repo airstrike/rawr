@@ -197,6 +197,17 @@ pub struct Signature {
     /// path names them, as `<_ as Widget<Part>>::map` does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     through: Option<super::convert::Type>,
+    /// The std path of `through`'s trait, as `core::convert::From`, when
+    /// std declares it: no facade names it, and half's `bf16` has `From::
+    /// from` beside num-traits' `NumCast::from` (#2698).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    through_std: Option<Box<str>>,
+    /// The inputs, by position, taken by value at a type whose arguments
+    /// name `'static`, as futures' `spawn_obj(FutureObj<'static, ()>)`:
+    /// only a value that lives as long as the runner fills it, never one of
+    /// a scope frame's region.
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    lasting: Box<[u32]>,
     /// The associated types each opaque `impl Trait` type the output names
     /// binds, as `application(..)`'s `impl Program<State = S, Message =
     /// M>` binds `State` and `Message`: each is one of the opaque type's
@@ -1070,6 +1081,8 @@ impl Signature {
             scope: None,
             instance: None,
             through: None,
+            through_std: None,
+            lasting: Box::new([]),
             opaques: Box::new([]),
             lends: Box::new([]),
             statics: Box::new([]),
@@ -1106,6 +1119,29 @@ impl Signature {
     #[must_use]
     pub const fn through(&self) -> Option<&super::convert::Type> {
         self.through.as_ref()
+    }
+
+    pub(crate) fn with_through_std(mut self, path: Option<Box<str>>) -> Self {
+        self.through_std = path;
+        self
+    }
+
+    /// The std path of `through`'s trait, when std declares it.
+    #[must_use]
+    pub fn through_std(&self) -> Option<&str> {
+        self.through_std.as_deref()
+    }
+
+    pub(crate) fn with_lasting(mut self, lasting: Box<[u32]>) -> Self {
+        self.lasting = lasting;
+        self
+    }
+
+    /// The inputs, by position, taken by value at a type that names
+    /// `'static`.
+    #[must_use]
+    pub fn lasting(&self) -> &[u32] {
+        &self.lasting
     }
 
     pub(crate) fn with_instance(mut self, instance: Option<super::convert::Type>) -> Self {

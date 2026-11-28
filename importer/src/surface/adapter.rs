@@ -1217,11 +1217,13 @@ fn clone_signature_at(
             .with_scope(source.scope())
             .with_instance(source.instance().map(clone_type).transpose()?)
             .with_through(source.through().map(clone_type).transpose()?)
+            .with_through_std(source.through_std().map(Into::into))
             // The trait object an opaque output that borrows its call's values is
             // held as (`Opaque::principal`), and which inputs it borrows.
             .with_opaques(source.opaques().into())
             .with_lends(source.lends().into())
             .with_statics(source.statics().into())
+            .with_lasting(source.lasting().into())
             .with_regional(source.regional().into())
             .with_keep_receiver(source.keep_receiver().into())
             .with_lends_receiver(source.lends_receiver())
