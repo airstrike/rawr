@@ -29,6 +29,7 @@ pub(crate) fn text<S: AsRef<str>>(
     imported: &[super::bound::Derived],
     reached: &dyn Fn(&str) -> bool,
     bound: &dyn Fn(&str) -> bool,
+    instances: &super::bound::Instances,
 ) -> String {
     let items = super::super::polyglot::generic_items(text, reached);
     let mut generic = String::with_capacity(text.len());
@@ -57,7 +58,7 @@ pub(crate) fn text<S: AsRef<str>>(
         }
     }
     if bindings == Bindings::Written {
-        generic.push_str(&super::bound::functions(text, imported, bound));
+        generic.push_str(&super::bound::functions(text, imported, bound, instances));
     }
     generic
 }
@@ -328,6 +329,7 @@ mod tests {
             &[],
             &|_| true,
             &|_| true,
+            &Default::default(),
         );
         let (kept, bound) = generic
             .split_once("\n#[allow(dead_code)]")
@@ -374,6 +376,7 @@ mod tests {
             &[],
             &|_| true,
             &|_| true,
+            &Default::default(),
         );
         let (kept, bound) = generic
             .split_once("\n#[allow(dead_code)]")
@@ -417,6 +420,7 @@ mod tests {
             &[],
             &|_| true,
             &|_| true,
+            &Default::default(),
         );
         for declared in [
             "impl __rawr_inherent__Tally for Tally {",
@@ -449,6 +453,7 @@ mod tests {
             &[],
             &|_| true,
             &|_| true,
+            &Default::default(),
         );
         assert!(
             generic.contains("impl<M> Diffed<M> for Label {"),
@@ -468,6 +473,7 @@ mod tests {
             &[],
             &|name| name != "Label",
             &|_| true,
+            &Default::default(),
         );
         assert!(!unreached.contains("for Label {"), "{unreached}");
     }

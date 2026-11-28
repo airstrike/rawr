@@ -129,6 +129,11 @@ pub(crate) struct Prepared {
         )
     )]
     pub(crate) included: std::collections::BTreeMap<String, Inclusion>,
+    /// Each generic impl of a prepared module at each instance of its type
+    /// the configuration fixes, by its module and `impl#N`: each of its
+    /// parameters with the type it takes there, spelled by the program's
+    /// path (D1130.2). Its members are the module's names (`modules`).
+    pub(crate) instances: std::collections::BTreeMap<Box<[ImmutableString]>, bound::Instances>,
 }
 
 /// What a check includes from source with one from-source item, once an

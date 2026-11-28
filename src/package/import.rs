@@ -6201,7 +6201,12 @@ mod tests {
                     pub fn half(&self) -> u8 { self.left }\n\
                     pub fn keep(&self) -> u8 { self.left }\n\
                     }\n";
-        let written = crate::package::crate_source::bound::functions(text, &[], &|_| true);
+        let written = crate::package::crate_source::bound::functions(
+            text,
+            &[],
+            &|_| true,
+            &Default::default(),
+        );
         let error = |name: &str| {
             let at = written.find(&format!("Pair::{name}(")).expect(&written);
             let line = written[..at].matches('\n').count() + 1;
@@ -6274,7 +6279,12 @@ mod tests {
                     pub fn sum(&self) -> u8 { self.left }\n\
                     pub fn half(&self) -> u8 { self.left }\n\
                     }\n";
-        let written = crate::package::crate_source::bound::functions(text, &[], &|_| true);
+        let written = crate::package::crate_source::bound::functions(
+            text,
+            &[],
+            &|_| true,
+            &Default::default(),
+        );
         let error = |name: &str| {
             let at = written.find(&format!("Pair::{name}(")).expect(&written);
             let line = written[..at].matches('\n').count() + 1;

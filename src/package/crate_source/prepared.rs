@@ -27,8 +27,10 @@ use crate::ImmutableString;
 /// 14 spells each module above a prepared one, format 15 reaches a
 /// typed method call's members whether its type is reached or not, and
 /// format 16 keeps each module the walk reaches a from-source body in,
-/// with what a check includes with each such body (D1130.1).
-const FORMAT: u32 = 16;
+/// with what a check includes with each such body (D1130.1), and format
+/// 17 keeps each generic impl at each instance the configuration fixes
+/// (D1130.2).
+const FORMAT: u32 = 17;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
@@ -145,6 +147,36 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
         .dependencies_of(root)
         .map(|(name, _)| name.to_string())
         .collect::<BTreeSet<_>>();
+    // Each generic impl at each instance the configuration fixes, its
+    // parameters' types spelled by the program's paths to them, and its
+    // members bound as the module's items are (D1130.2).
+    for instanced in &reach.instances {
+        let Some(key) = module_key(instanced.package, &instanced.module) else {
+            continue;
+        };
+        let Some(arguments) = instanced
+            .arguments
+            .iter()
+            .map(|(parameter, fixed)| {
+                Some((parameter.clone(), spelled(&graph, &roots, &direct, fixed)?))
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        prepared
+            .modules
+            .entry(key.clone())
+            .or_default()
+            .extend(instanced.members.iter().cloned());
+        prepared
+            .instances
+            .entry(key)
+            .or_default()
+            .entry(instanced.impl_.clone())
+            .or_default()
+            .insert(arguments);
+    }
     // Each generic item the walk reaches in a module another crate can
     // name, by the program's path to it, as a program module that runs a
     // body naming it from source names it.
@@ -329,6 +361,59 @@ pub(crate) fn refuse(refusals: &Path, module: &[ImmutableString], names: &[&str]
             .is_ok()
 }
 
+/// The program's path to the fixed type `fixed`, with its arguments, as
+/// a binding in a prepared module writes it: a crate the program names by
+/// no dependency of its own by its hidden one. `None` for an item in a
+/// module no other crate can name.
+fn spelled(
+    graph: &super::located::Graph,
+    roots: &BTreeMap<usize, ImmutableString>,
+    direct: &BTreeSet<String>,
+    fixed: &super::reach::fixed::Fixed,
+) -> Option<String> {
+    use super::reach::fixed::Fixed;
+    let (canonical, arguments) = match fixed {
+        Fixed::Primitive(name) => return Some(name.clone()),
+        Fixed::Item(canonical, arguments) => (canonical, arguments),
+    };
+    let index = graph.index_of(&canonical.package)?;
+    let crate_root = match roots.get(&index) {
+        Some(crate_root) => crate_root.clone(),
+        None => ImmutableString::from(graph.library(index)?.0),
+    };
+    let module = std::iter::once(crate_root.clone())
+        .chain(
+            canonical
+                .module
+                .iter()
+                .map(|segment| segment.as_str().into()),
+        )
+        .collect::<Vec<_>>();
+    if !graph.nameable(&module) {
+        return None;
+    }
+    let alias = if direct.contains(crate_root.as_str()) {
+        crate_root
+    } else {
+        super::located::hidden_name(&crate_root)
+    };
+    let mut path = std::iter::once(alias.as_str())
+        .chain(module[1..].iter().map(ImmutableString::as_str))
+        .chain(std::iter::once(canonical.name.as_str()))
+        .collect::<Vec<_>>()
+        .join("::");
+    if !arguments.is_empty() {
+        let arguments = arguments
+            .iter()
+            .map(|argument| spelled(graph, roots, direct, argument))
+            .collect::<Option<Vec<_>>>()?;
+        path.push('<');
+        path.push_str(&arguments.join(", "));
+        path.push('>');
+    }
+    Some(path)
+}
+
 /// The type the `at`th impl of the module at `module` of the package at
 /// `index` is for, when it is an inherent impl of a named type.
 fn inherent_owner(crates: &Crates, index: usize, module: &[String], at: usize) -> Option<String> {
@@ -491,6 +576,23 @@ fn written(prepared: &Prepared) -> String {
         text.push_str(bound);
         text.push('\n');
     }
+    for (module, impls) in &prepared.instances {
+        for (impl_, instances) in impls {
+            for arguments in instances {
+                text.push(INSTANCE);
+                text.push_str(&module.join("::"));
+                text.push('\t');
+                text.push_str(impl_);
+                for (parameter, ty) in arguments {
+                    text.push('\t');
+                    text.push_str(parameter);
+                    text.push('=');
+                    text.push_str(ty);
+                }
+                text.push('\n');
+            }
+        }
+    }
     for module in &prepared.kept {
         text.push(KEPT);
         text.push_str(&module.join("::"));
@@ -525,6 +627,11 @@ fn written(prepared: &Prepared) -> String {
 /// starts with it.
 const KEPT: char = '>';
 
+/// What starts the line of a generic impl at an instance the
+/// configuration fixes (D1130.2): its module, `impl#N` and each parameter
+/// with its type, apart by tabs.
+const INSTANCE: char = '@';
+
 /// What starts a line of a from-source item's names, and of one item its
 /// typed edges reach, in a prepared set's file (D1130.1).
 const INCLUDED: char = '~';
@@ -538,6 +645,24 @@ const SPELLED: char = '=';
 fn read(text: &str) -> Prepared {
     let mut prepared = Prepared::default();
     for line in text.lines() {
+        if let Some(rest) = line.strip_prefix(INSTANCE) {
+            let mut fields = rest.split('\t');
+            let (Some(module), Some(impl_)) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            let arguments = fields
+                .filter_map(|field| field.split_once('='))
+                .map(|(parameter, ty)| (parameter.to_owned(), ty.to_owned()))
+                .collect();
+            prepared
+                .instances
+                .entry(module.split("::").map(ImmutableString::from).collect())
+                .or_default()
+                .entry(impl_.to_owned())
+                .or_default()
+                .insert(arguments);
+            continue;
+        }
         if let Some(module) = line.strip_prefix(KEPT) {
             prepared
                 .kept

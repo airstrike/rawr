@@ -1955,6 +1955,13 @@ impl<'a> Builder<'a> {
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             let names = bound.clone();
             let bound = |name: &str| bound.contains(name);
+            // The module's generic impls at the instances the
+            // configuration fixes (D1130.2).
+            let instances = at
+                .as_ref()
+                .and_then(|at| prepared.instances.get(at))
+                .cloned()
+                .unwrap_or_default();
             let file = found.file;
             let bindings = if self.snapshot.is_some() {
                 super::crate_source::generic::Bindings::Left
@@ -2001,6 +2008,7 @@ impl<'a> Builder<'a> {
                 &imported,
                 reached,
                 &bound,
+                &instances,
             );
             let generic = if kept {
                 generic
@@ -2024,6 +2032,7 @@ impl<'a> Builder<'a> {
                                 &imported,
                                 &unreached,
                                 &bound,
+                                &instances,
                             ),
                         );
                         &own

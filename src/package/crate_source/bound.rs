@@ -280,6 +280,35 @@ fn respelled(written: &str, spell: &dyn Fn(&str) -> Option<String>) -> Option<St
     Some(spelled)
 }
 
+/// `written` with each identifier that names a parameter of `arguments`
+/// written as that parameter's type: a path's later segment, a lifetime
+/// and a field are no parameter.
+fn substituted(written: &str, arguments: &[(String, String)]) -> String {
+    let bytes = written.as_bytes();
+    let mut out = String::with_capacity(written.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if !(bytes[at].is_ascii_alphabetic() || bytes[at] == b'_') {
+            let character = written[at..].chars().next().unwrap_or(' ');
+            out.push(character);
+            at += character.len_utf8();
+            continue;
+        }
+        let start = at;
+        while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
+            at += 1;
+        }
+        let word = &written[start..at];
+        let before = &written[..start];
+        let inner = before.ends_with("::") || before.ends_with('\'') || before.ends_with('.');
+        match arguments.iter().find(|(parameter, _)| parameter == word) {
+            Some((_, ty)) if !inner => out.push_str(ty),
+            _ => out.push_str(word),
+        }
+    }
+    out
+}
+
 /// Whether every parameter of the generic list `header` starts with is a
 /// type parameter with a default, as `<T = f32>`: no lifetime, and no
 /// parameter left to the program.
@@ -363,7 +392,18 @@ fn lends_for_static(written: &str) -> bool {
 /// its name, and an impl's member as `impl#N::name`, `N` the impl's place
 /// among the module's impls (`prepared`): a generic body of the crate
 /// names each one, never the module as a whole (D1120.5).
-pub(crate) fn functions(text: &str, imported: &[Derived], wanted: &dyn Fn(&str) -> bool) -> String {
+/// Each generic impl of a prepared module at the instances the
+/// configuration fixes, by its `impl#N`: each instance's parameters with
+/// the types they take (D1130.2).
+pub(crate) type Instances =
+    std::collections::BTreeMap<String, std::collections::BTreeSet<Vec<(String, String)>>>;
+
+pub(crate) fn functions(
+    text: &str,
+    imported: &[Derived],
+    wanted: &dyn Fn(&str) -> bool,
+    instances: &Instances,
+) -> String {
     let tokens = polyglot::placed(text);
     let items = polyglot::module_items(text, &tokens);
     let mut bound = Bound::new(text, &tokens, &items);
@@ -382,12 +422,24 @@ pub(crate) fn functions(text: &str, imported: &[Derived], wanted: &dyn Fn(&str) 
             .iter()
             .any(|(token, _)| matches!(token, Token::Ident(name, _) if private.contains(name)))
     };
-    let mut impls = 0;
+    let mut impls = 0_usize;
     for item in &items {
         if item.keyword == "impl" {
             impls += 1;
         }
         if item.generic {
+            // A generic impl at each instance the configuration fixes
+            // binds as a concrete one does there (D1130.2).
+            let at = impls.saturating_sub(1);
+            if item.keyword == "impl"
+                && let Some(fixed) = instances.get(&format!("impl#{at}"))
+            {
+                let member = |name: &str| wanted(&format!("impl#{at}::{name}"));
+                for arguments in fixed {
+                    bound.key = format!("impl#{at}");
+                    bound.instance_methods(&tokens, item, arguments, &unnamed, &member);
+                }
+            }
             continue;
         }
         let public = public(&tokens, item);
@@ -1166,6 +1218,94 @@ impl Bound<'_> {
         }
     }
 
+    /// A call of each method `wanted` names of `item`, a generic impl, at
+    /// the instance where each of its parameters takes its type of
+    /// `arguments`: its header and its methods' signatures with each
+    /// parameter written as its type, as rustc instantiates them. A method
+    /// with parameters of its own, or one an inherent impl keeps private,
+    /// has none.
+    fn instance_methods(
+        &mut self,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
+        arguments: &[(String, String)],
+        unnamed: &dyn Fn(&str) -> bool,
+        wanted: &dyn Fn(&str) -> bool,
+    ) {
+        let key = format!("{}::", self.key);
+        let header = &tokens[item.header.clone()];
+        let after = match header.first() {
+            Some((Token::Punct(b'<'), _)) => match closing(header, 0, b'<', b'>') {
+                Some(close) => close + 1,
+                None => return,
+            },
+            _ => 0,
+        };
+        let (Some((_, start)), Some((_, end))) = (header.get(after), tokens.get(item.header.end))
+        else {
+            return;
+        };
+        let written = self.text[*start..*end].trim();
+        let written = written
+            .split_once(" where ")
+            .map_or(written, |(before, _)| before)
+            .trim();
+        let written = substituted(written, arguments);
+        let body = &tokens[item.header.end + 1..item.end];
+        let associated = self
+            .associated(body)
+            .into_iter()
+            .map(|associated| Associated {
+                value: substituted(&associated.value, arguments),
+                ..associated
+            })
+            .collect();
+        let owner = match written.split_once(" for ") {
+            Some((trait_name, ty)) => Owner {
+                ty: ty.trim().to_owned(),
+                qualified: Some(format!("<{} as {}>", ty.trim(), trait_name.trim())),
+                associated,
+            },
+            None => Owner {
+                ty: written.clone(),
+                qualified: None,
+                associated,
+            },
+        };
+        if unnamed(&owner.ty) || owner.drops() {
+            return;
+        }
+        for method in polyglot::module_items(self.text, body) {
+            let Some(name) = method.name.filter(|name| wanted(name)) else {
+                continue;
+            };
+            if method.keyword != "fn"
+                || method.generic
+                || owner.qualified.is_none() && !public(body, &method)
+            {
+                continue;
+            }
+            self.key = format!("{key}{name}");
+            let Some(mut binding) = self.binding(body, &method, Some(&owner)) else {
+                continue;
+            };
+            for parameter in &mut binding.parameters {
+                *parameter = substituted(parameter, arguments);
+            }
+            binding.output = substituted(&binding.output, arguments);
+            let signature = format!("{} {}", binding.parameters.join(", "), binding.output);
+            if unnamed(&signature)
+                || binding
+                    .parameters
+                    .iter()
+                    .any(|parameter| lends_for_static(parameter))
+            {
+                continue;
+            }
+            self.write(&binding);
+        }
+    }
+
     /// The bindings of the methods of `item`, a concrete trait impl for the
     /// type `defined` of this text, each name spelled by `spell`
     /// ([`respelled`]). `None` for an impl of another type or of no trait;
@@ -1428,7 +1568,7 @@ mod tests {
                     pub struct Batch { pub at: *mut i32, pub count: usize }\n\
                     pub fn odd(value: u8) -> impl ~const Clone { value }\n\
                     pub fn widened(value: u8) -> u16 { value.into() }\n";
-        let bound = super::functions(text, &[], &|_| true);
+        let bound = super::functions(text, &[], &|_| true, &Default::default());
         assert!(
             !bound.contains("aligned") && !bound.contains("*mut"),
             "{bound}"
@@ -1529,6 +1669,7 @@ mod tests {
             "",
             &[super::derived(border, "Frame", &frame).unwrap()],
             &|_| true,
+            &Default::default(),
         );
         assert!(
             framed.contains("() -> Frame {\n    <Frame as Default>::default()\n}"),
@@ -1541,7 +1682,7 @@ mod tests {
                 ("Shade for Border".to_owned(), super::PROJECTED),
             ]
         );
-        let bound = super::functions(text, &[imported], &|_| true);
+        let bound = super::functions(text, &[imported], &|_| true, &Default::default());
         for expected in [
             "() -> &'static Counter {\n    &SHADED\n}",
             "(__a0: Tint, __a1: usize) -> Style {\n    Style { tint: __a0, order: __a1 }\n}",
@@ -1587,7 +1728,7 @@ mod tests {
                     fn scale(self, by: u8) -> Self::Out { 0 } }\n\
                     impl Half { pub fn other(self) -> <Half as Iterator>::Item { 0 } }\n\
                     impl Drop for Half { fn drop(&mut self) {} }\n";
-        let written = super::functions(text, &[], &|_| true);
+        let written = super::functions(text, &[], &|_| true, &Default::default());
         for expected in [
             "(__a0: Half, __a1: &Half) -> Half {",
             "(__a0: Half) -> Half {\n    <Half as Neg>::neg(__a0)",
@@ -1609,7 +1750,7 @@ mod tests {
                     pub fn alloc() -> AllocFamily { MethodFamily }\n\
                     pub struct Retained { pub count: usize }\n\
                     impl Retained { pub fn count(&self) -> usize { self.count } }\n";
-        let written = super::functions(text, &[], &|_| true);
+        let written = super::functions(text, &[], &|_| true, &Default::default());
         let at = written.find("alloc()").expect(&written);
         assert_eq!(super::bound_item(&written, at), Some("alloc"));
         let at = written.find("count(").expect(&written);
@@ -1621,6 +1762,45 @@ mod tests {
             ["Retained", "impl#0::count"]
         );
     }
+    /// A generic impl binds at each instance the configuration fixes, its
+    /// parameters written as the instance's types, and a method with
+    /// parameters of its own or a private inherent one binds nothing
+    /// (D1130.2).
+    #[test]
+    fn a_generic_impl_binds_at_each_fixed_instance() {
+        let text = "pub trait Draw { fn draw(&self) -> u32; }\n\
+                    pub struct Renderer<A, B>(A, B);\n\
+                    impl<A: Draw, B: Draw> Draw for Renderer<A, B> { fn draw(&self) -> u32 { 0 } }\n\
+                    impl<A, B> Renderer<A, B> {\n    \
+                        pub fn first(&self, other: B) -> u8 { 0 }\n    \
+                        fn hidden(&self) {}\n    \
+                        pub fn each<T>(&self, _: T) {}\n}\n";
+        let arguments = vec![
+            ("A".to_owned(), "x::Gpu".to_owned()),
+            ("B".to_owned(), "x::Soft".to_owned()),
+        ];
+        let mut instances = super::Instances::new();
+        for at in ["impl#0", "impl#1"] {
+            instances
+                .entry(at.to_owned())
+                .or_default()
+                .insert(arguments.clone());
+        }
+        let written = super::functions(text, &[], &|_| true, &instances);
+        assert!(
+            written.contains("<Renderer<x::Gpu, x::Soft> as Draw>::draw(__a0)"),
+            "{written}"
+        );
+        assert!(
+            written.contains("(__a0: &Renderer<x::Gpu, x::Soft>, __a1: x::Soft) -> u8"),
+            "{written}"
+        );
+        assert!(
+            !written.contains("hidden") && !written.contains("each"),
+            "{written}"
+        );
+    }
+
     /// A prepared impl member is demanded through its type, and one of a
     /// type that is no path through none (D1127.2).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
