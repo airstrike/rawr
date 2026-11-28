@@ -11,9 +11,13 @@
 //! - **Valueless** (test a): a trait member called at a program type that
 //!   takes no value holding it (`Default::default`, `From::from` into it),
 //!   or an associated const read at one.
-//! - **Const**: a const block, a const item or a layout read (`size_of`,
-//!   `align_of`) evaluated at a program type, which the prepared walk
-//!   never instantiates at a stand-in.
+//! - **Const**: a const block or a const item of a crate evaluated at a
+//!   program type, which the prepared walk never instantiates at a
+//!   stand-in.
+//! - **Layout**, reported apart and never a flag: a layout read (`size_of`,
+//!   `needs_drop`, std's own consts) at a program type, as every
+//!   allocation of one makes. Native code that holds class values reads
+//!   the class's layout throughout, so such a read agrees.
 //! - **Selection** (test b): a trait member called at a program type that
 //!   selects an impl other than the program's own, as a blanket impl.
 //!
@@ -39,15 +43,19 @@ struct Flags {
     valueless: Option<String>,
     constant: Option<String>,
     selection: Option<String>,
+    layout: Option<String>,
+    /// How many instances the closure holds.
+    walked: usize,
 }
 
 impl Flags {
-    fn tests(&self) -> [&Option<String>; 4] {
+    fn tests(&self) -> [&Option<String>; 5] {
         [
             &self.identity,
             &self.valueless,
             &self.constant,
             &self.selection,
+            &self.layout,
         ]
     }
 
@@ -57,11 +65,13 @@ impl Flags {
             (&mut self.valueless, other.valueless),
             (&mut self.constant, other.constant),
             (&mut self.selection, other.selection),
+            (&mut self.layout, other.layout),
         ] {
             if known.is_none() {
                 *known = found;
             }
         }
+        self.walked = self.walked.max(other.walked);
     }
 }
 
@@ -105,34 +115,40 @@ pub(super) fn measured(tcx: TyCtxt<'_>) -> String {
         }
     }
     let mut text = String::new();
-    let mut counts = [0_usize; 5];
+    let mut counts = [0_usize; 6];
     for (name, flags) in &uses {
         let tests = flags.tests();
         let mut letters = String::new();
         let mut why = String::new();
-        for (test, letter) in tests.iter().zip(['i', 'a', 'k', 'b']) {
+        for (test, letter) in tests.iter().zip(['i', 'a', 'k', 'b', 'l']) {
             letters.push(if test.is_some() { letter } else { '-' });
             if let Some(item) = test {
                 let _ = write!(why, "\t{letter}: {item}");
             }
         }
-        let _ = writeln!(text, "{letters}\t{name}{why}");
+        let _ = writeln!(text, "{letters}\t{}\t{name}{why}", flags.walked);
         for (count, test) in counts.iter_mut().zip(tests) {
             *count += usize::from(test.is_some());
         }
-        counts[4] += usize::from(tests.iter().any(|test| test.is_some()));
+        counts[5] += usize::from(tests[..4].iter().any(|test| test.is_some()));
     }
     let _ = writeln!(
         text,
-        "uses {}, identity {}, valueless {}, const {}, selection {}, flagged {}",
+        "uses {}, identity {}, valueless {}, const {}, selection {}, flagged {}, layout {}",
         uses.len(),
         counts[0],
         counts[1],
         counts[2],
         counts[3],
+        counts[5],
         counts[4]
     );
     text
+}
+
+/// Whether `ty` is a type the program defines, whole.
+fn is_program_type(ty: Ty<'_>) -> bool {
+    matches!(ty.kind(), ty::Adt(adt, _) if adt.did().is_local())
 }
 
 /// Whether `value` holds a type the program defines.
@@ -237,6 +253,7 @@ impl<'tcx> Closure<'tcx> {
                 closure.body(instance);
             }
         }
+        closure.flags.walked = closure.seen.len();
         closure.flags
     }
 
@@ -294,17 +311,17 @@ impl<'tcx> Closure<'tcx> {
         if let Some(intrinsic) = tcx.intrinsic(def_id)
             && matches!(
                 intrinsic.name.as_str(),
-                "size_of" | "align_of" | "size_of_val" | "align_of_val"
+                "size_of" | "align_of" | "size_of_val" | "align_of_val" | "needs_drop"
             )
         {
-            flag(&mut self.flags.constant, || {
+            flag(&mut self.flags.layout, || {
                 tcx.def_path_str_with_args(def_id, args)
             });
             return;
         }
         let trait_member = tcx.trait_of_assoc(def_id);
         if trait_member.is_some()
-            && holds_program_type(args.type_at(0))
+            && is_program_type(args.type_at(0))
             && !inputs.iter().any(|input| holds_program_type(*input))
         {
             flag(&mut self.flags.valueless, || {
@@ -397,21 +414,34 @@ impl<'tcx> mir::visit::Visitor<'tcx> for Reader<'_, 'tcx, '_> {
         let tcx = self.closure.tcx;
         // A const of `type_name` inlined here is a diagnostic's (D1125.6).
         if let mir::Const::Unevaluated(unevaluated, _) = constant.const_
+            && unevaluated.promoted.is_none()
             && holds_program_type(unevaluated.args)
             && !type_name(tcx, tcx.typeck_root_def_id(unevaluated.def))
         {
+            let standard = matches!(
+                tcx.crate_name(unevaluated.def.krate).as_str(),
+                "core" | "alloc" | "std"
+            );
             match tcx.def_kind(unevaluated.def) {
+                _ if standard => flag(&mut self.closure.flags.layout, || {
+                    tcx.def_path_str_with_args(unevaluated.def, unevaluated.args)
+                }),
                 DefKind::AssocConst { .. }
-                    if tcx.trait_of_assoc(unevaluated.def).is_some()
-                        || tcx.trait_impl_of_assoc(unevaluated.def).is_some() =>
+                    if (tcx.trait_of_assoc(unevaluated.def).is_some()
+                        || tcx.trait_impl_of_assoc(unevaluated.def).is_some())
+                        && is_program_type(unevaluated.args.type_at(0)) =>
                 {
                     flag(&mut self.closure.flags.valueless, || {
                         tcx.def_path_str_with_args(unevaluated.def, unevaluated.args)
                     });
                 }
-                _ => flag(&mut self.closure.flags.constant, || {
+                DefKind::Const { .. }
+                | DefKind::AssocConst { .. }
+                | DefKind::InlineConst
+                | DefKind::AnonConst => flag(&mut self.closure.flags.constant, || {
                     tcx.def_path_str_with_args(unevaluated.def, unevaluated.args)
                 }),
+                _ => {}
             }
         }
         self.super_const_operand(constant, location);
