@@ -84,6 +84,35 @@ impl LocatedError {
     }
 }
 
+/// How a whole-program pass goes on past an item's failure: `keep` takes
+/// each failure the pass goes on past (`Ok`), as a check goes on past a
+/// prepared binding's (D1120.4), else gives it back to fail with. A phase
+/// that went past one checks its every other item before the pass stops,
+/// so one check finds each failing binding of a phase, not one a round.
+pub(crate) struct Past<'p> {
+    keep: &'p mut dyn FnMut(LocatedError) -> Result<(), LocatedError>,
+    went: bool,
+}
+
+impl<'p> Past<'p> {
+    pub(crate) fn new(keep: &'p mut dyn FnMut(LocatedError) -> Result<(), LocatedError>) -> Self {
+        Self { keep, went: false }
+    }
+
+    /// `checked`, one item's check, unless it failed with a failure the
+    /// pass goes on past.
+    fn item(&mut self, checked: Result<(), LocatedError>) -> Result<(), LocatedError> {
+        match checked {
+            Ok(()) => Ok(()),
+            Err(failure) => {
+                (self.keep)(failure)?;
+                self.went = true;
+                Ok(())
+            }
+        }
+    }
+}
+
 /// The traits one source writes by one name, each by the name it is
 /// known by, with the block that declares it: `None` for the module's own
 /// or imported trait, which a block's of the name shadows in that block.
@@ -875,7 +904,9 @@ fn resolve_with_evidence_and_namespace(
         .finish(&items, host)
         .map_err(LocatedError::into_error)?;
     let (methods, builtin_methods, checked_defaults, std_traits) =
-        resolve_methods(&mut items, &definitions, host).map_err(LocatedError::into_error)?;
+        resolve_methods(&mut items, &definitions, host, &mut Past::new(&mut Err))
+            .map_err(LocatedError::into_error)?
+            .expect("a pass that keeps no failure goes past none");
     elided_lifetimes(&items).map_err(LocatedError::into_error)?;
     resolve_functions(&mut items).map_err(LocatedError::into_error)?;
 
@@ -3820,11 +3851,13 @@ type ResolvedMethods = (
     BTreeMap<ImmutableString, item::Trait>,
 );
 
+/// `None` when a phase went on past an item's failure, which `past` kept.
 fn resolve_methods(
     items: &mut Vec<item::Shell>,
     definitions: &[type_def::Definition],
     host: &host::Registry,
-) -> Result<ResolvedMethods, LocatedError> {
+    past: &mut Past<'_>,
+) -> Result<Option<ResolvedMethods>, LocatedError> {
     forward::fold_reference_impls(items)?;
     declare_facade_traits(items, host)?;
     elaborate_supertraits(items)?;
@@ -3833,7 +3866,10 @@ fn resolve_methods(
     let impls = std_trait::impls(&mut std_traits, items, items.len(), host);
     items.extend(impls);
     let items = items.as_mut_slice();
-    resolve_projections(items, &std_traits, host)?;
+    resolve_projections(items, &std_traits, host, past)?;
+    if past.went {
+        return Ok(None);
+    }
     let traits = trait_table(items, std_traits)?;
     fill_trait_defaults(items, &traits);
     check_generic_arity(items, &traits)?;
@@ -4341,7 +4377,12 @@ fn resolve_methods(
         .filter(|(_, (_, declared))| declared.std.is_some())
         .map(|(name, (_, declared))| (name, declared))
         .collect();
-    Ok((methods, builtin_methods, checked_defaults, std_traits))
+    Ok(Some((
+        methods,
+        builtin_methods,
+        checked_defaults,
+        std_traits,
+    )))
 }
 
 /// The first id of the methods of impls for builtin types.
@@ -5156,10 +5197,13 @@ fn is_self(ty: &type_ref::Type) -> bool {
 /// `<T as Shape>::Output` of `Shape`. Two candidate traits are ambiguous,
 /// as in Rust. A std trait the crate names and doesn't declare itself
 /// (`std_traits`) declares std's: `T::Err` of `T: FromStr`.
+///
+/// Each function's failure is an item's that `past` may go on past.
 fn resolve_projections(
     items: &mut [item::Shell],
     std_traits: &BTreeMap<ImmutableString, item::Trait>,
     host: &host::Registry,
+    past: &mut Past<'_>,
 ) -> Result<(), LocatedError> {
     let associated = |declared: &item::Trait| -> Box<[ImmutableString]> {
         declared
@@ -5341,6 +5385,10 @@ fn resolve_projections(
             )
     }
     for shell in items.iter_mut() {
+        let source = shell.source;
+        let located = |resolved: Result<(), Error>| {
+            resolved.map_err(|error| LocatedError::primary(source, error))
+        };
         let resolved = match &mut shell.kind {
             item::Kind::Function(function) => {
                 let generics = function.generics.clone();
@@ -5348,23 +5396,23 @@ fn resolve_projections(
             }
             item::Kind::Impl(item) => {
                 let impl_generics = item.generics.clone();
-                item.functions
-                    .iter_mut()
-                    .try_for_each(|function| {
-                        let generics = impl_generics
-                            .iter()
-                            .chain(function.generics.iter())
-                            .cloned()
-                            .collect::<Vec<_>>();
-                        resolve_item(&generics, &[], &mut signature(function))
-                    })
-                    .and_then(|()| {
-                        resolve_item(
-                            &impl_generics,
-                            &[],
-                            &mut item.associated.iter_mut().map(|(_, ty)| ty),
-                        )
-                    })
+                for function in item.functions.iter_mut() {
+                    let generics = impl_generics
+                        .iter()
+                        .chain(function.generics.iter())
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    past.item(located(resolve_item(
+                        &generics,
+                        &[],
+                        &mut signature(function),
+                    )))?;
+                }
+                resolve_item(
+                    &impl_generics,
+                    &[],
+                    &mut item.associated.iter_mut().map(|(_, ty)| ty),
+                )
             }
             item::Kind::Trait(declared) => {
                 let own = std::iter::once(declared.name.text.clone())
@@ -5411,7 +5459,7 @@ fn resolve_projections(
             }
             item::Kind::Use(_) => Ok(()),
         };
-        resolved.map_err(|error| LocatedError::primary(shell.source, error))?;
+        past.item(located(resolved))?;
     }
     Ok(())
 }

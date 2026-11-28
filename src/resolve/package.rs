@@ -1389,24 +1389,22 @@ impl<'a> Resolver<'a> {
                 },
             ));
         }
-        // A unit the pass went on past fails it, at the first such unit,
-        // the later ones kept beside it.
-        if let Some((_, others)) = self.tolerated {
-            let mut others = others.borrow_mut();
-            if !others.is_empty() {
-                return Err(others.remove(0));
-            }
-        }
-
+        // A unit the pass went on past fails it before a later failure,
+        // which the unit's may cause.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        let natives = self.resolve_natives(root_types.as_ref())?;
+        let natives = self
+            .resolve_natives(root_types.as_ref())
+            .map_err(|failure| self.passed().unwrap_or(failure))?;
         let definitions = finish_definitions(
             std::mem::take(&mut self.type_declarations),
             &shells,
             self.host,
             &self.expanded,
         )
-        .map_err(Failure::from_located)?;
+        .map_err(|error| {
+            self.passed()
+                .unwrap_or_else(|| Failure::from_located(error))
+        })?;
         let unimported = |error: LocatedError| {
             let failure = Failure::from_located(error);
             let placement =
@@ -1425,8 +1423,31 @@ impl<'a> Resolver<'a> {
                 ..failure
             }
         };
-        let (methods, builtin_methods, checked_defaults, std_traits) =
-            super::resolve_methods(&mut shells, &definitions, self.host).map_err(unimported)?;
+        // An item's failure the pass goes on past is kept as a unit's is.
+        let mut keep = |failure: LocatedError| match self.tolerated {
+            Some((tolerated, others))
+                if tolerated(
+                    source::Id::from_index(failure.primary.index()),
+                    &failure.error,
+                ) =>
+            {
+                others.borrow_mut().push(unimported(failure));
+                Ok(())
+            }
+            _ => Err(failure),
+        };
+        let methods = super::resolve_methods(
+            &mut shells,
+            &definitions,
+            self.host,
+            &mut super::Past::new(&mut keep),
+        );
+        if let Some(passed) = self.passed() {
+            return Err(passed);
+        }
+        let (methods, builtin_methods, checked_defaults, std_traits) = methods
+            .map_err(unimported)?
+            .expect("a pass that went past an item keeps its failure");
         super::elided_lifetimes(&shells).map_err(unimported)?;
         super::resolve_functions(&mut shells).map_err(unimported)?;
         scripts.sort_by_key(|(source, ..)| source.index());
@@ -1509,6 +1530,15 @@ impl<'a> Resolver<'a> {
     /// the unit names, and the names the blocks around each derive of its
     /// items bind, by the derive's expansion in `sites`. `entering` holds
     /// the names the blocks around the derive the unit expands bind.
+    /// The first failure of a unit or an item the pass went on past
+    /// ([`resolve_tolerating`]), which fails it, the later ones kept
+    /// beside it.
+    fn passed(&self) -> Option<Failure> {
+        let (_, others) = self.tolerated?;
+        let mut others = others.borrow_mut();
+        (!others.is_empty()).then(|| others.remove(0))
+    }
+
     /// Keep `failure`, a unit's, when the pass goes on past it
     /// ([`resolve_tolerating`]), else fail with it.
     fn go_past(&self, failure: Failure) -> Result<(), Failure> {
@@ -6281,5 +6311,55 @@ mod tests {
         assert_eq!(others.len(), 1, "{:?}", first.error);
         assert_ne!(first.primary, others[0].primary);
         assert!(modules.contains(&first.primary.index()));
+    }
+
+    /// A whole-program phase goes on past each item it tolerates, each of
+    /// an impl's functions its own, so one check finds every function of
+    /// one module whose projection misses, not one a round (D1127.3).
+    #[test]
+    fn a_tolerating_pass_keeps_each_items_projection_miss() {
+        let engine = crate::Engine::new();
+        let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let files = vec![
+            ("/pair/Cargo.toml".into(), manifest.into()),
+            (
+                "/pair/src/main.rs".into(),
+                "// rawr\nmod word;\n\nfn main() {}\n".into(),
+            ),
+            (
+                "/pair/src/word.rs".into(),
+                "// rawr\npub trait Abi {}\npub struct Word {}\n\
+                 impl Word {\n    pub fn split(prim: <u8 as Abi>::Prim) {}\n    \
+                 pub fn join(prim: <u8 as Abi>::Prim) {}\n}\n\
+                 pub fn widen(prim: <u8 as Abi>::Prim) {}\n"
+                    .into(),
+            ),
+        ];
+        let snapshot =
+            crate::package::snapshot::Snapshot::new("/pair/src/main.rs".into(), files).unwrap();
+        let graph = crate::package::Graph::load_snapshot(
+            &engine,
+            &snapshot,
+            &mut crate::project::cargo::Answers::new(),
+        )
+        .unwrap();
+        let others = RefCell::new(Vec::new());
+        let tolerated = |_: super::source::Id, error: &super::Error| {
+            matches!(error, super::Error::UnknownMember { .. })
+        };
+        let Err(first) =
+            super::resolve_tolerating(graph, &engine.host_registry, &tolerated, &others)
+        else {
+            panic!("each function misses `Prim`");
+        };
+        let others = others.into_inner();
+        assert_eq!(others.len(), 2, "{:?} {others:?}", first.error);
+        for failure in std::iter::once(&first).chain(&others) {
+            assert!(
+                matches!(&failure.error, super::Error::UnknownMember { member, .. } if &**member == "Prim"),
+                "{:?}",
+                failure.error
+            );
+        }
     }
 }
