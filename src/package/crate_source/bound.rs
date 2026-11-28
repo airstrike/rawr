@@ -1218,12 +1218,19 @@ mod tests {
     fn a_methods_elided_output_borrow_is_its_receivers() {
         let text = "pub struct Class { inner: u8 }\n\
                     impl Class { fn variable(&self, name: &str) -> Option<&u8> { None } }\n\
+                    struct Repr(u8);\n\
+                    impl Repr { fn as_str(&self) -> &str { \"\" } }\n\
+                    fn shown(repr: &Repr) -> &str { repr.as_str() }\n\
                     known!(const N: usize, T => [T; N]);\n\
                     #[test]\n\
                     fn checked() {}\n";
         let forwarders = super::forwarders(text, &crate::package::polyglot::placed(text));
         assert!(
             forwarders.contains("Class__variable<'__rawr_self>(__a0: &'__rawr_self Class, __a1: &str) -> Option<&'__rawr_self u8>"),
+            "{forwarders}"
+        );
+        assert!(
+            forwarders.contains("fn as_str<'__rawr_self>(&'__rawr_self self) -> &'__rawr_self str"),
             "{forwarders}"
         );
         assert!(!forwarders.contains("const N"), "{forwarders}");
