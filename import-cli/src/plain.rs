@@ -1088,9 +1088,21 @@ fn prepare_resolving(
                         if error.prepared_missed().is_some() =>
                     {
                         let refused = error.prepared_missed().is_some_and(|count| count > 0);
-                        if crate::new_demand(&error, &request_demand, Level::Headers, &graph)
-                            .is_some()
+                        if let Some(missed) =
+                            crate::new_demand(&error, &request_demand, Level::Headers, &graph)
                         {
+                            // The seed demands every prepared item at the
+                            // middle level, which reads each one: a miss a
+                            // new demand gives is a prepared item the
+                            // classification lacked (D1127.3).
+                            if std::env::var_os("RAWR_VERBOSE").is_some() {
+                                eprintln!(
+                                    "rawr-import: a prepared item's path the classification lacked: {missed}"
+                                );
+                            }
+                            if cfg!(debug_assertions) {
+                                panic!("the classification lacks a prepared item's path: {missed}");
+                            }
                             demand_more(
                                 &error,
                                 &request_demand,
