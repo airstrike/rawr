@@ -164,3 +164,51 @@ fn a_copys_manifest_lints_warn_where_they_forbid() {
     assert!(copied.contains("unused = \"allow\""), "{copied}");
     assert!(!copied.contains("forbid"), "{copied}");
 }
+
+/// A copied member of a tree's workspace names its root, so Cargo reads
+/// the copy's root wherever the copy lives, though a workspace above the
+/// copy is read first (winit's `dpi` below a home in rawr's `target`). A
+/// root and a package of no workspace in the tree are left as written.
+#[test]
+fn a_copied_member_names_its_trees_workspace_root() {
+    let tree = std::env::temp_dir().join(format!("rawr-canonical-rooted-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tree);
+    let copy = tree.with_extension("copy");
+    let _ = std::fs::remove_dir_all(&copy);
+    std::fs::create_dir_all(tree.join("dpi")).unwrap();
+    std::fs::create_dir_all(tree.join("tools/lone")).unwrap();
+    std::fs::write(
+        tree.join("Cargo.toml"),
+        "[package]\nname = \"winit\"\n\n[workspace]\nmembers = [\"dpi\"]\nexclude = [\"tools\"]\n\n[workspace.package]\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tree.join("dpi/Cargo.toml"),
+        "[package]\nname = \"dpi\"\nedition.workspace = true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tree.join("tools/lone/Cargo.toml"),
+        "[package]\nname = \"lone\"\n",
+    )
+    .unwrap();
+    super::linked(&tree, &copy, &std::collections::BTreeMap::new()).unwrap();
+    let read = |path: &str| std::fs::read_to_string(copy.join(path)).unwrap();
+    assert!(
+        read("dpi/Cargo.toml").contains("workspace = \"..\""),
+        "{}",
+        read("dpi/Cargo.toml")
+    );
+    assert!(
+        !read("Cargo.toml").contains("workspace = \""),
+        "{}",
+        read("Cargo.toml")
+    );
+    assert!(
+        !read("tools/lone/Cargo.toml").contains("workspace"),
+        "{}",
+        read("tools/lone/Cargo.toml")
+    );
+    let _ = std::fs::remove_dir_all(&tree);
+    let _ = std::fs::remove_dir_all(&copy);
+}
