@@ -125,6 +125,19 @@ pub enum Error {
         /// How many items it refused.
         count: usize,
     },
+    /// rawr's check missed paths in prepared items' bindings that a demand
+    /// may give (D1127.3): the round demands them, and refuses `deferred`
+    /// only when none is new. `count` items it refused besides.
+    #[error("rawr's check missed {} paths of prepared items; check it again", deferred.len())]
+    PreparedMissed {
+        /// How many items it refused besides.
+        count: usize,
+        /// The file of refused items (`prepared::refuse`).
+        file: std::path::PathBuf,
+        /// Each prepared module whose bindings missed, with the items
+        /// refused when the demand gives nothing new.
+        deferred: Vec<(Box<[ImmutableString]>, Vec<String>)>,
+    },
     /// A crate generic use the configuration's prepared set doesn't give
     /// and that can't run from source, in the test mode that holds the
     /// check to the prepared set alone (D1121.7, `RAWR_PREPARED_ONLY`).
@@ -356,6 +369,7 @@ impl crate::Engine {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(refused) = refused_bindings(
+                    |error| demanded_miss(contract, error),
                     crate_bindings.as_ref(),
                     &sources,
                     (failure.primary.index(), &failure.error),
@@ -550,6 +564,7 @@ impl crate::Engine {
                     };
                     if let Some(source) = source
                         && let Some(refused) = refused_bindings(
+                            |error| demanded_miss(contract, error),
                             crate_bindings.as_ref(),
                             &sources,
                             (source.index(), resolution),
@@ -1109,26 +1124,39 @@ fn next_round(
 /// failing binding it found in one round. `None` when `first` refuses no
 /// binding anew.
 ///
-/// Under D1127.3 an unknown member a binding misses through under-demand
-/// is demanded before it is refused. That needs the demand the round has
-/// read, which the round's owner holds (`new_demand` in rawr-import-cli).
-/// The filter goes here, on `first` and each of `others`: a miss whose
-/// path that demand doesn't hold yet refuses nothing and is demanded.
+/// A failure that misses a path a demand may give, as `demandable` reads
+/// it, refuses nothing yet (D1127.3): the failure is `PreparedMissed`, which
+/// carries every such path, and the round's owner, which holds the demand
+/// it read, demands them. It refuses their items (`refuse_missed`) only
+/// when none of the paths is new, so an item is refused only once it still
+/// fails after its demand is read.
 #[cfg(not(target_arch = "wasm32"))]
 fn refused_bindings<'e>(
+    demandable: impl Fn(&crate::resolve::Error) -> Option<(String, bool, bool)>,
     bindings: Option<&super::crate_source::Bindings>,
     sources: &[diagnostic::Source],
     first: (usize, &'e crate::resolve::Error),
     others: impl IntoIterator<Item = (usize, &'e crate::resolve::Error)>,
 ) -> Option<super::Error> {
+    type Items<'b> =
+        std::collections::BTreeMap<&'b [ImmutableString], std::collections::BTreeSet<String>>;
     let bindings = bindings?;
-    let (module, items) = bound_items(bindings, sources, first.0, first.1)?;
-    let mut refused =
-        std::collections::BTreeMap::<&[ImmutableString], std::collections::BTreeSet<String>>::new();
-    refused.entry(module).or_default().extend(items);
-    for (source, error) in others {
-        if let Some((module, items)) = bound_items(bindings, sources, source, error) {
-            refused.entry(module).or_default().extend(items);
+    bound_items(bindings, sources, first.0, first.1)?;
+    let mut refused = Items::new();
+    let mut deferred = Items::new();
+    let mut misses = Vec::<(String, bool, bool)>::new();
+    for (source, error) in std::iter::once(first).chain(others) {
+        let Some((module, items)) = bound_items(bindings, sources, source, error) else {
+            continue;
+        };
+        match demandable(error) {
+            Some((path, through_alias, member)) => {
+                if !misses.iter().any(|(known, ..)| *known == path) {
+                    misses.push((path, through_alias, member));
+                }
+                deferred.entry(module).or_default().extend(items);
+            }
+            _ => refused.entry(module).or_default().extend(items),
         }
     }
     let mut count = 0;
@@ -1137,6 +1165,33 @@ fn refused_bindings<'e>(
         if super::crate_source::prepared::refuse(&bindings.file, module, &items) {
             count += items.len();
         }
+    }
+    if !misses.is_empty() {
+        if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+            eprintln!(
+                "rawr: rawr's check missed {} paths of prepared items, demanded before they \
+                 are refused: {}",
+                misses.len(),
+                misses
+                    .iter()
+                    .map(|(path, ..)| path.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            eprintln!("rawr: the first miss's error: {}", first.1);
+        }
+        let deferred = deferred
+            .into_iter()
+            .map(|(module, items)| (Box::from(module), items.into_iter().collect()))
+            .collect();
+        return Some(
+            super::Error::import(Error::PreparedMissed {
+                count,
+                file: bindings.file.clone(),
+                deferred,
+            })
+            .with_rust_misses(misses),
+        );
     }
     if count == 0 {
         return None;
@@ -1160,6 +1215,34 @@ fn refused_bindings<'e>(
         eprintln!("rawr: the first refusal's error: {}", first.1);
     }
     Some(super::Error::import(Error::PreparedRefused { count }))
+}
+
+/// The path `error` misses that a demand may give, as `rust_miss` reads it.
+#[cfg(not(target_arch = "wasm32"))]
+fn demanded_miss(
+    contract: &rawr_import::Contract<rawr_import::Classified>,
+    error: &crate::resolve::Error,
+) -> Option<(String, bool, bool)> {
+    match rust_miss(contract, error) {
+        Some(Miss::Demand(path, through_alias, member)) => Some((path, through_alias, member)),
+        _ => None,
+    }
+}
+
+/// Refuse the items `error`'s bindings missed paths in, when it is
+/// `PreparedMissed` and its demand gave nothing new (D1127.3). Whether it
+/// refused one anew.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn refuse_missed(error: &Error) -> bool {
+    let Error::PreparedMissed { file, deferred, .. } = error else {
+        return false;
+    };
+    let mut fresh = false;
+    for (module, items) in deferred {
+        let items = items.iter().map(String::as_str).collect::<Vec<_>>();
+        fresh |= super::crate_source::prepared::refuse(file, module, &items);
+    }
+    fresh
 }
 
 /// The prepared module whose binding `error`, in the source at `source` of
@@ -6137,7 +6220,8 @@ mod tests {
             crate::diagnostic::Source::new("pair.rs", written.as_str()).expect("source"),
         ];
         let (sum, half) = (error("sum"), error("half"));
-        let refused = super::refused_bindings(Some(&bindings), &sources, (1, &sum), [(1, &half)]);
+        let refused =
+            super::refused_bindings(|_| None, Some(&bindings), &sources, (1, &sum), [(1, &half)]);
         let refused = refused.map(|refused| refused.to_string());
         assert_eq!(
             refused.as_deref(),
@@ -6151,8 +6235,85 @@ mod tests {
             ["demo::pair\timpl#0::half", "demo::pair\timpl#0::sum"]
         );
         // Refused already, they refuse nothing again.
+        assert!(super::refused_bindings(
+            |_| None,
+            Some(&bindings),
+            &sources,
+            (1, &sum),
+            [(1, &half)]
+        )
+        .is_none());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A binding's miss a demand may give refuses nothing yet: the check
+    /// asks for it, beside the bindings it refused, and refuses its item
+    /// only once the demand gives nothing new (D1127.3).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_bindings_miss_is_demanded_before_its_item_is_refused() {
+        let text = "pub struct Pair { pub left: u8 }\n\
+                    impl Pair {\n\
+                    pub fn sum(&self) -> u8 { self.left }\n\
+                    pub fn half(&self) -> u8 { self.left }\n\
+                    }\n";
+        let written = crate::package::crate_source::bound::functions(text, &[], &|_| true);
+        let error = |name: &str| {
+            let at = written.find(&format!("Pair::{name}(")).expect(&written);
+            let line = written[..at].matches('\n').count() + 1;
+            let column = at - written[..at].rfind('\n').map_or(0, |end| end + 1) + 1;
+            let position = crate::Position::new(
+                u16::try_from(line).expect("a short text"),
+                u16::try_from(column).expect("a short text"),
+            );
+            crate::resolve::Error::UnknownMember {
+                owner: "demo::Pair".into(),
+                member: name.into(),
+                reference: crate::Span::new(position, position),
+            }
+        };
+        let directory =
+            std::env::temp_dir().join(format!("rawr-missed-first-{}", std::process::id()));
+        let file = directory.join("set.refused");
+        let _ = std::fs::remove_file(&file);
+        let bindings = crate::package::crate_source::Bindings {
+            file: file.clone(),
+            modules: vec![(1, Box::new(["demo".into(), "pair".into()]))],
+        };
+        let sources = [
+            crate::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            crate::diagnostic::Source::new("pair.rs", written.as_str()).expect("source"),
+        ];
+        let (sum, half) = (error("sum"), error("half"));
+        let demandable = |error: &crate::resolve::Error| match error {
+            crate::resolve::Error::UnknownMember { owner, member, .. } if &**member == "sum" => {
+                Some((format!("{owner}::{member}"), false, true))
+            }
+            _ => None,
+        };
+        let missed = super::refused_bindings(
+            demandable,
+            Some(&bindings),
+            &sources,
+            (1, &sum),
+            [(1, &half)],
+        )
+        .expect("the miss is demanded");
+        assert_eq!(
+            missed.rust_misses(),
+            [("demo::Pair::sum", false, Some("demo::Pair"))]
+        );
+        let kept = std::fs::read_to_string(&file).expect("the other binding is refused");
+        assert_eq!(
+            kept.lines().collect::<Vec<_>>(),
+            ["demo::pair\timpl#0::half"]
+        );
+        assert_eq!(missed.prepared_missed(), Some(1));
+        assert!(missed.refuse_missed());
+        let kept = std::fs::read_to_string(&file).expect("the refusals are kept");
         assert!(
-            super::refused_bindings(Some(&bindings), &sources, (1, &sum), [(1, &half)]).is_none()
+            kept.lines().any(|line| line == "demo::pair\timpl#0::sum"),
+            "{kept}"
         );
         let _ = std::fs::remove_dir_all(&directory);
     }

@@ -1078,6 +1078,25 @@ fn prepare_resolving(
                         completed
                     }
                     Ok(completed) => completed,
+                    // A round whose prepared bindings missed paths a demand
+                    // may give demands them, and refuses their items only
+                    // when none is new (D1127.3). One that refused others
+                    // beside prepares again, without their bindings.
+                    Err(rawr_import::checked::Evaluation::Transform(Error::Rawr(error)))
+                        if error.prepared_missed().is_some() =>
+                    {
+                        let refused = error.prepared_missed().is_some_and(|count| count > 0);
+                        if crate::new_demand(&error, &request_demand, &graph).is_some() {
+                            demand_more(&error, &request_demand, &mut crate_demand, &graph);
+                            rawr_import::crate_demand::store_in(&rawr, &crate_demand);
+                            if !refused {
+                                continue;
+                            }
+                        } else if !error.refuse_missed() && !refused {
+                            return Err(Error::Rawr(error));
+                        }
+                        return prepare(build, target, None, revision, scope, cargo, kept);
+                    }
                     // A round found crate generic instances the program runs
                     // from source (D1120.2): the next loads their modules,
                     // and its API reads the runner's copy that opens them.

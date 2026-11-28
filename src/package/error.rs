@@ -255,6 +255,30 @@ impl Error {
         )
     }
 
+    /// How many prepared items a round refused beside the paths its
+    /// bindings missed, when it missed some a demand may give (D1127.3):
+    /// the round's owner demands them, and calls [`Self::refuse_missed`]
+    /// when none is new.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub const fn prepared_missed(&self) -> Option<usize> {
+        match &self.kind {
+            Kind::Import(super::import::Error::PreparedMissed { count, .. }) => Some(*count),
+            _ => None,
+        }
+    }
+
+    /// Refuse the prepared items whose bindings missed paths the demand
+    /// gave nothing new for (D1127.3). Whether it refused one anew.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[must_use]
+    pub fn refuse_missed(&self) -> bool {
+        match &self.kind {
+            Kind::Import(error) => super::import::refuse_missed(error),
+            _ => false,
+        }
+    }
+
     /// The file a save changed while the program was compiled, when
     /// [`Self::source_changed`].
     #[cfg(feature = "rust-import")]

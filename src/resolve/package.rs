@@ -1649,6 +1649,32 @@ impl<'a> Resolver<'a> {
                 {
                     resolve(unbound)
                 }
+                // A miss in a binding's signature is asked for, and a pass
+                // that goes on past bindings (`resolve_tolerating`) goes on
+                // past this one too, as unbound: the unit's every binding
+                // that misses is asked for in one round (D1127.3).
+                (Err(error), Some(unbound)) => {
+                    let restated = self.unresolved_type(context, &modules, error.clone());
+                    let failure = Failure {
+                        primary: context.source,
+                        secondary: None,
+                        error: restated,
+                    };
+                    match self.tolerated {
+                        Some((tolerated, others)) if tolerated(failure.primary, &failure.error) => {
+                            if let Some(capture) = self.native.as_deref() {
+                                capture.restate(
+                                    program::source::Id::from_index(context.source.index()),
+                                    &error,
+                                    &failure.error,
+                                );
+                            }
+                            others.borrow_mut().push(failure);
+                            resolve(unbound)
+                        }
+                        _ => Err(error),
+                    }
+                }
                 (resolved, _) => resolved,
             };
             let shell = resolved.map_err(|error| {

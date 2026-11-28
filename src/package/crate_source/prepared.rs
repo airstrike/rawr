@@ -20,8 +20,9 @@ use super::Prepared;
 use crate::ImmutableString;
 
 /// The format of a prepared set's file, which [`key`] covers. Format 10
-/// seeds every item the direct dependencies make nameable (D1127.5).
-const FORMAT: u32 = 10;
+/// seeds every item the direct dependencies make nameable (D1127.5), and
+/// format 11 refuses a binding's miss only after its demand (D1127.3).
+const FORMAT: u32 = 11;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
