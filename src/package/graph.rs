@@ -1620,12 +1620,27 @@ impl<'a> Builder<'a> {
             }
         }
         let mut places = Vec::new();
+        let mut names = std::collections::BTreeSet::new();
         for (index, path) in modules.into_iter().enumerate() {
             let Some(found) = self.crate_module_file(package, &path) else {
                 continue;
             };
             let place = (found.file.clone(), found.module.clone());
             if places.contains(&place) {
+                continue;
+            }
+            // A kept module globbed into its parent stands for the
+            // parent's path, so it holds the program module of a prepared
+            // parent, whose items stay native through its glob. Kept
+            // modules come first.
+            let name = super::crate_source::name(
+                found
+                    .mount
+                    .as_deref()
+                    .or(found.hidden.as_deref())
+                    .unwrap_or(&path[..]),
+            );
+            if !names.insert(name) {
                 continue;
             }
             let bound = prepared_at.get(&place).cloned().unwrap_or_default();
