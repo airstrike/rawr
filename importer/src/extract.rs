@@ -5403,16 +5403,12 @@ fn definition(
     };
     let span = span(raw.span, allocation)?;
     let origin = origin(raw.origin, allocation)?;
+    let inherent = strings("definition inherent names", raw.inherent, allocation)?;
     allocation.items(1)?;
-    Ok(model::Definition::new(
-        id,
-        display_path,
-        owner,
-        visibility,
-        kind,
-        span,
-        origin,
-    ))
+    Ok(
+        model::Definition::new(id, display_path, owner, visibility, kind, span, origin)
+            .with_inherent(inherent),
+    )
 }
 
 fn validate_type_constant_evidence(

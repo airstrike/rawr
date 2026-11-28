@@ -46,6 +46,10 @@ pub struct Definition {
     /// binds. Few types have either, so they share one box, and the field
     /// is `None` when a type has neither.
     generics: Option<Box<Generics>>,
+    /// The names of a crate type's public inherent items, sorted, which a
+    /// check knows though no level read an item of one (D1127.2).
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    inherent: Box<[ImmutableString]>,
 }
 
 /// The rarely present parts of a [`Definition`]'s parameters.
@@ -345,6 +349,7 @@ impl Definition {
             projections: projections.into_boxed_slice(),
             exact_arity: self.exact_arity,
             generics: self.generics.clone(),
+            inherent: self.inherent.clone(),
         })
     }
 
@@ -387,6 +392,7 @@ impl Definition {
             projections: Box::default(),
             exact_arity: true,
             generics: None,
+            inherent: Box::default(),
         })
     }
 
@@ -404,6 +410,7 @@ impl Definition {
             projections: Box::default(),
             exact_arity: false,
             generics: None,
+            inherent: Box::default(),
         }
     }
 
@@ -457,6 +464,7 @@ impl Definition {
                     dropped: 0,
                 })
             }),
+            inherent: Box::default(),
         })
     }
 
@@ -554,6 +562,23 @@ impl Definition {
         self
     }
 
+    /// The type, with the names of its public inherent items, sorted.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn with_inherent(mut self, inherent: Box<[ImmutableString]>) -> Self {
+        self.inherent = inherent;
+        self
+    }
+
+    /// Whether `name` is a public inherent item's name of the crate type,
+    /// whether or not an item of it was read: a trait's item of the name is
+    /// never the call's (D1127.2).
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn inherent(&self, name: &str) -> bool {
+        self.inherent
+            .binary_search_by(|held| held.as_str().cmp(name))
+            .is_ok()
+    }
+
     /// How many type arguments a path may write that the type drops: an
     /// alias's defaulted parameters the type it names names none of.
     pub(crate) fn dropped(&self) -> usize {
@@ -637,6 +662,7 @@ impl Definition {
             && self.exact_arity == other.exact_arity
             && self.defaults() == other.defaults()
             && self.dropped() == other.dropped()
+            && self.inherent == other.inherent
     }
 
     pub(crate) fn contract(&self) -> Contract {

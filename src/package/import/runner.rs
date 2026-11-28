@@ -1234,7 +1234,8 @@ pub(crate) fn imported_type(
     )?
     .with_associated(associated)
     .with_future(ty.future().map(self::ty).transpose()?)
-    .with_dropped(ty.dropped() as usize))
+    .with_dropped(ty.dropped() as usize)
+    .with_inherent(ty.inherent().map(ImmutableString::from).collect()))
 }
 
 /// rustc's layout of a struct, as the importer gives it.

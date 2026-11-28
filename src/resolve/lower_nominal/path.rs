@@ -1140,6 +1140,14 @@ impl<'a> Parser<'a> {
             self.push_imported_op(&owner, &selector, None, owner_span)?;
         }
 
+        // A crate type's inherent name no level read an item of is a miss,
+        // never a trait's item of the name (D1127.2).
+        #[cfg(feature = "rust-import")]
+        if let Some((definition, _)) = &imported_nominal_owner
+            && let Some(error) = self.unread_inherent(definition, &member, member_span)
+        {
+            return Err(self.native_miss(true, error));
+        }
         #[cfg(feature = "rust-import")]
         if qualified_model.is_none() {
             let path = format!("{owner}::{member}");

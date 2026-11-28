@@ -1382,6 +1382,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 },
                 span: self.span(tcx.def_span(item))?,
                 origin: self.origin(tcx.def_span(item))?,
+                inherent: Vec::new(),
             };
             self.budget.items(1)?;
             self.emissions.push(Emission::Definition {

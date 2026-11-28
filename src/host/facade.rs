@@ -987,6 +987,24 @@ impl Builder {
         Ok(self)
     }
 
+    /// The imported type this facade declares at `path`, with the names of
+    /// its public inherent items, as tests declare them.
+    #[cfg(all(test, feature = "rust-import"))]
+    pub(crate) fn inherent(&mut self, path: &str, names: &[&str]) -> &mut Self {
+        let suffix = format!("::{path}");
+        let index = self
+            .types
+            .iter()
+            .position(|definition| definition.path().to_string().ends_with(&suffix))
+            .expect("the type is declared");
+        let definition = self.types.remove(index);
+        self.types.insert(
+            index,
+            definition.with_inherent(names.iter().map(|name| (*name).into()).collect()),
+        );
+        self
+    }
+
     /// An imported type with no layout, as tests declare one.
     #[cfg(all(test, feature = "rust-import"))]
     pub(crate) fn imported_type(

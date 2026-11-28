@@ -146,7 +146,7 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // inherent items of one name (`Unit::InherentMember`, D1127.2). `driver.rs`,
 // `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
 // move with it.
-const PROTOCOL_SCHEMA: u32 = 116;
+const PROTOCOL_SCHEMA: u32 = 117;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -506,6 +506,11 @@ struct Definition {
     shape: Shape,
     span: Span,
     origin: Origin,
+    /// The names of a struct, enum or union's public inherent items, read
+    /// with its shape, so a check never takes a trait's item of one of
+    /// them that no level read (D1127.2).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    inherent: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -2888,7 +2893,13 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         } else {
             Ok(Shape::UnnameablePrivate)
         };
+        let inherent = if nameable {
+            self.inherent_names(def_id)?
+        } else {
+            Vec::new()
+        };
         let definition = Definition {
+            inherent,
             id: self.id(def_id, namespace)?,
             display_path: self.definition_path(def_id)?,
             owner,
@@ -3578,6 +3589,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             }
         };
         let definition = Definition {
+            inherent: Vec::new(),
             id: self.id(def_id, namespace)?,
             display_path: self.definition_path(def_id)?,
             owner,
@@ -3700,6 +3712,33 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         } else {
             Err("definition owner does not match its exact compiler container".to_owned())
         }
+    }
+
+    /// The names of the public items of `def_id`'s inherent impls when it
+    /// is a struct, enum or union, sorted and once each.
+    fn inherent_names(&mut self, def_id: DefId) -> Result<Vec<String>, String> {
+        if !matches!(
+            self.tcx.def_kind(def_id),
+            DefKind::Struct | DefKind::Enum | DefKind::Union
+        ) {
+            return Ok(Vec::new());
+        }
+        let mut names = Vec::new();
+        for implementation in self.tcx.inherent_impls(def_id) {
+            for item in self
+                .tcx
+                .associated_items(*implementation)
+                .in_definition_order()
+            {
+                if self.tcx.visibility(item.def_id).is_public() {
+                    self.budget.items(1)?;
+                    names.push(item.name().to_string());
+                }
+            }
+        }
+        names.sort_unstable();
+        names.dedup();
+        Ok(names)
     }
 
     fn local_shape(&mut self, def_id: DefId) -> Result<Shape, String> {

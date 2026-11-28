@@ -1213,6 +1213,10 @@ impl<'a> Parser<'a> {
                 .imported_member_elsewhere(&resolved, &member)
                 .unwrap_or(definition),
         };
+        #[cfg(feature = "rust-import")]
+        if let Some(error) = self.unread_inherent(&definition, &member, member_span) {
+            return Err(self.native_miss(true, error));
+        }
         let path = format!("{}::{member}", definition.path());
         let (member, path) = self.exported_member(&definition, member, path, member_span)?;
         // Distinct imported candidates at one path: which one Rust selects
@@ -2621,6 +2625,32 @@ impl<'a> Parser<'a> {
             let _ = (ty, member);
             None
         }
+    }
+
+    /// The miss of `definition::member` when `member` names a public
+    /// inherent item of the crate type `definition` and no inherent item of
+    /// it was read: rustc takes the type's inherent item over any trait's,
+    /// so the check takes no trait's in its place (D1127.2).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn unread_inherent(
+        &self,
+        definition: &crate::host::type_def::Definition,
+        member: &str,
+        reference: Span,
+    ) -> Option<Error> {
+        let member = crate::tokenizer::unraw(member);
+        if !definition.inherent(member) {
+            return None;
+        }
+        let read = self
+            .models
+            .host_items(&format!("{}::{member}", definition.path()))
+            .is_some_and(|items| items.iter().any(|item| item.trait_member().is_none()));
+        (!read).then(|| Error::UnknownMember {
+            owner: definition.path().into(),
+            member: member.into(),
+            reference,
+        })
     }
 
     /// The first alias of an imported type with no alias of its own whose

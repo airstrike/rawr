@@ -20,7 +20,7 @@ pub use cached::Cached;
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-const SCHEMA: u32 = 90;
+const SCHEMA: u32 = 91;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -747,6 +747,11 @@ struct TypeBody {
     /// alias whose type names none (`structure::Plan::dropped`).
     #[serde(default, skip_serializing_if = "is_zero")]
     dropped: u32,
+    /// The names of the type's public inherent items, which a check knows
+    /// though no level read an item of one: a call of one is a miss, never
+    /// a trait's item of the name (D1127.2).
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    inherent: Box<[Box<str>]>,
     shape: Shape,
 }
 
@@ -1634,6 +1639,7 @@ impl Plan {
                                 opaque: true,
                                 layout: None,
                                 dropped: 0,
+                                inherent: Box::default(),
                                 shape: Shape::Struct {
                                     form: Form::Record,
                                     constructor: None,
@@ -2070,6 +2076,7 @@ pub(crate) fn iced_semantic_fixture() -> Box<[u8]> {
                 associated: Box::default(),
                 layout: None,
                 dropped: 0,
+                inherent: Box::default(),
                 shape: Shape::Struct {
                     form: Form::Unit,
                     constructor: None,
@@ -2160,6 +2167,7 @@ pub(crate) fn iced_text_module_fixture(bytes: &[u8]) -> Box<[u8]> {
                     associated: Box::default(),
                     layout: None,
                     dropped: 0,
+                    inherent: Box::default(),
                     shape: Shape::Struct {
                         form: Form::Unit,
                         constructor: None,
@@ -2216,6 +2224,7 @@ pub(crate) fn iced_projection_fixture() -> Box<[u8]> {
             associated: Box::default(),
             layout: None,
             dropped: 0,
+            inherent: Box::default(),
             shape: Shape::Struct {
                 form: Form::Unit,
                 constructor: None,
@@ -2374,6 +2383,7 @@ fn runner_fixture(foreign: bool) -> Box<[u8]> {
                     opaque: false,
                     layout: None,
                     dropped: 0,
+                    inherent: Box::default(),
                     shape: Shape::Struct {
                         form: Form::Unit,
                         constructible: constructor.is_some(),
@@ -3480,6 +3490,11 @@ impl TypeDefinition {
     pub fn dropped(&self) -> u32 {
         self.body.dropped
     }
+    /// Return the names of the type's public inherent items, sorted,
+    /// whether or not an item of one was read.
+    pub fn inherent(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.body.inherent.iter().map(AsRef::as_ref)
+    }
     /// Return whether the native type is covariant in each of its
     /// lifetimes.
     pub fn covariant(&self) -> bool {
@@ -3933,6 +3948,19 @@ fn written_type_definition(
         Representability::Struct(plan) => plan.dropped(),
         _ => 0,
     };
+    let inherent = match outcome.representability() {
+        Representability::Struct(plan) => plan.inherent(),
+        Representability::Enum(plan) => plan.inherent(),
+        _ => &[],
+    };
+    let inherent = {
+        let mut copied = Vec::new();
+        copied
+            .try_reserve_exact(inherent.len())
+            .map_err(|_| super::Error::Allocation)?;
+        copied.extend(inherent.iter().cloned());
+        copied.into_boxed_slice()
+    };
     let given = match outcome.representability() {
         Representability::Struct(plan) => plan.given(),
         Representability::Enum(plan) => plan.given(),
@@ -4042,6 +4070,7 @@ fn written_type_definition(
             associated: Box::default(),
             layout,
             dropped,
+            inherent,
             shape,
         },
     )))

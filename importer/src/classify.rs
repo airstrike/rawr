@@ -37,7 +37,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 339;
+const CLASSIFIER_VERSION: u32 = 340;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -9143,14 +9143,19 @@ impl<'graph> Context<'graph> {
             }
             model::Kind::Struct { fields, generics } => self
                 .structure(definition_index, fields, generics, None)
-                .map(Representability::Struct),
+                .map(|plan| Representability::Struct(plan.with_inherent(definition.inherent()))),
             model::Kind::Enum {
                 variants,
                 non_exhaustive,
                 generics,
             } => self
                 .enumeration(definition_index, variants, generics)
-                .map(|plan| Representability::Enum(plan.with_non_exhaustive(*non_exhaustive))),
+                .map(|plan| {
+                    Representability::Enum(
+                        plan.with_non_exhaustive(*non_exhaustive)
+                            .with_inherent(definition.inherent()),
+                    )
+                }),
             model::Kind::Const { ty, value } => {
                 self.constant(ty, value).map(Representability::Constant)
             }

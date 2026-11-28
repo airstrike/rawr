@@ -1447,6 +1447,18 @@ impl<'a> Parser<'a> {
                         .then(|| self.host_inherent_rank(&receiver, &member))
                         .flatten()
                     });
+                // A crate type's inherent name no level read an item of is a
+                // miss, never a trait's method of the name (D1127.2).
+                #[cfg(feature = "rust-import")]
+                if inherent.is_none()
+                    && !spliced
+                    && let Ty::Host { proof, .. } = &receiver
+                    && !self.source_inherent(&receiver, &member)
+                    && let Some(error) =
+                        self.unread_inherent(&proof.definition, &member, member_span)
+                {
+                    return Err(self.native_miss(true, error));
+                }
                 // Rust probes the receiver by value before it autorefs it:
                 // on a value (not a reference), a trait function taking
                 // `self` comes before an inherent one taking `&self`, and

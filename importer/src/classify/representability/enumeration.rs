@@ -42,6 +42,10 @@ pub struct Plan {
     /// W, D>` gives `W`: a script closure gives them at `'static`.
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     given: Vec<u32>,
+    /// The names of the type's public inherent items, read with its shape
+    /// though no level read an item of one (D1127.2).
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    inherent: Vec<Box<str>>,
     /// The crate implements `Iterator` for the type: a `for` loop walks it
     /// by its `next` (D558 slice 2).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -167,6 +171,7 @@ impl Plan {
             lifetimes: 0,
             covariant: false,
             given: Vec::new(),
+            inherent: Vec::new(),
             iterator: false,
             future: None,
             partial_ord: false,
@@ -296,6 +301,18 @@ impl Plan {
     #[must_use]
     pub const fn covariant(&self) -> bool {
         self.covariant
+    }
+
+    /// The plan, with the names of its type's public inherent items.
+    pub(crate) fn with_inherent(mut self, inherent: &[Box<str>]) -> Self {
+        self.inherent = inherent.to_vec();
+        self
+    }
+
+    /// The names of the type's public inherent items.
+    #[must_use]
+    pub fn inherent(&self) -> &[Box<str>] {
+        &self.inherent
     }
 
     /// The plan, with the positions of the type parameters a field's boxed

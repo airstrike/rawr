@@ -538,6 +538,73 @@ fn vector_alias_facade() -> facade::Definition {
     builder.finish().unwrap()
 }
 
+/// A crate type whose trait impl gives a method of a name an inherent item
+/// of it has, read with no inherent item of the name: the call is a miss of
+/// the inherent name, never the trait's method (D1127.2). Read with no
+/// inherent item of the name either, the trait's method is the call's.
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_trait_method_is_never_an_unread_inherent_ones() {
+    for (inherent, expected) in [(&["name"][..], Err("Pair::name")), (&[], Ok(()))] {
+        let mut builder = facade::Builder::new("imported", facade::Abi::new(1).unwrap()).unwrap();
+        let mut allocation = host::TestImportAllocation::default();
+        let pair = host::type_def::import::Identity::new([0x31; 32]);
+        builder
+            .imported_type(
+                "Pair",
+                pair,
+                &[],
+                Box::default(),
+                Box::default(),
+                host::type_def::Shape::Struct {
+                    form: host::type_def::Form::Record,
+                    constructor: Some(rawr_import::surface::identity::Selector::Unavailable),
+                    fields: Box::from([host::type_def::Field::new(
+                        "left".into(),
+                        type_ref::Type::builtin(type_ref::Builtin::I64),
+                        rawr_import::surface::identity::Selector::Unavailable,
+                    )]),
+                    constructible: true,
+                    unsupported: None,
+                    layout: None,
+                }
+                .into(),
+                &mut allocation,
+            )
+            .unwrap()
+            .inherent("Pair", inherent);
+        let mut signature = signature::Builder::new();
+        signature.output(type_ref::Type::builtin(type_ref::Builtin::I64));
+        builder
+            .item(
+                item::Definition::method("Pair::name", receiver::Mode::Shared, signature.finish())
+                    .unwrap()
+                    .imported(rawr_import::surface::identity::Selector::Unavailable)
+                    .instancing(Some([0x77; 32]))
+                    .implementing(Some([0x78; 32])),
+            )
+            .unwrap();
+        let mut engine = Engine::new();
+        engine
+            .register_host_facade(builder.finish().unwrap())
+            .expect("the facade installs");
+        let program = imported_program(
+            &engine,
+            "use imported::Pair; let pair = Pair { left: 1 }; pair.name()",
+        );
+        let found = symbolic_imported(&engine, &program)
+            .map(|_| ())
+            .map_err(|failure| failure.into_error().to_string());
+        match expected {
+            Ok(()) => assert_eq!(found, Ok(())),
+            Err(member) => {
+                let error = found.expect_err("an unread inherent name is a miss");
+                assert!(error.contains(member), "{error}");
+            }
+        }
+    }
+}
+
 #[cfg(feature = "rust-import")]
 #[test]
 fn imported_structure_and_receiver_failures_keep_rawr_positions() {

@@ -14,7 +14,7 @@ std::thread_local! {
 
 /// The driver's `PROTOCOL_SCHEMA` (`driver.rs`, `driver/compiler.rs`) and
 /// `cargo/toolchain.rs`'s `SUPPORTED_PROBE_PROTOCOL` are the same number.
-pub(crate) const SCHEMA: u32 = 116;
+pub(crate) const SCHEMA: u32 = 117;
 
 #[cfg(all(test, feature = "rustc-driver"))]
 #[test]
@@ -335,6 +335,9 @@ pub(crate) struct Definition {
     pub(crate) shape: Shape,
     pub(crate) span: Span,
     pub(crate) origin: Origin,
+    /// The names of a struct, enum or union's public inherent items.
+    #[serde(default)]
+    pub(crate) inherent: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]

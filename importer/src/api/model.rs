@@ -82,6 +82,10 @@ pub struct Definition {
     kind: Kind,
     span: Span,
     origin: Origin,
+    /// The names of a struct, enum or union's public inherent items, which
+    /// a level that read none of them still knows (D1127.2).
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    inherent: Box<[Box<str>]>,
 }
 
 /// A complete normal Rust definition shape.
@@ -793,6 +797,10 @@ impl Definition {
         self.visibility.retain(retained)?;
         self.kind.retain(retained)?;
         self.span.retain(retained)?;
+        retained.slice(&self.inherent)?;
+        for name in &self.inherent {
+            retained.string(name)?;
+        }
         self.origin.retain(retained)
     }
 }
@@ -1368,6 +1376,7 @@ impl Definition {
             && self.kind == other.kind
             && self.span.same_place(&other.span)
             && self.origin.same_place(&other.origin)
+            && self.inherent == other.inherent
     }
 
     pub(crate) fn new(
@@ -1387,7 +1396,22 @@ impl Definition {
             kind,
             span,
             origin,
+            inherent: Box::default(),
         }
+    }
+
+    /// This definition with the names of its public inherent items.
+    #[must_use]
+    pub(crate) fn with_inherent(mut self, inherent: Box<[Box<str>]>) -> Self {
+        self.inherent = inherent;
+        self
+    }
+
+    /// The names of a struct, enum or union's public inherent items,
+    /// sorted: those a check knows the type has though no item of one was
+    /// read.
+    pub fn inherent(&self) -> &[Box<str>] {
+        &self.inherent
     }
 
     /// The canonical rustc definition identity.
