@@ -300,6 +300,18 @@ fn derived_traits(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> Vec<&
     derives
 }
 
+/// Whether `written` names a raw pointer type (`*const T`, `*mut T`),
+/// which a program can't write, so a function whose signature has one
+/// binds nothing (D1120.4).
+fn raw_pointer(written: &str) -> bool {
+    polyglot::placed(written).windows(2).any(|pair| {
+        matches!(
+            (pair[0].0, pair[1].0),
+            (Token::Punct(b'*'), Token::Ident("const" | "mut", _))
+        )
+    })
+}
+
 /// Whether the parameter `written`, `name: Type`, borrows for `'static`.
 fn lends_for_static(written: &str) -> bool {
     let ty = written.split_once(": ").map_or(written, |(_, ty)| ty);
@@ -576,7 +588,7 @@ impl Bound<'_> {
             return;
         };
         let signature = format!("{} {}", binding.parameters.join(", "), binding.output);
-        if unnamed(&signature) {
+        if unnamed(&signature) || raw_pointer(&signature) {
             return;
         }
         // The runner lends a program's value for one call, so no input it
@@ -1100,6 +1112,18 @@ fn top_colon(written: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    /// A concrete function whose signature has a raw pointer binds
+    /// nothing, since a program can't write the type, and its neighbour
+    /// still binds.
+    #[test]
+    fn a_function_with_a_raw_pointer_binds_nothing() {
+        let text = "pub fn aligned(ptr: *const (), align: usize) -> bool { true }\n\
+                    pub fn widened(value: u8) -> u16 { value.into() }\n";
+        let bound = super::functions(text, &[], &|_| true);
+        assert!(!bound.contains("aligned"), "{bound}");
+        assert!(bound.contains("widened("), "{bound}");
+    }
+
     /// A module's static, struct, function, inherent method and trait
     /// impl's method each get a function that names it, a private method
     /// by its forwarder and nothing of a private type, and so does each
