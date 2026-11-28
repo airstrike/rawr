@@ -594,6 +594,18 @@ struct Owner {
     associated: Vec<Associated>,
 }
 
+impl Owner {
+    /// Whether the impl is of `Drop`.
+    fn drops(&self) -> bool {
+        self.qualified.as_deref().is_some_and(|qualified| {
+            qualified
+                .strip_suffix('>')
+                .and_then(|qualified| qualified.rsplit(" as ").next())
+                .is_some_and(|path| path.rsplit("::").next() == Some("Drop"))
+        })
+    }
+}
+
 /// An associated type a concrete impl gives (`Owner::associated`).
 struct Associated {
     name: String,
@@ -1042,7 +1054,9 @@ impl Bound<'_> {
         let Some(owner) = self.impl_owner(tokens, item) else {
             return;
         };
-        if unnamed(&owner.ty) {
+        // rustc calls a `Drop` impl's `drop` only as drop glue, never by
+        // name (E0040), so there is no call to bind.
+        if unnamed(&owner.ty) || owner.drops() {
             return;
         }
         let body = &tokens[item.header.end + 1..item.end];
@@ -1476,7 +1490,8 @@ mod tests {
                     impl Scale for Half { type Out = u8; fn scale(self, by: Half) -> u8 { 0 } }\n\
                     impl Scale<u8> for Half { type Out = <Half as Scale>::Out; \
                     fn scale(self, by: u8) -> Self::Out { 0 } }\n\
-                    impl Half { pub fn other(self) -> <Half as Iterator>::Item { 0 } }\n";
+                    impl Half { pub fn other(self) -> <Half as Iterator>::Item { 0 } }\n\
+                    impl Drop for Half { fn drop(&mut self) {} }\n";
         let written = super::functions(text, &[], &|_| true);
         for expected in [
             "(__a0: Half, __a1: &Half) -> Half {",
@@ -1487,6 +1502,8 @@ mod tests {
             assert!(written.contains(expected), "{expected}\nin\n{written}");
         }
         assert!(!written.contains("as Add<Half>>::Output"), "{written}");
+        // A `Drop` impl's `drop` is never called by name (E0040).
+        assert!(!written.contains("as Drop>::drop"), "{written}");
     }
 
     /// A failure inside a binding names the item it binds, and a name a
