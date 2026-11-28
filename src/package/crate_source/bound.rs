@@ -588,7 +588,7 @@ impl Bound<'_> {
             return;
         };
         let signature = format!("{} {}", binding.parameters.join(", "), binding.output);
-        if unnamed(&signature) || raw_pointer(&signature) {
+        if unnamed(&signature) {
             return;
         }
         // The runner lends a program's value for one call, so no input it
@@ -614,6 +614,15 @@ impl Bound<'_> {
 
     /// The binding function of `binding`, named next.
     fn write(&mut self, binding: &Binding) {
+        // A raw pointer is no type a program writes, so a binding whose
+        // signature has one binds nothing, whatever it binds (D1120.4).
+        if raw_pointer(&format!(
+            "{} {}",
+            binding.parameters.join(", "),
+            binding.output
+        )) {
+            return;
+        }
         let name = self.next_name();
         let output = if binding.output.is_empty() {
             String::new()
@@ -822,7 +831,7 @@ impl Bound<'_> {
                 .trim_start()
                 .strip_prefix("pub")
                 .is_some_and(|rest| rest.starts_with(char::is_whitespace));
-            if !public || unnamed(&written[colon + 1..]) {
+            if !public || unnamed(&written[colon + 1..]) || raw_pointer(&written[colon + 1..]) {
                 return;
             }
             let argument = format!("__a{}", fields.len());
@@ -1112,15 +1121,19 @@ fn top_colon(written: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    /// A concrete function whose signature has a raw pointer binds
-    /// nothing, since a program can't write the type, and its neighbour
-    /// still binds.
+    /// A concrete function or struct literal whose signature has a raw
+    /// pointer binds nothing, since a program can't write the type, and
+    /// its neighbour still binds.
     #[test]
     fn a_function_with_a_raw_pointer_binds_nothing() {
         let text = "pub fn aligned(ptr: *const (), align: usize) -> bool { true }\n\
+                    pub struct Batch { pub at: *mut i32, pub count: usize }\n\
                     pub fn widened(value: u8) -> u16 { value.into() }\n";
         let bound = super::functions(text, &[], &|_| true);
-        assert!(!bound.contains("aligned"), "{bound}");
+        assert!(
+            !bound.contains("aligned") && !bound.contains("*mut"),
+            "{bound}"
+        );
         assert!(bound.contains("widened("), "{bound}");
     }
 
