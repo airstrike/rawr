@@ -17,6 +17,9 @@ mod projected;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(super) use forwarded::{cfgs, forwarders};
 
+/// What starts the key of a trait object's plan (`reach::fixed::DYN`).
+const DYN: &str = "dyn#";
+
 /// The prefix of each function that binds a concrete item.
 pub(super) const BINDING: &str = "__rawr_bind_";
 
@@ -426,6 +429,18 @@ pub(crate) fn functions(
     for item in &items {
         if item.keyword == "impl" {
             impls += 1;
+        }
+        // A crate trait's object at each instance a prepared signature
+        // fixes is called through its plan (D1121.6, D1130.2).
+        if item.keyword == "trait"
+            && let Some(name) = item.name
+            && let Some(fixed) = instances.get(&format!("{DYN}{name}"))
+        {
+            let member = |method: &str| wanted(&format!("{DYN}{name}::{method}"));
+            for arguments in fixed {
+                bound.key = format!("{DYN}{name}");
+                bound.dyn_methods(&tokens, item, name, arguments, &unnamed, &member);
+            }
         }
         if item.generic {
             // A generic impl at each instance the configuration fixes
@@ -1218,6 +1233,58 @@ impl Bound<'_> {
         }
     }
 
+    /// A call through the object of the trait `item`, named `name`, at
+    /// the instance where each of its parameters takes its type of
+    /// `arguments`, of each method `wanted` names: `Self` is `dyn
+    /// Trait<..>`, as rustc's vtable call is.
+    fn dyn_methods(
+        &mut self,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
+        name: &str,
+        arguments: &[(String, String)],
+        unnamed: &dyn Fn(&str) -> bool,
+        wanted: &dyn Fn(&str) -> bool,
+    ) {
+        let key = format!("{}::", self.key);
+        let named = if arguments.is_empty() {
+            name.to_owned()
+        } else {
+            let types = arguments
+                .iter()
+                .map(|(_, ty)| ty.as_str())
+                .collect::<Vec<_>>();
+            format!("{name}<{}>", types.join(", "))
+        };
+        let owner = Owner {
+            ty: format!("dyn {named}"),
+            qualified: Some(format!("<dyn {named} as {named}>")),
+            associated: Vec::new(),
+        };
+        let body = &tokens[item.header.end + 1..item.end];
+        for method in polyglot::module_items(self.text, body) {
+            let Some(method_name) = method.name.filter(|method| wanted(method)) else {
+                continue;
+            };
+            if method.keyword != "fn" || method.generic {
+                continue;
+            }
+            self.key = format!("{key}{method_name}");
+            let Some(mut binding) = self.binding(body, &method, Some(&owner)) else {
+                continue;
+            };
+            for parameter in &mut binding.parameters {
+                *parameter = substituted(parameter, arguments);
+            }
+            binding.output = substituted(&binding.output, arguments);
+            let signature = format!("{} {}", binding.parameters.join(", "), binding.output);
+            if unnamed(&signature) {
+                continue;
+            }
+            self.write(&binding);
+        }
+    }
+
     /// A call of each method `wanted` names of `item`, a generic impl, at
     /// the instance where each of its parameters takes its type of
     /// `arguments`: its header and its methods' signatures with each
@@ -1797,6 +1864,31 @@ mod tests {
         );
         assert!(
             !written.contains("hidden") && !written.contains("each"),
+            "{written}"
+        );
+    }
+
+    /// A trait's object at a fixed instance binds a call of each method
+    /// through the object, its parameters written as the instance's types
+    /// (D1121.6, D1130.2).
+    #[test]
+    fn a_trait_object_binds_its_methods_at_a_fixed_instance() {
+        let text = "pub trait Operation<T = ()> {\n    \
+                    fn container(&mut self, depth: u8, each: &mut dyn FnMut(&mut dyn Operation<T>));\n    \
+                    fn finish(&self) -> Option<T> { None }\n}\n";
+        let mut instances = super::Instances::new();
+        instances
+            .entry("dyn#Operation".to_owned())
+            .or_default()
+            .insert(vec![("T".to_owned(), "()".to_owned())]);
+        let written = super::functions(text, &[], &|_| true, &instances);
+        assert!(
+            written.contains("<dyn Operation<()> as Operation<()>>::finish(__a0)"),
+            "{written}"
+        );
+        assert!(written.contains("-> Option<()>"), "{written}");
+        assert!(
+            written.contains("__a2: &mut dyn FnMut(&mut dyn Operation<()>)"),
             "{written}"
         );
     }

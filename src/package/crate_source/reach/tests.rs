@@ -676,12 +676,17 @@ fn an_impl_joins_at_each_instance_an_alias_or_a_default_fixes() {
          impl Rect<u8> { pub fn small(&self) -> u8 { self.0 } }\n\
          pub fn paint<R: Draw>(renderer: &R, rect: &Rect) -> f32 {\n    \
              renderer.draw() as f32 + rect.area()\n}\n\
-         pub fn measure<R>(renderer: &fallback::Renderer<R, R>) -> u32 { renderer.width() }\n",
+         pub fn measure<R>(renderer: &fallback::Renderer<R, R>) -> u32 { renderer.width() }\n\
+         pub trait Visit<T = ()> {\n    \
+             fn visit(&mut self, depth: u8);\n    \
+             fn sized(self) where Self: Sized;\n}\n\
+         pub fn walk<R: Draw>(renderer: &R, visitor: &mut dyn Visit) { visitor.visit(renderer.draw() as u8) }\n",
     )
     .unwrap();
     let main = "fn main() {\n    let renderer: shapes::Renderer = \
                 shapes::fallback::Renderer(shapes::Gpu, shapes::Soft);\n    \
-                let _ = shapes::paint(&renderer, &shapes::Rect(1.0));\n}\n";
+                let _ = shapes::paint(&renderer, &shapes::Rect(1.0));\n    \
+                let _ = shapes::walk::<shapes::Gpu>;\n}\n";
     std::fs::write(root.join("src/main.rs"), main).unwrap();
     let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
     let file = root.join("src/main.rs");
@@ -712,6 +717,7 @@ fn an_impl_joins_at_each_instance_an_alias_or_a_default_fixes() {
         found,
         [
             (String::new(), 0, vec!["impl#2::area".to_owned()]),
+            (String::new(), 1, vec!["dyn#Visit::visit".to_owned()]),
             ("fallback".to_owned(), 2, vec!["impl#0::draw".to_owned()]),
             ("fallback".to_owned(), 2, vec!["impl#1::width".to_owned()]),
         ],
