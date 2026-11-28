@@ -68,6 +68,23 @@ pub(super) struct Writer<'a, 'g, P: api::Phase> {
     kept: Option<Keeping<'a>>,
     /// How many units this plan wrote.
     fresh: usize,
+    /// Each unit this plan wrote, with what it read of its facade: a later
+    /// facade whose reads are the same takes it, so each unit is written
+    /// once per distinct facade input rather than once per facade.
+    written: BTreeMap<Unit, Vec<Written>>,
+}
+
+/// A unit's headers one facade of this plan wrote, with the digest of each
+/// read of that facade (`facade_dependent`).
+struct Written {
+    headed: Arc<Headed>,
+    reads: Box<[(Key, api::reads::Digest)]>,
+}
+
+/// Whether `key` reads the facade, not only the plan's graph: a read of
+/// the graph is the same for every facade of a plan.
+const fn facade_dependent(key: &Key) -> bool {
+    matches!(key, Key::Declared(_) | Key::Opaque(_) | Key::Aliases)
 }
 
 /// The units a plan takes from, and those it gathers.
@@ -111,6 +128,7 @@ impl<'a, 'g, P: api::Phase> Writer<'a, 'g, P> {
                 gathered: recorded::Gathered::default(),
             }),
             fresh: 0,
+            written: BTreeMap::new(),
         }
     }
 
@@ -149,32 +167,57 @@ impl<'a, 'g, P: api::Phase> Writer<'a, 'g, P> {
         let mut named = Vec::new();
         let mut impls = Vec::new();
         for (unit, own) in traits.iter().chain(&self.items) {
-            let headed = match (&mut self.kept, &check) {
-                (Some(keeping), Some(check)) => {
-                    match check.find(unit, *own, |key| headers.digest(key)) {
-                        Some(carried) => {
+            // Written already for a facade of this plan that reads the same.
+            let same = self.written.get(unit).and_then(|written| {
+                written.iter().find(|written| {
+                    written
+                        .reads
+                        .iter()
+                        .all(|(key, digest)| headers.digest(key) == *digest)
+                })
+            });
+            let headed = if let Some(same) = same {
+                Arc::clone(&same.headed)
+            } else {
+                let carried = match (&mut self.kept, &check) {
+                    (Some(keeping), Some(check)) => check
+                        .find(unit, *own, |key| headers.digest(key))
+                        .map(|carried| {
                             keeping.gathered.carried(unit, &carried, check);
                             Arc::clone(carried.value())
-                        }
-                        None => {
-                            self.fresh += 1;
-                            let (headed, keys) =
-                                written::record(headers.graph(), || write(&headers, unit));
-                            let headed = Arc::new(headed?);
-                            let keys = keys.into_iter().map(|key| {
+                        }),
+                    _ => None,
+                };
+                match carried {
+                    Some(carried) => carried,
+                    None => {
+                        self.fresh += 1;
+                        let (headed, keys) =
+                            written::record(headers.graph(), || write(&headers, unit));
+                        let headed = Arc::new(headed?);
+                        let keys = keys
+                            .into_iter()
+                            .map(|key| {
                                 let digest = headers.digest(&key);
                                 (key, digest)
-                            });
+                            })
+                            .collect::<Vec<_>>();
+                        let reads = keys
+                            .iter()
+                            .filter(|(key, _)| facade_dependent(key))
+                            .cloned()
+                            .collect();
+                        self.written.entry(unit.clone()).or_default().push(Written {
+                            headed: Arc::clone(&headed),
+                            reads,
+                        });
+                        if let Some(keeping) = &mut self.kept {
                             keeping
                                 .gathered
                                 .fresh(unit.clone(), *own, Arc::clone(&headed), keys);
-                            headed
                         }
+                        headed
                     }
-                }
-                _ => {
-                    self.fresh += 1;
-                    Arc::new(write(&headers, unit)?)
                 }
             };
             match (&*headed, unit) {
