@@ -126,11 +126,10 @@ impl Reach {
         for &package_index in within {
             walk.seed_generic(package_index);
         }
-        // D1123.3's measurement seeds every nameable item too, by hand.
-        if std::env::var_os("RAWR_PREPARED_NAMEABLE").is_some_and(|on| on == "1") {
-            for item in crates.nameable().1 {
-                walk.visit(Node::Item(item));
-            }
+        // Every item the direct dependencies make nameable, concrete or
+        // generic, seeds it too (D1123.1, D1127.5).
+        for item in crates.nameable().1 {
+            walk.visit(Node::Item(item));
         }
         walk.run();
         walk.into_reach()
