@@ -118,11 +118,16 @@ fn a_child_files_own_cfg_holds_for_the_module_that_names_it() {
         super::own_cfgs("#![cfg(feature = \"serde\")]\n#![allow(unused)]\nuse x::y;\n"),
         "#[cfg(feature = \"serde\")]\n"
     );
-    let text = "mod serde;\nconst _: () = ();\n";
+    let text =
+        "mod serde;\nmod r#ref;\nconst _: () = ();\npub struct Node { next: Option<Box<Self>> }\n";
     let file = super::file(
         text,
         true,
-        &|path| (path == ["serde"]).then(|| "#[cfg(feature = \"serde\")]\n".to_owned()),
+        &|path| match path {
+            ["serde"] => Some("#[cfg(feature = \"serde\")]\n".to_owned()),
+            ["ref"] => Some(String::new()),
+            _ => None,
+        },
         &|_| false,
     );
     assert!(
@@ -130,6 +135,11 @@ fn a_child_files_own_cfg_holds_for_the_module_that_names_it() {
         "{file}"
     );
     assert!(!file.contains("super::_"), "{file}");
+    assert!(
+        file.contains("pub mod r#ref { pub use super::super::r#ref::"),
+        "{file}"
+    );
+    assert!(file.contains("-> &Option<Box<Node>>"), "{file}");
 }
 
 /// A copy's manifest warns of each lint its `[lints]` denies or forbids,

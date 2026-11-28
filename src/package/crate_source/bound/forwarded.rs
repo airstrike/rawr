@@ -268,6 +268,28 @@ pub(in crate::package::crate_source) fn cfgs(
     written
 }
 
+/// `ty` with each `Self` written as `name`.
+fn named_self(ty: &str, name: &str) -> String {
+    let mut named = String::with_capacity(ty.len());
+    let mut rest = ty;
+    while let Some(at) = rest.find("Self") {
+        let before = rest[..at].chars().last();
+        let after = rest[at + 4..].chars().next();
+        let word = |character: Option<char>| {
+            character.is_some_and(|character| character.is_alphanumeric() || character == '_')
+        };
+        named.push_str(&rest[..at]);
+        named.push_str(if word(before) || word(after) {
+            "Self"
+        } else {
+            name
+        });
+        rest = &rest[at + 4..];
+    }
+    named.push_str(rest);
+    named
+}
+
 /// `written`, a path or type of a module's text, as its generated child
 /// writes it: `self::` is the child's `super::`, and `super::` its
 /// `super::super::`.
@@ -469,7 +491,9 @@ fn fields(
         let Some(field_name) = head.split_whitespace().last() else {
             return;
         };
-        let ty = deeper(declared[colon + 1..].trim());
+        // A field's `Self` is the struct, which a forwarder outside its
+        // impl names by its name (tracing-core's `AtomicPtr<Self>`).
+        let ty = named_self(&deeper(declared[colon + 1..].trim()), name);
         let public = head
             .strip_prefix("pub")
             .is_some_and(|rest| rest.starts_with(char::is_whitespace));
