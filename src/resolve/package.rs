@@ -242,7 +242,16 @@ struct Resolver<'a> {
     /// (`Graph::native_instances`, D869).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     natives: Vec<rawr_import::record::Instance>,
+    /// The unit failures the pass goes on past, and where it keeps them
+    /// ([`resolve_tolerating`]).
+    tolerated: Option<Tolerated<'a>>,
 }
+
+/// Which unit failures a pass goes on past, and where it keeps them.
+type Tolerated<'a> = (
+    &'a dyn Fn(source::Id, &Error) -> bool,
+    &'a RefCell<Vec<Failure>>,
+);
 
 impl Resolver<'_> {
     /// The program's own types and traits named `name`, where it is
@@ -312,6 +321,31 @@ pub(crate) fn resolve(graph: Graph, host: &host::Registry) -> Result<Program, Fa
         None,
     )?
     .resolve()
+}
+
+/// [`resolve`], going on past each unit whose failure `tolerated` takes, as
+/// a crate-source binding's that refuses its item (D1120.4): the pass
+/// fails at its first such failure, and keeps each later one in `others`,
+/// so one check finds every unit that fails so.
+#[cfg_attr(
+    not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+    allow(dead_code)
+)]
+pub(crate) fn resolve_tolerating(
+    graph: Graph,
+    host: &host::Registry,
+    tolerated: &dyn Fn(source::Id, &Error) -> bool,
+    others: &RefCell<Vec<Failure>>,
+) -> Result<Program, Failure> {
+    let mut resolver = Resolver::new(
+        graph,
+        host,
+        #[cfg(feature = "rust-import")]
+        None,
+        None,
+    )?;
+    resolver.tolerated = Some((tolerated, others));
+    resolver.resolve()
 }
 
 #[cfg(feature = "rust-import")]
@@ -509,6 +543,7 @@ impl<'a> Resolver<'a> {
             own,
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             natives,
+            tolerated: None,
         };
         resolver.predeclare()?;
         resolver.trait_names = resolver.shared_trait_names();
@@ -1284,7 +1319,7 @@ impl<'a> Resolver<'a> {
             if context.source != self.entry_source
                 && let Some(position) = statements
             {
-                return Err(Failure {
+                self.go_past(Failure {
                     primary: context.source,
                     secondary: None,
                     error: Error::UnsupportedNominalSyntax {
@@ -1292,7 +1327,8 @@ impl<'a> Resolver<'a> {
                             .into(),
                         source: Span::new(position, position),
                     },
-                });
+                })?;
+                continue;
             }
 
             let entering = around.remove(&context.source).unwrap_or_default();
@@ -1322,7 +1358,14 @@ impl<'a> Resolver<'a> {
                         placement,
                     ),
                     ..failure
-                })?;
+                });
+            let resolved = match resolved {
+                Ok(resolved) => resolved,
+                Err(failure) => {
+                    self.go_past(failure)?;
+                    continue;
+                }
+            };
             around.extend(resolved.around);
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             if resolved.root.is_some() {
@@ -1345,6 +1388,14 @@ impl<'a> Resolver<'a> {
                     text: statement_source,
                 },
             ));
+        }
+        // A unit the pass went on past fails it, at the first such unit,
+        // the later ones kept beside it.
+        if let Some((_, others)) = self.tolerated {
+            let mut others = others.borrow_mut();
+            if !others.is_empty() {
+                return Err(others.remove(0));
+            }
         }
 
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -1458,6 +1509,18 @@ impl<'a> Resolver<'a> {
     /// the unit names, and the names the blocks around each derive of its
     /// items bind, by the derive's expansion in `sites`. `entering` holds
     /// the names the blocks around the derive the unit expands bind.
+    /// Keep `failure`, a unit's, when the pass goes on past it
+    /// ([`resolve_tolerating`]), else fail with it.
+    fn go_past(&self, failure: Failure) -> Result<(), Failure> {
+        match self.tolerated {
+            Some((tolerated, others)) if tolerated(failure.primary, &failure.error) => {
+                others.borrow_mut().push(failure);
+                Ok(())
+            }
+            _ => Err(failure),
+        }
+    }
+
     fn resolve_unit(
         &self,
         context: &Context,
@@ -6135,5 +6198,62 @@ impl Failure {
             secondary: secondary.map(|source| source::Id::from_index(source.index())),
             error,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    /// A pass that goes on past the units it tolerates fails at the first
+    /// and keeps each later one, so one check finds every unit that fails
+    /// so (D1120.4).
+    #[test]
+    fn a_tolerating_pass_keeps_each_units_failure() {
+        let engine = crate::Engine::new();
+        let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let files = vec![
+            ("/pair/Cargo.toml".into(), manifest.into()),
+            (
+                "/pair/src/main.rs".into(),
+                "// rawr\nmod left;\nmod right;\n\nfn main() {\n    left::left();\n    right::right();\n}\n".into(),
+            ),
+            (
+                "/pair/src/left.rs".into(),
+                "// rawr\npub fn left() {}\nlet left = 1;\n".into(),
+            ),
+            (
+                "/pair/src/right.rs".into(),
+                "// rawr\npub fn right() {}\nlet right = 2;\n".into(),
+            ),
+        ];
+        let snapshot =
+            crate::package::snapshot::Snapshot::new("/pair/src/main.rs".into(), files).unwrap();
+        let graph = crate::package::Graph::load_snapshot(
+            &engine,
+            &snapshot,
+            &mut crate::project::cargo::Answers::new(),
+        )
+        .unwrap();
+        // Each module's source but the entry's.
+        let modules = graph
+            .sources()
+            .iter()
+            .enumerate()
+            .filter(|(_, source)| !source.modules().is_empty())
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let others = RefCell::new(Vec::new());
+        let tolerated =
+            |source: super::source::Id, _: &super::Error| modules.contains(&source.index());
+        let Err(first) =
+            super::resolve_tolerating(graph, &engine.host_registry, &tolerated, &others)
+        else {
+            panic!("both modules fail");
+        };
+        let others = others.into_inner();
+        assert_eq!(others.len(), 1, "{:?}", first.error);
+        assert_ne!(first.primary, others[0].primary);
+        assert!(modules.contains(&first.primary.index()));
     }
 }

@@ -306,6 +306,25 @@ impl crate::Engine {
         let crate_bindings = graph.entry_package().crate_source_bindings(graph.sources());
         #[cfg(not(target_arch = "wasm32"))]
         let runner = kept.as_deref().and_then(Kept::runner).cloned();
+        // A failure in a unit that binds prepared items goes on to the
+        // next unit, so the check refuses each such unit's binding at once
+        // (D1120.4).
+        #[cfg(not(target_arch = "wasm32"))]
+        let others = std::cell::RefCell::new(Vec::new());
+        #[cfg(not(target_arch = "wasm32"))]
+        let resolved = expanded.and_then(|()| {
+            let tolerated = |source: super::source::Id, error: &crate::resolve::Error| {
+                !matches!(
+                    error,
+                    crate::resolve::Error::MacroExpansionRequired { .. }
+                        | crate::resolve::Error::ImportedApplicationRequired { .. }
+                ) && crate_bindings.as_ref().is_some_and(|bindings| {
+                    bound_items(bindings, &sources, source.index(), error).is_some()
+                })
+            };
+            crate::resolve::package::resolve_tolerating(graph, &registry, &tolerated, &others)
+        });
+        #[cfg(target_arch = "wasm32")]
         let resolved = expanded.and_then(|()| crate::resolve::package::resolve(graph, &registry));
         let mut program = match resolved {
             Ok(program) => program,
@@ -340,7 +359,10 @@ impl crate::Engine {
                     crate_bindings.as_ref(),
                     &sources,
                     (failure.primary.index(), &failure.error),
-                    [],
+                    others
+                        .borrow()
+                        .iter()
+                        .map(|other| (other.primary.index(), &other.error)),
                 ) {
                     return Err(refused);
                 }
