@@ -400,6 +400,10 @@ impl<'a> Resolver<'a> {
         let statics = graph.native_statics();
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
         let natives = graph.native_instances();
+        // The other paths the program names the modules its runner binds
+        // by (D1123.1), which the registry's lookups go through.
+        #[cfg(feature = "rust-import")]
+        host.respell(graph.crate_source_spellings());
         let (packages, sources, parsed, entry_package, entry_source) = graph.into_parts();
         let package: ImmutableString = packages[entry_package.index()].name().into();
         // The facades of the program's own crate and its binary's, which

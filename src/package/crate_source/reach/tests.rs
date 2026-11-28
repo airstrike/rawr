@@ -144,6 +144,50 @@ fn the_configured_walk_reaches_what_no_program_names() {
     );
 }
 
+/// Each module a direct dependency lets the program name is spelled by
+/// every path that names it there (D1123.1): `parts`' root through
+/// `events`' `pub use parts as core;`, its `tally` through `pub use
+/// parts::tally;` too, and a module below the root through the root's
+/// spelling.
+#[test]
+fn a_module_is_spelled_by_each_path_a_dependency_names_it_by() {
+    let root = fixture("spellings", "fn main() {}\n");
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, "fn main() {}\n")], None).unwrap();
+    let spellings = crates
+        .spellings()
+        .into_iter()
+        .map(|(module, paths)| {
+            let package = crates.package(module.package);
+            let own = package.modules[module.module].path.join("::");
+            let paths = paths.iter().map(|path| path.join("::")).collect::<Vec<_>>();
+            (format!("{}:{own}", module.package), paths)
+        })
+        .collect::<Vec<_>>();
+    let _ = std::fs::remove_dir_all(&root);
+    let spelled = |path: &str| {
+        spellings
+            .iter()
+            .find(|(_, paths)| paths.iter().any(|spelled| spelled == path))
+            .unwrap_or_else(|| panic!("{path} in {spellings:#?}"))
+    };
+    let (tally, tally_paths) = spelled("events::tally");
+    assert!(tally.ends_with(":tally"), "{tally}");
+    assert!(
+        tally_paths.contains(&"events::core::tally".to_owned()),
+        "{tally_paths:?}"
+    );
+    assert!(spelled("events::core").0.ends_with(':'));
+    assert!(spelled("events::core::graphics::color")
+        .0
+        .ends_with(":graphics::color"));
+    // `made` is private: it is spelled only through its glob's names.
+    assert!(spellings
+        .iter()
+        .all(|(_, paths)| paths.iter().all(|path| path != "events::made")));
+}
+
 /// What the program at `$RAWR_REACH_PROJECT` (a Cargo package whose
 /// program is `src/main.rs`, or the file `$RAWR_REACH_MAIN`) reaches,
 /// with the time it took, each package's index kept under

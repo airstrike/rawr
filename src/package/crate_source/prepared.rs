@@ -20,9 +20,10 @@ use super::Prepared;
 use crate::ImmutableString;
 
 /// The format of a prepared set's file, which [`key`] covers. Format 10
-/// seeds every item the direct dependencies make nameable (D1127.5), and
-/// format 11 refuses a binding's miss only after its demand (D1127.3).
-const FORMAT: u32 = 11;
+/// seeds every item the direct dependencies make nameable (D1127.5),
+/// format 11 refuses a binding's miss only after its demand (D1127.3), and
+/// format 12 keeps each module's other spellings (D1123.1).
+const FORMAT: u32 = 12;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
@@ -158,6 +159,41 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
             path.push_str("::");
             path.push_str(&name);
             prepared.paths.insert(path);
+        }
+    }
+    // Each other path the program names a module of the set by, through
+    // its direct dependencies' re-exports, as the path its items are
+    // bound at: a save may name them through either (D1123.1).
+    for (module, spellings) in crates.spellings() {
+        let Some(crate_root) = roots.get(&module.package) else {
+            continue;
+        };
+        let package = crates.package(module.package);
+        let key = std::iter::once(crate_root.clone())
+            .chain(
+                package.modules[module.module]
+                    .path
+                    .iter()
+                    .map(|segment| segment.as_str().into()),
+            )
+            .collect::<Box<[ImmutableString]>>();
+        if !prepared.modules.contains_key(&key) || !graph.nameable(&key) {
+            continue;
+        }
+        let alias = if direct.contains(crate_root.as_str()) {
+            crate_root.clone()
+        } else {
+            super::located::hidden_name(crate_root)
+        };
+        let bound = std::iter::once(alias.as_str())
+            .chain(key[1..].iter().map(ImmutableString::as_str))
+            .collect::<Vec<_>>()
+            .join("::");
+        for spelled in spellings {
+            let spelled = spelled.join("::");
+            if spelled != bound {
+                prepared.spellings.insert(spelled, bound.clone());
+            }
         }
     }
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
@@ -388,13 +424,29 @@ fn written(prepared: &Prepared) -> String {
         text.push_str(path);
         text.push('\n');
     }
+    for (spelled, bound) in &prepared.spellings {
+        text.push_str(spelled);
+        text.push(SPELLED);
+        text.push_str(bound);
+        text.push('\n');
+    }
     text
 }
+
+/// What sets a module's other spelling apart from the path its items are
+/// bound at on a line of a prepared set's file: no path holds it.
+const SPELLED: char = '=';
 
 /// The prepared set a file holds ([`written`]).
 fn read(text: &str) -> Prepared {
     let mut prepared = Prepared::default();
     for line in text.lines() {
+        if let Some((spelled, bound)) = line.split_once(SPELLED) {
+            prepared
+                .spellings
+                .insert(spelled.to_owned(), bound.to_owned());
+            continue;
+        }
         let Some((module, name)) = line.split_once('\t') else {
             prepared.paths.insert(line.to_owned());
             continue;

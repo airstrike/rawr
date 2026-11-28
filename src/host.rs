@@ -172,6 +172,11 @@ pub struct Registry {
     /// The same, sorted by the module's path, which a path's other
     /// spellings are found by (`Self::reexported`).
     reexported: Vec<(path::Path, path::Path)>,
+    /// Each other path a program names a module by whose items its
+    /// runner binds at another, sorted, with that path (D1123.1): set once,
+    /// from the configuration the runner's facades were resolved for
+    /// (`Self::respell`).
+    respelled: std::sync::OnceLock<Box<[(path::Path, path::Path)]>>,
     /// Crate type aliases, sorted by path (`iced::Result`).
     type_aliases: Vec<facade::TypeAlias>,
     /// The traits Rawr code names, sorted by path, and the crates' trait
@@ -321,6 +326,7 @@ impl Registry {
             aliases: Vec::new(),
             reexports: Vec::new(),
             reexported: Vec::new(),
+            respelled: std::sync::OnceLock::new(),
             type_aliases: Vec::new(),
             trait_headers: Vec::new(),
             impl_headers: Vec::new(),
@@ -437,6 +443,16 @@ impl Registry {
         }
         allocation.retain_checked(items, bytes)?;
         let mut clone = Self::new();
+        if let Some(respelled) = self.respelled.get() {
+            let mut cloned = Vec::new();
+            cloned
+                .try_reserve_exact(respelled.len())
+                .map_err(|_| rawr_import::surface::Error::Allocation)?;
+            for (spelled, bound) in respelled {
+                cloned.push((spelled.try_clone()?, bound.try_clone()?));
+            }
+            let _ = clone.respelled.set(cloned.into_boxed_slice());
+        }
         clone
             .modules
             .try_reserve_exact(self.modules.len())
@@ -1885,7 +1901,37 @@ impl Registry {
     /// imported_reexport`), or `None` when no re-exported module is above
     /// it.
     fn through_reexports(&self, path: &path::Path) -> Option<path::Path> {
-        through_reexports(&self.reexports, path)
+        through_reexports(&self.reexports, path).or_else(|| {
+            // A module the program names by another path than the one its
+            // items are bound at (D1123.1): what lies below the bound one.
+            let respelled = through_reexports(self.respelled.get()?, path)?;
+            Some(through_reexports(&self.reexports, &respelled).unwrap_or(respelled))
+        })
+    }
+
+    /// Take `spellings`, each other path a program names a module by with
+    /// the path its runner binds the module's items at (D1123.1), so an
+    /// entry below the one is found below the other: the save that names
+    /// `iced::widget::container::rounded_box` finds the function the runner
+    /// binds as `__rawr_source_iced_widget::container::rounded_box`. They
+    /// are the configuration's, as the facades are, so only the first
+    /// program a registry resolves sets them.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn respell(&self, spellings: &[(Box<str>, Box<str>)]) {
+        if spellings.is_empty() || self.respelled.get().is_some() {
+            return;
+        }
+        let mut respelled = spellings
+            .iter()
+            .filter_map(|(spelled, bound)| {
+                Some((
+                    path::Path::parse(&**spelled).ok()?,
+                    path::Path::parse(&**bound).ok()?,
+                ))
+            })
+            .collect::<Vec<_>>();
+        respelled.sort();
+        let _ = self.respelled.set(respelled.into_boxed_slice());
     }
 
     /// Whether another path names what `path` names through a re-exported
@@ -2242,6 +2288,53 @@ mod tests {
     /// segment, names the macro the facade holds at its public path when
     /// the macro's `$crate` reads as that segment, and no other (#2173).
     #[cfg(feature = "rust-import")]
+    /// A function the runner binds at its crate's hidden path is found
+    /// through every other path a program names its module by, and the
+    /// path's own entries stay its own (D1123.1).
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn a_module_named_by_another_path_finds_the_items_bound_at_its_own() {
+        let function = |path: &str| {
+            super::item::Definition::function(path, super::signature::Builder::new().finish())
+                .unwrap()
+        };
+        let abi = facade::Abi::new(1).unwrap();
+        let mut hidden = facade::Builder::new("__rawr_source_widgets", abi).unwrap();
+        hidden.module("container").unwrap();
+        hidden.item(function("container::rounded_box")).unwrap();
+        let mut outer = facade::Builder::new("outer", abi).unwrap();
+        outer.module("widget").unwrap();
+        outer.module("widget::container").unwrap();
+        outer.item(function("widget::container")).unwrap();
+        let mut registry = Registry::new();
+        registry.install(hidden.finish().unwrap()).unwrap();
+        registry.install(outer.finish().unwrap()).unwrap();
+        assert!(registry
+            .overloads("outer::widget::container::rounded_box")
+            .is_none());
+
+        registry.respell(&[(
+            "outer::widget::container".into(),
+            "__rawr_source_widgets::container".into(),
+        )]);
+        let found = registry
+            .overloads("outer::widget::container::rounded_box")
+            .unwrap();
+        assert_eq!(
+            found[0].path(),
+            "__rawr_source_widgets::container::rounded_box"
+        );
+        assert!(matches!(
+            registry.entry("outer::widget::container::rounded_box"),
+            Some(super::Entry::Item(_))
+        ));
+        assert!(matches!(
+            registry.entry("outer::widget::container"),
+            Some(super::Entry::ModuleItem(_))
+        ));
+        assert!(registry.overloads("outer::widget::rounded_box").is_none());
+    }
+
     #[test]
     fn a_crate_macro_resolves_through_its_hidden_segment() {
         const OWN: &str = "tasks::__rawr_crate_tasks_00000000000000ab";

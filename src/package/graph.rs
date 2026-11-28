@@ -86,6 +86,9 @@ pub struct Package {
     /// The file that keeps the configuration's refused prepared items
     /// (`crate_source::Prepared::refusals`, D1120.4).
     crate_source_refusals: Option<PathBuf>,
+    /// Each other path the program names a prepared module by, with the
+    /// path its items are bound at (`crate_source::Prepared::spellings`).
+    crate_source_spellings: Vec<(Box<str>, Box<str>)>,
 }
 
 /// The file of a crate module a program names (`crate_source`).
@@ -1090,6 +1093,15 @@ impl Graph {
             .map_or(&[], |root| &root.uses)
     }
 
+    /// Each other path the program names a module whose items its runner
+    /// binds by, with the path they are bound at (D1123.1): the entry
+    /// package's prepared modules' spellings through its dependencies'
+    /// re-exports.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn crate_source_spellings(&self) -> &[(Box<str>, Box<str>)] {
+        &self.entry_package().crate_source_spellings
+    }
+
     /// The marked statics that marked code reads as native code's items, by
     /// their paths from the crate root (`island::native_statics`); none
     /// when the shadow crate stands no trampolines.
@@ -1521,6 +1533,7 @@ impl<'a> Builder<'a> {
             crate_source_roots: Vec::new(),
             crate_source_demand: Vec::new(),
             crate_source_refusals: None,
+            crate_source_spellings: Vec::new(),
         });
 
         let module_root = request
@@ -1721,6 +1734,11 @@ impl<'a> Builder<'a> {
         self.packages[package.0]
             .crate_source_refusals
             .clone_from(&prepared.refusals);
+        self.packages[package.0].crate_source_spellings = prepared
+            .spellings
+            .iter()
+            .map(|(spelled, bound)| (Box::from(spelled.as_str()), Box::from(bound.as_str())))
+            .collect();
         // The kept modules, whose generic items a round runs from source,
         // then each other module with a prepared item, whose generic items
         // stay native.

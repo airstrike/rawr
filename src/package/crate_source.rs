@@ -101,6 +101,12 @@ pub(crate) struct Prepared {
     /// The items the configuration's check refused, by module.
     pub(crate) refused:
         std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>,
+    /// Each other path the program names a module of `modules` by, with
+    /// the path its items are bound at (D1123.1): `iced::widget::container`
+    /// is `__rawr_source_iced_widget::container`, so a save that names
+    /// `iced::widget::container::rounded_box` finds the one the runner
+    /// binds.
+    pub(crate) spellings: std::collections::BTreeMap<String, String>,
 }
 
 /// The program modules of crate modules that bind prepared items, and

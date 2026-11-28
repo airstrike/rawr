@@ -186,6 +186,88 @@ impl Crates {
         (packages, items.into_iter().collect())
     }
 
+    /// Each module the program's direct dependencies let it name, with
+    /// every path it names it by, shortest first (D1123.1): a dependency's
+    /// root by the dependency's name, and below each such module every
+    /// public module a `mod`, a public `use` or a public glob binds there,
+    /// as rustc resolves the name. iced's `widget::container` is
+    /// iced_widget's `container` through iced's `pub use iced_widget::*`.
+    pub(crate) fn spellings(&self) -> BTreeMap<ModuleId, Vec<Vec<String>>> {
+        let mut spelled = BTreeMap::<ModuleId, Vec<Vec<String>>>::new();
+        let mut pending = self
+            .graph
+            .dependencies_of(self.root)
+            .map(|(name, index)| (self.root_of(index), vec![name.to_owned()]))
+            .collect::<std::collections::VecDeque<_>>();
+        while let Some((module, path)) = pending.pop_front() {
+            let paths = spelled.entry(module).or_default();
+            paths.push(path.clone());
+            // Its modules are spelled below its first path alone: below
+            // another, each is that path's module too.
+            if paths.len() > 1 {
+                continue;
+            }
+            let mut names = std::collections::BTreeSet::new();
+            self.public_module_names(module, &mut std::collections::BTreeSet::new(), &mut names);
+            for name in names {
+                if let Some(Resolved::Module(child)) =
+                    self.resolve(module, std::slice::from_ref(&name), Namespace::Type)
+                {
+                    let mut below = path.clone();
+                    below.push(name);
+                    pending.push_back((child, below));
+                }
+            }
+        }
+        spelled
+    }
+
+    /// Into `names`, each name of `module` another crate may name a module
+    /// by: a public `mod`, a public `use`'s, and through each public glob
+    /// the names of its module, which the module's own `mod`s and `use`s
+    /// shadow, as rustc's globs are. `seen` ends a cycle of globs.
+    fn public_module_names(
+        &self,
+        module: ModuleId,
+        seen: &mut std::collections::BTreeSet<ModuleId>,
+        names: &mut std::collections::BTreeSet<String>,
+    ) {
+        if !seen.insert(module) {
+            return;
+        }
+        let package = self.package(module.package);
+        let declared = &package.modules[module.module];
+        let mut shadowing = std::collections::BTreeSet::new();
+        for item in &declared.items {
+            if item.kind == Kind::Module {
+                shadowing.insert(item.name.clone());
+                if item.visibility == Visibility::Public {
+                    names.insert(item.name.clone());
+                }
+            }
+        }
+        for import in &declared.imports {
+            if let Some(bound) = &import.bound {
+                shadowing.insert(bound.clone());
+                if import.visibility == Visibility::Public {
+                    names.insert(bound.clone());
+                }
+            }
+        }
+        for import in &declared.imports {
+            if import.bound.is_some() || import.visibility != Visibility::Public {
+                continue;
+            }
+            if let Some(Resolved::Module(target)) =
+                self.resolve(module, &import.path, Namespace::Type)
+            {
+                let mut globbed = std::collections::BTreeSet::new();
+                self.public_module_names(target, seen, &mut globbed);
+                names.extend(globbed.into_iter().filter(|name| !shadowing.contains(name)));
+            }
+        }
+    }
+
     /// The package the program names `name` by, of its own dependencies.
     pub(crate) fn program_dependency(&self, name: &str) -> Option<usize> {
         self.graph.dependency_named(self.root, name)
