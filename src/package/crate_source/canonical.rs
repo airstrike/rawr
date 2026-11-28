@@ -24,7 +24,7 @@ use crate::package::polyglot::{self, Token};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 14;
+pub(crate) const FORMAT: u32 = 15;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -357,30 +357,13 @@ fn module(
             continue;
         };
         let cfgs = super::bound::cfgs(text, tokens, &item) + own.as_str();
-        let name = spelled(name);
+        let name = super::bound::spelled(name);
         let _ = writeln!(
             body,
             "{cfgs}pub mod {name} {{ pub use super::super::{name}::{CHILD}::*; }}"
         );
     }
     body
-}
-
-/// `name` as an identifier is written: raw when it is a keyword, as
-/// zerocopy's `mod r#ref;`.
-fn spelled(name: &str) -> String {
-    const KEYWORDS: [&str; 48] = [
-        "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "do",
-        "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in",
-        "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref",
-        "return", "static", "struct", "trait", "true", "try", "type", "typeof", "unsafe",
-        "unsized", "use", "virtual", "where", "while", "yield",
-    ];
-    if KEYWORDS.contains(&name) {
-        format!("r#{name}")
-    } else {
-        name.to_owned()
-    }
 }
 
 /// The `#![cfg(..)]`s a module file starts with, each as the outer

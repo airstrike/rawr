@@ -183,9 +183,9 @@ pub(in crate::package::crate_source) fn forwarders(
                         &mut written,
                         &mut private,
                         &cfgs,
-                        name,
+                        &super::spelled(name),
                         &binding,
-                        &format!("super::{name}"),
+                        &format!("super::{}", super::spelled(name)),
                     );
                 }
             }

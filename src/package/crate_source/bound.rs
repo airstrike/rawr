@@ -501,6 +501,23 @@ pub(super) fn ident(ty: &str) -> Option<&str> {
     .then_some(last)
 }
 
+/// `name` as an identifier is written: raw when it is a keyword, as
+/// zerocopy's `mod r#ref;` and naga's `fn r#loop`.
+pub(super) fn spelled(name: &str) -> String {
+    const KEYWORDS: [&str; 48] = [
+        "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "do",
+        "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in",
+        "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref",
+        "return", "static", "struct", "trait", "true", "try", "type", "typeof", "unsafe",
+        "unsized", "use", "virtual", "where", "while", "yield",
+    ];
+    if KEYWORDS.contains(&name) {
+        format!("r#{name}")
+    } else {
+        name.to_owned()
+    }
+}
+
 /// Whether `name` is a raw identifier, which no forwarder's name extends.
 pub(super) fn raw(name: &str) -> bool {
     name.starts_with("r#")
@@ -804,9 +821,9 @@ impl Bound<'_> {
             Some(Owner {
                 qualified: Some(qualified),
                 ..
-            }) => format!("{qualified}::{name}"),
-            Some(owner) => format!("{}::{name}", owner.ty),
-            None => name.to_owned(),
+            }) => format!("{qualified}::{}", spelled(name)),
+            Some(owner) => format!("{}::{}", owner.ty, spelled(name)),
+            None => spelled(name),
         };
         // A free function's elided output lifetime has no receiver to take,
         // so the receiver's is named and the output's are it.
@@ -1221,6 +1238,7 @@ mod tests {
                     struct Repr(u8);\n\
                     impl Repr { fn as_str(&self) -> &str { \"\" } }\n\
                     fn shown(repr: &Repr) -> &str { repr.as_str() }\n\
+                    impl Class { fn r#loop(&self) -> u8 { 0 } }\n\
                     known!(const N: usize, T => [T; N]);\n\
                     #[test]\n\
                     fn checked() {}\n";
@@ -1235,6 +1253,7 @@ mod tests {
             ),
             "{forwarders}"
         );
+        assert!(forwarders.contains("Class::r#loop(__a0)"), "{forwarders}");
         assert!(!forwarders.contains("const N"), "{forwarders}");
         assert!(
             forwarders.contains("#[cfg(test)]\npub fn checked()"),
