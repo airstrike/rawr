@@ -37,7 +37,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 336;
+const CLASSIFIER_VERSION: u32 = 337;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -14302,7 +14302,11 @@ impl<'graph> Context<'graph> {
             .graph
             .definition_index(id)
             .and_then(|index| self.graph.definition_at(index))?;
-        let model::Kind::Trait { visible_path, .. } = definition.kind() else {
+        // A std trait the driver reads in full (`Iterator`) or keeps as an
+        // opaque leaf (`From`) records its path either way.
+        let (model::Kind::Trait { visible_path, .. } | model::Kind::Sysroot { visible_path, .. }) =
+            definition.kind()
+        else {
             return None;
         };
         (!visible_path.is_empty()).then(|| visible_path.join("::").into_boxed_str())
@@ -20008,6 +20012,7 @@ mod tests {
             (
                 model::Kind::Sysroot {
                     compiler_kind: "foreign".into(),
+                    visible_path: Box::default(),
                 },
                 Kind::SysrootDefinition,
             ),

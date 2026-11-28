@@ -1325,6 +1325,7 @@ pub fn option_function() -> api::Graph<api::Extracted> {
             model::Visibility::Public,
             model::Kind::Sysroot {
                 compiler_kind: "enum".into(),
+                visible_path: Box::default(),
             },
             span(300, 310),
             model::Origin::Source,
@@ -1379,6 +1380,7 @@ pub fn result_function() -> api::Graph<api::Extracted> {
             model::Visibility::Public,
             model::Kind::Sysroot {
                 compiler_kind: kind.into(),
+                visible_path: Box::default(),
             },
             span(at, at + 10),
             model::Origin::Source,
@@ -1517,6 +1519,7 @@ pub fn future_parameter_functions() -> api::Graph<api::Extracted> {
             model::Visibility::Public,
             model::Kind::Sysroot {
                 compiler_kind: kind.into(),
+                visible_path: Box::default(),
             },
             span(at, at + 10),
             model::Origin::Source,
@@ -1707,6 +1710,7 @@ pub fn opaque_left_out_functions() -> api::Graph<api::Extracted> {
             model::Visibility::Public,
             model::Kind::Sysroot {
                 compiler_kind: kind.into(),
+                visible_path: Box::default(),
             },
             span(at, at + 10),
             model::Origin::Source,
@@ -1860,6 +1864,7 @@ pub fn future_closure_functions() -> api::Graph<api::Extracted> {
             model::Visibility::Public,
             model::Kind::Sysroot {
                 compiler_kind: kind.into(),
+                visible_path: Box::default(),
             },
             span(at, at + 10),
             model::Origin::Source,
@@ -1988,6 +1993,7 @@ pub fn native_shapes() -> api::Graph<api::Extracted> {
             model::Visibility::Public,
             model::Kind::Sysroot {
                 compiler_kind: kind.into(),
+                visible_path: Box::default(),
             },
             span(at, at + 10),
             model::Origin::Source,

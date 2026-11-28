@@ -143,7 +143,7 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // (#2698). Schema 113 gives a sysroot trait its public path. `driver.rs`,
 // `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
 // move with it.
-const PROTOCOL_SCHEMA: u32 = 113;
+const PROTOCOL_SCHEMA: u32 = 114;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -579,6 +579,11 @@ enum Shape {
     },
     Sysroot {
         compiler_kind: String,
+        /// A sysroot trait's path as rustc prints it through public
+        /// modules, as `core::convert::From`, which half's `impl From<u8>
+        /// for bf16` is called through beside num-traits' `NumCast::from`.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        visible_path: Vec<String>,
     },
     /// A `macro_rules!` definition, as its crate's source writes it, and the
     /// path segment naming its crate's root for `$crate`.
@@ -3521,6 +3526,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 compiler_kind: self
                     .budget
                     .owned(def_kind_text(self.tcx.def_kind(def_id)))?,
+                visible_path: self.sysroot_trait_path(def_id),
             }
         };
         let definition = Definition {
@@ -3906,14 +3912,24 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             provided,
             generics: self.generics(def_id)?,
             visible_path: if self.is_sysroot_crate(def_id.krate)? {
-                rustc_middle::ty::print::with_no_trimmed_paths!(self.tcx.def_path_str(def_id))
-                    .split("::")
-                    .map(str::to_owned)
-                    .collect()
+                self.sysroot_trait_path(def_id)
             } else {
                 Vec::new()
             },
         })
+    }
+
+    /// A sysroot trait's path through public modules, as rustc prints it:
+    /// `core::ops::Add` of `core::ops::arith::Add`. Empty for anything
+    /// else.
+    fn sysroot_trait_path(&self, def_id: DefId) -> Vec<String> {
+        if self.tcx.def_kind(def_id) != DefKind::Trait {
+            return Vec::new();
+        }
+        rustc_middle::ty::print::with_no_trimmed_paths!(self.tcx.def_path_str(def_id))
+            .split("::")
+            .map(str::to_owned)
+            .collect()
     }
 
     fn associated_type_shape(&mut self, def_id: DefId) -> Result<Shape, String> {

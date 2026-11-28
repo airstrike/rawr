@@ -5314,7 +5314,7 @@ fn shape_id(
 }
 
 fn sysroot_owner_matches_kind(owner: &protocol::Owner, shape: &protocol::Shape) -> bool {
-    let protocol::Shape::Sysroot { compiler_kind } = shape else {
+    let protocol::Shape::Sysroot { compiler_kind, .. } = shape else {
         return false;
     };
     let associated = matches!(
@@ -5614,8 +5614,15 @@ fn shape(
             default: default_type(default, catalog, limits, allocation)?,
             generics: generics_of(generics, catalog, limits, allocation)?,
         },
-        protocol::Shape::Sysroot { compiler_kind } => model::Kind::Sysroot {
+        protocol::Shape::Sysroot {
+            compiler_kind,
+            visible_path,
+        } => model::Kind::Sysroot {
             compiler_kind: boxed("sysroot compiler kind", &compiler_kind, allocation)?,
+            visible_path: visible_path
+                .into_iter()
+                .map(String::into_boxed_str)
+                .collect(),
         },
         protocol::Shape::MacroRules { source, krate } => model::Kind::MacroRules {
             source: boxed("macro_rules source", &source, allocation)?,

@@ -146,6 +146,95 @@ fn a_static_slice_of_values_is_refused() {
     );
 }
 
+/// half's `impl From<u8> for bf16` beside num-traits' `NumCast::from`:
+/// core's `From` is an opaque sysroot leaf, and its path through public
+/// modules is what the member's plan is called through, so the adapter
+/// writes `<bf16 as core::convert::From<u8>>::from` (#2698).
+#[test]
+fn a_member_of_an_opaque_std_traits_impl_is_called_through_its_std_path() {
+    let package = "root 0.1.0 (path+root)";
+    let core = "sysroot core";
+    let target = "11111111111111111111111111111111";
+    let trait_id = "22222222222222222222222222222222";
+    let member = "33333333333333333333333333333333";
+    let impl_id = "44444444444444444444444444444444";
+    let mut root = fragment(package, "root", Some("root"));
+    root["handshake"]["sysroot"] = json!([{
+        "compiler_commit":COMMIT,
+        "selected_target":"aarch64-apple-darwin",
+        "crate_name":"core",
+        "stable_crate_id":stable_id(core)
+    }]);
+    let from = definition(
+        core,
+        "core",
+        trait_id,
+        ["core", "convert", "From"],
+        json!({
+            "kind":"sysroot",
+            "compiler_kind":"trait",
+            "visible_path":["core", "convert", "From"]
+        }),
+    );
+    let mut function = function_definition(
+        package,
+        "root",
+        member,
+        ["Half", "from"],
+        definition_type(package, "root", target),
+    );
+    function["shape"]["signature"]["inputs"] = json!([{"kind":"primitive", "name":"u8"}]);
+    function["owner"] = json!({"kind":"implementation", "id":id(package, "root", impl_id)});
+    root["definitions"] = json!([
+        struct_definition(package, "root", target, ["Half"], []),
+        from,
+        function,
+    ]);
+    root["implementations"] = json!([implementation_record(
+        package,
+        "root",
+        impl_id,
+        [id(package, "root", target)],
+        json!({
+            "kind":"trait",
+            "id":id(core, "core", trait_id),
+            "arguments":[
+                {"kind":"type", "ty":definition_type(package, "root", target)},
+                {"kind":"type", "ty":{"kind":"primitive", "name":"u8"}}
+            ]
+        }),
+        definition_type(package, "root", target),
+        [value_id(package, "root", member)]
+    )]);
+    root["reachable"] = json!([export(
+        "root",
+        ["Half"],
+        "type",
+        id(package, "root", target),
+        [],
+    )]);
+    let contract = graph(std::slice::from_ref(&root), Policy::empty())
+        .publish(crate::input::proof::Proof::fixture())
+        .expect("the std trait fixture publishes")
+        .classify(
+            &crate::classify::Policy::standard(),
+            &cargo::Limits::standard(),
+        )
+        .expect("the std trait fixture classifies");
+    let through = contract
+        .outcomes()
+        .flat_map(crate::classify::Outcome::implementations)
+        .flat_map(crate::classify::ImplementationOutcome::associated)
+        .filter_map(|outcome| match outcome.representability() {
+            crate::classify::representability::Representability::Function(plan) => {
+                plan.signature().through_std().map(str::to_owned)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(through, ["core::convert::From"]);
+}
+
 #[test]
 fn canonical_evidence_returns_only_scalars_without_cache_publication() {
     let definition = struct_definition(

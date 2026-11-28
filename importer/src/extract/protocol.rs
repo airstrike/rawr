@@ -14,7 +14,7 @@ std::thread_local! {
 
 /// The driver's `PROTOCOL_SCHEMA` (`driver.rs`, `driver/compiler.rs`) and
 /// `cargo/toolchain.rs`'s `SUPPORTED_PROBE_PROTOCOL` are the same number.
-pub(crate) const SCHEMA: u32 = 113;
+pub(crate) const SCHEMA: u32 = 114;
 
 #[cfg(all(test, feature = "rustc-driver"))]
 #[test]
@@ -423,6 +423,9 @@ pub(crate) enum Shape {
     },
     Sysroot {
         compiler_kind: String,
+        /// A sysroot trait's public path (schema 114).
+        #[serde(default)]
+        visible_path: Vec<String>,
     },
     MacroRules {
         source: String,

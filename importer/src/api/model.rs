@@ -195,6 +195,10 @@ pub enum Kind {
     Sysroot {
         /// rustc's exact normal type classification.
         compiler_kind: Box<str>,
+        /// A sysroot trait's path through public modules, as rustc prints
+        /// it: `core::convert::From`. Empty for anything else.
+        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        visible_path: Box<[Box<str>]>,
     },
     /// A `macro_rules!` macro, which Rawr expands from its source.
     MacroRules {
@@ -861,7 +865,15 @@ impl Kind {
                     retain_default_type(default, retained)?;
                     generics.retain(retained)
                 }
-                Self::Sysroot { compiler_kind } => retained.string(compiler_kind),
+                Self::Sysroot {
+                    compiler_kind,
+                    visible_path,
+                } => {
+                    retained.string(compiler_kind)?;
+                    visible_path
+                        .iter()
+                        .try_for_each(|segment| retained.string(segment))
+                }
                 Self::MacroRules { source, krate } => {
                     retained.string(source)?;
                     retained.string(krate)
