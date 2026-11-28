@@ -134,6 +134,28 @@ impl Snapshot {
     }
 }
 
+/// The text of a file a snapshot names by its length and its contents'
+/// SHA-256 (a crate module file the program mounts), read from disk.
+///
+/// # Errors
+///
+/// When the file can't be read, isn't UTF-8, or holds other bytes than the
+/// snapshot names.
+#[doc(hidden)]
+pub fn read_named(path: &Path, length: u64, digest: &[u8; 32]) -> std::io::Result<Box<str>> {
+    use sha2::Digest as _;
+    let contents = std::fs::read(path)?;
+    if contents.len() as u64 != length || sha2::Sha256::digest(&contents).as_slice() != digest {
+        return Err(std::io::Error::other(format!(
+            "{} changed since its snapshot was taken",
+            path.display()
+        )));
+    }
+    String::from_utf8(contents)
+        .map(String::into_boxed_str)
+        .map_err(|_| std::io::Error::other(format!("{} is not UTF-8", path.display())))
+}
+
 pub(crate) fn normalize(path: PathBuf) -> Result<PathBuf, Error> {
     let mut normalized = PathBuf::new();
     for component in path.components() {

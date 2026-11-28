@@ -13,7 +13,7 @@ mod freshness;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use freshness::Freshness;
 
-const ENTRY_DOMAIN: &[u8] = b"rawr.snapshot.entry/v2";
+const ENTRY_DOMAIN: &[u8] = b"rawr.snapshot.entry/v3";
 const KEY_BYTES: usize = 64;
 
 /// Owned exact snapshot frames whose digest equals one sealed snapshot.
@@ -30,6 +30,9 @@ pub struct Capture {
     /// Whether the entry package's features are framed, which they are
     /// before the first file.
     features: bool,
+    /// Whether the named files are framed, which they are after the
+    /// features and before the first file.
+    named: bool,
     files: usize,
     previous: Option<Range<usize>>,
     items: usize,
@@ -60,6 +63,7 @@ impl Bytes {
             framed: Vec::new(),
             entry: false,
             features: false,
+            named: false,
             files: 0,
             previous: None,
             items: 0,
@@ -111,7 +115,7 @@ impl Capture {
         if !self.entry {
             return Err(Error::MissingEntry);
         }
-        if self.features || self.files != 0 {
+        if self.features || self.named || self.files != 0 {
             return Err(Error::Order);
         }
         let names = names.into_iter().collect::<Vec<_>>();
@@ -144,13 +148,68 @@ impl Capture {
         Ok(())
     }
 
-    /// Frame one canonically ordered file without cloning its contents.
-    pub fn file(&mut self, path: &str, contents: &[u8]) -> Result<(), Error> {
+    /// Frame the files named by their contents' digest, after the features
+    /// and before any file: their count, then each one's path, length and
+    /// digest, in canonical path order. A capture that frames none has none.
+    pub fn named<'a>(
+        &mut self,
+        files: impl IntoIterator<Item = crate::surface::Named<'a>>,
+    ) -> Result<(), Error> {
         if !self.entry {
             return Err(Error::MissingEntry);
         }
         if !self.features {
             self.features([])?;
+        }
+        if self.named || self.files != 0 {
+            return Err(Error::Order);
+        }
+        let files = files.into_iter().collect::<Vec<_>>();
+        if files.windows(2).any(|pair| pair[0].path >= pair[1].path) {
+            return Err(Error::Order);
+        }
+        let oversized = Error::Oversized {
+            limit: frame_limit(),
+            actual: usize::MAX,
+        };
+        let Some(retained) = files.iter().try_fold(0_usize, |bytes, file| {
+            bytes.checked_add(file.path.len())?.checked_add(40)
+        }) else {
+            return Err(oversized);
+        };
+        // The count's length, and each path's length and the file's.
+        let additional = files
+            .len()
+            .checked_mul(16)
+            .and_then(|lengths| lengths.checked_add(8))
+            .and_then(|lengths| lengths.checked_add(retained))
+            .ok_or(oversized)?;
+        let charge = self.charged(files.len(), retained)?;
+        self.reserve(additional)?;
+        push_length(&mut self.framed, files.len())?;
+        for file in &files {
+            push_length(&mut self.framed, file.path.len())?;
+            self.framed.extend_from_slice(file.path.as_bytes());
+            push_length(&mut self.framed, file.length)?;
+            self.framed.extend_from_slice(file.digest);
+        }
+        (self.items, self.bytes) = charge;
+        self.files = self.files.checked_add(files.len()).ok_or(Error::Limit {
+            resource: "snapshot source inputs",
+            limit: self.item_limit,
+            actual: usize::MAX,
+        })?;
+        self.named = true;
+        Ok(())
+    }
+
+    /// Frame one canonically ordered file without cloning its contents.
+    pub fn file(&mut self, path: &str, contents: &[u8]) -> Result<(), Error> {
+        if !self.entry {
+            return Err(Error::MissingEntry);
+        }
+        if !self.named {
+            self.named([])?;
         }
         if self.previous.as_ref().is_some_and(|range| {
             self.framed
@@ -255,9 +314,10 @@ fn validate(framed: &[u8]) -> Result<(), Error> {
     };
     let entry = take_string(&mut cursor)?;
     take_features(&mut cursor)?;
+    let named = take_named(&mut cursor)?;
     let mut items = 1_usize;
     let mut retained = entry.len();
-    let mut files = 0_usize;
+    let mut files = named.len();
     let mut previous: Option<&str> = None;
     while !cursor.is_empty() {
         let path = take_string(&mut cursor)?;
@@ -277,6 +337,39 @@ fn validate(framed: &[u8]) -> Result<(), Error> {
         return Err(Error::EmptySnapshot);
     }
     Ok(())
+}
+
+/// One file the snapshot names by its contents' digest.
+pub(super) struct NamedFile<'a> {
+    pub(super) path: &'a str,
+    pub(super) length: usize,
+    pub(super) digest: [u8; 32],
+}
+
+/// The files named by their contents' digest, framed after the features,
+/// in canonical path order.
+pub(super) fn take_named<'a>(cursor: &mut &'a [u8]) -> Result<Vec<NamedFile<'a>>, Error> {
+    let count = take_length(cursor)?;
+    // Each takes at least its two lengths and its digest.
+    if count > cursor.len() / 48 {
+        return Err(Error::Malformed);
+    }
+    let mut files: Vec<NamedFile<'a>> = Vec::new();
+    for _ in 0..count {
+        let path = take_string(cursor)?;
+        if files.last().is_some_and(|prior| prior.path >= path) {
+            return Err(Error::Order);
+        }
+        let length = take_length(cursor)?;
+        let (digest, remaining) = cursor.split_at_checked(32).ok_or(Error::Malformed)?;
+        *cursor = remaining;
+        files.push(NamedFile {
+            path,
+            length,
+            digest: digest.try_into().map_err(|_| Error::Malformed)?,
+        });
+    }
+    Ok(files)
 }
 
 /// The entry package's feature names, framed after the entry.
@@ -394,5 +487,34 @@ mod tests {
             capture(&standard).bind(other),
             Err(super::Error::Mismatch)
         ));
+    }
+
+    /// A named file is framed by its length and digest, not its text, and
+    /// both sides bind it alike; another digest is another snapshot.
+    #[test]
+    fn a_named_file_frames_its_digest_not_its_text() {
+        use sha2::Digest as _;
+        let standard = crate::limits::Limits::standard();
+        let text = vec![b'x'; 4096];
+        let digest: [u8; 32] = sha2::Sha256::digest(&text).into();
+        let named = |digest| crate::surface::Named {
+            path: "/crate/src/lib.rs",
+            length: text.len(),
+            digest,
+        };
+        let sealed = |digest| {
+            let mut builder = crate::surface::Snapshot::builder(&standard);
+            builder.entry(PATH).unwrap();
+            builder.named([named(digest)]).unwrap();
+            builder.file(PATH, CONTENTS).unwrap();
+            builder.seal().unwrap()
+        };
+        let mut capture = Bytes::capture(&standard);
+        capture.entry(PATH).unwrap();
+        capture.named([named(&digest)]).unwrap();
+        capture.file(PATH, CONTENTS).unwrap();
+        let bound = capture.bind(sealed(&digest)).expect("the transport binds");
+        assert!(bound.framed().len() < text.len());
+        assert_ne!(sealed(&digest), sealed(&[0; 32]));
     }
 }

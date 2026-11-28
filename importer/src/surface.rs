@@ -124,12 +124,26 @@ pub struct SnapshotBuilder {
     /// Whether the entry package's features are framed, which they are
     /// before the first file.
     features: bool,
+    /// Whether the named files are framed, which they are after the
+    /// features and before the first file.
+    named: bool,
     files: usize,
     previous: Option<Box<str>>,
     items: usize,
     bytes: usize,
     item_limit: usize,
     byte_limit: usize,
+}
+
+/// A snapshot file named by its path, its length and its contents' SHA-256,
+/// which its readers read from disk and check: a crate module file the
+/// program mounts, whose text the snapshot doesn't carry.
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub struct Named<'a> {
+    pub path: &'a str,
+    pub length: usize,
+    pub digest: &'a [u8; 32],
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -372,6 +386,7 @@ impl Snapshot {
             digest: Sha256::new(),
             entry: false,
             features: false,
+            named: false,
             files: 0,
             previous: None,
             items: 0,
@@ -414,7 +429,7 @@ impl SnapshotBuilder {
             actual: usize::MAX,
         })?;
         let mut digest = self.digest.clone();
-        digest.update(b"rawr.snapshot.entry/v2");
+        digest.update(b"rawr.snapshot.entry/v3");
         digest.update(path_length.to_le_bytes());
         digest.update(path.as_bytes());
         self.digest = digest;
@@ -432,7 +447,7 @@ impl SnapshotBuilder {
         if !self.entry {
             return Err(Error::MissingEntry);
         }
-        if self.features || self.files != 0 {
+        if self.features || self.named || self.files != 0 {
             return Err(Error::SnapshotOrder);
         }
         let names = names.into_iter().collect::<Vec<_>>();
@@ -458,14 +473,66 @@ impl SnapshotBuilder {
         Ok(())
     }
 
+    /// Bind the files named by their contents' digest, after the features
+    /// and before any file: their count, then each one's path, length and
+    /// digest, in canonical path order. A snapshot that binds none has none.
+    #[doc(hidden)]
+    pub fn named<'a>(&mut self, files: impl IntoIterator<Item = Named<'a>>) -> Result<(), Error> {
+        if !self.entry {
+            return Err(Error::MissingEntry);
+        }
+        if !self.features {
+            self.features([])?;
+        }
+        if self.named || self.files != 0 {
+            return Err(Error::SnapshotOrder);
+        }
+        let files = files.into_iter().collect::<Vec<_>>();
+        if files.windows(2).any(|pair| pair[0].path >= pair[1].path) {
+            return Err(Error::SnapshotOrder);
+        }
+        let overflow = Error::Limit {
+            resource: "snapshot retained bytes",
+            limit: self.byte_limit,
+            actual: usize::MAX,
+        };
+        let bytes = files
+            .iter()
+            .try_fold(self.bytes, |bytes, file| {
+                bytes.checked_add(file.path.len())?.checked_add(40)
+            })
+            .ok_or(overflow)?;
+        let items = self.items.checked_add(files.len()).ok_or(Error::Limit {
+            resource: "snapshot retained items",
+            limit: self.item_limit,
+            actual: usize::MAX,
+        })?;
+        let count = u64::try_from(files.len()).map_err(|_| Error::SnapshotOrder)?;
+        let mut digest = self.digest.clone();
+        digest.update(count.to_le_bytes());
+        for file in files {
+            let path_length = u64::try_from(file.path.len()).map_err(|_| Error::SnapshotOrder)?;
+            let length = u64::try_from(file.length).map_err(|_| Error::SnapshotOrder)?;
+            digest.update(path_length.to_le_bytes());
+            digest.update(file.path.as_bytes());
+            digest.update(length.to_le_bytes());
+            digest.update(file.digest);
+        }
+        self.digest = digest;
+        self.named = true;
+        self.items = items;
+        self.bytes = bytes;
+        Ok(())
+    }
+
     /// Retain one exact canonical path and its already-captured bytes.
     #[doc(hidden)]
     pub fn file(&mut self, path: &str, contents: &[u8]) -> Result<(), Error> {
         if !self.entry {
             return Err(Error::MissingEntry);
         }
-        if !self.features {
-            self.features([])?;
+        if !self.named {
+            self.named([])?;
         }
         if self
             .previous

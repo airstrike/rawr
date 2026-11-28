@@ -8,7 +8,7 @@ pub mod resident;
 pub const FRAME_BYTES: usize = 8 * 1024 * 1024;
 pub const DIAGNOSTIC_BYTES: usize = 16 * 1024 * 1024;
 pub const STREAM_TAIL_BYTES: usize = 1024 * 1024;
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 15;
 const HEADER_BYTES: usize = 4;
 const PREFIX_BYTES: usize = 5;
 

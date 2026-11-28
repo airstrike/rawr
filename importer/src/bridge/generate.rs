@@ -5451,7 +5451,7 @@ fn snapshot_bytes<'a>(input: &mut &'a [u8], limit: usize) -> std::io::Result<&'a
 }
 
 fn decode_snapshot(mut input: &[u8]) -> std::io::Result<__rawr_internal::package::snapshot::Snapshot> {
-    let domain = b"rawr.snapshot.entry/v2";
+    let domain = b"rawr.snapshot.entry/v3";
     if !input.starts_with(domain) { return Err(std::io::Error::other("snapshot entry")); }
     input = &input[domain.len()..];
     let entry = std::str::from_utf8(snapshot_bytes(&mut input, 1024 * 1024)?)
@@ -5467,7 +5467,25 @@ fn decode_snapshot(mut input: &[u8]) -> std::io::Result<__rawr_internal::package
         features.push(std::str::from_utf8(snapshot_bytes(&mut input, 1024 * 1024)?)
             .map_err(|_| std::io::Error::other("snapshot feature UTF-8"))?);
     }
+    // The files named by their contents' digest, read from disk and checked:
+    // the crate module files the program mounts.
+    if input.len() < 8 { return Err(std::io::Error::other("snapshot named files")); }
+    let count = u64::from_le_bytes(input[..8].try_into().map_err(|_| std::io::Error::other("snapshot named files"))?);
+    input = &input[8..];
+    if count > (input.len() / 48) as u64 { return Err(std::io::Error::other("snapshot named files")); }
     let mut files = Vec::new();
+    for _ in 0..count {
+        let path = std::str::from_utf8(snapshot_bytes(&mut input, 1024 * 1024)?)
+            .map_err(|_| std::io::Error::other("snapshot path UTF-8"))?;
+        if input.len() < 40 { return Err(std::io::Error::other("snapshot named file")); }
+        let length = u64::from_le_bytes(input[..8].try_into().map_err(|_| std::io::Error::other("snapshot named file"))?);
+        let digest: [u8; 32] = input[8..40].try_into().map_err(|_| std::io::Error::other("snapshot named file"))?;
+        input = &input[40..];
+        let path = std::path::PathBuf::from(path);
+        let contents = __rawr_internal::package::snapshot::read_named(&path, length, &digest)?;
+        files.try_reserve_exact(1).map_err(|_| std::io::Error::other("snapshot allocation"))?;
+        files.push((path, contents));
+    }
     let mut previous: Option<&[u8]> = None;
     while !input.is_empty() {
         let path = snapshot_bytes(&mut input, 1024 * 1024)?;

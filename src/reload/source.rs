@@ -21,6 +21,9 @@ pub struct Package {
     source: PathBuf,
     /// Native modules of a marked crate: Rust inputs, never Rawr sources.
     rust_modules: Box<[(PathBuf, String)]>,
+    /// Which of `rust_modules` are crate module files the program mounts,
+    /// which a snapshot names by digest instead of carrying their text.
+    crate_modules: Box<[PathBuf]>,
     /// The root `Cargo.toml` of a package app: a Rust input.
     cargo: Option<(PathBuf, String)>,
     /// The features Cargo enables for the package's target.
@@ -99,6 +102,10 @@ pub enum Error {
 struct File {
     path: PathBuf,
     contents: Box<[u8]>,
+    /// The contents' SHA-256 when the snapshot names the file instead of
+    /// carrying it: a crate module file, which is on disk where its readers
+    /// read it.
+    named: Option<[u8; 32]>,
 }
 
 impl Graph {
@@ -131,6 +138,11 @@ impl Graph {
                     // A crate module whose generic items rawr runs is a
                     // Rust input too: its source holds only those items.
                     .chain(package.crate_sources().iter().cloned())
+                    .collect(),
+                crate_modules: package
+                    .crate_sources()
+                    .iter()
+                    .map(|(path, _)| path.clone())
                     .collect(),
                 cargo: package
                     .cargo_manifest()
@@ -458,6 +470,10 @@ impl Snapshot {
                     .map(|(path, text)| File {
                         path: path.clone(),
                         contents: text.as_bytes().into(),
+                        named: package.crate_modules.contains(path).then(|| {
+                            use sha2::Digest as _;
+                            sha2::Sha256::digest(text.as_bytes()).into()
+                        }),
                     })
             })
             .collect::<Vec<_>>();
@@ -466,6 +482,7 @@ impl Snapshot {
         files.extend(graph.sources.iter().map(|source| File {
             path: source.path.clone(),
             contents: source.file_text().as_bytes().into(),
+            named: None,
         }));
         // What rustc's kept expansions of the program's crate macro calls
         // were expanded against (#2156): a call's expansion is program code
@@ -477,6 +494,7 @@ impl Snapshot {
                 |(path, contents)| File {
                     path,
                     contents: contents.into(),
+                    named: None,
                 },
             ),
         );
@@ -523,7 +541,12 @@ impl Snapshot {
         )?;
         let cfg = self.features.lines().collect::<Vec<_>>();
         builder.features(cfg.iter().map(String::as_str))?;
-        for file in self.files.iter() {
+        builder.named(
+            self.named()
+                .map(|named| named.ok_or(rawr_import::surface::Error::NonUtf8Path))
+                .collect::<Result<Vec<_>, _>>()?,
+        )?;
+        for file in self.files.iter().filter(|file| file.named.is_none()) {
             builder.file(
                 file.path
                     .to_str()
@@ -551,7 +574,12 @@ impl Snapshot {
         )?;
         let cfg = self.features.lines().collect::<Vec<_>>();
         capture.features(cfg.iter().map(String::as_str))?;
-        for file in self.files.iter() {
+        capture.named(
+            self.named()
+                .map(|named| named.ok_or(rawr_import::supervisor::snapshot::Error::Malformed))
+                .collect::<Result<Vec<_>, _>>()?,
+        )?;
+        for file in self.files.iter().filter(|file| file.named.is_none()) {
             capture.file(
                 file.path
                     .to_str()
@@ -560,6 +588,20 @@ impl Snapshot {
             )?;
         }
         capture.bind(expected)
+    }
+
+    /// The files the snapshot names by digest, in path order, each `None`
+    /// when its path isn't UTF-8.
+    #[cfg(feature = "rust-import")]
+    fn named(&self) -> impl Iterator<Item = Option<rawr_import::surface::Named<'_>>> {
+        self.files.iter().filter_map(|file| {
+            let digest = file.named.as_ref()?;
+            Some(file.path.to_str().map(|path| rawr_import::surface::Named {
+                path,
+                length: file.contents.len(),
+                digest,
+            }))
+        })
     }
 
     /// The file `current`, the program as it is on disk now, holds
@@ -955,6 +997,7 @@ mod tests {
                 Box::from([File {
                     path: invalid,
                     contents: Box::default(),
+                    named: None,
                 }]),
             )
             .imported(&limits),

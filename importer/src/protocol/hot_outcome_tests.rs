@@ -3,7 +3,7 @@ use std::io::Cursor;
 
 #[test]
 fn current_version_round_trips_consumed_rejection_and_rejects_old_peers() {
-    assert_eq!(VERSION, 14);
+    assert_eq!(VERSION, 15);
     let mut payload = vec![7; 48];
     payload.extend_from_slice(b"rejected");
     let frame = Frame::new(Tag::HotConsumedRejected, payload.clone().into_boxed_slice())

@@ -30,7 +30,16 @@ impl super::Bytes {
         // reads the exact framed fields.
         super::take_string_field(&mut cursor).map_err(malformed)?;
         super::take_features(&mut cursor).map_err(malformed)?;
-        let mut files = Vec::new();
+        // A named file is checked against its framed length and digest.
+        let mut files = super::take_named(&mut cursor)
+            .map_err(malformed)?
+            .into_iter()
+            .map(|named| Source {
+                path: PathBuf::from(named.path),
+                bytes: named.length,
+                digest: named.digest,
+            })
+            .collect::<Vec<_>>();
         while !cursor.is_empty() {
             let path = super::take_string_field(&mut cursor).map_err(malformed)?;
             let contents = super::take_bytes(&mut cursor).map_err(malformed)?;
