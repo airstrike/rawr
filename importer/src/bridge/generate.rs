@@ -8981,6 +8981,7 @@ fn render_source(
                         };
                         hidden.push(found);
                     }
+                    let rest = raw_path(&rest);
                     writeln!(
                         traits,
                         "#[allow(unused_imports, deprecated)]\npub use ::{segment}::{rest} as _;"
@@ -8990,8 +8991,9 @@ fn render_source(
                 }
                 writeln!(
                     traits,
-                    "#[allow(unused_imports, deprecated)]\npub use {}::{path} as _;",
-                    facade.root()
+                    "#[allow(unused_imports, deprecated)]\npub use {}::{} as _;",
+                    facade.root(),
+                    raw_path(path),
                 )
                 .map_err(request::unwritable)?;
             }
@@ -9007,7 +9009,8 @@ fn render_source(
         for path in named {
             writeln!(
                 traits,
-                "#[allow(unused_imports, deprecated)]\npub use {path} as _;"
+                "#[allow(unused_imports, deprecated)]\npub use {} as _;",
+                raw_path(&path),
             )
             .map_err(request::unwritable)?;
         }
@@ -30706,8 +30709,41 @@ impl Write for Hashing {
     }
 }
 
+/// `path` with each segment that is a keyword written raw, as rustc reads
+/// naga's `mod r#type;` at `valid::r#type`. `crate`, `self`, `super` and
+/// `Self` stay as they are: they can't be raw, and a path starts with them.
+fn raw_path(path: &str) -> String {
+    const KEYWORDS: [&str; 48] = [
+        "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "do",
+        "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in",
+        "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref",
+        "return", "static", "struct", "trait", "true", "try", "type", "typeof", "unsafe",
+        "unsized", "use", "virtual", "where", "while", "yield",
+    ];
+    path.split("::")
+        .map(|segment| {
+            if KEYWORDS.contains(&segment) {
+                format!("r#{segment}")
+            } else {
+                segment.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
 #[cfg(test)]
 mod tests {
+    /// A keyword segment of a trait's path is written raw (naga's `r#type`).
+    #[test]
+    fn a_keyword_segment_is_written_raw() {
+        assert_eq!(
+            super::raw_path("__rawr_registry::valid::type"),
+            "__rawr_registry::valid::r#type"
+        );
+        assert_eq!(super::raw_path("crate::fmt::Write"), "crate::fmt::Write");
+    }
+
     use super::{
         projected_event_message, render_container_path, render_item_turbofish, DRIVER_SOURCE,
         LIFECYCLE_PROFILE_RUNNER_MAIN, NEUTRAL_PROFILE_HOST_SOURCE, NEUTRAL_PROFILE_SOURCE,
