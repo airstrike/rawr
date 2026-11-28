@@ -35,6 +35,10 @@ pub(crate) struct Reach {
     /// Each from-source node a check may include from source, by its
     /// canonical identity (D1130.1): filled by [`Reach::prepared`] alone.
     pub(crate) included: BTreeMap<Canonical, Included>,
+    /// Each impl at each instance of its type the configuration fixes,
+    /// with the members it reaches there (D1130.2): filled by
+    /// [`Reach::prepared`] alone.
+    pub(crate) instances: Vec<fixed::Instanced>,
 }
 
 /// What a check includes from source with one from-source node, when an
@@ -156,8 +160,10 @@ impl Reach {
             cells.write(crates);
         }
         let included = walk.included();
+        let instances = walk.instanced();
         let mut reach = walk.into_reach();
         reach.included = included;
+        reach.instances = instances;
         reach
     }
 
@@ -1253,6 +1259,7 @@ impl Walk<'_> {
         Reach {
             items,
             included: BTreeMap::new(),
+            instances: Vec::new(),
         }
     }
 
@@ -1477,5 +1484,6 @@ impl<'w, 'c> Closures<'w, 'c> {
 }
 
 pub(crate) mod cell;
+pub(crate) mod fixed;
 #[cfg(test)]
 mod tests;

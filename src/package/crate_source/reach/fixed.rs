@@ -1,0 +1,564 @@
+//! The instances of generic types the configuration fixes, and the impls
+//! that join at them (D1121.8 (a′), D1130.2).
+//!
+//! A parameter's default, and a parameterless alias of a generic type,
+//! name a generic type at arguments no program chooses: iced's
+//! `Element<.., Renderer = crate::Renderer>` names
+//! `fallback::Renderer<iced_wgpu::Renderer, iced_tiny_skia::Renderer>`
+//! through two aliases, and `Rectangle<T = f32>` is `Rectangle<f32>`. A
+//! body that runs from source at those arguments calls the members of
+//! each impl of the type that applies there natively, so the prepared set
+//! holds each such member at the instance: every member of a trait impl,
+//! as native code may call any through a bound, and the members of an
+//! inherent impl that a call or a path names.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{Node, Walk};
+use crate::package::crate_source::index::package::Kind;
+use crate::package::crate_source::index::scope::{Canonical, ImplId, ItemId, ModuleId, Resolved};
+use crate::package::polyglot::{self, Token};
+
+/// The primitive types an argument may be, which name no item.
+const PRIMITIVES: [&str; 17] = [
+    "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
+    "i128", "isize", "f32", "f64",
+];
+
+/// How many aliases a fixed type is read through before it is left open.
+const DEPTH: usize = 8;
+
+/// A type whose every argument is fixed: a primitive, or an item of the
+/// graph at fixed arguments.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Fixed {
+    Primitive(String),
+    Item(Canonical, Vec<Fixed>),
+}
+
+/// The members of one impl at one fixed instance of its type: the impl
+/// by its module and `impl#N`, each of its parameters with the fixed type
+/// it takes, and the members the instance reaches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Instanced {
+    pub(crate) package: usize,
+    pub(crate) module: Vec<String>,
+    pub(crate) impl_: String,
+    pub(crate) arguments: Vec<(String, Fixed)>,
+    pub(crate) members: BTreeSet<String>,
+}
+
+/// A type as written: a path with its arguments, or anything else.
+#[derive(Debug)]
+enum Written {
+    Path(Vec<String>, Vec<Written>),
+    Other,
+}
+
+/// A type resolved: a primitive, or an item at its arguments, fixed or
+/// not.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Type {
+    Primitive(String),
+    Item(ItemId, Vec<Type>),
+}
+
+impl Walk<'_> {
+    /// Each impl of a package the walk reads at each instance a reached
+    /// item's parameter default or a reached parameterless alias fixes.
+    pub(super) fn instanced(&self) -> Vec<Instanced> {
+        let mut instances = BTreeSet::new();
+        for node in &self.reached {
+            let Node::Item(item) = *node else {
+                continue;
+            };
+            for fixed in self.fixed_by(item) {
+                collect(&fixed, &mut instances);
+            }
+        }
+        // The impls of each type by the type, of the packages read.
+        let mut impls = BTreeMap::<ItemId, Vec<ImplId>>::new();
+        for &index in &self.touched {
+            if !self.reads(index) {
+                continue;
+            }
+            for header in self.crates.headers(index).iter() {
+                if let Some(self_type) = header.self_type
+                    && !header.blanket
+                {
+                    impls.entry(self_type).or_default().push(header.id);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for (item, arguments) in instances {
+            for &impl_ in impls.get(&item).into_iter().flatten() {
+                if let Some(instanced) = self.joined(impl_, item, &arguments) {
+                    found.push(instanced);
+                }
+            }
+        }
+        found
+    }
+
+    /// The fixed types `item` names: its parameters' defaults, and its
+    /// value when it is an alias with no parameters.
+    fn fixed_by(&self, item: ItemId) -> Vec<Type> {
+        let package = self.crates.package(item.module.package);
+        let module = &package.modules[item.module.module];
+        let declared = &module.items[item.item];
+        if !matches!(
+            declared.kind,
+            Kind::Struct | Kind::Enum | Kind::Union | Kind::Trait | Kind::Type | Kind::Fn
+        ) {
+            return Vec::new();
+        }
+        let Some(text) = self.crates.text(item.module.package, &module.file) else {
+            return Vec::new();
+        };
+        let Some(written) = text.get(declared.bytes.start..declared.signature) else {
+            return Vec::new();
+        };
+        let tokens = polyglot::placed(written);
+        let Some((defaults, value)) = declaration(written, &tokens, &declared.name) else {
+            return Vec::new();
+        };
+        let mut fixed = defaults
+            .iter()
+            .filter_map(|default| self.resolved(item.module, default, DEPTH))
+            .collect::<Vec<_>>();
+        if declared.kind == Kind::Type
+            && declared.parameters.is_empty()
+            && let Some(value) = value
+            && let Some(value) = self.resolved(item.module, &value, DEPTH)
+        {
+            fixed.push(value);
+        }
+        // A type whose every parameter has a default is at those defaults
+        // when it is named alone, as `Rectangle` is `Rectangle<f32>`.
+        if matches!(declared.kind, Kind::Struct | Kind::Enum | Kind::Union)
+            && !declared.parameters.is_empty()
+            && let Some(own) = self.defaulted(item)
+        {
+            fixed.push(Type::Item(item, own));
+        }
+        fixed
+    }
+
+    /// `written`, read in `module`, when every argument it holds is
+    /// fixed, through at most `depth` aliases.
+    fn resolved(&self, module: ModuleId, written: &Written, depth: usize) -> Option<Type> {
+        let Written::Path(segments, arguments) = written else {
+            return None;
+        };
+        if let [only] = &segments[..]
+            && arguments.is_empty()
+            && PRIMITIVES.contains(&only.as_str())
+        {
+            return Some(Type::Primitive(only.clone()));
+        }
+        let Some(Resolved::Item(item)) = self.crates.resolve(
+            module,
+            segments,
+            crate::package::crate_source::index::package::Namespace::Type,
+        ) else {
+            return None;
+        };
+        let package = self.crates.package(item.module.package);
+        let declared = &package.modules[item.module.module].items[item.item];
+        match declared.kind {
+            Kind::Type if declared.parameters.is_empty() && arguments.is_empty() => {
+                let depth = depth.checked_sub(1)?;
+                let value = self.alias_value(item)?;
+                self.resolved(item.module, &value, depth)
+            }
+            Kind::Struct | Kind::Enum | Kind::Union => {
+                let mut fixed = arguments
+                    .iter()
+                    .map(|argument| self.resolved(module, argument, depth))
+                    .collect::<Option<Vec<_>>>()?;
+                if fixed.len() < declared.parameters.len() {
+                    let own = self.defaulted(item)?;
+                    fixed.extend(own.into_iter().skip(fixed.len()));
+                }
+                (fixed.len() == declared.parameters.len()).then_some(Type::Item(item, fixed))
+            }
+            _ => None,
+        }
+    }
+
+    /// The written value of the alias `item`.
+    fn alias_value(&self, item: ItemId) -> Option<Written> {
+        let package = self.crates.package(item.module.package);
+        let module = &package.modules[item.module.module];
+        let declared = &module.items[item.item];
+        let text = self.crates.text(item.module.package, &module.file)?;
+        let written = text.get(declared.bytes.start..declared.signature)?;
+        let tokens = polyglot::placed(written);
+        declaration(written, &tokens, &declared.name)?.1
+    }
+
+    /// The type `item`'s own parameters' defaults, each fixed, when every
+    /// one has one.
+    fn defaulted(&self, item: ItemId) -> Option<Vec<Type>> {
+        let package = self.crates.package(item.module.package);
+        let module = &package.modules[item.module.module];
+        let declared = &module.items[item.item];
+        let text = self.crates.text(item.module.package, &module.file)?;
+        let written = text.get(declared.bytes.start..declared.signature)?;
+        let tokens = polyglot::placed(written);
+        let list = parameter_list(written, &tokens, &declared.name)?;
+        let types = list
+            .into_iter()
+            .filter(|parameter| !parameter.lifetime)
+            .map(|parameter| {
+                let default = parameter.default?;
+                self.resolved(item.module, &default, DEPTH)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (types.len() == declared.parameters.len()).then_some(types)
+    }
+
+    /// The members of `impl_`, an impl of `item`, at the instance
+    /// `arguments`, when its header's arguments take them: each of its
+    /// parameters a written argument of its self type, and each other
+    /// written argument the instance's.
+    fn joined(&self, impl_: ImplId, item: ItemId, arguments: &[Type]) -> Option<Instanced> {
+        let package = self.crates.package(impl_.module.package);
+        let module = &package.modules[impl_.module.module];
+        let block = &module.impls[impl_.impl_];
+        let header = self.crates.header(impl_)?;
+        if let Some(trait_item) = header.trait_item
+            && !self.traits.contains(&trait_item)
+        {
+            return None;
+        }
+        if block
+            .trait_path
+            .as_ref()
+            .and_then(|path| path.last())
+            .is_some_and(|last| last == "Drop")
+        {
+            return None;
+        }
+        let text = self.crates.text(impl_.module.package, &module.file)?;
+        let written = text.get(block.header.clone())?;
+        let tokens = polyglot::placed(written);
+        let (lifetimes, written_self) = impl_self(written, &tokens)?;
+        if lifetimes {
+            return None;
+        }
+        let Written::Path(_, written_arguments) = written_self else {
+            return None;
+        };
+        if written_arguments.len() != arguments.len() {
+            return None;
+        }
+        let mut taken = BTreeMap::<String, Type>::new();
+        for (written, fixed) in written_arguments.iter().zip(arguments) {
+            match written {
+                Written::Path(segments, inner)
+                    if inner.is_empty()
+                        && segments.len() == 1
+                        && block.parameters.contains(&segments[0]) =>
+                {
+                    if taken
+                        .insert(segments[0].clone(), fixed.clone())
+                        .is_some_and(|known| known != *fixed)
+                    {
+                        return None;
+                    }
+                }
+                written => {
+                    if self.resolved(impl_.module, written, DEPTH).as_ref() != Some(fixed) {
+                        return None;
+                    }
+                }
+            }
+        }
+        if block
+            .parameters
+            .iter()
+            .any(|parameter| !taken.contains_key(parameter))
+        {
+            return None;
+        }
+        let inherent = block.trait_path.is_none();
+        let members = block
+            .members
+            .iter()
+            .filter(|member| matches!(member.kind, Kind::Fn | Kind::Const) && !member.generic)
+            .filter(|member| {
+                !inherent
+                    || self.called.contains(&member.name)
+                    || self.wanted.contains(&(item, member.name.clone()))
+            })
+            .map(|member| self.crates.member_canonical(impl_, &member.name).name)
+            .collect::<BTreeSet<_>>();
+        let impl_name = members.first()?.split_once("::")?.0.to_owned();
+        let canonical = self.crates.member_canonical(impl_, "impl");
+        Some(Instanced {
+            package: impl_.module.package,
+            module: canonical.module,
+            impl_: impl_name,
+            arguments: taken
+                .into_iter()
+                .map(|(parameter, ty)| (parameter, self.canonical_type(&ty)))
+                .collect(),
+            members,
+        })
+    }
+
+    fn canonical_type(&self, ty: &Type) -> Fixed {
+        match ty {
+            Type::Primitive(name) => Fixed::Primitive(name.clone()),
+            Type::Item(item, arguments) => Fixed::Item(
+                self.crates.canonical(*item),
+                arguments
+                    .iter()
+                    .map(|argument| self.canonical_type(argument))
+                    .collect(),
+            ),
+        }
+    }
+}
+
+/// Into `instances`, `ty` when it is a generic type at its arguments, and
+/// each such type among its arguments.
+fn collect(ty: &Type, instances: &mut BTreeSet<(ItemId, Vec<Type>)>) {
+    if let Type::Item(item, arguments) = ty
+        && !arguments.is_empty()
+    {
+        for argument in arguments {
+            collect(argument, instances);
+        }
+        instances.insert((*item, arguments.clone()));
+    }
+}
+
+/// One parameter of a generic list.
+struct Parameter {
+    lifetime: bool,
+    default: Option<Written>,
+}
+
+/// The parameters of the generic list after the declaration of `name` in
+/// `text`, whose tokens are `tokens`. `None` when it has none.
+fn parameter_list(text: &str, tokens: &[(Token<'_>, usize)], name: &str) -> Option<Vec<Parameter>> {
+    let at = tokens
+        .iter()
+        .position(|(token, _)| matches!(token, Token::Ident(found, _) if *found == name))?;
+    if tokens.get(at + 1).map(|(token, _)| *token) != Some(Token::Punct(b'<')) {
+        return None;
+    }
+    let (ranges, _) = arguments(tokens, at + 1)?;
+    Some(
+        ranges
+            .into_iter()
+            .map(|range| {
+                let parameter = &tokens[range];
+                let lifetime = parameter
+                    .first()
+                    .is_some_and(|(_, at)| lifetime_at(text, *at));
+                let default = parameter
+                    .iter()
+                    .position(|(token, _)| *token == Token::Punct(b'='))
+                    .map(|equals| written(text, &parameter[equals + 1..]));
+                Parameter { lifetime, default }
+            })
+            .collect(),
+    )
+}
+
+/// The defaults of the generic list of the declaration of `name`, and its
+/// value when it is an alias (`type Name = Value;`).
+fn declaration(
+    text: &str,
+    tokens: &[(Token<'_>, usize)],
+    name: &str,
+) -> Option<(Vec<Written>, Option<Written>)> {
+    let at = tokens
+        .iter()
+        .position(|(token, _)| matches!(token, Token::Ident(found, _) if *found == name))?;
+    let defaults = parameter_list(text, tokens, name)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|parameter| parameter.default)
+        .collect();
+    let alias = tokens[..at]
+        .iter()
+        .any(|(token, _)| matches!(token, Token::Ident("type", _)));
+    let value = alias
+        .then(|| {
+            let equals = tokens[at..]
+                .iter()
+                .enumerate()
+                .scan(0_isize, |depth, (index, (token, _))| {
+                    match token {
+                        Token::Punct(b'<') => *depth += 1,
+                        Token::Punct(b'>') => *depth -= 1,
+                        _ => {}
+                    }
+                    Some((index, *depth, *token))
+                })
+                .find(|(_, depth, token)| *depth == 0 && *token == Token::Punct(b'='))?
+                .0;
+            let rest = &tokens[at + equals + 1..];
+            let end = rest
+                .iter()
+                .position(|(token, _)| *token == Token::Punct(b';'))
+                .unwrap_or(rest.len());
+            Some(written(text, &rest[..end]))
+        })
+        .flatten();
+    Some((defaults, value))
+}
+
+/// Whether an impl header has a lifetime parameter, and its self type.
+/// `text` and `tokens` are the header's, from its first attribute.
+fn impl_self(text: &str, tokens: &[(Token<'_>, usize)]) -> Option<(bool, Written)> {
+    let at = tokens
+        .iter()
+        .position(|(token, _)| matches!(token, Token::Ident("impl", _)))?;
+    let mut rest = at + 1;
+    let mut lifetimes = false;
+    if tokens.get(rest).map(|(token, _)| *token) == Some(Token::Punct(b'<')) {
+        let (ranges, close) = arguments(tokens, rest)?;
+        lifetimes = ranges.iter().any(|range| {
+            tokens
+                .get(range.start)
+                .is_some_and(|(_, at)| lifetime_at(text, *at))
+        });
+        rest = close + 1;
+    }
+    let mut end = tokens.len();
+    let mut depth = 0_isize;
+    let mut start = rest;
+    for (index, (token, _)) in tokens.iter().enumerate().skip(rest) {
+        match token {
+            Token::Punct(b'<' | b'(' | b'[') => depth += 1,
+            Token::Punct(b'>' | b')' | b']') => depth -= 1,
+            Token::Ident("for", _) if depth == 0 => start = index + 1,
+            Token::Ident("where", _) if depth == 0 => {
+                end = index;
+                break;
+            }
+            Token::Punct(b'{') if depth == 0 => {
+                end = index;
+                break;
+            }
+            _ => {}
+        }
+    }
+    Some((lifetimes, written(text, &tokens[start..end])))
+}
+
+/// The ranges of a generic list's entries, which opens at `open`, and the
+/// index of its closing `>`.
+fn arguments(
+    tokens: &[(Token<'_>, usize)],
+    open: usize,
+) -> Option<(Vec<std::ops::Range<usize>>, usize)> {
+    let mut depth = 0_usize;
+    let mut ranges = Vec::new();
+    let mut start = open + 1;
+    for index in open..tokens.len() {
+        let arrow = index > 0 && tokens[index - 1].0 == Token::Punct(b'-');
+        match tokens[index].0 {
+            Token::Punct(b'<' | b'(' | b'[') => depth += 1,
+            Token::Punct(b'>') if arrow => {}
+            Token::Punct(b'>' | b')' | b']') => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    if start < index {
+                        ranges.push(start..index);
+                    }
+                    return Some((ranges, index));
+                }
+            }
+            Token::Punct(b',') if depth == 1 => {
+                ranges.push(start..index);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether the identifier at byte `at` of `text` is a lifetime's.
+fn lifetime_at(text: &str, at: usize) -> bool {
+    at.checked_sub(1)
+        .is_some_and(|before| text.as_bytes()[before] == b'\'')
+}
+
+/// The type `tokens` write, all of them.
+fn written(text: &str, tokens: &[(Token<'_>, usize)]) -> Written {
+    let mut segments = Vec::new();
+    let mut index = 0;
+    if tokens.first().map(|(token, _)| *token) == Some(Token::Punct(b':')) {
+        segments.push(String::new());
+        index = 2;
+    }
+    let mut arguments_ = Vec::new();
+    while let Some((token, at)) = tokens.get(index) {
+        let Token::Ident(name, _) = token else {
+            return Written::Other;
+        };
+        if lifetime_at(text, *at) || matches!(*name, "dyn" | "impl" | "fn" | "mut") {
+            return Written::Other;
+        }
+        segments.push((*name).to_owned());
+        index += 1;
+        if tokens.get(index).map(|(token, _)| *token) == Some(Token::Punct(b'<')) {
+            let Some((ranges, close)) = arguments(tokens, index) else {
+                return Written::Other;
+            };
+            arguments_.clear();
+            for range in ranges {
+                let entry = &tokens[range];
+                if entry.first().is_some_and(|(_, at)| lifetime_at(text, *at)) {
+                    continue;
+                }
+                match written(text, entry) {
+                    Written::Other => return Written::Other,
+                    path => arguments_.push(path),
+                }
+            }
+            index = close + 1;
+        }
+        match (tokens.get(index), tokens.get(index + 1)) {
+            (None, _) => break,
+            (Some((Token::Punct(b':'), _)), Some((Token::Punct(b':'), _))) => index += 2,
+            _ => return Written::Other,
+        }
+    }
+    if segments.iter().all(String::is_empty) {
+        return Written::Other;
+    }
+    Written::Path(segments, arguments_)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{written, Written};
+    use crate::package::polyglot;
+
+    /// A written type is read as a path with its arguments, its lifetimes
+    /// left out, and a reference or a trait object is no path.
+    #[test]
+    fn a_written_type_is_a_path_with_its_arguments() {
+        let text = "crate::fallback::Renderer<'a, iced_wgpu::Renderer, Vec<f32>>";
+        let Written::Path(segments, arguments) = written(text, &polyglot::placed(text)) else {
+            panic!("no path");
+        };
+        assert_eq!(segments, ["crate", "fallback", "Renderer"]);
+        assert_eq!(arguments.len(), 2);
+        for other in ["&'a T", "dyn Fn()", "(A, B)", "Box<dyn Fn()>"] {
+            assert!(
+                matches!(written(other, &polyglot::placed(other)), Written::Other),
+                "{other}"
+            );
+        }
+    }
+}

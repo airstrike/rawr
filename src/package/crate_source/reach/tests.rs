@@ -632,3 +632,90 @@ fn a_prepared_walk_reads_back_the_rows_its_cells_keep() {
     assert!(!read.is_empty());
     assert_eq!(read, again);
 }
+
+/// The prepared walk joins each impl at each instance the configuration
+/// fixes (D1121.8 (a′), D1130.2): a parameterless alias's generic type at
+/// its arguments, every member of its trait impl and the members of its
+/// inherent impl a call names, and a type whose every parameter has a
+/// default at those defaults, whose impl at other arguments is left out.
+#[test]
+fn an_impl_joins_at_each_instance_an_alias_or_a_default_fixes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-fixed", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("shapes/src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"fixed\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nshapes = { path = \"shapes\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/Cargo.toml"),
+        "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/src/lib.rs"),
+        "pub trait Draw { fn draw(&self) -> u32; }\n\
+         pub struct Gpu;\npub struct Soft;\n\
+         impl Draw for Gpu { fn draw(&self) -> u32 { 1 } }\n\
+         impl Draw for Soft { fn draw(&self) -> u32 { 2 } }\n\
+         pub mod fallback {\n    \
+             pub struct Renderer<A, B>(pub A, pub B);\n    \
+             impl<A: crate::Draw, B: crate::Draw> crate::Draw for Renderer<A, B> {\n        \
+                 fn draw(&self) -> u32 { self.0.draw() + self.1.draw() }\n    }\n    \
+             impl<A, B> Renderer<A, B> {\n        \
+                 pub fn width(&self) -> u32 { 1 }\n        \
+                 pub fn unnamed(&self) -> u32 { 2 }\n    }\n}\n\
+         pub type Renderer = fallback::Renderer<Gpu, Soft>;\n\
+         pub struct Rect<T = f32>(pub T);\n\
+         impl Rect<f32> { pub fn area(&self) -> f32 { self.0 } }\n\
+         impl Rect<u8> { pub fn small(&self) -> u8 { self.0 } }\n\
+         pub fn paint<R: Draw>(renderer: &R, rect: &Rect) -> f32 {\n    \
+             renderer.draw() as f32 + rect.area()\n}\n\
+         pub fn measure<R>(renderer: &fallback::Renderer<R, R>) -> u32 { renderer.width() }\n",
+    )
+    .unwrap();
+    let main = "fn main() {\n    let renderer: shapes::Renderer = \
+                shapes::fallback::Renderer(shapes::Gpu, shapes::Soft);\n    \
+                let _ = shapes::paint(&renderer, &shapes::Rect(1.0));\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let within = (0..crates.graph().package_ids().count())
+        .filter(|index| !crates.is_program(*index))
+        .collect::<std::collections::BTreeSet<_>>();
+    let reach = Reach::prepared(&crates, &within, None);
+    let _ = std::fs::remove_dir_all(&root);
+    let mut found = reach
+        .instances
+        .iter()
+        .map(|instanced| {
+            let arguments = instanced
+                .arguments
+                .iter()
+                .map(|(parameter, fixed)| format!("{parameter}={fixed:?}"))
+                .collect::<Vec<_>>();
+            (
+                instanced.module.join("::"),
+                arguments.len(),
+                instanced.members.iter().cloned().collect::<Vec<_>>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            (String::new(), 0, vec!["impl#2::area".to_owned()]),
+            ("fallback".to_owned(), 2, vec!["impl#0::draw".to_owned()]),
+            ("fallback".to_owned(), 2, vec!["impl#1::width".to_owned()]),
+        ],
+        "{:?}",
+        reach.instances
+    );
+}
