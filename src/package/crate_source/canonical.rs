@@ -24,7 +24,7 @@ use crate::package::polyglot::{self, Token};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 13;
+pub(crate) const FORMAT: u32 = 14;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -426,9 +426,15 @@ fn through_parent(body: &str, modules: &[&str]) -> String {
             Some([(Token::Punct(b':'), _), (Token::Punct(b':'), _)])
         );
         if !after_path && starts_path && modules.contains(name) {
-            through.push_str(&body[copied..*at]);
+            // A raw name's `r#` is its own (`r#type::TypeInfo`).
+            let start = if body[..*at].ends_with("r#") {
+                *at - 2
+            } else {
+                *at
+            };
+            through.push_str(&body[copied..start]);
             through.push_str("super::");
-            copied = *at;
+            copied = start;
         }
     }
     through.push_str(&body[copied..]);

@@ -28,8 +28,10 @@ use crate::package::polyglot::{self, ModuleItem, Token};
 /// The private types of a module that a forwarder may take or give as
 /// their wrappers, and those the forwarders written so far do.
 struct Private<'t> {
-    /// The module's concrete private structs and enums, by name.
-    types: BTreeSet<&'t str>,
+    /// The module's concrete private structs and enums, by name, each with
+    /// its `cfg`s, which its wrapper holds too. One with lifetime
+    /// parameters has no wrapper a forwarder can spell.
+    types: BTreeMap<&'t str, String>,
     /// Those a forwarder takes or gives, each wrapped.
     wrapped: BTreeSet<String>,
     /// The wrapper's methods of each private type, its own methods'.
@@ -46,12 +48,20 @@ enum Crossing {
 
 impl<'t> Private<'t> {
     /// The concrete private structs and enums among `items`.
-    fn of(tokens: &[(Token<'_>, usize)], items: &[ModuleItem<'t>]) -> Self {
+    fn of(text: &str, tokens: &[(Token<'_>, usize)], items: &[ModuleItem<'t>]) -> Self {
         let types = items
             .iter()
             .filter(|item| matches!(item.keyword, "struct" | "enum") && !item.generic)
             .filter(|item| !public(tokens, item))
-            .filter_map(|item| item.name.filter(|name| !raw(name)))
+            .filter(|item| {
+                !tokens[item.header.clone()]
+                    .iter()
+                    .any(|(token, _)| *token == Token::Punct(b'<'))
+            })
+            .filter_map(|item| {
+                let name = item.name.filter(|name| !raw(name))?;
+                Some((name, cfgs(text, tokens, item)))
+            })
             .collect();
         Self {
             types,
@@ -84,12 +94,12 @@ impl<'t> Private<'t> {
             }
             None => (Crossing::Owned, ty),
         };
-        if self.types.contains(rest) {
+        if self.types.contains_key(rest) {
             return Some(Some((crossing, rest)));
         }
         let names_one = ty
             .split(|character: char| !(character.is_alphanumeric() || character == '_'))
-            .any(|word| self.types.contains(word));
+            .any(|word| self.types.contains_key(word));
         (!names_one).then_some(None)
     }
 
@@ -130,10 +140,11 @@ impl<'t> Private<'t> {
     /// its methods.
     fn wrappers(&self, written: &mut String) {
         for name in &self.wrapped {
+            let cfgs = self.types.get(name.as_str()).map_or("", String::as_str);
             let _ = write!(
                 written,
-                "#[repr(transparent)]\npub struct {name}(super::{name});\n\
-                 impl {name} {{\n\
+                "{cfgs}#[repr(transparent)]\npub struct {name}(super::{name});\n\
+                 {cfgs}impl {name} {{\n\
                  fn __rawr_of(value: &super::{name}) -> &Self {{ unsafe {{ &*(value as *const super::{name} as *const Self) }} }}\n\
                  fn __rawr_of_mut(value: &mut super::{name}) -> &mut Self {{ unsafe {{ &mut *(value as *mut super::{name} as *mut Self) }} }}\n\
                  {}}}\n",
@@ -157,7 +168,7 @@ pub(in crate::package::crate_source) fn forwarders(
         count: 0,
     };
     let items = polyglot::module_items(text, tokens);
-    let mut private = Private::of(tokens, &items);
+    let mut private = Private::of(text, tokens, &items);
     let mut written = String::new();
     for item in &items {
         if item.generic {
@@ -411,7 +422,7 @@ fn methods(
     if owner.qualified.is_some() {
         return;
     }
-    let wrapped = owner.ty.trim() == ident && private.types.contains(ident);
+    let wrapped = owner.ty.trim() == ident && private.types.contains_key(ident);
     let body = &tokens[item.header.end + 1..item.end];
     for method in polyglot::module_items(bound.text, body) {
         let Some(name) = method.name.filter(|name| !raw(name)) else {
@@ -465,7 +476,7 @@ fn fields(
     if body.first().map(|(token, _)| *token) != Some(Token::Punct(b'{')) {
         return;
     }
-    let wrapped = private.types.contains(name);
+    let wrapped = private.types.contains_key(name);
     let inner = if wrapped { ".0" } else { "" };
     let mut parameters = Vec::new();
     let mut literal = Vec::new();

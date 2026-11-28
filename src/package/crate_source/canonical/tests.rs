@@ -119,7 +119,12 @@ fn a_child_files_own_cfg_holds_for_the_module_that_names_it() {
         "#[cfg(feature = \"serde\")]\n"
     );
     let text =
-        "mod serde;\nmod r#ref;\nconst _: () = ();\npub struct Node { next: Option<Box<Self>> }\n";
+        "mod serde;\nmod r#ref;\nconst _: () = ();\npub struct Node { next: Option<Box<Self>> }\n\
+         pub struct Valid { types: Vec<r#ref::Info> }\n\
+         #[cfg(feature = \"x\")]\nstruct Hidden { a: u8 }\n\
+         #[cfg(feature = \"x\")]\nfn hidden(value: &Hidden) -> u8 { value.a }\n\
+         struct Context<'a> { a: &'a u8 }\n\
+         fn read(context: &Context) -> u8 { *context.a }\n";
     let file = super::file(
         text,
         true,
@@ -140,6 +145,12 @@ fn a_child_files_own_cfg_holds_for_the_module_that_names_it() {
         "{file}"
     );
     assert!(file.contains("-> &Option<Box<Node>>"), "{file}");
+    assert!(file.contains("&Vec<super::r#ref::Info>"), "{file}");
+    assert!(
+        file.contains("#[cfg(feature = \"x\")]\n#[repr(transparent)]\npub struct Hidden("),
+        "{file}"
+    );
+    assert!(!file.contains("pub struct Context("), "{file}");
 }
 
 /// A copy's manifest warns of each lint its `[lints]` denies or forbids,
