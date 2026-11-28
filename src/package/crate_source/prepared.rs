@@ -20,7 +20,7 @@ use super::Prepared;
 use crate::ImmutableString;
 
 /// The format of a prepared set's file, which [`key`] covers.
-const FORMAT: u32 = 8;
+const FORMAT: u32 = 9;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
@@ -60,9 +60,10 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
                 .or_insert_with(|| ImmutableString::from(library));
         }
     }
+    let directory = program.manifest().parent().unwrap_or(Path::new("."));
     let file = crate::package::manifest::script::home()
         .join("prepared")
-        .join(key(&graph, &within));
+        .join(key(&graph, &within, directory));
     let refusals = file.with_extension("refused");
     if let Ok(text) = std::fs::read_to_string(&file) {
         return without_refused(read(&text), refusals);
@@ -244,11 +245,14 @@ fn inherent_owner(crates: &Crates, index: usize, module: &[String], at: usize) -
 }
 
 /// The key of the prepared set of the packages `within` of `graph`: the
-/// set's format, the target, the graph's every package id with the
-/// features Cargo resolved for each linked one, and the text of each file
-/// of a linked path package, whose id doesn't pin its content as a
-/// registry version's or a git commit's does.
-fn key(graph: &super::located::Graph, within: &BTreeSet<usize>) -> String {
+/// set's format and the copies', the toolchain rustc names from
+/// `directory` (its commit, the target and the target's options), and
+/// each package's id, the features Cargo resolved for it and each of its
+/// dependencies by alias and id, with the text of each file of a path
+/// package, whose id doesn't pin its content as a registry version's or a
+/// git commit's does. No other package of the graph, nor the program's
+/// own id, is in it (D1126.3).
+fn key(graph: &super::located::Graph, within: &BTreeSet<usize>, directory: &Path) -> String {
     use sha2::Digest as _;
     let mut digest = sha2::Sha256::new();
     digest.update(FORMAT.to_le_bytes());
@@ -259,21 +263,20 @@ fn key(graph: &super::located::Graph, within: &BTreeSet<usize>) -> String {
         }
     }
     digest.update(super::canonical::FORMAT.to_le_bytes());
-    digest.update(std::env::consts::ARCH);
-    digest.update(std::env::consts::OS);
-    if let Some(toolchain) = std::env::var_os("RUSTUP_TOOLCHAIN") {
-        digest.update(toolchain.as_encoded_bytes());
-    }
-    for id in graph.package_ids() {
-        digest.update(id.as_bytes());
-        digest.update([0]);
-    }
+    digest.update(toolchain(directory).as_bytes());
     for &index in within {
         let package = graph.package(index);
         digest.update(package.id.as_bytes());
+        digest.update([0]);
         for feature in graph.features_of(index) {
             digest.update(feature.as_bytes());
             digest.update([1]);
+        }
+        for (alias, dependency) in graph.dependencies_of(index) {
+            digest.update(alias.as_bytes());
+            digest.update([2]);
+            digest.update(graph.package(dependency).id.as_bytes());
+            digest.update([3]);
         }
         if package.source.is_none() {
             sources(&package.directory.join("src"), &mut digest);
@@ -283,6 +286,51 @@ fn key(graph: &super::located::Graph, within: &BTreeSet<usize>) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// The toolchain rustc names from `directory`, where rustup picks it: its
+/// commit and target (`rustc -vV`) and the target's options (`rustc
+/// --print cfg`), asked once per directory and process. Empty when rustc
+/// can't be asked.
+fn toolchain(directory: &Path) -> std::sync::Arc<str> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    static TOOLCHAINS: OnceLock<Mutex<HashMap<std::path::PathBuf, Arc<str>>>> = OnceLock::new();
+    let toolchains = TOOLCHAINS.get_or_init(Mutex::default);
+    if let Some(known) = toolchains
+        .lock()
+        .ok()
+        .and_then(|known| known.get(directory).cloned())
+    {
+        return known;
+    }
+    let rustc = std::env::var_os("RUSTC")
+        .filter(|rustc| !rustc.is_empty())
+        .unwrap_or_else(|| "rustc".into());
+    let printed = |arguments: &[&str]| {
+        std::process::Command::new(&rustc)
+            .current_dir(directory)
+            .args(arguments)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    let version = printed(&["-vV"]);
+    let mut text = version
+        .lines()
+        .filter(|line| line.starts_with("commit-hash:") || line.starts_with("host:"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    text.push('\n');
+    text.push_str(&printed(&["--print", "cfg"]));
+    let text = Arc::<str>::from(text);
+    if let Ok(mut known) = toolchains.lock() {
+        known.insert(directory.to_path_buf(), Arc::clone(&text));
+    }
+    text
 }
 
 /// The key of the configuration of the program `program`: the prepared
@@ -295,7 +343,8 @@ pub(crate) fn configuration_key(program: &Program) -> Option<String> {
     let others = (0..graph.package_ids().count())
         .filter(|index| Some(*index) != root)
         .collect();
-    Some(key(&graph, &others))
+    let directory = program.manifest().parent().unwrap_or(Path::new("."));
+    Some(key(&graph, &others, directory))
 }
 
 /// Each Rust file under `directory`, by its path and text, into `digest`.

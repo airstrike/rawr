@@ -704,6 +704,16 @@ fn opened_crates(
             let Ok(relative) = package.directory.strip_prefix(&root) else {
                 continue;
             };
+            // The copy is the original's content in the copy's format, so
+            // the importer shares its tables per machine (D1126.1).
+            if let Some(pin) = pin(&package) {
+                let file = destination
+                    .join(relative)
+                    .join(rawr_import::cargo::unit::PIN_FILE);
+                if std::fs::read_to_string(&file).ok().as_deref() != Some(pin.as_str()) {
+                    std::fs::write(&file, &pin).map_err(io)?;
+                }
+            }
             patches.push(Patch {
                 source: source.clone(),
                 name: package.name.clone(),
@@ -734,6 +744,27 @@ fn canonical_tree(root: &Path) -> std::path::PathBuf {
     super::manifest::script::home()
         .join("canonical")
         .join(format!("{}-{:016x}", name.join("-"), hasher.finish()))
+}
+
+/// The pin of the canonical copy of `package`, a registry or git package:
+/// the copy's format and the original's checksum, from its registry
+/// source's `.cargo-checksum.json`, or its commit. `None` when neither is
+/// known, and the copy stays the project's.
+fn pin(package: &super::crate_source::located::Package) -> Option<String> {
+    let source = package.source.as_deref()?;
+    let origin = if source.starts_with("registry+") {
+        let text = std::fs::read_to_string(package.directory.join(".cargo-checksum.json")).ok()?;
+        let checksum = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+        format!("checksum {}", checksum.get("package")?.as_str()?)
+    } else {
+        let (_, commit) = source.strip_prefix("git+")?.rsplit_once('#')?;
+        format!("commit {commit}")
+    };
+    Some(format!(
+        "canonical {} {} {origin}\n",
+        super::crate_source::canonical::FORMAT,
+        package.id
+    ))
 }
 
 /// A source tree whose canonical copy holds a crate-source module.

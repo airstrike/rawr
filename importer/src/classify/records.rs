@@ -305,9 +305,20 @@ impl Sources {
         let shared = match selected {
             Some(krate) => krate.shared,
             None => {
+                // rawr's canonical copy of a registry or git package is
+                // pinned as the original is (D1126.1).
+                let pinned = |source: &str| {
+                    source
+                        .strip_prefix("path+file://")
+                        .map(|directory| directory.split('#').next().unwrap_or(directory))
+                        .is_some_and(|directory| {
+                            crate::cargo::unit::pin(std::path::Path::new(directory)).is_some()
+                        })
+                };
                 let given = unit.package().is_none_or(|package| {
                     (package.source().starts_with("registry+")
-                        || package.source().starts_with("git+"))
+                        || package.source().starts_with("git+")
+                        || pinned(package.source()))
                         && !self.local_closures.contains(package.cargo_id())
                 });
                 given && self.home.is_some()
