@@ -20,7 +20,7 @@ use super::Prepared;
 use crate::ImmutableString;
 
 /// The format of a prepared set's file, which [`key`] covers.
-const FORMAT: u32 = 7;
+const FORMAT: u32 = 8;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
@@ -73,28 +73,11 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
     let reach = Reach::prepared(&crates, &within);
     let mut prepared = Prepared::default();
     // A trait impl's member is reached with its impl, as a call through
-    // the trait selects it; a destructor's never is called (E0040).
-    // A crate's root is never a program module (`load_crate_sources`),
-    // so its items are left out, and so are an inline module's: a program
-    // module of one holds its own items alone, but its imports name what
-    // no facade holds (`use parts::geometry::{path, Frame, Path}`).
-    let own_file = |item: &super::reach::Reached| {
-        let Some(last) = item.canonical.module.last() else {
-            return false;
-        };
-        let stem = item.file.file_stem().and_then(|stem| stem.to_str());
-        stem == Some(last.as_str())
-            || (stem == Some("mod")
-                && item
-                    .file
-                    .parent()
-                    .and_then(Path::file_name)
-                    .is_some_and(|name| name == last.as_str()))
-    };
+    // the trait selects it; a destructor's never is called (E0040). A
+    // crate root's items and an inline module's are prepared as a module
+    // file's are (D1123.4).
     for item in reach.items.iter().filter(|item| {
-        !item.generic
-            && item.trait_impl != Some(super::reach::TraitImpl::Destructor)
-            && own_file(item)
+        !item.generic && item.trait_impl != Some(super::reach::TraitImpl::Destructor)
     }) {
         let Some(index) = graph.index_of(&item.canonical.package) else {
             continue;
@@ -126,7 +109,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
     for item in reach
         .items
         .iter()
-        .filter(|item| item.generic && item.trait_impl.is_none() && own_file(item))
+        .filter(|item| item.generic && item.trait_impl.is_none())
     {
         let Some((index, crate_root)) = graph
             .index_of(&item.canonical.package)
@@ -174,14 +157,9 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
         }
     }
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
-        let left_out = reach
-            .items
-            .iter()
-            .filter(|item| !item.generic && !own_file(item))
-            .count();
         eprintln!(
             "rawr: the runner's prepared items were found in {:.1} s: {} in {} modules, \
-             {left_out} of crate roots and inline modules left out, {} generic paths",
+             {} generic paths",
             started.elapsed().as_secs_f64(),
             prepared.modules.values().map(BTreeSet::len).sum::<usize>(),
             prepared.modules.len(),
@@ -221,7 +199,7 @@ fn key(graph: &super::located::Graph, within: &BTreeSet<usize>) -> String {
     let mut digest = sha2::Sha256::new();
     digest.update(FORMAT.to_le_bytes());
     // The measurement switches give another set (D1122.4, D1123.3).
-    for switch in ["RAWR_LINK_CONFIGURED", "RAWR_PREPARED_NAMEABLE"] {
+    for switch in ["RAWR_PREPARED_NAMEABLE"] {
         if std::env::var_os(switch).is_some_and(|on| on == "1") {
             digest.update(switch);
         }
@@ -251,6 +229,19 @@ fn key(graph: &super::located::Graph, within: &BTreeSet<usize>) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// The key of the configuration of the program `program`: the prepared
+/// set's [`key`] over every package of its graph but the program's own,
+/// whose edits leave it, which the linked set is a function of (D1122.1).
+/// `None` when Cargo can't describe the graph.
+pub(crate) fn configuration_key(program: &Program) -> Option<String> {
+    let graph = super::located::graph(program.manifest())?;
+    let root = graph.root_package();
+    let others = (0..graph.package_ids().count())
+        .filter(|index| Some(*index) != root)
+        .collect();
+    Some(key(&graph, &others))
 }
 
 /// Each Rust file under `directory`, by its path and text, into `digest`.

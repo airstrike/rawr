@@ -1,13 +1,12 @@
-//! The crates whose canonical copy the runner links from a program's
-//! first start (D1120.3): each one whose generic items the program's own
-//! paths reach (`Reach::linked`), so a later save that runs one of them
-//! from source finds the runner already built on the copy. A path
-//! dependency is linked by the name the program writes it by, and a
-//! registry or git package through its source tree's copy.
+//! The crates whose canonical copy the runner links from a configuration's
+//! first start (D1122.1): each package the configuration's untyped walk
+//! reaches a from-source item of (`Reach::configured`), so no save
+//! switches a crate's copy. A path dependency is linked by the name the
+//! program writes it by, and a registry or git package through its source
+//! tree's copy.
 //!
-//! A program that touches no crate generic links none, and keeps the
-//! crates as written. The set is a function of the program alone: another
-//! program run in the same project leaves nothing in it.
+//! The set is a function of the configuration alone, walked once per
+//! configuration: an edit to the program walks nothing again.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -17,9 +16,9 @@ use super::interpreted::Program;
 use super::reach::Reach;
 use crate::ImmutableString;
 
-/// The file in a project's Rawr directory that names the last program's
-/// linked crates: the key of the program they were found for on its first
-/// line, then one crate per line: a path dependency by the name the program writes it
+/// The file in a project's Rawr directory that names the configuration's
+/// linked crates: the key of the configuration they were found for on its
+/// first line, then one crate per line: a path dependency by the name the program writes it
 /// by, or `tree <package id>` for a registry or git package.
 const LINKED: &str = "crate-source-linked";
 
@@ -35,12 +34,12 @@ pub(crate) struct Linked {
     pub(crate) trees: Vec<String>,
 }
 
-/// The crates of the program `key` names, in the project whose Rawr
-/// directory is `rawr`, whose canonical copy the runner links: those
-/// whose generic items this program's own paths reach, which is walked
-/// once per program. `path_dependencies` are the names the program writes its path
-/// dependencies by. With `dependencies` false, the program has none, and
-/// nothing is walked.
+/// The crates of `program`'s configuration, in the project whose Rawr
+/// directory is `rawr`, whose canonical copy the runner links, walked once
+/// per configuration ([`super::prepared::configuration_key`]); `key`, the
+/// program's, keys them when no program is given. `path_dependencies` are
+/// the names the program writes its path dependencies by. With
+/// `dependencies` false, the program has none, and nothing is walked.
 pub(crate) fn linked_in(
     rawr: &Path,
     key: &str,
@@ -51,18 +50,21 @@ pub(crate) fn linked_in(
     if !dependencies {
         return Linked::default();
     }
+    let key = program
+        .and_then(super::prepared::configuration_key)
+        .unwrap_or_else(|| key.to_owned());
     let file = rawr.join(LINKED);
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     let mut lines = text.lines();
     let found_for = lines.next();
     let mut linked = BTreeSet::new();
-    if found_for == Some(key) {
+    if found_for == Some(key.as_str()) {
         linked.extend(lines.map(str::to_owned));
     } else {
         if let Some(program) = program {
             linked.extend(touched(program, path_dependencies));
         }
-        let mut written = String::from(key);
+        let mut written = key;
         for line in &linked {
             written.push('\n');
             written.push_str(line);
@@ -83,8 +85,8 @@ pub(crate) fn linked_in(
     found
 }
 
-/// The lines of [`LINKED`] for the packages one of whose generic items
-/// the program's own paths reach: each direct path dependency among
+/// The lines of [`LINKED`] for the packages the configuration's walk
+/// reaches a from-source item of: each direct path dependency among
 /// `path_dependencies` by its name, and each registry or git package by
 /// its id.
 fn touched(program: &Program, path_dependencies: &[ImmutableString]) -> Vec<String> {
@@ -97,13 +99,7 @@ fn touched(program: &Program, path_dependencies: &[ImmutableString]) -> Vec<Stri
     let Some(crates) = Crates::new(graph.clone(), &program.modules(), None) else {
         return Vec::new();
     };
-    // D1122.4's first measurement links every package the
-    // configuration's walk reaches a from-source item of, by hand.
-    let reach = if std::env::var_os("RAWR_LINK_CONFIGURED").is_some_and(|on| on == "1") {
-        Reach::configured(&crates)
-    } else {
-        Reach::linked(&crates)
-    };
+    let reach = Reach::configured(&crates);
     let generic = reach
         .items
         .iter()

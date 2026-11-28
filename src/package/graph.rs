@@ -1606,15 +1606,9 @@ impl<'a> Builder<'a> {
         let kept = modules.len();
         let modules = modules
             .into_iter()
-            .chain(
-                // A crate's root is never a program module, as no kept
-                // module is (`crate_source::modules_in`).
-                prepared
-                    .modules
-                    .keys()
-                    .filter(|path| path.len() >= 2)
-                    .cloned(),
-            )
+            // A crate's root is a prepared module too (D1123.4), though no
+            // kept module is one (`crate_source::modules_in`).
+            .chain(prepared.modules.keys().cloned())
             .collect::<Vec<_>>();
         // Each prepared module's items, by its file and its path in its
         // crate, which a kept module of it shares whatever path the
@@ -1661,6 +1655,13 @@ impl<'a> Builder<'a> {
                     ),
                 ),
                 None => text.clone(),
+            };
+            // A crate root's inner attributes are its crate's, which the
+            // crate's native build reads: its program module holds items.
+            let selected = if found.module.is_empty() && found.inline.is_none() {
+                super::polyglot::without_inner_attributes(&selected)
+            } else {
+                selected
             };
             // An inline module is its own items alone, at their places in
             // the file it shares with its parent.

@@ -294,9 +294,6 @@ pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Locate
         .zip(path.first())
         .is_some_and(|(root, first)| graph.dependency(root, first).is_some());
     let module = graph.module(path)?;
-    if module.path.is_empty() {
-        return None;
-    }
     let direct = graph
         .index(&graph.root)
         .and_then(|root| graph.node(root))

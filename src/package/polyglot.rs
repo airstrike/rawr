@@ -1036,6 +1036,34 @@ pub(crate) struct ModuleItem<'t> {
 }
 
 /// The module-level items of `text`, whose tokens are `tokens`, in order.
+/// `text`, a crate root's file, with each inner attribute it starts with
+/// blank but its line breaks, so positions stay the file's.
+pub(crate) fn without_inner_attributes(text: &str) -> String {
+    let tokens = placed(text);
+    let bare = tokens.iter().map(|(token, _)| *token).collect::<Vec<_>>();
+    let mut blanked = text.to_owned();
+    let mut index = 0;
+    while bare.get(index) == Some(&Token::Punct(b'#'))
+        && bare.get(index + 1) == Some(&Token::Punct(b'!'))
+    {
+        let end = attribute_end(&bare, index);
+        let Some(&(_, last)) = tokens.get(end - 1) else {
+            break;
+        };
+        let range = tokens[index].1..last + 1;
+        let blank = text[range.clone()]
+            .chars()
+            .map(|character| match character {
+                '\n' | '\r' => character.to_string(),
+                _ => " ".repeat(character.len_utf8()),
+            })
+            .collect::<String>();
+        blanked.replace_range(range, &blank);
+        index = end;
+    }
+    blanked
+}
+
 pub(crate) fn module_items<'t>(text: &str, tokens: &[(Token<'t>, usize)]) -> Vec<ModuleItem<'t>> {
     const KEYWORDS: [&str; 12] = [
         "fn",
@@ -1129,12 +1157,26 @@ pub(crate) fn module_items<'t>(text: &str, tokens: &[(Token<'t>, usize)]) -> Vec
 /// token indices.
 fn item_end(tokens: &[(Token<'_>, usize)], index: usize) -> (usize, usize) {
     let mut depth = 0_usize;
+    // The header's generic arguments, whose `{ N }` const argument starts
+    // no body (`-> ArrayVec<T, { MAX }>`); a `->`'s `>` closes none.
+    let mut angle = 0_usize;
     let mut body = None;
     let mut cursor = index;
     while let Some((token, _)) = tokens.get(cursor) {
         match *token {
+            Token::Punct(b'<') if depth == 0 && body.is_none() => angle += 1,
+            Token::Punct(b'>')
+                if depth == 0
+                    && body.is_none()
+                    && cursor
+                        .checked_sub(1)
+                        .and_then(|before| tokens.get(before))
+                        .is_none_or(|(before, _)| *before != Token::Punct(b'-')) =>
+            {
+                angle = angle.saturating_sub(1);
+            }
             Token::Punct(b'{') => {
-                if depth == 0 && body.is_none() {
+                if depth == 0 && angle == 0 && body.is_none() {
                     body = Some(cursor);
                 }
                 depth += 1;
@@ -1146,7 +1188,7 @@ fn item_end(tokens: &[(Token<'_>, usize)], index: usize) -> (usize, usize) {
                 let semicolon = tokens
                     .get(cursor + 1)
                     .is_some_and(|(token, _)| *token == Token::Punct(b';'));
-                if depth == 0 && !semicolon {
+                if depth == 0 && angle == 0 && !semicolon {
                     return (cursor, body.unwrap_or(cursor));
                 }
             }
@@ -1921,6 +1963,31 @@ mod tests {
     /// A Linux target with the feature `x`, as rustc and Cargo give them.
     fn features() -> Enabled {
         Enabled::of_lines(["feature=\"x\"", "target_os=\"linux\"", "unix"])
+    }
+
+    /// A const argument's braces in a header's generic arguments start no
+    /// body, and the item goes on to its own.
+    #[test]
+    fn a_const_argument_in_a_header_starts_no_body() {
+        let text = "pub fn vector(&self) -> ArrayVec<u8, { MAX }> { todo!() }\nfn after() {}\n";
+        let tokens = super::placed(text);
+        let items = super::module_items(text, &tokens);
+        assert_eq!(
+            items.iter().map(|item| item.name).collect::<Vec<_>>(),
+            [Some("vector"), Some("after")]
+        );
+        let header = &text[tokens[items[0].header.start].1..tokens[items[0].header.end].1];
+        assert!(header.ends_with("{ MAX }> "), "{header}");
+    }
+
+    /// A crate root's inner attributes are blank at their places, and its
+    /// items stay.
+    #[test]
+    fn a_crate_roots_inner_attributes_are_blank() {
+        let text = "#![no_std]\n#![doc = \"é\"]\npub fn kept() {}\n";
+        let blanked = super::without_inner_attributes(text);
+        assert_eq!(blanked.len(), text.len());
+        assert_eq!(blanked.trim(), "pub fn kept() {}");
     }
 
     /// A module file's own `#![cfg(..)]` goes when it holds, and takes the
