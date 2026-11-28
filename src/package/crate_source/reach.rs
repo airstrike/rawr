@@ -1266,14 +1266,14 @@ impl<'w, 'c> Closures<'w, 'c> {
         Self { walk, named, given }
     }
 
-    /// Each from-source crate node a program node's edge reaches.
+    /// Each from-source crate node a program node's text reaches: by an
+    /// edge, a want, or a call by name, an upper bound.
     fn uses(&self) -> BTreeSet<Node> {
         let walk = self.walk;
         walk.reached
             .iter()
             .filter(|node| walk.crates.is_program(Walk::package_of(**node)))
-            .flat_map(|node| walk.edges.get(node).into_iter().flatten())
-            .map(|(node, _)| *node)
+            .flat_map(|node| self.step(*node))
             .filter(|node| self.followed(*node))
             .collect()
     }
@@ -1304,27 +1304,7 @@ impl<'w, 'c> Closures<'w, 'c> {
             })
             .collect::<BTreeMap<_, _>>();
         while let Some(node) = pending.pop() {
-            let mut next = walk
-                .edges
-                .get(&node)
-                .into_iter()
-                .flatten()
-                .map(|(node, _)| *node)
-                .collect::<Vec<_>>();
-            for (item, member) in walk.wants.get(&node).into_iter().flatten() {
-                next.extend(
-                    walk.inherent_named(*item, member)
-                        .into_iter()
-                        .map(|(impl_, index)| Node::Member(impl_, index)),
-                );
-                next.extend(self.provided(*item, member));
-            }
-            for (name, by_name) in walk.calls.get(&node).into_iter().flatten() {
-                let members = self.named.get(name).into_iter().flatten();
-                next.extend(members.filter(|member| {
-                    *by_name == ByName::Every || matches!(member, Node::Provided(..))
-                }));
-            }
+            let mut next = self.step(node);
             if let Node::Item(item) = node {
                 for (impl_, missing) in &mut joins {
                     if missing.remove(&item) && missing.is_empty() {
@@ -1340,6 +1320,34 @@ impl<'w, 'c> Closures<'w, 'c> {
             }
         }
         seen
+    }
+
+    /// What `node`'s own text reaches: its edges, the members its wants
+    /// name and the members its calls name by name.
+    fn step(&self, node: Node) -> Vec<Node> {
+        let walk = self.walk;
+        let mut next = walk
+            .edges
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .map(|(node, _)| *node)
+            .collect::<Vec<_>>();
+        for (item, member) in walk.wants.get(&node).into_iter().flatten() {
+            next.extend(
+                walk.inherent_named(*item, member)
+                    .into_iter()
+                    .map(|(impl_, index)| Node::Member(impl_, index)),
+            );
+            next.extend(self.provided(*item, member));
+        }
+        for (name, by_name) in walk.calls.get(&node).into_iter().flatten() {
+            let members = self.named.get(name).into_iter().flatten();
+            next.extend(members.filter(|member| {
+                *by_name == ByName::Every || matches!(member, Node::Provided(..))
+            }));
+        }
+        next
     }
 
     /// The provided member `name` of `item` when it is a trait.
