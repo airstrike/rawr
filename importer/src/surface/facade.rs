@@ -510,18 +510,27 @@ impl Macro {
 pub fn macros(
     graph: &crate::api::Graph<impl crate::api::Phase>,
 ) -> Result<Vec<(Box<str>, Macro)>, super::Error> {
+    // The crate macros by their definitions, found once: an export's
+    // target is looked up in them, never in every definition.
+    let mut rules = graph
+        .definitions()
+        .filter_map(|definition| match definition.kind() {
+            crate::api::model::Kind::MacroRules { source, krate } => {
+                Some((definition.id(), source, krate))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    rules.sort_unstable_by_key(|(id, ..)| *id);
     let mut macros = Vec::new();
     for export in graph.exports() {
         let crate::api::ledger::Path::Imported(export) = export else {
             continue;
         };
-        let Some(crate::api::model::Kind::MacroRules { source, krate }) = graph
-            .definitions()
-            .find(|definition| definition.id() == export.target())
-            .map(crate::api::model::Definition::kind)
-        else {
+        let Ok(found) = rules.binary_search_by(|(id, ..)| (*id).cmp(export.target())) else {
             continue;
         };
+        let (_, source, krate) = rules[found];
         let key = export.key();
         macros
             .try_reserve(1)

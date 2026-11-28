@@ -408,7 +408,15 @@ fn crate_source_seed(
     let rest = match path.first()?.as_str() {
         "crate" => &path[1..],
         _ if supers > 0 => &path[supers..],
-        _ => return None,
+        // A crate the defining crate names by a dependency of its own.
+        first => {
+            let alias = entry.crate_source_extern(module, first)?;
+            return Some(
+                std::iter::once(alias.clone())
+                    .chain(path[1..].iter().map(|segment| segment.as_str().into()))
+                    .collect(),
+            );
+        }
     };
     let rest = rest
         .iter()

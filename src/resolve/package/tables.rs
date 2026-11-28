@@ -379,6 +379,20 @@ impl Tables {
         self.packages[package.index()].crate_source_path(module, supers, rest)
     }
 
+    /// The program's name for the crate the crate module whose program
+    /// module of `package` is `module` names `name` by
+    /// (`Package::crate_source_extern`).
+    pub(super) fn crate_source_extern(
+        &self,
+        package: graph::Id,
+        module: &str,
+        name: &str,
+    ) -> Option<ImmutableString> {
+        self.packages[package.index()]
+            .crate_source_extern(module, name)
+            .cloned()
+    }
+
     /// The program module path `spelled` of `package` goes through
     /// (`Package::crate_source_module`).
     pub(super) fn crate_source_module(

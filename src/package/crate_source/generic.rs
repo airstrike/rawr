@@ -89,9 +89,9 @@ pub(crate) fn without_reexports(text: &str) -> String {
 /// The name a prepared module's `use` that rawr's check refused is kept
 /// by (D1120.4), an import it can't resolve that no binding's text holds,
 /// as glam's `use core::arch::aarch64::*;`: `use` and its tree, written
-/// with no spaces. One that starts at a crate's name names the same in
+/// with no spaces. One that starts at a sysroot crate names the same in
 /// every module, so it is refused in each ([`without_refused_imports`]);
-/// one that starts at `crate`, `self` or `super` only in its own.
+/// any other only in its own, by its start.
 pub(crate) fn refused_import(text: &str, at: usize) -> Option<String> {
     use super::super::polyglot::Token;
     let tokens = super::super::polyglot::placed(text);
@@ -113,13 +113,22 @@ pub(crate) fn refused_import(text: &str, at: usize) -> Option<String> {
     }
     // The item's attributes and visibility come before its keyword.
     let tree = &tree[tree.find("use")?..];
-    let own = ["use crate", "use self", "use super"]
-        .iter()
-        .any(|start| tree.starts_with(start));
-    Some(if own {
-        format!("{tree}@{}", item.bytes.start)
-    } else {
+    // A sysroot crate's path names the same in every module; any other,
+    // as softbuffer's `use backend_dispatch::*;` of its own child module,
+    // only in its own.
+    let sysroot = [
+        "use core::",
+        "use std::",
+        "use alloc::",
+        "use ::core::",
+        "use ::std::",
+    ]
+    .iter()
+    .any(|start| tree.starts_with(start));
+    Some(if sysroot {
         tree.to_owned()
+    } else {
+        format!("{tree}@{}", item.bytes.start)
     })
 }
 

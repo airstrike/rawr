@@ -498,6 +498,78 @@ impl Graph {
     }
 }
 
+/// Each crate the package `id` of the program's graph at `manifest` names
+/// by a dependency of its own, as rustc's extern prelude has it, with the
+/// program's name for that crate: its own dependency's, else its hidden
+/// one's (`hidden_name`), sorted; and the hidden dependencies those take.
+/// harfrust's `use read_fonts::tables::aat::*;` is
+/// `__rawr_source_read_fonts::tables::aat` to a program that names
+/// read-fonts by no dependency of its own.
+pub(crate) fn externs(
+    manifest: &Path,
+    id: &str,
+) -> (Vec<(ImmutableString, ImmutableString)>, Vec<Dependency>) {
+    let Some(graph) = Graph::current(manifest) else {
+        return Default::default();
+    };
+    let (Some(root), Some(package)) = (graph.root_package(), graph.index_of(id)) else {
+        return Default::default();
+    };
+    let direct = graph
+        .dependencies_of(root)
+        .map(|(name, index)| (index, ImmutableString::from(name)))
+        .collect::<BTreeMap<_, _>>();
+    let mut externs = Vec::new();
+    let mut hidden = Vec::new();
+    for (name, index) in graph.dependencies_of(package) {
+        let alias = match direct.get(&index) {
+            Some(alias) => alias.clone(),
+            None => {
+                let Some((library, _)) = graph.library(index) else {
+                    continue;
+                };
+                let alias = hidden_name(library);
+                hidden.extend(hidden_dependency(graph.package(index), alias.clone()));
+                alias
+            }
+        };
+        externs.push((ImmutableString::from(name), alias));
+    }
+    externs.sort();
+    externs.dedup();
+    (externs, hidden)
+}
+
+/// The program's dependency `alias` on `package`, at its source and
+/// version, with none of its own features: the canonical copy is patched
+/// in for it.
+fn hidden_dependency(package: &Package, alias: ImmutableString) -> Option<Dependency> {
+    let source = match package.source.as_deref() {
+        None => Source::Path(package.directory.clone()),
+        Some(source) if source.starts_with("registry+") => Source::Registry {
+            version: format!("={}", package.version),
+        },
+        Some(source) => {
+            let (url, reference) = GitReference::parse_source(source)?;
+            Source::Git {
+                url: url.to_owned(),
+                reference,
+                version: None,
+            }
+        }
+    };
+    Some(Dependency {
+        key: alias.to_string(),
+        alias,
+        package: Some(package.name.clone()),
+        source,
+        features: Box::default(),
+        default_features: false,
+        optional: false,
+        span: crate::Span::NONE,
+    })
+}
+
 /// The name of the program's hidden dependency on the crate `name`.
 pub(crate) fn hidden_name(name: &str) -> ImmutableString {
     format!("{HIDDEN}{name}").into()
@@ -1493,6 +1565,57 @@ mod tests {
         };
         assert_eq!(features("inner"), Vec::<String>::new());
         assert_eq!(features("outer"), ["default", "std"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A crate module's own dependency is named in it by the program's
+    /// hidden name for that crate, which the program then depends on.
+    #[test]
+    fn a_crate_modules_dependency_is_the_programs_hidden_one() {
+        let root = std::env::temp_dir().join(format!("rawr-externs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |path: &str, text: &str| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let package = |name: &str| {
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+        };
+        write(
+            "Cargo.toml",
+            &format!(
+                "{}[dependencies]\nouter = {{ path = \"outer\" }}\n[workspace]\n",
+                package("program")
+            ),
+        );
+        write("src/main.rs", "fn main() {}\n");
+        write(
+            "outer/Cargo.toml",
+            &format!(
+                "{}[dependencies]\ninner-part = {{ path = \"../inner\" }}\n",
+                package("outer")
+            ),
+        );
+        write("outer/src/lib.rs", "");
+        write("inner/Cargo.toml", &package("inner-part"));
+        write("inner/src/lib.rs", "");
+        let manifest = root.join("Cargo.toml");
+        let graph = super::Graph::current(&manifest).unwrap();
+        let outer = graph
+            .packages
+            .iter()
+            .find(|package| package.name == "outer")
+            .unwrap()
+            .id
+            .clone();
+        let (externs, hidden) = super::externs(&manifest, &outer);
+        assert_eq!(
+            externs,
+            [("inner_part".into(), "__rawr_source_inner_part".into())]
+        );
+        assert_eq!(hidden.len(), 1);
+        assert_eq!(hidden[0].alias.as_str(), "__rawr_source_inner_part");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

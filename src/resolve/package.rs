@@ -1953,6 +1953,9 @@ impl<'a> Resolver<'a> {
             .scope
             .and_then(|block| self.in_blocks(context, &segments, block))
             .unwrap_or(segments);
+        let segments = self
+            .crate_source_extern(context, &segments)
+            .map_or(segments, Vec::into_boxed_slice);
         let module: ImmutableString = segments.join("::").into();
         let Some(names) = self.glob_names(context, &segments) else {
             // rustc stops at a first segment that names no crate or module.
@@ -2377,6 +2380,9 @@ impl<'a> Resolver<'a> {
                 let path = scope
                     .and_then(|block| self.in_blocks(context, &path, block))
                     .unwrap_or(path);
+                let path = self
+                    .crate_source_extern(context, &path)
+                    .map_or(path, Vec::into_boxed_slice);
                 let module_only = parsed.binds_module_only(&name);
                 // `use ::image::ColorType;` names the crate `image`, never a
                 // module of this crate or one another `use` brought in.
@@ -2926,6 +2932,9 @@ impl<'a> Resolver<'a> {
         if context.namespace.modules.len() != 1 || !crate::package::crate_source::is_name(module) {
             return None;
         }
+        if let Some(spelled) = self.crate_source_extern(context, path) {
+            return Some(spelled);
+        }
         let supers = path
             .iter()
             .take_while(|segment| *segment == "super")
@@ -3056,6 +3065,31 @@ impl<'a> Resolver<'a> {
         )
         .ok()?;
         Some(spelled)
+    }
+
+    /// `path` in a program module of a crate module (`crate_source`) when
+    /// it starts at a crate the defining crate names by a dependency of its
+    /// own and no item of the module's: the program's path through its
+    /// name for that crate, as harfrust's `read_fonts::tables::aat` is
+    /// `__rawr_source_read_fonts::tables::aat`, as rustc's extern prelude
+    /// reads it in harfrust.
+    fn crate_source_extern(
+        &self,
+        context: &Context,
+        path: &[ImmutableString],
+    ) -> Option<Vec<ImmutableString>> {
+        let module = context.namespace.modules.first()?;
+        if context.namespace.modules.len() != 1 || !crate::package::crate_source::is_name(module) {
+            return None;
+        }
+        let (first, rest) = path.split_first()?;
+        if self.tables.declaration(&context.address(first)).is_some() {
+            return None;
+        }
+        let alias = self
+            .tables
+            .crate_source_extern(context.package, module, first)?;
+        Some(std::iter::once(alias).chain(rest.iter().cloned()).collect())
     }
 
     /// `path` in a program module of a crate module's generic items when it

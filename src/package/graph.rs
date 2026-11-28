@@ -113,6 +113,11 @@ struct CrateModule {
     /// The path the module is named by through re-exports
     /// ([`CrateSourceRoot::spelled`]).
     spelled: Option<Box<[ImmutableString]>>,
+    /// Each crate the defining crate names by a dependency of its own,
+    /// with the program's name for it (`crate_source::located::externs`).
+    externs: Vec<(ImmutableString, ImmutableString)>,
+    /// The program's hidden dependencies on those crates.
+    extern_dependencies: Vec<manifest::rust::Dependency>,
     /// The bytes of an inline module's items in the file it shares with
     /// its parent (`crate_source::located::Located::inline`).
     inline: Option<std::ops::Range<usize>>,
@@ -153,6 +158,9 @@ struct CrateSourceRoot {
     /// prepared form, whether it is prepared or runs from source.
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     demand: super::rust::CrateModuleDemand,
+    /// Each crate the defining crate names by a dependency of its own,
+    /// with the program's name for it, sorted.
+    externs: Box<[(ImmutableString, ImmutableString)]>,
 }
 
 /// One `use` declaration of a marked module that a native module's path
@@ -386,6 +394,21 @@ impl Package {
             .cloned()
             .collect();
         Some(path)
+    }
+
+    /// The program's name for the crate that the crate module whose
+    /// program module is `module` names `name` by a dependency of its own
+    /// (`crate_source::located::externs`).
+    pub(crate) fn crate_source_extern(&self, module: &str, name: &str) -> Option<&ImmutableString> {
+        let found = self
+            .crate_source_roots
+            .iter()
+            .find(|root| root.module.as_str() == module)?;
+        let at = found
+            .externs
+            .binary_search_by(|(written, _)| written.as_str().cmp(name))
+            .ok()?;
+        Some(&found.externs[at].1)
     }
 
     /// The program's path to `rest`, an item the crate module whose program
@@ -1702,18 +1725,6 @@ impl<'a> Builder<'a> {
             let Ok(text) = self.read_to_string(&found.file) else {
                 continue;
             };
-            if let (Some(dependency), Some(config)) = (
-                found.dependency.clone(),
-                self.packages[package.0].rust.as_mut(),
-            ) && !config
-                .dependencies
-                .iter()
-                .any(|known| known.alias == dependency.alias)
-            {
-                let mut dependencies = std::mem::take(&mut config.dependencies).into_vec();
-                dependencies.push(dependency);
-                config.dependencies = dependencies.into_boxed_slice();
-            }
             // The crate's items as its own features select them. The file
             // stays a reload input with its text on disk.
             let selected = match &found.features {
@@ -1748,6 +1759,32 @@ impl<'a> Builder<'a> {
                 }
                 None => selected,
             };
+            if let Some(config) = self.packages[package.0].rust.as_mut() {
+                // The module's crate, and each crate its text starts a
+                // path at by a dependency of its own, by the program's
+                // hidden name: a dependency it never names, as a platform's
+                // crate on another platform, is none of the program's.
+                let written = |dependency: &&manifest::rust::Dependency| {
+                    found.externs.iter().any(|(name, alias)| {
+                        *alias == dependency.alias && starts_path(&selected, name)
+                    })
+                };
+                for dependency in found
+                    .dependency
+                    .iter()
+                    .chain(found.extern_dependencies.iter().filter(written))
+                {
+                    if !config
+                        .dependencies
+                        .iter()
+                        .any(|known| known.alias == dependency.alias)
+                    {
+                        let mut dependencies = std::mem::take(&mut config.dependencies).into_vec();
+                        dependencies.push(dependency.clone());
+                        config.dependencies = dependencies.into_boxed_slice();
+                    }
+                }
+            }
             opened.push((path, found, text, selected, (index < kept, bound, at)));
         }
         if !opened.is_empty()
@@ -1821,9 +1858,9 @@ impl<'a> Builder<'a> {
             let registry = Some(registry.as_slice());
             #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
             let registry = None;
-            // An import rawr's check refused is gone from both forms: one
-            // from a crate's name from every module, as it names the same
-            // in each.
+            // An import rawr's check refused is gone from both forms: a
+            // sysroot crate's from every module, as it names the same in
+            // each.
             let selected =
                 super::crate_source::generic::without_refused_imports(&selected, &|import| {
                     prepared.refused_anywhere(import)
@@ -1897,6 +1934,7 @@ impl<'a> Builder<'a> {
                     bound: at,
                     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
                     demand,
+                    externs: found.externs.into_boxed_slice(),
                 });
             let module_root = file.parent().unwrap_or(&root).to_path_buf();
             self.load_module_text(
@@ -1961,6 +1999,8 @@ impl<'a> Builder<'a> {
             features: None,
             dependency: None,
             imported: imported.clone(),
+            externs: Vec::new(),
+            extern_dependencies: Vec::new(),
             mount: mount.clone(),
             hidden: None,
             inline: None,
@@ -2012,6 +2052,8 @@ impl<'a> Builder<'a> {
                 .collect()
         });
         let spelled = Some(std::iter::once(first).chain(rest.iter().cloned()).collect());
+        let (externs, extern_dependencies) =
+            super::crate_source::located::externs(&manifest, &located.package.id);
         Some(CrateModule {
             dependency: located.dependency(),
             file: located.file,
@@ -2019,6 +2061,8 @@ impl<'a> Builder<'a> {
             module: located.module,
             features: Some(located.features),
             imported: super::crate_source::located::imported(&manifest, path),
+            externs,
+            extern_dependencies,
             mount,
             hidden,
             spelled,
@@ -3553,4 +3597,15 @@ fn program_key(sources: &[source::Source], package: &str) -> String {
             })
             .map(|source| (source.path(), source.text())),
     )
+}
+
+/// Whether `text` starts a path at `name`: `name::` where no `::` or
+/// identifier comes just before it.
+fn starts_path(text: &str, name: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(name).any(|(at, _)| {
+        text[at + name.len()..].starts_with("::")
+            && !text[..at].ends_with("::")
+            && !text[..at].chars().next_back().is_some_and(word)
+    })
 }
