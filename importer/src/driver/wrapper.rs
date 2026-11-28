@@ -7,6 +7,8 @@
 //! rustc, runs rustc itself, so dependencies build exactly as Cargo builds
 //! them and the shared cache is untouched.
 
+#[path = "wrapper/rule_c.rs"]
+mod rule_c;
 #[path = "wrapper/used.rs"]
 mod used;
 #[path = "wrapper/walk.rs"]
@@ -34,6 +36,9 @@ pub(crate) fn wraps(arguments: &[String]) -> bool {
 /// arguments) asks for.
 pub(crate) fn run(arguments: &[String]) -> Result<ExitCode, String> {
     let compiler = &arguments[1..];
+    if let Some(out) = measured(compiler) {
+        return measure(compiler, out);
+    }
     match recorded(compiler) {
         Some(artifact) => record(compiler, artifact),
         None => pass(compiler),
@@ -68,6 +73,55 @@ fn recorded(compiler: &[String]) -> Option<PathBuf> {
         .find_map(|argument| argument.strip_prefix("extra-filename="))
         .unwrap_or("");
     Some(Path::new(directory).join(format!("lib{name}{extra}.rmeta")))
+}
+
+/// The file D1125.8's measurement of rule C goes to (`rule_c`), when
+/// `RAWR_RULE_C` names one and `compiler` compiles a package Cargo was
+/// asked for.
+fn measured(compiler: &[String]) -> Option<PathBuf> {
+    let out = env::var_os(rule_c::OUT)?;
+    env::var_os("CARGO_PRIMARY_PACKAGE")?;
+    if compiler
+        .iter()
+        .any(|argument| argument.starts_with("--print"))
+        || !compiler.iter().any(|argument| argument == "--crate-name")
+    {
+        return None;
+    }
+    Some(PathBuf::from(out))
+}
+
+/// Compile the unit in this process and write rule C's measurement of it
+/// to `out`.
+fn measure(compiler: &[String], out: PathBuf) -> Result<ExitCode, String> {
+    let mut callbacks = Measuring { out, result: None };
+    let exit = rustc_driver::catch_with_exit_code(|| {
+        crate::compat::compiler_entrypoint(compiler, &mut callbacks);
+    });
+    match callbacks.result {
+        Some(Err(error)) => Err(error),
+        Some(Ok(())) | None => Ok(exit),
+    }
+}
+
+/// The compiler callbacks of a measured unit.
+struct Measuring {
+    out: PathBuf,
+    result: Option<Result<(), String>>,
+}
+
+impl rustc_driver::Callbacks for Measuring {
+    fn after_analysis<'tcx>(
+        &mut self,
+        _compiler: &rustc_interface::interface::Compiler,
+        tcx: TyCtxt<'tcx>,
+    ) -> rustc_driver::Compilation {
+        self.result = Some(
+            fs::write(&self.out, rule_c::measured(tcx))
+                .map_err(|error| format!("writing {}: {error}", self.out.display())),
+        );
+        rustc_driver::Compilation::Stop
+    }
 }
 
 /// Run rustc itself, as Cargo would have.
