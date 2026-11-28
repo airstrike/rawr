@@ -654,11 +654,23 @@ impl Graph {
             .iter()
             .filter_map(package)
             .collect();
-        let nodes: Vec<Node> = json["resolve"]["nodes"]
+        let mut nodes: Vec<Node> = json["resolve"]["nodes"]
             .as_array()?
             .iter()
             .filter_map(node)
             .collect();
+        // `cargo metadata` unifies each package's features over every
+        // platform and enables a weak `dep?/feature` of a dependency that
+        // isn't on: euclid's `std` through kurbo's `euclid?/std` where
+        // kurbo's `euclid` is off. The build's unit graph says what rustc
+        // compiles each package with.
+        if let Some(built) = built_features(manifest) {
+            for node in &mut nodes {
+                if let Some(features) = built.get(&node.id) {
+                    node.features.clone_from(features);
+                }
+            }
+        }
         // Cargo's view follows the manifest, the lock and each manifest of
         // a package with no registry or git source; the others never change.
         let lock = json["workspace_root"]
@@ -1213,6 +1225,76 @@ fn package(package: &serde_json::Value) -> Option<Package> {
     })
 }
 
+/// The features each package of the program's build is compiled with
+/// for the program's target, by its package id, from Cargo's unit graph:
+/// each library unit the program's units reach through their
+/// dependencies, never through a build script or a proc macro, whose
+/// dependencies Cargo resolves for the host apart. `None` when Cargo
+/// can't say offline.
+fn built_features(manifest: &Path) -> Option<BTreeMap<String, Vec<String>>> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        // The unit graph is a nightly feature of any Cargo.
+        .env("RUSTC_BOOTSTRAP", "1")
+        .args([
+            "build",
+            "--unit-graph",
+            "-Z",
+            "unstable-options",
+            "--offline",
+        ])
+        .arg("--manifest-path")
+        .arg(manifest)
+        .args(crate::project::cargo::features::Selection::selected().flags())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let units = json["units"].as_array()?;
+    let mut built = BTreeMap::<String, Vec<String>>::new();
+    let mut seen = vec![false; units.len()];
+    let mut pending = json["roots"]
+        .as_array()?
+        .iter()
+        .filter_map(|index| usize::try_from(index.as_u64()?).ok())
+        .collect::<Vec<_>>();
+    while let Some(index) = pending.pop() {
+        let Some(unit) = units.get(index) else {
+            continue;
+        };
+        if std::mem::replace(&mut seen[index], true) {
+            continue;
+        }
+        let kinds = unit["target"]["kind"].as_array();
+        let kind = |name: &str| kinds.is_some_and(|kinds| kinds.iter().any(|kind| kind == name));
+        if unit["mode"].as_str() != Some("build") || kind("custom-build") || kind("proc-macro") {
+            continue;
+        }
+        if let Some(id) = unit["pkg_id"].as_str() {
+            let features = built.entry(id.to_owned()).or_default();
+            features.extend(
+                unit["features"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|feature| Some(feature.as_str()?.to_owned())),
+            );
+            features.sort_unstable();
+            features.dedup();
+        }
+        pending.extend(
+            unit["dependencies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|edge| usize::try_from(edge["index"].as_u64()?).ok()),
+        );
+    }
+    Some(built)
+}
+
 /// A node of `cargo metadata`'s resolved graph.
 fn node(node: &serde_json::Value) -> Option<Node> {
     let dependencies: Vec<Edge> = node["deps"]
@@ -1347,5 +1429,59 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(public, ["kept"]);
         assert_eq!(parsed.imports.len(), 3);
+    }
+
+    /// A package's features are the ones rustc compiles it with: a weak
+    /// `inner?/std` of a dependency whose own `inner` is off leaves
+    /// `inner`'s `std` off, as euclid's is under kurbo's `euclid?/std`,
+    /// though `cargo metadata` lists it on.
+    #[test]
+    fn a_weak_dependency_feature_of_an_unused_dependency_is_off() {
+        let root = std::env::temp_dir().join(format!("rawr-weak-feature-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |path: &str, text: &str| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let package = |name: &str| {
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+        };
+        write(
+            "Cargo.toml",
+            &format!(
+                "{}[dependencies]\nouter = {{ path = \"outer\" }}\ninner = {{ path = \"inner\", default-features = false }}\n[workspace]\n",
+                package("program")
+            ),
+        );
+        write("src/main.rs", "fn main() {}\n");
+        write(
+            "outer/Cargo.toml",
+            &format!(
+                "{}[dependencies]\ninner = {{ path = \"../inner\", optional = true, default-features = false }}\n[features]\ndefault = [\"std\"]\nstd = [\"inner?/std\"]\n",
+                package("outer")
+            ),
+        );
+        write("outer/src/lib.rs", "");
+        write(
+            "inner/Cargo.toml",
+            &format!(
+                "{}[features]\ndefault = [\"std\"]\nstd = []\n",
+                package("inner")
+            ),
+        );
+        write("inner/src/lib.rs", "");
+        let graph = super::Graph::read(&root.join("Cargo.toml")).unwrap();
+        let features = |name: &str| {
+            let index = graph
+                .packages
+                .iter()
+                .position(|package| package.name == name)
+                .unwrap();
+            graph.features_of(index).to_vec()
+        };
+        assert_eq!(features("inner"), Vec::<String>::new());
+        assert_eq!(features("outer"), ["default", "std"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
