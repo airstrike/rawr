@@ -2924,7 +2924,7 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
             Representability::Constant(plan) => return walk(plan.ty(), named),
             _ => return,
         };
-        for input in signature.inputs() {
+        for input in signature.inputs().iter().chain(signature.instance()) {
             walk(input, named);
         }
         walk(signature.output(), named);
@@ -4233,9 +4233,12 @@ fn names_declared(
     };
     let ok = |ty| ty_ok(ty, declared);
     // What a callable it takes is given and gives, as `Cache::draw`'s
-    // `&mut Frame<Renderer>`, is named in the bridge too.
+    // `&mut Frame<Renderer>`, is named in the bridge too. So is the
+    // receiver's type its impl fixes, as objc2-core-foundation's `impl
+    // CFArray` fixes `CFArray<Opaque>` at a `pub(crate)` type.
     signature.inputs().iter().all(ok)
         && ok(signature.output())
+        && signature.instance().is_none_or(ok)
         && call
             .into_iter()
             .chain(crossings)
