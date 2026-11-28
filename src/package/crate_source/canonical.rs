@@ -24,7 +24,7 @@ use crate::package::polyglot::{self, Token};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 11;
+pub(crate) const FORMAT: u32 = 12;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -109,6 +109,13 @@ pub(crate) fn linked(
             } else if name == "Cargo.toml" {
                 // Cargo names a package by its manifest's real path.
                 let text = std::fs::read_to_string(&original)?;
+                let text = match text.parse::<DocumentMut>() {
+                    Ok(mut document) => {
+                        warned(&mut document);
+                        document.to_string()
+                    }
+                    Err(_) => text,
+                };
                 written(&copy, documented(&text).as_bytes())?;
             } else if copy.symlink_metadata().is_err() {
                 link(&original, &copy)?;
@@ -489,28 +496,47 @@ fn manifest(text: &str, crate_directory: &Path) -> String {
             }
         }
     }
-    // A `[lints]` level that denies or forbids warns instead, as
-    // [`relaxed`] makes an inner attribute's: the copy's generated items
-    // are written as the crate never is, and no `allow` lifts a `forbid`.
+    warned(&mut document);
+    document.to_string()
+}
+
+/// `document`, a copy's manifest, with each `[lints]` level that denies or
+/// forbids warning instead, as [`relaxed`] makes an inner attribute's: the
+/// copy's generated items are written as the crate never is, and no
+/// `allow` lifts a `forbid`.
+fn warned(document: &mut DocumentMut) {
+    let workspace = document
+        .get_mut("workspace")
+        .and_then(Item::as_table_like_mut)
+        .and_then(|workspace| workspace.get_mut("lints"))
+        .and_then(Item::as_table_like_mut);
+    if let Some(lints) = workspace {
+        warned_levels(lints);
+    }
     if let Some(lints) = document.get_mut("lints").and_then(Item::as_table_like_mut) {
-        for (_, tool) in lints.iter_mut() {
-            let Some(tool) = tool.as_table_like_mut() else {
-                continue;
+        warned_levels(lints);
+    }
+}
+
+/// `lints`, a `[lints]` table, with each level that denies or forbids
+/// warning instead.
+fn warned_levels(lints: &mut dyn TableLike) {
+    for (_, tool) in lints.iter_mut() {
+        let Some(tool) = tool.as_table_like_mut() else {
+            continue;
+        };
+        for (_, lint) in tool.iter_mut() {
+            let level = match lint.as_table_like_mut() {
+                Some(table) => table.get_mut("level"),
+                None => Some(lint),
             };
-            for (_, lint) in tool.iter_mut() {
-                let level = match lint.as_table_like_mut() {
-                    Some(table) => table.get_mut("level"),
-                    None => Some(lint),
-                };
-                if let Some(level) = level
-                    && matches!(level.as_str(), Some("deny" | "forbid"))
-                {
-                    *level = toml_edit::value("warn");
-                }
+            if let Some(level) = level
+                && matches!(level.as_str(), Some("deny" | "forbid"))
+            {
+                *level = toml_edit::value("warn");
             }
         }
     }
-    document.to_string()
 }
 
 #[cfg(test)]

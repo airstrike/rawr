@@ -136,9 +136,10 @@ fn a_child_files_own_cfg_holds_for_the_module_that_names_it() {
 /// in both of its forms, and keeps the rest.
 #[test]
 fn a_copys_manifest_lints_warn_where_they_forbid() {
-    let text = "[package]\nname = \"held\"\n\n[lints.rust]\nunsafe_code = \"forbid\"\nmissing_docs = { level = \"deny\", priority = -1 }\nunused = \"allow\"\n";
+    let text = "[package]\nname = \"held\"\n\n[workspace.lints.rust]\nunsafe_op_in_unsafe_fn = \"forbid\"\n\n[lints.rust]\nunsafe_code = \"forbid\"\nmissing_docs = { level = \"deny\", priority = -1 }\nunused = \"allow\"\n";
     let copied = super::manifest(text, std::path::Path::new("/held"));
     assert!(copied.contains("unsafe_code = \"warn\""), "{copied}");
     assert!(copied.contains("level = \"warn\""), "{copied}");
     assert!(copied.contains("unused = \"allow\""), "{copied}");
+    assert!(!copied.contains("forbid"), "{copied}");
 }
