@@ -391,7 +391,31 @@ pub(crate) fn functions(text: &str, imported: &[Derived], wanted: &dyn Fn(&str) 
     for derived in imported {
         bound.derives(derived);
     }
-    bound.written
+    readable(&bound.written)
+}
+
+/// Each binding of `written` rawr's parser reads, one function apiece: a
+/// binding whose signature names a type the parser can't read binds
+/// nothing, and the module's other bindings stay (D1120.4).
+fn readable(written: &str) -> String {
+    const START: &str = "\n#[allow(dead_code)]\nfn ";
+    let engine = crate::Engine::new_raw();
+    let mut kept = String::with_capacity(written.len());
+    let mut rest = written;
+    while !rest.is_empty() {
+        let end = rest[1..].find(START).map_or(rest.len(), |at| at + 1);
+        let (binding, after) = rest.split_at(end);
+        match engine.parse_unit(binding) {
+            Ok(_) => kept.push_str(binding),
+            Err(error) => {
+                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                    eprintln!("rawr: a binding is left out: {error}: {}", binding.trim());
+                }
+            }
+        }
+        rest = after;
+    }
+    kept
 }
 
 /// The index of `item`'s first token in `tokens`.
@@ -1122,12 +1146,14 @@ fn top_colon(written: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     /// A concrete function or struct literal whose signature has a raw
-    /// pointer binds nothing, since a program can't write the type, and
-    /// its neighbour still binds.
+    /// pointer binds nothing, since a program can't write the type, nor
+    /// does one whose signature rawr's parser can't read, and its
+    /// neighbour still binds.
     #[test]
     fn a_function_with_a_raw_pointer_binds_nothing() {
         let text = "pub fn aligned(ptr: *const (), align: usize) -> bool { true }\n\
                     pub struct Batch { pub at: *mut i32, pub count: usize }\n\
+                    pub fn odd(value: u8) -> impl ~const Clone { value }\n\
                     pub fn widened(value: u8) -> u16 { value.into() }\n";
         let bound = super::functions(text, &[], &|_| true);
         assert!(
