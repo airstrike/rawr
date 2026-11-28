@@ -37,7 +37,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 337;
+const CLASSIFIER_VERSION: u32 = 339;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -366,6 +366,10 @@ struct Context<'graph> {
     /// may fill (`regional_inputs`), read before its late-bound lifetimes
     /// are chosen.
     regional: std::cell::RefCell<Box<[u32]>>,
+    /// The type parameters of the function being classified that stand for
+    /// a function pointer input (`pointer_callables`): only a function item
+    /// coerces to one, never a closure that captures.
+    pointers: std::cell::RefCell<Box<[u32]>>,
     /// What every worker classifying the graph reads alike.
     shared: std::sync::Arc<Shared<'graph>>,
     /// While a function's output is converted: the type parameters a
@@ -1019,6 +1023,7 @@ impl<'graph> Context<'graph> {
             self_receiver: Cell::new(false),
             type_argument: Cell::new(false),
             regional: std::cell::RefCell::new(Box::default()),
+            pointers: std::cell::RefCell::new(Box::default()),
             shared,
             opaque_output: std::cell::RefCell::new(None),
             opaque_excluded: std::cell::RefCell::new(BTreeMap::new()),
@@ -10809,9 +10814,15 @@ impl<'graph> Context<'graph> {
         let pointers = self.pointer_callables(signature, generics);
         let (signature, generics) = pointers
             .as_ref()
-            .map_or((signature, generics), |(signature, generics)| {
+            .map_or((signature, generics), |(signature, generics, _)| {
                 (signature, generics)
             });
+        let pointed = self.pointers.replace(
+            pointers
+                .as_ref()
+                .map(|(.., indices)| indices.clone())
+                .unwrap_or_default(),
+        );
         let borrowed = self.borrowed_callables(signature, generics);
         let (signature, generics) = borrowed
             .as_ref()
@@ -10840,6 +10851,7 @@ impl<'graph> Context<'graph> {
             .lent_slices
             .replace(self.lends_slices(signature, generics) || self.opaque_lends_items());
         let classified = self.function_with(signature, generics, opens_copies, borrows_receiver);
+        *self.pointers.borrow_mut() = pointed;
         self.lent_slices.set(outer_slices);
         self.scope_lifetimes.set(outer_scope);
         *self.regional.borrow_mut() = regional;
@@ -11104,12 +11116,13 @@ impl<'graph> Context<'graph> {
     /// the function item it is (`convert_input`), unless it borrows at
     /// lifetimes of its own, as `fn(&Look) -> String` does: rustc reads it
     /// as `for<'a> fn(&'a Look) -> String`, and the bound is `for<'a>
-    /// Fn(&'a Look) -> String` (#966). `None` when there is none.
+    /// Fn(&'a Look) -> String` (#966). The indices of the new parameters
+    /// come with them. `None` when there is none.
     fn pointer_callables(
         &self,
         signature: &model::Signature,
         generics: &model::Generics,
-    ) -> Option<(model::Signature, model::Generics)> {
+    ) -> Option<(model::Signature, model::Generics, Box<[u32]>)> {
         fn pointer(ty: &model::Type) -> Option<&model::Signature> {
             match ty {
                 model::Type::FunctionPointer(pointer)
@@ -11150,6 +11163,7 @@ impl<'graph> Context<'graph> {
         let mut parameters = generics.parameters().cloned().collect::<Vec<_>>();
         let mut predicates = generics.predicates().cloned().collect::<Vec<_>>();
         let mut inputs = Vec::new();
+        let mut indices = Vec::new();
         for input in signature.inputs() {
             let Some(pointer) = pointer(input) else {
                 inputs.push(input.clone());
@@ -11157,6 +11171,7 @@ impl<'graph> Context<'graph> {
             };
             let index = next;
             next += 1;
+            indices.push(index);
             let parameter = model::Type::Parameter {
                 owner: owner.clone(),
                 index,
@@ -11213,6 +11228,7 @@ impl<'graph> Context<'graph> {
         Some((
             rewritten,
             model::Generics::new(parameters.into_boxed_slice(), predicates.into_boxed_slice()),
+            indices.into_boxed_slice(),
         ))
     }
 
@@ -11454,6 +11470,11 @@ impl<'graph> Context<'graph> {
             call,
             crossings,
         } = self.function_parameters(generics)?;
+        // A function pointer input takes a function item that coerces to
+        // it, as a slot is (D594), and never the closure Rawr makes, which
+        // captures the script's callable: rustc coerces only a closure that
+        // captures nothing.
+        let call = call.filter(|(parameter, ..)| !self.pointers.borrow().contains(parameter));
         // A callable an `impl Into<T>` converts from crosses as a closure
         // `T`'s `From` takes (D552.3), not as a slot.
         let crossings = if converted.is_some() {
@@ -11921,7 +11942,11 @@ impl<'graph> Context<'graph> {
                     // The output's own lifetimes are the slot's, which the
                     // runner writes; the type is converted without them.
                     let returned = self.convert_value(&late_as_static(returned)).ok()?;
-                    Some(callable::Call::new(*parameter, inputs, returned).borrowing(*borrows))
+                    Some(
+                        callable::Call::new(*parameter, inputs, returned)
+                            .borrowing(*borrows)
+                            .pointing(self.pointers.borrow().contains(parameter)),
+                    )
                 })
                 .collect::<Option<Box<[_]>>>()
                 .unwrap_or_default();

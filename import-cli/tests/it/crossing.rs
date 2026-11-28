@@ -1692,6 +1692,21 @@ fn a_literal_names_the_public_field_rawr_cannot_hold() {
     );
 }
 
+/// A value of a function pointer type, where a crate function takes a
+/// function pointer, is reported at the argument: only a named function
+/// that captures nothing fills it, by its own slot (D594), as rustc coerces
+/// only a function item. Before, the adapter passed the closure Rawr makes,
+/// which rustc refuses (E0308), as D1123's seeds of `produce` showed.
+#[test]
+fn a_function_pointer_value_for_a_crate_function_pointer_fails_at_check() {
+    let stderr = checked("pointer_value.rs");
+    assert!(stderr.contains("main.rs:13:13"), "{stderr}");
+    assert!(
+        stderr.contains("where a crate function takes a function pointer is not supported"),
+        "{stderr}"
+    );
+}
+
 /// fount's `.title("fount – system font")`: iced's `title(impl
 /// Title<State>)` is implemented for `&'static str`, so the literal lives
 /// for the program, as rustc's literals do. A view calls

@@ -48,6 +48,11 @@ pub struct Call {
     /// another thread.
     #[serde(default)]
     sent: bool,
+    /// The parameter stands for a function pointer input, as `produce(f:
+    /// fn() -> i64)` takes: only a function item coerces to it, so only a
+    /// script function's own slot fills it, never a closure Rawr makes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pointer: bool,
 }
 
 impl Call {
@@ -62,6 +67,7 @@ impl Call {
             output,
             borrows: false,
             sent: false,
+            pointer: false,
         }
     }
 
@@ -73,6 +79,18 @@ impl Call {
     pub(crate) const fn sending(mut self, sent: bool) -> Self {
         self.sent = sent;
         self
+    }
+
+    pub(crate) const fn pointing(mut self, pointer: bool) -> Self {
+        self.pointer = pointer;
+        self
+    }
+
+    /// Whether the parameter stands for a function pointer input, which
+    /// only a script function's own slot fills.
+    #[must_use]
+    pub const fn pointer(&self) -> bool {
+        self.pointer
     }
 
     /// Whether the callable is bound `Send`, so native code may call it on

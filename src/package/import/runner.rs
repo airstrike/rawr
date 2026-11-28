@@ -1409,6 +1409,9 @@ pub(crate) fn signature(
     if signature.crossing() {
         builder.crossing();
     }
+    for &position in signature.slotted() {
+        builder.slotted(position);
+    }
     for input in signature.inputs() {
         builder.try_parameter(ty(input)?)?;
     }

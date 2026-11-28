@@ -5634,6 +5634,16 @@ fn callable_signature(
     if !crossings.is_empty() {
         builder.crossing();
     }
+    // A function pointer input takes only a script function's own slot.
+    for (position, input) in signature.inputs().iter().enumerate() {
+        if crossings.iter().any(|crossing| {
+            crossing.pointer()
+                && *input == representability::convert::Type::Parameter(crossing.parameter())
+        }) && let Ok(position) = u32::try_from(position)
+        {
+            builder.slotted(position);
+        }
+    }
     let convert = |ty: &representability::convert::Type,
                    allocation: &mut rawr_import::contract::Allocation| {
         types.convert(ty, signature.parameters(), allocation)

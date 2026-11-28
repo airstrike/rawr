@@ -841,6 +841,34 @@ impl<'a> Parser<'a> {
                 .filter(|(_, _, receiver)| !*receiver)
                 .map(|(ty, _, _)| ty.clone()),
         );
+        // A function pointer input takes a function item that coerces to
+        // it, as rustc coerces one that captures nothing: a script function
+        // Rawr knows by name, by its own slot (D594). A value of a function
+        // pointer type, or a closure that captures, has no slot.
+        for &position in item.signature().slotted() {
+            let named = slots
+                .iter()
+                .any(|slot| slot.position() == position && !slot.is_closure() && !slot.is_native());
+            if !named {
+                let operation = usize::try_from(position)
+                    .ok()
+                    .and_then(|position| {
+                        operands
+                            .iter()
+                            .filter(|(_, _, receiver)| !*receiver)
+                            .nth(position)
+                    })
+                    .map_or(span, |(_, argument_span, _)| *argument_span);
+                return Err(Error::InvalidHostOperation {
+                    item: item.path().into(),
+                    reason: "passing anything but a named function that captures nothing \
+                             where a crate function takes a function pointer is not supported \
+                             in Rawr yet"
+                        .into(),
+                    operation,
+                });
+            }
+        }
         let context = self
             .imported
             .as_mut()

@@ -20,7 +20,7 @@ pub use cached::Cached;
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-const SCHEMA: u32 = 89;
+const SCHEMA: u32 = 90;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -950,6 +950,11 @@ pub struct Signature {
     /// Its callable parameters take a script function as a slot (D594).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     crossing: bool,
+    /// The inputs, by position, that only a script function's own slot
+    /// fills: a function pointer input, as `produce(f: fn() -> i64)`
+    /// takes, which no closure Rawr makes coerces to.
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    slotted: Box<[u32]>,
     /// The receiver's type a method's impl fixes, when one of its arguments
     /// holds the impl's own parameter, as `impl<T> Task<Option<T>>` fixes
     /// `Task<Option<T>>`.
@@ -2415,6 +2420,7 @@ fn runner_fixture(foreign: bool) -> Box<[u8]> {
                 scope: None,
                 lends: Box::default(),
                 crossing: false,
+                slotted: Box::default(),
                 instance: None,
                 opaques: Box::default(),
                 lengths: Box::default(),
@@ -3823,6 +3829,13 @@ impl Signature {
         self.crossing
     }
 
+    /// The inputs, by position, that only a script function's own slot
+    /// fills.
+    #[must_use]
+    pub fn slotted(&self) -> &[u32] {
+        &self.slotted
+    }
+
     /// The receiver's type a method's impl fixes, when one of its
     /// arguments holds the impl's own parameter.
     #[must_use]
@@ -4082,6 +4095,7 @@ fn written_item(
                 scope: None,
                 lends: Box::default(),
                 crossing: false,
+                slotted: Box::default(),
                 instance: None,
                 opaques: Box::default(),
                 lengths: Box::default(),
@@ -4237,6 +4251,19 @@ fn item_signature(plan: &representability::callable::Item) -> Result<Signature, 
         let calls = plan.crossings().iter().collect::<Vec<_>>();
         let mut signature = callable_signature(plan.signature(), &calls)?;
         signature.crossing = true;
+        signature.slotted = plan
+            .signature()
+            .inputs()
+            .iter()
+            .enumerate()
+            .filter(|(_, input)| {
+                calls.iter().any(|call| {
+                    call.pointer()
+                        && **input == representability::convert::Type::Parameter(call.parameter())
+                })
+            })
+            .filter_map(|(position, _)| u32::try_from(position).ok())
+            .collect();
         Ok(signature)
     }
 }
@@ -4269,6 +4296,7 @@ fn signature(source: &representability::signature::Signature) -> Result<Signatur
         scope: source.scope(),
         lends: source.lends().into(),
         crossing: false,
+        slotted: Box::default(),
         instance: fixed_instance(source)?,
         opaques: source.opaques().into(),
         lengths: lengths(&kept)?,
@@ -4491,6 +4519,7 @@ fn callable_signature(
         scope: source.scope(),
         lends: source.lends().into(),
         crossing: false,
+        slotted: Box::default(),
         instance: fixed_instance(source)?,
         opaques: source.opaques().into(),
         lengths: lengths(&kept)?,

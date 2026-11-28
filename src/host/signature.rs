@@ -16,6 +16,9 @@ pub struct Definition {
     relations: Box<[Relation]>,
     /// Its callable parameters take a script function as a slot (D594).
     crossing: bool,
+    /// The inputs, by position, that only a script function's own slot
+    /// fills: a function pointer input, which no closure coerces to.
+    slotted: Box<[u32]>,
     /// The receiver's type a method's impl fixes, in the item's type
     /// parameters, as iced's `impl<T> Task<Option<T>>` fixes `Task<Option<T>>`
     /// for its `and_then`: a receiver of another type takes another form.
@@ -258,6 +261,7 @@ pub struct Builder {
     output: Option<host::type_ref::Type>,
     relations: Vec<Relation>,
     crossing: bool,
+    slotted: Vec<u32>,
     instance: Option<host::type_ref::Type>,
     lengths: Vec<ImmutableString>,
     shown: Vec<(ImmutableString, ImmutableString)>,
@@ -274,6 +278,7 @@ impl Builder {
             output: None,
             relations: Vec::new(),
             crossing: false,
+            slotted: Vec::new(),
             instance: None,
             lengths: Vec::new(),
             shown: Vec::new(),
@@ -285,6 +290,14 @@ impl Builder {
     #[cfg(feature = "rust-import")]
     pub(crate) fn crossing(&mut self) -> &mut Self {
         self.crossing = true;
+        self
+    }
+
+    /// Mark the input at `position` as one only a script function's own
+    /// slot fills.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn slotted(&mut self, position: u32) -> &mut Self {
+        self.slotted.push(position);
         self
     }
 
@@ -404,6 +417,7 @@ impl Builder {
             output: self.output.unwrap_or_else(host::type_ref::Type::unit),
             relations: self.relations.into_boxed_slice(),
             crossing: self.crossing,
+            slotted: self.slotted.into_boxed_slice(),
             instance: self.instance.map(Box::new),
             lengths: self.lengths.into_boxed_slice(),
             shown: self.shown.into_boxed_slice(),
@@ -431,7 +445,8 @@ impl Definition {
         std::mem::size_of::<Self>()
             .checked_add(type_parameters)?
             .checked_add(parameters)?
-            .checked_add(output)
+            .checked_add(output)?
+            .checked_add(std::mem::size_of_val::<[u32]>(&self.slotted))
     }
 
     #[cfg(feature = "rust-import")]
@@ -484,6 +499,7 @@ impl Definition {
             output: self.output.try_clone()?,
             relations: self.relations.clone(),
             crossing: self.crossing,
+            slotted: self.slotted.clone(),
             instance: self
                 .instance
                 .as_ref()
@@ -499,6 +515,13 @@ impl Definition {
     #[cfg(feature = "rust-import")]
     pub(crate) const fn crossing(&self) -> bool {
         self.crossing
+    }
+
+    /// The inputs, by position, that only a script function's own slot
+    /// fills.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn slotted(&self) -> &[u32] {
+        &self.slotted
     }
 
     /// How rustc spells the type parameter `name`: `name` itself, unless
@@ -690,6 +713,7 @@ impl Definition {
             output,
             relations: self.relations.clone(),
             crossing: self.crossing,
+            slotted: self.slotted.clone(),
             instance,
             lengths: self.lengths.clone(),
             shown: self.shown.clone(),
