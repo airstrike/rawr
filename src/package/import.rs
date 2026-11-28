@@ -1101,13 +1101,22 @@ fn refused_binding(
         start.line().unwrap_or(1),
         start.position().unwrap_or(1),
     );
+    let refused_import;
     let items = match super::crate_source::bound::bound_item(text, at) {
         Some(item) => vec![item],
         None => {
             let (path, _) = diagnostic_path(error)?;
             let path = path.split('<').next().unwrap_or(&path);
             let name = path.rsplit("::").next().unwrap_or(path);
-            super::crate_source::bound::items_writing(text, name)
+            let writing = super::crate_source::bound::items_writing(text, name);
+            // An import of the module's own that no binding's name explains,
+            // as glam's `use core::arch::aarch64::*;`, is refused itself.
+            refused_import = super::crate_source::generic::refused_import(text, at)
+                .filter(|_| writing.is_empty());
+            match &refused_import {
+                Some(import) => vec![import.as_str()],
+                None => writing,
+            }
         }
     };
     if items.is_empty() || !super::crate_source::prepared::refuse(&bindings.file, module, &items) {

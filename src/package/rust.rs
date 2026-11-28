@@ -696,11 +696,34 @@ fn opened_crates(
             path: root.clone(),
             source: error,
         };
-        let instrumented = packages
+        // A pinned copy is a function of its original's content and the
+        // copy's format, which its pins name, and each pin is written once
+        // its copy is whole: a tree whose every package holds its pin is
+        // the copy already, and isn't instrumented again.
+        let pins = packages
             .iter()
-            .flat_map(|package| super::crate_source::canonical::instrumented(&package.directory))
-            .collect();
-        super::crate_source::canonical::linked(&root, &destination, &instrumented).map_err(io)?;
+            .map(|package| {
+                let file = destination
+                    .join(package.directory.strip_prefix(&root).ok()?)
+                    .join(rawr_import::cargo::unit::PIN_FILE);
+                Some((file, pin(package, lock.as_deref())?))
+            })
+            .collect::<Option<Vec<_>>>();
+        let whole = pins.as_ref().is_some_and(|pins| {
+            pins.iter().all(|(file, pin)| {
+                std::fs::read_to_string(file).ok().as_deref() == Some(pin.as_str())
+            })
+        });
+        if !whole {
+            let instrumented = packages
+                .iter()
+                .flat_map(|package| {
+                    super::crate_source::canonical::instrumented(&package.directory)
+                })
+                .collect();
+            super::crate_source::canonical::linked(&root, &destination, &instrumented)
+                .map_err(io)?;
+        }
         // Every package of the tree comes from the copy, so a sibling its
         // manifest names by a workspace path is the one its other
         // dependents use.

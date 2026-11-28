@@ -105,6 +105,10 @@ pub(crate) struct Graph {
     /// Each file read so far, as its package's features select its items,
     /// with its stamp when it was read.
     texts: RefCell<BTreeMap<PathBuf, Read>>,
+    /// The files of [`Graph::texts`] a path package holds: a registry or
+    /// git package's files are its pinned source and never change, so only
+    /// these are stamped again ([`Graph::keep_current_texts`]).
+    changing: RefCell<Vec<PathBuf>>,
     /// Each name looked up in a module so far: what it names, `None` while
     /// the lookup is under way, so a cycle of globs ends.
     children: RefCell<BTreeMap<Lookup, Option<Module>>>,
@@ -695,6 +699,7 @@ impl Graph {
             nodes,
             root: json["resolve"]["root"].as_str()?.to_owned(),
             texts: RefCell::new(BTreeMap::new()),
+            changing: RefCell::new(Vec::new()),
             children: RefCell::new(BTreeMap::new()),
             parsed: RefCell::new(BTreeMap::new()),
             definitions: RefCell::new(BTreeMap::new()),
@@ -725,12 +730,15 @@ impl Graph {
     /// Forgets the texts of files that changed since they were read, and
     /// with them what was found in any text, which may follow them.
     fn keep_current_texts(&self) {
+        let texts = self.texts.borrow();
         let changed = self
-            .texts
+            .changing
             .borrow()
             .iter()
-            .any(|(file, (was, _))| stamp(file) != *was);
+            .any(|file| texts.get(file).is_none_or(|(was, _)| stamp(file) != *was));
+        drop(texts);
         if changed {
+            self.changing.borrow_mut().clear();
             self.texts.borrow_mut().clear();
             self.children.borrow_mut().clear();
             self.parsed.borrow_mut().clear();
@@ -799,6 +807,9 @@ impl Graph {
         let read = stamp(file);
         let text: Rc<str> =
             polyglot::cfg_resolved(&std::fs::read_to_string(file).ok()?, &features).into();
+        if self.packages[package].source.is_none() {
+            self.changing.borrow_mut().push(file.to_path_buf());
+        }
         self.texts
             .borrow_mut()
             .insert(file.to_path_buf(), (read, Rc::clone(&text)));

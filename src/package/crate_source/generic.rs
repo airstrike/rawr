@@ -86,6 +86,68 @@ pub(crate) fn without_reexports(text: &str) -> String {
     kept
 }
 
+/// The name a prepared module's `use` that rawr's check refused is kept
+/// by (D1120.4), an import it can't resolve that no binding's text holds,
+/// as glam's `use core::arch::aarch64::*;`: `use` and its tree, written
+/// with no spaces. One that starts at a crate's name names the same in
+/// every module, so it is refused in each ([`without_refused_imports`]);
+/// one that starts at `crate`, `self` or `super` only in its own.
+pub(crate) fn refused_import(text: &str, at: usize) -> Option<String> {
+    use super::super::polyglot::Token;
+    let tokens = super::super::polyglot::placed(text);
+    let item = super::super::polyglot::module_items(text, &tokens)
+        .into_iter()
+        .find(|item| item.keyword == "use" && item.bytes.contains(&at))?;
+    let mut tree = String::new();
+    for (token, _) in tokens.iter().filter(|(_, at)| item.bytes.contains(at)) {
+        match token {
+            Token::Ident(name, _) => {
+                if tree.ends_with(|last: char| last.is_alphanumeric() || last == '_') {
+                    tree.push(' ');
+                }
+                tree.push_str(name);
+            }
+            Token::Punct(byte) => tree.push(char::from(*byte)),
+            _ => {}
+        }
+    }
+    // The item's attributes and visibility come before its keyword.
+    let tree = &tree[tree.find("use")?..];
+    let own = ["use crate", "use self", "use super"]
+        .iter()
+        .any(|start| tree.starts_with(start));
+    Some(if own {
+        format!("{tree}@{}", item.bytes.start)
+    } else {
+        tree.to_owned()
+    })
+}
+
+/// `text` with each `use` blank, but its line breaks, that `refused` says
+/// rawr's check refused ([`refused_import`]): the module's bindings take
+/// their names from its other imports, and a binding that needed the
+/// refused one fails and is refused on its own.
+pub(crate) fn without_refused_imports(text: &str, refused: &dyn Fn(&str) -> bool) -> String {
+    let tokens = super::super::polyglot::placed(text);
+    let mut kept = text.to_owned();
+    for item in super::super::polyglot::module_items(text, &tokens) {
+        if item.keyword != "use"
+            || !refused_import(text, item.bytes.start).is_some_and(|name| refused(&name))
+        {
+            continue;
+        }
+        let blank = text[item.bytes.clone()]
+            .chars()
+            .map(|character| match character {
+                '\n' | '\r' => character.to_string(),
+                _ => " ".repeat(character.len_utf8()),
+            })
+            .collect::<String>();
+        kept.replace_range(item.bytes.clone(), &blank);
+    }
+    kept
+}
+
 /// `text`, a prepared module's program text, with each `use` blank whose
 /// names the rest of the text never writes: its items are native, so an
 /// import none of its bindings name does nothing, and one of an item its
@@ -174,6 +236,29 @@ fn joined<S: AsRef<str>>(path: &[S]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The import a check refused, which no binding's text holds, is gone
+    /// from the module's text, its line kept, and the others stay.
+    #[test]
+    fn a_refused_import_is_blank() {
+        let text = "use core::arch::aarch64::*;\nuse super::Near;\npub struct V(u8);\n";
+        assert_eq!(
+            super::refused_import(text, 10).as_deref(),
+            Some("use core::arch::aarch64::*;")
+        );
+        assert_eq!(
+            super::refused_import(text, 30).as_deref(),
+            Some("use super::Near;@28")
+        );
+        assert_eq!(super::refused_import(text, 50), None);
+        let kept =
+            super::without_refused_imports(text, &|name| name == "use core::arch::aarch64::*;");
+        assert_eq!(kept.len(), text.len());
+        assert_eq!(
+            kept.lines().map(str::trim).collect::<Vec<_>>(),
+            ["", "use super::Near;", "pub struct V(u8);"]
+        );
+    }
+
     /// A prepared module keeps an import its bindings name and a glob,
     /// and drops the rest.
     #[test]

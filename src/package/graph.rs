@@ -1821,6 +1821,14 @@ impl<'a> Builder<'a> {
             let registry = Some(registry.as_slice());
             #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
             let registry = None;
+            // An import rawr's check refused is gone from both forms: one
+            // from a crate's name from every module, as it names the same
+            // in each.
+            let selected =
+                super::crate_source::generic::without_refused_imports(&selected, &|import| {
+                    prepared.refused_anywhere(import)
+                        || at.as_ref().is_some_and(|at| prepared.refused(at, import))
+                });
             let selected = if kept {
                 selected
             } else {

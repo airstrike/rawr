@@ -124,6 +124,12 @@ impl Prepared {
             .is_some_and(|names| names.contains(name))
     }
 
+    /// Whether some module's refusals hold `name`, an import that names the
+    /// same in every module (`generic::refused_import`).
+    pub(crate) fn refused_anywhere(&self, name: &str) -> bool {
+        !name.contains('@') && self.refused.values().any(|names| names.contains(name))
+    }
+
     /// Whether a module binds the type `name`.
     pub(crate) fn binds_type(&self, name: &str) -> bool {
         self.modules.values().any(|names| names.contains(name))

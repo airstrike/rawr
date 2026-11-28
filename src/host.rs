@@ -1428,21 +1428,35 @@ impl Registry {
             path.segments().len() == module.segments().len() + 1
                 && path.segments().starts_with(module.segments())
         };
+        // Each table is sorted by path, so the paths below `module` are
+        // one run of it.
+        let aliases = below(&self.aliases, |(alias, _)| alias, module);
         #[allow(unused_mut)]
-        let mut candidates = self
-            .modules
+        let mut candidates = below(&self.modules, |path| path, module)
             .iter()
-            .chain(self.types.iter().map(type_def::Definition::path_ref))
-            .chain(self.items.iter().map(item::Definition::path_ref))
             .chain(
-                self.aliases
+                below(&self.types, type_def::Definition::path_ref, module)
+                    .iter()
+                    .map(type_def::Definition::path_ref),
+            )
+            .chain(
+                below(&self.items, item::Definition::path_ref, module)
+                    .iter()
+                    .map(item::Definition::path_ref),
+            )
+            .chain(
+                aliases
                     .iter()
                     .filter(|(_, target)| is_builtin_alias_target(target))
                     .map(|(alias, _)| alias),
             )
-            .chain(self.type_aliases.iter().map(facade::TypeAlias::path))
             .chain(
-                self.aliases
+                below(&self.type_aliases, facade::TypeAlias::path, module)
+                    .iter()
+                    .map(facade::TypeAlias::path),
+            )
+            .chain(
+                aliases
                     .iter()
                     .filter(|(alias, _)| inside(alias))
                     .filter(|(alias, _)| self.enum_variant(&alias.to_string()).is_some())
@@ -2131,6 +2145,15 @@ pub(crate) fn through_reexports(
         let (alias, module) = &reexports[index];
         through = current.rebase(alias, module);
     }
+}
+
+/// The run of `sorted`, a table sorted by each entry's `path`, whose paths
+/// are below `module`: a path's descendants sort together after it.
+fn below<'a, T>(sorted: &'a [T], path: impl Fn(&T) -> &path::Path, module: &path::Path) -> &'a [T] {
+    let start = sorted.partition_point(|entry| path(entry) <= module);
+    let rest = &sorted[start..];
+    let end = rest.partition_point(|entry| path(entry).segments().starts_with(module.segments()));
+    &rest[..end]
 }
 
 fn item_group<'a>(
