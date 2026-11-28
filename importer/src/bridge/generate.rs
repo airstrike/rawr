@@ -19720,6 +19720,13 @@ fn render_builder_constructor(
 }
 
 fn rust_path(plan: &Plan) -> String {
+    // Rust spells a keyword segment raw, as naga's `valid::r#type`.
+    raw_path(&unraw_rust_path(plan))
+}
+
+/// [`rust_path`] before its keyword segments are spelled raw: the key the
+/// facade's paths are found by.
+fn unraw_rust_path(plan: &Plan) -> String {
     let mut path = String::from(plan.export().root_alias());
     for segment in plan.export().path() {
         path.push_str("::");
