@@ -237,6 +237,10 @@ impl Graph {
                 declared(&routed).then(|| routed.join("::"))
             });
             for glob in globs {
+                // The glob's module itself, which rustc resolves the glob
+                // to though no name below it is used, as a module whose
+                // every binding was refused (D1120.4).
+                paths.push(glob.clone());
                 paths.extend(demand.names.iter().map(|name| format!("{glob}::{name}")));
                 paths.extend(
                     demand
