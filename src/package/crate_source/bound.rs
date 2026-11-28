@@ -443,6 +443,78 @@ pub(crate) fn forwarder_names(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Each of `prepared`'s members of an inherent impl of `text`
+/// (`impl#N::name`, as [`functions`] names them) as the path through its
+/// type that rustc resolves it by, `Ty::name` for `impl Ty { fn name }`,
+/// so a demand reads that one name of the type (D1127.2). A trait impl's
+/// member, and one of an impl whose type is no path, gives none.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn inherent_members<'a>(
+    text: &str,
+    prepared: impl Iterator<Item = &'a str>,
+) -> Vec<String> {
+    let tokens = polyglot::placed(text);
+    let owners = polyglot::module_items(text, &tokens)
+        .iter()
+        .filter(|item| item.keyword == "impl")
+        .map(|item| inherent_owner(&tokens[item.header.clone()]))
+        .collect::<Vec<_>>();
+    prepared
+        .filter_map(|member| {
+            let (at, name) = member.strip_prefix("impl#")?.split_once("::")?;
+            let owner = owners.get(at.parse::<usize>().ok()?)?.as_deref()?;
+            Some(format!("{owner}::{name}"))
+        })
+        .collect()
+}
+
+/// The type path an inherent impl whose header is `header` is for
+/// (`a::Ty` of `impl<'a> a::Ty<'a>`), or `None` for a trait impl or a type
+/// that is no path, as `dyn Any`.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn inherent_owner(header: &[(Token<'_>, usize)]) -> Option<String> {
+    let mut rest = header;
+    // The impl's own parameters.
+    if rest
+        .first()
+        .is_some_and(|(token, _)| *token == Token::Punct(b'<'))
+    {
+        let mut depth = 0_usize;
+        let mut arrow = false;
+        let close = rest.iter().position(|(token, _)| {
+            match token {
+                Token::Punct(b'<') => depth += 1,
+                // The `>` of `->` closes nothing.
+                Token::Punct(b'>') if !arrow => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            arrow = *token == Token::Punct(b'-');
+            depth == 0
+        })?;
+        rest = &rest[close + 1..];
+    }
+    let end = rest
+        .iter()
+        .position(|(token, _)| matches!(token, Token::Ident("where", _)))
+        .unwrap_or(rest.len());
+    if rest[..end]
+        .iter()
+        .any(|(token, _)| matches!(token, Token::Ident("for", _)))
+    {
+        return None;
+    }
+    let mut path = String::new();
+    for (token, _) in &rest[..end] {
+        match token {
+            Token::Ident("dyn" | "impl", _) => return None,
+            Token::Ident(name, _) => path.push_str(name),
+            Token::Punct(b':') => path.push(':'),
+            _ => break,
+        }
+    }
+    (!path.is_empty() && !path.ends_with(':')).then_some(path)
+}
+
 /// The item the binding function that holds byte `at` of `text`, a
 /// prepared module's program text, binds (`functions`). `None` when `at`
 /// is in no binding.
@@ -1525,5 +1597,29 @@ mod tests {
             super::items_writing(&written, "Retained"),
             ["Retained", "impl#0::count"]
         );
+    }
+    /// A prepared inherent member is demanded through its type, and a
+    /// trait impl's member through no path of it (D1127.2).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_prepared_inherent_member_is_its_types_path() {
+        let text = "pub struct Clipboard;\n\
+                    impl Clipboard { pub fn new() -> Self { Clipboard } }\n\
+                    impl Default for Clipboard { fn default() -> Self { Clipboard } }\n\
+                    impl<'a> view::Set<'a> where Self: Sized { pub fn text(&self) {} }\n\
+                    impl dyn Any { pub fn is(&self) -> bool { true } }\n";
+        let members = super::inherent_members(
+            text,
+            [
+                "Clipboard",
+                "impl#0::new",
+                "impl#1::default",
+                "impl#2::text",
+                "impl#3::is",
+                "impl#9::gone",
+            ]
+            .into_iter(),
+        );
+        assert_eq!(members, ["Clipboard::new", "view::Set::text"]);
     }
 }

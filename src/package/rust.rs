@@ -269,6 +269,28 @@ impl Graph {
                 );
             }
         }
+        // Each prepared inherent member through its type, where rustc
+        // resolves the type from the module (D1127.2).
+        for (module, demand) in entry.crate_source_demands() {
+            for member in &demand.members {
+                let written = member.split("::").map(str::to_owned).collect::<Vec<_>>();
+                let path = match crate_source_seed(entry, module, &written) {
+                    Some(routed) => routed
+                        .iter()
+                        .map(|segment| segment.as_str())
+                        .collect::<Vec<_>>()
+                        .join("::"),
+                    None => format!(
+                        "{}::{}",
+                        demand.own,
+                        member.strip_prefix("self::").unwrap_or(member)
+                    ),
+                };
+                if declared(&path.split("::").collect::<Vec<_>>()) {
+                    paths.push(Demanded::new(path, Level::Headers));
+                }
+            }
+        }
         // Each generic item the linked crates' generic bodies reach, so a
         // save that runs one of their modules from source names no path
         // the runner's API wasn't resolved for (D1120.5).
@@ -358,12 +380,25 @@ pub(crate) struct CrateModuleDemand {
     globs: Box<[String]>,
     names: Box<[String]>,
     relative: Box<[String]>,
+    /// The program's path to the module itself.
+    own: String,
+    /// Each prepared inherent member as its impl writes its type,
+    /// `Ty::name`.
+    members: Box<[String]>,
 }
 
 impl CrateModuleDemand {
     /// The demand of `text`, a crate module's prepared program text, whose
-    /// prepared items are `prepared` (an impl's member as `impl#N::name`).
-    pub(crate) fn of<'a>(text: &'a str, prepared: impl Iterator<Item = &'a str>) -> Self {
+    /// prepared items are `prepared`, and whose prepared inherent members
+    /// are `members` (`Ty::name`, `bound::inherent_members`) at the
+    /// module's path `own`. An impl's member, `impl#N::name`, names no path
+    /// of its own.
+    pub(crate) fn of<'a, S: AsRef<str>>(
+        text: &'a str,
+        prepared: impl Iterator<Item = &'a str>,
+        own: &[S],
+        members: Vec<String>,
+    ) -> Self {
         let mut globs = Vec::new();
         let mut relative = Vec::new();
         for path in seed::paths(text) {
@@ -389,6 +424,8 @@ impl CrateModuleDemand {
             globs: globs.into_boxed_slice(),
             names: names.into_iter().collect(),
             relative: relative.into_boxed_slice(),
+            own: own.iter().map(AsRef::as_ref).collect::<Vec<_>>().join("::"),
+            members: members.into_boxed_slice(),
         }
     }
 }

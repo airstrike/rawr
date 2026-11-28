@@ -1959,9 +1959,18 @@ impl<'a> Builder<'a> {
                     // through the registry glob by names no text writes, as a
                     // private struct's literal, so both forms demand each.
                     let forwarders = super::crate_source::bound::forwarder_names(&selected);
+                    // Each prepared inherent member through its type at the
+                    // module's own path, so the demand reads that one name
+                    // of it (D1127.2).
+                    let members = super::crate_source::bound::inherent_members(
+                        &selected,
+                        names.iter().map(String::as_str),
+                    );
                     super::rust::CrateModuleDemand::of(
                         form,
                         names.iter().chain(&forwarders).map(String::as_str),
+                        &path,
+                        members,
                     )
                 }
                 super::crate_source::generic::Bindings::Left => Default::default(),
