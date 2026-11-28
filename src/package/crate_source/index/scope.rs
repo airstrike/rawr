@@ -186,18 +186,21 @@ impl Crates {
         (packages, items.into_iter().collect())
     }
 
-    /// Each module the program's direct dependencies let it name, with
-    /// every path it names it by, shortest first (D1123.1): a dependency's
-    /// root by the dependency's name, and below each such module every
-    /// public module a `mod`, a public `use` or a public glob binds there,
-    /// as rustc resolves the name. iced's `widget::container` is
-    /// iced_widget's `container` through iced's `pub use iced_widget::*`.
-    pub(crate) fn spellings(&self) -> BTreeMap<ModuleId, Vec<Vec<String>>> {
+    /// Each module the program can name from the roots of `named`, each a
+    /// package's index with the name the program gives its root, with every
+    /// path it names it by, shortest first (D1123.1): a root by its name,
+    /// and below each such module every public module a `mod`, a public
+    /// `use` or a public glob binds there, as rustc resolves the name.
+    /// iced's `widget::container` is iced_widget's `container` through
+    /// iced's `pub use iced_widget::*`.
+    pub(crate) fn spellings(
+        &self,
+        named: impl IntoIterator<Item = (String, usize)>,
+    ) -> BTreeMap<ModuleId, Vec<Vec<String>>> {
         let mut spelled = BTreeMap::<ModuleId, Vec<Vec<String>>>::new();
-        let mut pending = self
-            .graph
-            .dependencies_of(self.root)
-            .map(|(name, index)| (self.root_of(index), vec![name.to_owned()]))
+        let mut pending = named
+            .into_iter()
+            .map(|(name, index)| (self.root_of(index), vec![name]))
             .collect::<std::collections::VecDeque<_>>();
         while let Some((module, path)) = pending.pop_front() {
             let paths = spelled.entry(module).or_default();

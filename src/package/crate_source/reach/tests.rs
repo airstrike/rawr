@@ -153,10 +153,15 @@ fn the_configured_walk_reaches_what_no_program_names() {
 fn a_module_is_spelled_by_each_path_a_dependency_names_it_by() {
     let root = fixture("spellings", "fn main() {}\n");
     let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let program = graph.root_package().unwrap();
+    let named = graph
+        .dependencies_of(program)
+        .map(|(name, index)| (name.to_owned(), index))
+        .collect::<Vec<_>>();
     let file = root.join("src/main.rs");
     let crates = Crates::new(graph, &[(Vec::new(), file, "fn main() {}\n")], None).unwrap();
     let spellings = crates
-        .spellings()
+        .spellings(named)
         .into_iter()
         .map(|(module, paths)| {
             let package = crates.package(module.package);

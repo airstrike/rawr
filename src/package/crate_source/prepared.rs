@@ -22,8 +22,9 @@ use crate::ImmutableString;
 /// The format of a prepared set's file, which [`key`] covers. Format 10
 /// seeds every item the direct dependencies make nameable (D1127.5),
 /// format 11 refuses a binding's miss only after its demand (D1127.3), and
-/// format 12 keeps each module's other spellings (D1123.1).
-const FORMAT: u32 = 12;
+/// format 12 keeps each module's other spellings (D1123.1), and format 13
+/// spells them from the crates named by a hidden dependency too.
+const FORMAT: u32 = 13;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
@@ -162,9 +163,23 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
         }
     }
     // Each other path the program names a module of the set by, through
-    // its direct dependencies' re-exports, as the path its items are
-    // bound at: a save may name them through either (D1123.1).
-    for (module, spellings) in crates.spellings() {
+    // the re-exports of its direct dependencies and of each crate it names
+    // by its hidden dependency, as the path its items are bound at: a save
+    // and a body run from source may name them through either (D1123.1),
+    // as `iced::widget::container` and iced_widget's `core::layout` do.
+    let named = graph
+        .dependencies_of(root)
+        .map(|(name, index)| (name.to_owned(), index))
+        .chain(
+            roots
+                .iter()
+                .filter(|(_, crate_root)| !direct.contains(crate_root.as_str()))
+                .map(|(index, crate_root)| {
+                    (super::located::hidden_name(crate_root).to_string(), *index)
+                }),
+        )
+        .collect::<Vec<_>>();
+    for (module, spellings) in crates.spellings(named) {
         let Some(crate_root) = roots.get(&module.package) else {
             continue;
         };
