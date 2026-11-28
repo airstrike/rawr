@@ -24,7 +24,7 @@ use crate::package::polyglot::{self, Token};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 15;
+pub(crate) const FORMAT: u32 = 16;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -200,13 +200,15 @@ pub(crate) fn instrumented(directory: &Path) -> BTreeMap<PathBuf, String> {
 }
 
 /// The path of each module of `package` another crate can't name, as
-/// rustc resolves it: one its parent declares other than `pub`, unless the
-/// parent re-exports it whole by a public glob (`mod helpers; pub use
-/// helpers::*;`), or a child of such a module.
+/// rustc resolves it: one its parent declares other than `pub`, or a child
+/// of such a module. A parent's public glob of it (`mod helpers; pub use
+/// helpers::*;`) gives its items, not its name: cosmic-text's `edit` is
+/// globbed into the root and `edit::editor` into `edit`, and a program
+/// module of `editor` reaches its items through the registry.
 fn unnamed(package: &Package) -> std::collections::BTreeSet<Vec<String>> {
     let mut unnamed = std::collections::BTreeSet::new();
     for (index, module) in package.modules.iter().enumerate() {
-        let (Some(parent), Some(name)) = (module.parent, module.path.last()) else {
+        let Some(parent) = module.parent else {
             continue;
         };
         let parent = &package.modules[parent];
@@ -215,13 +217,7 @@ fn unnamed(package: &Package) -> std::collections::BTreeSet<Vec<String>> {
                 && item.module == Some(index)
                 && item.visibility == Visibility::Public
         });
-        let globbed = parent.imports.iter().any(|import| {
-            import.bound.is_none()
-                && import.visibility == Visibility::Public
-                && matches!(import.path.as_slice(), [only] if only == name)
-                    | matches!(import.path.as_slice(), [this, only] if this == "self" && only == name)
-        });
-        if unnamed.contains(&parent.path) || !(declared || globbed) {
+        if unnamed.contains(&parent.path) || !declared {
             unnamed.insert(module.path.clone());
         }
     }

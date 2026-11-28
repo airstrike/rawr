@@ -313,12 +313,16 @@ pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Locate
         .filter(|other| other.source.is_some() && other.source == package.source)
         .cloned()
         .collect();
-    let mount = graph
+    let mount: Option<Box<[ImmutableString]>> = graph
         .globbed_privately(&module)
         .then(|| path[..path.len() - 1].into());
+    // A module globbed into its parent is named where the parent is, which
+    // may be private too, as arboard's `mod platform;` holding `mod osx;
+    // pub use osx::*;` is.
+    let nameable = graph.nameable(mount.as_deref().unwrap_or(path));
     Some(Located {
         features: graph.features(module.package).to_vec(),
-        nameable: mount.is_some() || graph.nameable(path),
+        nameable,
         mount,
         named,
         direct,
