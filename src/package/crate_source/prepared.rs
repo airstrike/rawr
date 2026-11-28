@@ -63,8 +63,9 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
     let file = crate::package::manifest::script::home()
         .join("prepared")
         .join(key(&graph, &within));
+    let refusals = file.with_extension("refused");
     if let Ok(text) = std::fs::read_to_string(&file) {
-        return read(&text);
+        return without_refused(read(&text), refusals);
     }
     let started = std::time::Instant::now();
     let Some(crates) = Crates::new(graph.clone(), &program.modules(), None) else {
@@ -172,7 +173,60 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::write(&partial, written(&prepared)))
         .and_then(|()| std::fs::rename(&partial, &file));
+    without_refused(prepared, refusals)
+}
+
+/// `prepared` without the items its configuration's check refused, kept in
+/// `refusals` ([`refuse`]).
+fn without_refused(mut prepared: Prepared, refusals: std::path::PathBuf) -> Prepared {
+    if let Ok(text) = std::fs::read_to_string(&refusals) {
+        let refused = read(&text);
+        for (module, names) in &refused.modules {
+            if let Some(kept) = prepared.modules.get_mut(module) {
+                kept.retain(|name| !names.contains(name));
+            }
+        }
+        prepared.refused = refused.modules;
+    }
+    prepared.refusals = Some(refusals);
     prepared
+}
+
+/// Keep in `refusals` each of `names`, items of the prepared module at
+/// `module` that rawr's check refused (D1120.4): the configuration's next
+/// check binds none of them. Whether one wasn't kept already.
+pub(crate) fn refuse(refusals: &Path, module: &[ImmutableString], names: &[&str]) -> bool {
+    use std::io::Write as _;
+    let known = std::fs::read_to_string(refusals)
+        .map(|text| read(&text))
+        .unwrap_or_default();
+    let fresh = names
+        .iter()
+        .filter(|name| {
+            !known
+                .modules
+                .get(module)
+                .is_some_and(|known| known.contains(**name))
+        })
+        .collect::<BTreeSet<_>>();
+    if fresh.is_empty() {
+        return false;
+    }
+    let mut refused = Prepared::default();
+    refused.modules.insert(
+        module.into(),
+        fresh.into_iter().map(|name| (*name).to_owned()).collect(),
+    );
+    let lines = written(&refused);
+    refusals
+        .parent()
+        .is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
+        && std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(refusals)
+            .and_then(|mut file| file.write_all(lines.as_bytes()))
+            .is_ok()
 }
 
 /// The type the `at`th impl of the module at `module` of the package at
@@ -308,4 +362,30 @@ fn read(text: &str) -> Prepared {
             .insert(name.to_owned());
     }
     prepared
+}
+
+#[cfg(test)]
+mod tests {
+    /// An item the check refused is bound no more in its configuration,
+    /// and refusing it again adds nothing (D1120.4).
+    #[test]
+    fn a_refused_item_is_bound_no_more() {
+        let directory =
+            std::env::temp_dir().join(format!("rawr-prepared-refused-{}", std::process::id()));
+        let refusals = directory.join("set.refused");
+        let _ = std::fs::remove_file(&refusals);
+        let module = ["objc2".into(), "__macro_helpers".into()];
+        let mut prepared =
+            super::read("objc2::__macro_helpers\tAllocFamily\nobjc2::__macro_helpers\tretain\n");
+        assert!(super::refuse(&refusals, &module, &["AllocFamily"]));
+        assert!(!super::refuse(&refusals, &module, &["AllocFamily"]));
+        prepared = super::without_refused(prepared, refusals.clone());
+        assert_eq!(
+            prepared.modules[&module[..]].iter().collect::<Vec<_>>(),
+            ["retain"]
+        );
+        assert!(prepared.refused(&module, "AllocFamily"));
+        assert_eq!(prepared.refusals.as_deref(), Some(refusals.as_path()));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 }

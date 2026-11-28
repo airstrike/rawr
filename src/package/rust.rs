@@ -168,6 +168,12 @@ impl Graph {
                 None => std::collections::BTreeSet::new(),
             };
             for path in seed::paths(source.text()) {
+                // A crate module's appended globs would demand every item
+                // of its module, registry child and public items. What it
+                // names below them is demanded instead, below.
+                if opened.is_some() && path.last().is_some_and(|last| last == "*") {
+                    continue;
+                }
                 if let Some(module) = opened {
                     let own = path
                         .first()
@@ -208,6 +214,29 @@ impl Graph {
                 if declared(&segments) && !registry {
                     paths.push(segments.join("::"));
                 }
+            }
+        }
+        // What each crate module's program module names below its globs,
+        // read from its prepared form, so a module demands the same paths
+        // whether it is prepared or runs from source (D1122.2).
+        for demand in entry.crate_source_demands() {
+            for glob in demand
+                .globs
+                .iter()
+                .filter(|glob| declared(&glob.split("::").collect::<Vec<_>>()))
+            {
+                paths.extend(demand.names.iter().map(|name| format!("{glob}::{name}")));
+                paths.extend(
+                    demand
+                        .relative
+                        .iter()
+                        .filter(|path| {
+                            path.split("::")
+                                .next()
+                                .is_some_and(|first| !self.rust_declares(first))
+                        })
+                        .map(|path| format!("{glob}::{path}")),
+                );
             }
         }
         // Each generic item the linked crates' generic bodies reach, so a
@@ -292,6 +321,53 @@ fn crate_paths(ty: &str) -> impl Iterator<Item = String> + '_ {
     .filter_map(|path| path.strip_prefix("crate::"))
     .filter(|path| !path.is_empty())
     .map(str::to_owned)
+}
+
+/// What a crate module's program module demands below the globs its text
+/// ends with (`crate_source::generic::text`), read from its prepared form,
+/// which binds the module's prepared items and holds none of its generic
+/// items: each glob's module, each prepared item's name and each name its
+/// bindings write, and each path it writes from a name of its own, as
+/// `cache::LookupCache` goes through a child module. Computed once per
+/// load, the same for the module run from source as prepared.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct CrateModuleDemand {
+    globs: Box<[String]>,
+    names: Box<[String]>,
+    relative: Box<[String]>,
+}
+
+impl CrateModuleDemand {
+    /// The demand of `text`, a crate module's prepared program text, whose
+    /// prepared items are `prepared` (an impl's member as `impl#N::name`).
+    pub(crate) fn of<'a>(text: &'a str, prepared: impl Iterator<Item = &'a str>) -> Self {
+        let mut globs = Vec::new();
+        let mut relative = Vec::new();
+        for path in seed::paths(text) {
+            if path.last().is_some_and(|last| last == "*") {
+                globs.push(path[..path.len() - 1].join("::"));
+            } else if path
+                .first()
+                .is_some_and(|first| !matches!(first.as_str(), "crate" | "super" | "self"))
+            {
+                relative.push(path.join("::"));
+            }
+        }
+        let names = prepared
+            .filter(|name| !name.contains('#'))
+            .chain(seed::names(text))
+            .map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>();
+        globs.sort_unstable();
+        globs.dedup();
+        relative.sort_unstable();
+        relative.dedup();
+        Self {
+            globs: globs.into_boxed_slice(),
+            names: names.into_iter().collect(),
+            relative: relative.into_boxed_slice(),
+        }
+    }
 }
 
 /// Each type or trait `text` declares at any depth, as a crate module's
@@ -1645,6 +1721,30 @@ mod seed {
         "where", "while", "yield",
     ];
 
+    /// Every name the text writes that could name an item: each
+    /// identifier but a keyword, a path's own start, or one of rawr's
+    /// own, which start with `__rawr` or are a binding's argument (`__a0`).
+    pub(super) fn names(text: &str) -> impl Iterator<Item = &str> {
+        let own = |name: &str| {
+            name.starts_with("__rawr")
+                || name
+                    .strip_prefix("__a")
+                    .is_some_and(|rest| rest.bytes().all(|byte| byte.is_ascii_digit()))
+        };
+        tokens(text)
+            .into_iter()
+            .filter_map(move |token| match token {
+                Token::Ident(name)
+                    if !KEYWORDS.contains(&name)
+                        && !matches!(name, "crate" | "self" | "super" | "Self")
+                        && !own(name) =>
+                {
+                    Some(name)
+                }
+                _ => None,
+            })
+    }
+
     /// One `a::b::c` run starting at `index`, and the index after it.
     fn path<'a>(tokens: &[Token<'a>], mut index: usize) -> (Vec<&'a str>, usize) {
         let mut segments = Vec::new();
@@ -2099,6 +2199,17 @@ mod seed {
                     "image::RgbaImage::new",
                     "image::load_from_memory",
                 ]
+            );
+        }
+
+        /// A prepared module's demand names each item its bindings write
+        /// below its globs, never a keyword or a path's own start.
+        #[test]
+        fn seed_names_each_identifier_but_keywords() {
+            let text = "fn __rawr_bind_0(a: &Shaper, __a1: u8) -> Option<Plan> { crate::Shaper::plan(a) }\n";
+            assert_eq!(
+                super::names(text).collect::<Vec<_>>(),
+                ["a", "Shaper", "u8", "Option", "Plan", "Shaper", "plan", "a"]
             );
         }
     }

@@ -19,6 +19,10 @@ pub(super) use forwarded::{cfgs, forwarders};
 /// The prefix of each function that binds a concrete item.
 pub(super) const BINDING: &str = "__rawr_bind_";
 
+/// The comment that opens each binding function after its attribute, then
+/// the item it binds ([`bound_item`]).
+const BINDS: &str = "// __rawr_binds ";
+
 /// The traits whose derives the runner binds, each with how its method is
 /// called: what it takes and gives, `{}` standing for the type.
 const DERIVES: [(&str, &str, &str); 3] = [
@@ -208,6 +212,7 @@ pub(crate) fn derived(
         text,
         written: String::new(),
         count: 0,
+        key: String::new(),
     };
     let mut impls = Vec::new();
     let mut excluded = Vec::new();
@@ -368,6 +373,7 @@ pub(crate) fn functions(text: &str, imported: &[Derived], wanted: &dyn Fn(&str) 
         text,
         written: String::new(),
         count: 0,
+        key: String::new(),
     };
     let items = polyglot::module_items(text, &tokens);
     // The module's private types, which no other crate names (D1120.3):
@@ -395,6 +401,7 @@ pub(crate) fn functions(text: &str, imported: &[Derived], wanted: &dyn Fn(&str) 
         }
         let public = public(&tokens, item);
         let named = item.name.is_some_and(wanted);
+        item.name.unwrap_or_default().clone_into(&mut bound.key);
         match item.keyword {
             "fn" if named => bound.function(&tokens, item, None, &unnamed),
             "static" if public && named => bound.static_item(&tokens, item, &unnamed),
@@ -407,7 +414,7 @@ pub(crate) fn functions(text: &str, imported: &[Derived], wanted: &dyn Fn(&str) 
             "impl" => {
                 let at = impls - 1;
                 let member = |name: &str| wanted(&format!("impl#{at}::{name}"));
-                bound.methods(&tokens, item, &unnamed, &member);
+                bound.methods(&tokens, item, &unnamed, &member, &format!("impl#{at}::"));
             }
             _ => {}
         }
@@ -425,16 +432,59 @@ pub(crate) fn functions(text: &str, imported: &[Derived], wanted: &dyn Fn(&str) 
         }
     }
     for derived in imported {
+        derived.name.clone_into(&mut bound.key);
         bound.derives(derived);
     }
     readable(&bound.written)
+}
+
+/// The item the binding function that holds byte `at` of `text`, a
+/// prepared module's program text, binds (`functions`). `None` when `at`
+/// is in no binding.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn bound_item(text: &str, at: usize) -> Option<&str> {
+    let start = text.get(..at)?.rfind(BINDS)? + BINDS.len();
+    let line = &text[start..];
+    let key = &line[..line.find('\n')?];
+    // A binding ends where the next one's attribute starts.
+    let end = text[start..]
+        .find("\n#[allow(dead_code)]\n")
+        .map_or(text.len(), |end| start + end);
+    (at < end).then_some(key)
+}
+
+/// The items of the binding functions of `text`, a prepared module's
+/// program text, that write the identifier `name` (`functions`).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn items_writing<'t>(text: &'t str, name: &str) -> Vec<&'t str> {
+    let mut items = Vec::new();
+    for (at, _) in text.match_indices(BINDS) {
+        let start = at + BINDS.len();
+        let Some(key) = text[start..]
+            .find('\n')
+            .map(|end| &text[start..start + end])
+        else {
+            continue;
+        };
+        let end = text[start..]
+            .find("\n#[allow(dead_code)]\n")
+            .map_or(text.len(), |end| start + end);
+        let body = &text[start + key.len()..end];
+        let writes = polyglot::placed(body)
+            .iter()
+            .any(|(token, _)| matches!(token, Token::Ident(written, _) if *written == name));
+        if writes && !items.contains(&key) {
+            items.push(key);
+        }
+    }
+    items
 }
 
 /// Each binding of `written` rawr's parser reads, one function apiece: a
 /// binding whose signature names a type the parser can't read binds
 /// nothing, and the module's other bindings stay (D1120.4).
 fn readable(written: &str) -> String {
-    const START: &str = "\n#[allow(dead_code)]\nfn ";
+    const START: &str = "\n#[allow(dead_code)]\n";
     let engine = crate::Engine::new_raw();
     let mut kept = String::with_capacity(written.len());
     let mut rest = written;
@@ -551,6 +601,9 @@ struct Bound<'t> {
     text: &'t str,
     written: String,
     count: usize,
+    /// The prepared item the bindings being written bind: its name, or
+    /// `impl#N::member` for an impl's member.
+    key: String,
 }
 
 impl Bound<'_> {
@@ -622,9 +675,10 @@ impl Bound<'_> {
             let binding = self.next_name();
             let signature = signature.replace("{}", &derived.name);
             let call = call.replace("{}", &derived.name);
+            let opening = self.opening();
             let _ = writeln!(
                 self.written,
-                "\n#[allow(dead_code)]\nfn {binding}{signature} {{\n    {call}\n}}"
+                "{opening}fn {binding}{signature} {{\n    {call}\n}}"
             );
         }
         for binding in &derived.impls {
@@ -639,10 +693,18 @@ impl Bound<'_> {
             return;
         };
         let binding = self.next_name();
+        let opening = self.opening();
         let _ = writeln!(
             self.written,
-            "\n#[allow(dead_code)]\nfn {binding}(value: &{name}) {{\n    let _: &{name} = value;\n}}"
+            "{opening}fn {binding}(value: &{name}) {{\n    let _: &{name} = value;\n}}"
         );
+    }
+
+    /// The attribute and the line that open a binding function: the
+    /// line names the item it binds ([`BINDS`]), which a check's failure
+    /// inside the binding refuses (D1120.4).
+    fn opening(&self) -> String {
+        format!("\n#[allow(dead_code)]\n{BINDS}{}\n", self.key)
     }
 
     fn next_name(&mut self) -> String {
@@ -708,9 +770,10 @@ impl Bound<'_> {
         };
         let discard = if binding.discarded { "let _ = " } else { "" };
         let end = if binding.discarded { ";" } else { "" };
+        let opening = self.opening();
         let _ = writeln!(
             self.written,
-            "\n#[allow(dead_code)]\nfn {name}{}({}){output} {{\n    {discard}{}({}){end}\n}}",
+            "{opening}fn {name}{}({}){output} {{\n    {discard}{}({}){end}\n}}",
             binding.lifetimes,
             binding.parameters.join(", "),
             binding.path,
@@ -881,9 +944,10 @@ impl Bound<'_> {
             return;
         }
         let binding = self.next_name();
+        let opening = self.opening();
         let _ = writeln!(
             self.written,
-            "\n#[allow(dead_code)]\nfn {binding}() -> &'static {ty} {{\n    &{name}\n}}"
+            "{opening}fn {binding}() -> &'static {ty} {{\n    &{name}\n}}"
         );
     }
 
@@ -932,21 +996,24 @@ impl Bound<'_> {
             fields.push(format!("{field_name}: {argument}"));
         }
         let binding = self.next_name();
+        let opening = self.opening();
         let _ = writeln!(
             self.written,
-            "\n#[allow(dead_code)]\nfn {binding}({}) -> {name} {{\n    {name} {{ {} }}\n}}",
+            "{opening}fn {binding}({}) -> {name} {{\n    {name} {{ {} }}\n}}",
             parameters.join(", "),
             fields.join(", "),
         );
     }
 
-    /// A call of each function of the concrete impl `item`.
+    /// A call of each function of the concrete impl `item`, each bound as
+    /// `key` then its name (`impl#N::name`).
     fn methods(
         &mut self,
         tokens: &[(Token<'_>, usize)],
         item: &ModuleItem<'_>,
         unnamed: &dyn Fn(&str) -> bool,
         wanted: &dyn Fn(&str) -> bool,
+        key: &str,
     ) {
         let Some(owner) = self.impl_owner(tokens, item) else {
             return;
@@ -956,7 +1023,11 @@ impl Bound<'_> {
         }
         let body = &tokens[item.header.end + 1..item.end];
         for method in polyglot::module_items(self.text, body) {
-            if method.keyword == "fn" && !method.generic && method.name.is_some_and(wanted) {
+            if method.keyword == "fn"
+                && !method.generic
+                && let Some(name) = method.name.filter(|name| wanted(name))
+            {
+                self.key = format!("{key}{name}");
                 self.function(body, &method, Some(&owner), unnamed);
             }
         }
@@ -1363,5 +1434,26 @@ mod tests {
         // private type is bound.
         assert!(!bound.contains("Vec"), "{bound}");
         assert!(!bound.contains("Cache"), "{bound}");
+    }
+
+    /// A failure inside a binding names the item it binds, and a name a
+    /// binding writes names each binding that writes it (D1120.4).
+    #[test]
+    fn a_bindings_failure_names_the_item_it_binds() {
+        let text = "pub type AllocFamily = MethodFamily<2>;\n\
+                    pub fn alloc() -> AllocFamily { MethodFamily }\n\
+                    pub struct Retained { pub count: usize }\n\
+                    impl Retained { pub fn count(&self) -> usize { self.count } }\n";
+        let written = super::functions(text, &[], &|_| true);
+        let at = written.find("alloc()").expect(&written);
+        assert_eq!(super::bound_item(&written, at), Some("alloc"));
+        let at = written.find("count(").expect(&written);
+        assert_eq!(super::bound_item(&written, at), Some("impl#0::count"));
+        assert_eq!(super::bound_item(&written, 0), None);
+        assert_eq!(super::items_writing(&written, "AllocFamily"), ["alloc"]);
+        assert_eq!(
+            super::items_writing(&written, "Retained"),
+            ["Retained", "impl#0::count"]
+        );
     }
 }

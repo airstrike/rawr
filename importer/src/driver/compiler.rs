@@ -136,10 +136,12 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // (#2698). Schema 108 normalizes a projection on a concrete trait reference
 // whose own arguments hold a lifetime, as `<Theme as Catalog>::Class<'_>`,
 // to the impl's value at that lifetime (#2698). Schema 110 holds those with
-// the expansion of a macro call through a hidden crate (#2290). `driver.rs`,
+// the expansion of a macro call through a hidden crate (#2290). Schema 111
+// writes a const argument's integer value without rustc's type suffix, as
+// `2` of objc2's `MethodFamily<2>` (#2698). `driver.rs`,
 // `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
 // move with it.
-const PROTOCOL_SCHEMA: u32 = 110;
+const PROTOCOL_SCHEMA: u32 = 111;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -4570,9 +4572,12 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
 
     fn ty_constant(&mut self, value: ty::Const<'tcx>, owner: DefId) -> Result<Constant, String> {
         Ok(match value.kind() {
+            // rustc writes an integer's type after it (`2_u8`). Rust code
+            // writes the value alone (`MethodFamily<2>`), as the anonymous
+            // constant's is.
             ty::ConstKind::Value(value) => Constant::Literal {
                 ty: self.budget.owned("const")?,
-                value: self.budget.formatted(format_args!("{value}"))?,
+                value: self.budget.owned(unsuffixed(&format!("{value}")))?,
             },
             ty::ConstKind::Param(parameter) => Constant::Parameter {
                 owner: self
@@ -5550,6 +5555,34 @@ fn crate_segment(tcx: TyCtxt<'_>, krate: CrateNum) -> String {
 }
 
 const CRATE_SEGMENT: &str = "__rawr_crate_";
+
+/// An integer literal `text` without the type rustc writes after it, as
+/// `2` of `2_u8` and `-1` of `-1_i32`. Any other literal is as written.
+fn unsuffixed(text: &str) -> &str {
+    let Some((value, suffix)) = text.rsplit_once('_') else {
+        return text;
+    };
+    let integer = value.strip_prefix('-').unwrap_or(value);
+    let typed = matches!(
+        suffix,
+        "u8" | "u16"
+            | "u32"
+            | "u64"
+            | "u128"
+            | "usize"
+            | "i8"
+            | "i16"
+            | "i32"
+            | "i64"
+            | "i128"
+            | "isize"
+    );
+    if typed && !integer.is_empty() && integer.bytes().all(|byte| byte.is_ascii_digit()) {
+        value
+    } else {
+        text
+    }
+}
 
 /// The paths after `$crate::` of the macro calls `source` writes,
 /// `$crate::name!` or `$crate::module::name!`, each once.

@@ -1488,6 +1488,14 @@ fn host_type(
                 inner,
             )
         }
+        // A const argument's value, as `2` of objc2's `pub type
+        // AllocFamily = MethodFamily<2>;`, as Rawr writes `MethodFamily<2>`.
+        #[cfg(feature = "rust-import")]
+        Shape::Constant(value) => path(
+            &item::type_ref::const_name(value),
+            Target::Builtin,
+            Box::default(),
+        ),
         _ => return None,
     })
 }

@@ -118,6 +118,13 @@ pub enum Error {
         /// How many instances the round found.
         count: usize,
     },
+    /// rawr's check refused prepared items' bindings in crate modules'
+    /// program modules (D1120.4): the next check binds them no more.
+    #[error("rawr's check refused {count} prepared items; check it again")]
+    PreparedRefused {
+        /// How many items it refused.
+        count: usize,
+    },
     /// A crate generic use the configuration's prepared set doesn't give
     /// and that can't run from source, in the test mode that holds the
     /// check to the prepared set alone (D1121.7, `RAWR_PREPARED_ONLY`).
@@ -293,6 +300,10 @@ impl crate::Engine {
         let crate_program = super::crate_source::interpreted::Program::of(&graph);
         #[cfg(not(target_arch = "wasm32"))]
         let crate_indexes = kept.as_deref().and_then(Kept::crate_indexes);
+        // The program modules that bind prepared items, whose failures
+        // refuse the item and check again (D1120.4).
+        #[cfg(not(target_arch = "wasm32"))]
+        let crate_bindings = graph.entry_package().crate_source_bindings(graph.sources());
         #[cfg(not(target_arch = "wasm32"))]
         let runner = kept.as_deref().and_then(Kept::runner).cloned();
         let resolved = expanded.and_then(|()| crate::resolve::package::resolve(graph, &registry));
@@ -323,6 +334,15 @@ impl crate::Engine {
                     return Err(super::Error::resolution(sources.clone(), failure)
                         .with_rust_macro_calls(unexpanded)
                         .with_rust_misses(misses));
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(refused) = refused_binding(
+                    crate_bindings.as_ref(),
+                    &sources,
+                    failure.primary.index(),
+                    &failure.error,
+                ) {
+                    return Err(refused);
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(crate_program) = &crate_program {
@@ -502,6 +522,16 @@ impl crate::Engine {
                         }
                         crate::resolve::LoweringEvidence::Unmapped(_) => None,
                     };
+                    if let Some(source) = source
+                        && let Some(refused) = refused_binding(
+                            crate_bindings.as_ref(),
+                            &sources,
+                            source.index(),
+                            resolution,
+                        )
+                    {
+                        return Err(proving(refused));
+                    }
                     if let Some(source) = source {
                         let refused = refused_instances(
                             crate_program,
@@ -1041,6 +1071,62 @@ fn next_round(
     }
     Some(super::Error::import(Error::CrateSourcesGrew {
         count: instances.len(),
+    }))
+}
+
+/// The failure that checks again once `error`, in the source at `source`
+/// of `sources`, is a failure inside a program module's binding of a
+/// prepared item (D1120.4): the item is refused for the configuration and
+/// the next check binds it no more, so one item rawr's check can't take
+/// stops no program. The binding is the one whose text holds the error's
+/// span, else each one that writes the name the error misses, as a binding
+/// that names a type through the module's glob fails at the glob. `None`
+/// when no binding is refused anew.
+#[cfg(not(target_arch = "wasm32"))]
+fn refused_binding(
+    bindings: Option<&super::crate_source::Bindings>,
+    sources: &[diagnostic::Source],
+    source: usize,
+    error: &crate::resolve::Error,
+) -> Option<super::Error> {
+    let bindings = bindings?;
+    let (_, module) = bindings
+        .modules
+        .iter()
+        .find(|(index, _)| *index == source)?;
+    let text = sources.get(source)?.text();
+    let start = error.primary_span().start();
+    let at = crate::diagnostic::offset(
+        text,
+        start.line().unwrap_or(1),
+        start.position().unwrap_or(1),
+    );
+    let items = match super::crate_source::bound::bound_item(text, at) {
+        Some(item) => vec![item],
+        None => {
+            let (path, _) = diagnostic_path(error)?;
+            let path = path.split('<').next().unwrap_or(&path);
+            let name = path.rsplit("::").next().unwrap_or(path);
+            super::crate_source::bound::items_writing(text, name)
+        }
+    };
+    if items.is_empty() || !super::crate_source::prepared::refuse(&bindings.file, module, &items) {
+        return None;
+    }
+    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+        eprintln!(
+            "rawr: rawr's check refused {} of `{}`, which the next check binds no more: {}",
+            items.join(", "),
+            module
+                .iter()
+                .map(ImmutableString::as_str)
+                .collect::<Vec<_>>()
+                .join("::"),
+            error
+        );
+    }
+    Some(super::Error::import(Error::PreparedRefused {
+        count: items.len(),
     }))
 }
 

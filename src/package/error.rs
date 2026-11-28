@@ -248,7 +248,10 @@ impl Error {
     pub const fn crate_sources_grew(&self) -> bool {
         matches!(
             self.kind,
-            Kind::Import(super::import::Error::CrateSourcesGrew { .. })
+            Kind::Import(
+                super::import::Error::CrateSourcesGrew { .. }
+                    | super::import::Error::PreparedRefused { .. }
+            )
         )
     }
 

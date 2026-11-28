@@ -166,6 +166,7 @@ pub(in crate::package::crate_source) fn forwarders(
         text,
         written: String::new(),
         count: 0,
+        key: String::new(),
     };
     let items = polyglot::module_items(text, tokens);
     let mut private = Private::of(text, tokens, &items);

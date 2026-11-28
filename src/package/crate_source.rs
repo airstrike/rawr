@@ -95,9 +95,35 @@ pub(crate) struct Prepared {
     /// runner's API wasn't resolved for, so it needs no other runner
     /// (D1120.5).
     pub(crate) paths: std::collections::BTreeSet<String>,
+    /// The file under rawr's home that holds the configuration's refused
+    /// items (`prepared::refuse`, D1120.4), none of which `modules` holds.
+    pub(crate) refusals: Option<std::path::PathBuf>,
+    /// The items the configuration's check refused, by module.
+    pub(crate) refused:
+        std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>,
+}
+
+/// The program modules of crate modules that bind prepared items, and
+/// where the configuration's refused items are kept (D1120.4).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+#[derive(Debug)]
+pub(crate) struct Bindings {
+    /// The file of refused items (`prepared::refuse`).
+    pub(crate) file: std::path::PathBuf,
+    /// Each one's source index among the graph's sources, with its crate
+    /// module's path in the prepared set.
+    pub(crate) modules: Vec<(usize, Box<[ImmutableString]>)>,
 }
 
 impl Prepared {
+    /// Whether the configuration's check refused `name` of the prepared
+    /// module at `module` (`prepared::refuse`).
+    pub(crate) fn refused(&self, module: &[ImmutableString], name: &str) -> bool {
+        self.refused
+            .get(module)
+            .is_some_and(|names| names.contains(name))
+    }
+
     /// Whether a module binds the type `name`.
     pub(crate) fn binds_type(&self, name: &str) -> bool {
         self.modules.values().any(|names| names.contains(name))

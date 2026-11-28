@@ -83,6 +83,9 @@ pub struct Package {
     /// bodies reach (`crate_source::Prepared::paths`), which the crates'
     /// API is resolved for from the first start (D1120.5).
     crate_source_demand: Vec<Box<str>>,
+    /// The file that keeps the configuration's refused prepared items
+    /// (`crate_source::Prepared::refusals`, D1120.4).
+    crate_source_refusals: Option<PathBuf>,
 }
 
 /// The file of a crate module a program names (`crate_source`).
@@ -142,6 +145,14 @@ struct CrateSourceRoot {
     /// none of its generic items: every program path into the crate
     /// module stays native.
     prepared: bool,
+    /// The crate module's path in the prepared set
+    /// (`crate_source::Prepared::modules`), when the program module binds
+    /// any of its items.
+    bound: Option<Box<[ImmutableString]>>,
+    /// What the program module demands below its globs, read from its
+    /// prepared form, whether it is prepared or runs from source.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    demand: super::rust::CrateModuleDemand,
 }
 
 /// One `use` declaration of a marked module that a native module's path
@@ -407,6 +418,42 @@ impl Package {
         self.crate_source_roots
             .iter()
             .any(|root| root.module.as_str() == module && root.mounted)
+    }
+
+    /// Each source of a program module of a crate module that binds
+    /// prepared items, by its index among the graph's sources, with the
+    /// crate module's path in the prepared set, and the file that keeps
+    /// the configuration's refused items (D1120.4).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_source_bindings(
+        &self,
+        sources: &[super::source::Source],
+    ) -> Option<super::crate_source::Bindings> {
+        let file = self.crate_source_refusals.clone()?;
+        let modules = sources
+            .iter()
+            .enumerate()
+            .filter_map(|(index, source)| {
+                let [module] = source.modules() else {
+                    return None;
+                };
+                let root = self
+                    .crate_source_roots
+                    .iter()
+                    .find(|root| root.module == *module)?;
+                Some((index, root.bound.clone()?))
+            })
+            .collect();
+        Some(super::crate_source::Bindings { file, modules })
+    }
+
+    /// What each program module of a crate module demands below its globs
+    /// (`rust::CrateModuleDemand`).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_source_demands(
+        &self,
+    ) -> impl Iterator<Item = &super::rust::CrateModuleDemand> {
+        self.crate_source_roots.iter().map(|root| &root.demand)
     }
 
     /// Whether the program module `module` holds only prepared bindings,
@@ -1403,6 +1450,7 @@ impl<'a> Builder<'a> {
             crate_sources: Vec::new(),
             crate_source_roots: Vec::new(),
             crate_source_demand: Vec::new(),
+            crate_source_refusals: None,
         });
 
         let module_root = request
@@ -1600,6 +1648,9 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|path| Box::from(path.as_str()))
             .collect();
+        self.packages[package.0]
+            .crate_source_refusals
+            .clone_from(&prepared.refusals);
         // The kept modules, whose generic items a round runs from source,
         // then each other module with a prepared item, whose generic items
         // stay native.
@@ -1616,7 +1667,7 @@ impl<'a> Builder<'a> {
         let mut prepared_at = BTreeMap::new();
         for (path, names) in &prepared.modules {
             if let Some(found) = self.crate_module_file(package, path) {
-                prepared_at.insert((found.file, found.module), names.clone());
+                prepared_at.insert((found.file, found.module), (path.clone(), names.clone()));
             }
         }
         let mut places = Vec::new();
@@ -1643,7 +1694,10 @@ impl<'a> Builder<'a> {
             if !names.insert(name) {
                 continue;
             }
-            let bound = prepared_at.get(&place).cloned().unwrap_or_default();
+            let (at, bound) = match prepared_at.get(&place) {
+                Some((at, bound)) => (Some(at.clone()), bound.clone()),
+                None => (None, std::collections::BTreeSet::new()),
+            };
             places.push(place);
             let Ok(text) = self.read_to_string(&found.file) else {
                 continue;
@@ -1694,7 +1748,7 @@ impl<'a> Builder<'a> {
                 }
                 None => selected,
             };
-            opened.push((path, found, text, selected, (index < kept, bound)));
+            opened.push((path, found, text, selected, (index < kept, bound, at)));
         }
         if !opened.is_empty()
             && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")
@@ -1721,20 +1775,26 @@ impl<'a> Builder<'a> {
             .collect::<Vec<_>>();
         let modules = opened
             .iter()
-            .filter(|(_, _, _, _, (kept, _))| *kept)
+            .filter(|(_, _, _, _, (kept, ..))| *kept)
             .map(|(_, _, _, selected, _)| selected.as_str())
             .collect::<Vec<_>>();
         let reached = super::polyglot::reached_names(&program, &modules);
         let reached = |name: &str| reached.contains(name);
         let unreached = |_: &str| false;
-        for (path, found, text, selected, (kept, bound)) in opened {
+        for (path, found, text, selected, (kept, bound, at)) in opened {
             let reached: &dyn Fn(&str) -> bool = if kept { &reached } else { &unreached };
             let imported = found
                 .imported
                 .iter()
                 .filter(|derived| prepared.binds_type(derived.name()))
+                .filter(|derived| {
+                    !at.as_ref()
+                        .is_some_and(|at| prepared.refused(at, derived.name()))
+                })
                 .cloned()
                 .collect::<Vec<_>>();
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            let names = bound.clone();
             let bound = |name: &str| bound.contains(name);
             let file = found.file;
             let bindings = if self.snapshot.is_some() {
@@ -1780,6 +1840,33 @@ impl<'a> Builder<'a> {
             } else {
                 super::crate_source::generic::without_unused_imports(&generic)
             };
+            // What the module demands below its globs, read from its
+            // prepared form, so a module run from source demands what the
+            // runner a start prepared it in covers.
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            let demand = match bindings {
+                super::crate_source::generic::Bindings::Written => {
+                    let own;
+                    let form = if kept {
+                        own = super::crate_source::generic::without_unused_imports(
+                            &super::crate_source::generic::text(
+                                &super::crate_source::generic::without_reexports(&selected),
+                                nameable.then_some(&*path),
+                                registry,
+                                bindings,
+                                &imported,
+                                &unreached,
+                                &bound,
+                            ),
+                        );
+                        &own
+                    } else {
+                        &generic
+                    };
+                    super::rust::CrateModuleDemand::of(form, names.iter().map(String::as_str))
+                }
+                super::crate_source::generic::Bindings::Left => Default::default(),
+            };
             self.packages[package.0]
                 .crate_sources
                 .push((file.clone(), text));
@@ -1792,6 +1879,9 @@ impl<'a> Builder<'a> {
                     mounted,
                     spelled: found.spelled,
                     prepared: !kept,
+                    bound: at,
+                    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+                    demand,
                 });
             let module_root = file.parent().unwrap_or(&root).to_path_buf();
             self.load_module_text(
