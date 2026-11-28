@@ -369,10 +369,15 @@ impl Sources {
         loaded: &mut Loaded,
     ) {
         let owners = Owners::of(self, items, graph);
-        let parts = items.fresh_parts(
+        let fresh = items.fresh_owners(
             |id| owners.definition(id),
             |export, record| owners.export(export.root_alias(), record.target()),
         );
+        // Each owner's part is made as it is published, and dropped once
+        // it is: no copy of every record is held at once.
+        let parts = fresh
+            .into_iter()
+            .map(|(entry, fresh)| (entry, items.part(&fresh)));
         self.keep(parts, Kind::Records, &mut loaded.records);
     }
 
@@ -397,25 +402,39 @@ impl Sources {
     /// Publish each of `parts` as a layer of its entry, with what `kept`
     /// had yet to publish there. A part an entry's reader kept out waits
     /// for the next publication.
-    fn keep<T: Layer>(&self, parts: BTreeMap<Entry, T>, kind: Kind, kept: &mut Entries<T>) {
-        let mut parts = parts;
-        for (entry, pending) in std::mem::take(&mut kept.pending) {
-            let joined = match parts.remove(&entry) {
-                Some(part) => pending.with(&part),
-                None => pending,
-            };
-            parts.insert(entry, joined);
-        }
+    ///
+    /// Each part is published, and dropped, before the next is taken from
+    /// `parts`, so a caller that makes them as they are asked for holds one
+    /// at a time.
+    fn keep<T: Layer>(
+        &self,
+        parts: impl IntoIterator<Item = (Entry, T)>,
+        kind: Kind,
+        kept: &mut Entries<T>,
+    ) {
+        let mut pending = std::mem::take(&mut kept.pending);
         for (entry, part) in parts {
-            let Some((directory, key)) = self.place(&entry, kind) else {
-                continue;
+            let part = match pending.remove(&entry) {
+                Some(waiting) => waiting.with(&part),
+                None => part,
             };
-            match publish(&directory, key, kind, &part) {
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    kept.pending.insert(entry, part);
-                }
-                _ => {}
-            }
+            self.keep_one(entry, part, kind, kept);
+        }
+        for (entry, waiting) in pending {
+            self.keep_one(entry, waiting, kind, kept);
+        }
+    }
+
+    /// Publish `part` as a layer of `entry`, or keep it in `kept` for the
+    /// next publication when the entry's reader keeps it out.
+    fn keep_one<T: Layer>(&self, entry: Entry, part: T, kind: Kind, kept: &mut Entries<T>) {
+        let Some((directory, key)) = self.place(&entry, kind) else {
+            return;
+        };
+        if let Err(error) = publish(&directory, key, kind, &part)
+            && error.kind() == io::ErrorKind::WouldBlock
+        {
+            kept.pending.insert(entry, part);
         }
     }
 }

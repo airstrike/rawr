@@ -142,6 +142,13 @@ pub(super) struct Export {
     pub(super) fresh: bool,
 }
 
+/// A record classified anew, borrowed from its items (`Items::fresh_owners`).
+#[cfg(feature = "rustc-driver")]
+pub(super) enum Anew<'a> {
+    Definition(&'a api::identity::Definition, &'a Definition),
+    Export(&'a api::identity::Export, &'a Export),
+}
+
 /// What one item's classification retained, and the scratch it peaked at.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct Charged {
@@ -156,37 +163,49 @@ impl Items {
         self.fresh
     }
 
-    /// The records the classification that gave these classified anew,
-    /// with the keys they read, by the owner `definition` gives each
-    /// definition and `export` each export: what a later one has not yet
-    /// kept of each owner's.
+    /// The records the classification that gave these classified anew, by
+    /// the owner `definition` gives each definition and `export` each
+    /// export: what a later one has not yet kept of each owner's. Each is
+    /// borrowed, so an owner's part is made only when it is published
+    /// ([`Self::part`]) and no copy of every record is held at once.
     #[cfg(feature = "rustc-driver")]
-    pub(super) fn fresh_parts<O: Ord>(
+    pub(super) fn fresh_owners<O: Ord>(
         &self,
         mut definition: impl FnMut(&api::identity::Definition) -> O,
         mut export: impl FnMut(&api::identity::Export, &Export) -> O,
-    ) -> BTreeMap<O, Self> {
-        let mut parts = BTreeMap::<O, Gathered>::new();
+    ) -> BTreeMap<O, Vec<Anew<'_>>> {
+        let mut owners = BTreeMap::<O, Vec<Anew<'_>>>::new();
         for (id, records) in &self.definitions {
             for record in records.iter().filter(|record| record.fresh) {
-                parts
+                owners
                     .entry(definition(id))
                     .or_default()
-                    .carry_definition(id, self, record);
+                    .push(Anew::Definition(id, record));
             }
         }
         for (key, records) in &self.exports {
             for record in records.iter().filter(|record| record.fresh) {
-                parts
+                owners
                     .entry(export(key, record))
                     .or_default()
-                    .carry_export(key, self, record);
+                    .push(Anew::Export(key, record));
             }
         }
-        parts
-            .into_iter()
-            .map(|(owner, gathered)| (owner, gathered.carried()))
-            .collect()
+        owners
+    }
+
+    /// The part of these items that holds `fresh`, records of one owner
+    /// ([`Self::fresh_owners`]), with the keys they read.
+    #[cfg(feature = "rustc-driver")]
+    pub(super) fn part(&self, fresh: &[Anew<'_>]) -> Self {
+        let mut gathered = Gathered::default();
+        for record in fresh {
+            match record {
+                Anew::Definition(id, record) => gathered.carry_definition(id, self, record),
+                Anew::Export(key, record) => gathered.carry_export(key, self, record),
+            }
+        }
+        gathered.carried()
     }
 
     /// These items with those of `later` first: what a record of a crate's

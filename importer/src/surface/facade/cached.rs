@@ -113,9 +113,11 @@ impl Cached {
     }
 }
 
-/// Owned facade encoding, without a current facade chain.
+/// Owned facade encoding, without a current facade chain. Its one buffer
+/// is what the store keeps as parts (`payload`), so publishing copies none
+/// of it.
 pub(crate) struct Product {
-    bytes: Box<[u8]>,
+    bytes: std::sync::Arc<[u8]>,
 }
 
 impl Product {
@@ -149,7 +151,9 @@ impl Product {
         if bytes.is_empty() {
             return Err(node::Error::Codec("cached bindings plan is empty"));
         }
-        Ok(Self { bytes })
+        Ok(Self {
+            bytes: std::sync::Arc::from(bytes),
+        })
     }
 }
 
@@ -168,11 +172,17 @@ impl node::Value for Product {
     const PARTS: bool = true;
 
     fn encode(&self) -> Result<Box<[u8]>, node::Error> {
-        Ok(self.bytes.clone())
+        Ok(Box::from(&*self.bytes))
     }
 
     fn into_encoded(self) -> Result<Box<[u8]>, node::Error> {
-        Ok(self.bytes)
+        Ok(Box::from(&*self.bytes))
+    }
+
+    fn payload(&self) -> Result<crate::store::Payload, node::Error> {
+        Ok(crate::store::Payload::Shared(std::sync::Arc::clone(
+            &self.bytes,
+        )))
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, node::Error> {
