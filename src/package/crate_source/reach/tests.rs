@@ -200,7 +200,8 @@ fn a_module_is_spelled_by_each_path_a_dependency_names_it_by() {
 /// `$RAWR_REACH_LINKED` is set, or the configuration's (D1121.5) when
 /// `$RAWR_REACH_CONFIGURED` is, or the prepared walk over the packages
 /// that one reaches when `$RAWR_REACH_PREPARED` is, or from every
-/// nameable item (D1123) when `$RAWR_REACH_NAMEABLE` is. A measurement,
+/// nameable item (D1123) when `$RAWR_REACH_NAMEABLE` is, or rule C's flags
+/// (D1125.8) into the file `$RAWR_REACH_RULE_C` names. A measurement,
 /// run by hand.
 #[test]
 #[ignore = "measures a project named by the environment"]
@@ -217,6 +218,14 @@ fn measure() {
     let graph = located::graph(&project.join("Cargo.toml")).expect("cargo metadata");
     let graphed = started.elapsed();
     let crates = Crates::new(graph.clone(), &[(Vec::new(), main, &text)], store).unwrap();
+    if let Some(out) = std::env::var_os("RAWR_REACH_RULE_C") {
+        measure_rule_c(&crates, Path::new(&out));
+        eprintln!(
+            "rule C measured in {:.3} s",
+            started.elapsed().as_secs_f64()
+        );
+        return;
+    }
     let reach = if std::env::var_os("RAWR_REACH_PREPARED").is_some() {
         // The prepared walk over every package the configuration's walk
         // reaches a from-source item of (D1122.4's third measurement).
@@ -389,4 +398,62 @@ fn each_program_reaches_the_modules_once_named_by_hand() {
     }
     let _ = std::fs::remove_dir_all(&root);
     assert!(missed.is_empty(), "{missed:#?}");
+}
+
+/// Rule C's tests read each use's closure (D1125.2): `events::run` makes
+/// its state with `S::default()`, from no value of `S`, so its use is
+/// flagged, and a use of a generic function that makes nothing so isn't.
+#[test]
+fn a_use_that_makes_a_parameters_value_from_nothing_is_flagged() {
+    let main = "fn main() {\n    events::run(|_: &mut u8, _: u8| {}, |_: &u8| events::text(\"a\"));\n    let _ = events::spans::span::<u8>(\"a\");\n}\n";
+    let root = fixture("rule-c", main);
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let found = Reach::rule_c(&crates);
+    let _ = std::fs::remove_dir_all(&root);
+    let flags = |module: &[&str], name: &str| {
+        found
+            .iter()
+            .find(|(canonical, _)| canonical.module == module && canonical.name == name)
+            .map(|(_, flags)| *flags)
+            .unwrap_or_else(|| panic!("no use of {name}: {found:?}"))
+    };
+    assert!(flags(&[], "run").valueless);
+    assert!(!flags(&["spans"], "span").valueless);
+}
+
+/// Write to `out` each crate use of the program of `crates` whose body
+/// runs from source, with what rule C's tests flag in its closure
+/// (`Reach::rule_c`), and a count of each test's flags last.
+fn measure_rule_c(crates: &Crates, out: &Path) {
+    let found = Reach::rule_c(crates);
+    let mut text = String::new();
+    let (mut valueless, mut identity, mut const_block, mut any) = (0, 0, 0, 0);
+    for (canonical, flags) in &found {
+        valueless += usize::from(flags.valueless);
+        identity += usize::from(flags.identity);
+        const_block += usize::from(flags.const_block);
+        let flagged = flags.valueless || flags.identity || flags.const_block;
+        any += usize::from(flagged);
+        let package = canonical
+            .package
+            .rsplit(['/', '#'])
+            .next()
+            .unwrap_or(&canonical.package);
+        text.push_str(&format!(
+            "{}{}{}\t{package}\t{}\t{}\n",
+            if flags.valueless { 'a' } else { '-' },
+            if flags.identity { 'i' } else { '-' },
+            if flags.const_block { 'k' } else { '-' },
+            canonical.module.join("::"),
+            canonical.name
+        ));
+    }
+    text.push_str(&format!(
+        "uses {}, valueless {valueless}, identity {identity}, const blocks {const_block}, \
+         flagged {any}\n",
+        found.len()
+    ));
+    std::fs::write(out, text).unwrap();
 }
