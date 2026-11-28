@@ -140,10 +140,10 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // writes a const argument's integer value without rustc's type suffix, as
 // `2` of objc2's `MethodFamily<2>` (#2698). Schema 112 marks a struct
 // whose tail is unsized at any arguments, as bytes' `UninitSlice([..])`
-// (#2698), and gives a sysroot trait its public path. `driver.rs`,
+// (#2698). Schema 113 gives a sysroot trait its public path. `driver.rs`,
 // `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
 // move with it.
-const PROTOCOL_SCHEMA: u32 = 112;
+const PROTOCOL_SCHEMA: u32 = 113;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
