@@ -682,6 +682,30 @@ struct Pending {
     complete: bool,
 }
 
+/// A demanded `Owner::name`, and the level its path asks for it at.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Member {
+    owner: Hash,
+    name: String,
+    level: Level,
+}
+
+impl Member {
+    /// `members`, sorted, each owner and name once at the highest level
+    /// it is demanded at.
+    fn joined(mut members: Vec<Self>) -> Vec<Self> {
+        members.sort_unstable();
+        members.dedup_by(|later, kept| {
+            if (later.owner, &later.name) != (kept.owner, &kept.name) {
+                return false;
+            }
+            kept.level = kept.level.max(later.level);
+            true
+        });
+        members
+    }
+}
+
 struct Requested {
     owners: Vec<Hash>,
     associated: BTreeSet<String>,
@@ -756,8 +780,8 @@ pub(crate) struct Engine<'o, O: Oracle> {
     reachable: Vec<Export>,
     foreign_roots: Vec<ForeignRoot>,
     crate_roots: Vec<(Hash, String, String)>,
-    members: Vec<(Hash, String, Level)>,
-    trait_members: Vec<(Hash, String, Level)>,
+    members: Vec<Member>,
+    trait_members: Vec<Member>,
     inherent: BTreeMap<Hash, Vec<String>>,
     /// The definition whose impl tables are being applied.
     current: Option<Hash>,
@@ -1384,16 +1408,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
     }
 
     fn resolve_members(&mut self) -> Result<(), Fault> {
-        let mut members = std::mem::take(&mut self.members);
-        members.sort_unstable();
-        members.dedup_by(|later, kept| {
-            if (&later.0, &later.1) != (&kept.0, &kept.1) {
-                return false;
-            }
-            kept.2 = kept.2.max(later.2);
-            true
-        });
-        for (owner, name, level) in members {
+        for Member { owner, name, level } in Member::joined(std::mem::take(&mut self.members)) {
             // An inherent member needs no trait. A type read at `Selected`
             // read every inherent member; one read at the middle level reads
             // each item of the demanded name (D1127.2).
@@ -1418,16 +1433,8 @@ impl<'o, O: Oracle> Engine<'o, O> {
             self.cap = Level::Selected;
             applied?;
         }
-        let mut members = std::mem::take(&mut self.trait_members);
-        members.sort_unstable();
-        members.dedup_by(|later, kept| {
-            if (&later.0, &later.1) != (&kept.0, &kept.1) {
-                return false;
-            }
-            kept.2 = kept.2.max(later.2);
-            true
-        });
-        for (owner, name, level) in members {
+        for Member { owner, name, level } in Member::joined(std::mem::take(&mut self.trait_members))
+        {
             let session = self.session.clone();
             self.cap = level;
             let applied = self.apply(&Unit::TraitMember {
@@ -1485,10 +1492,18 @@ impl<'o, O: Oracle> Engine<'o, O> {
                     self.select_path(*module, rest, depth.saturating_add(1))?;
                 }
                 (Next::Nominal(owner), [member]) if member != "*" => {
-                    self.members.push((*owner, member.clone(), self.cap));
+                    self.members.push(Member {
+                        owner: *owner,
+                        name: member.clone(),
+                        level: self.cap,
+                    });
                 }
                 (Next::Trait(owner), [member]) if member != "*" => {
-                    self.trait_members.push((*owner, member.clone(), self.cap));
+                    self.trait_members.push(Member {
+                        owner: *owner,
+                        name: member.clone(),
+                        level: self.cap,
+                    });
                 }
                 _ => {}
             }

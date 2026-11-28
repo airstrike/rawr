@@ -24,7 +24,7 @@ use super::{
     name_index, namespace, projected_alias_instance, safety, AssociatedDemandKind,
     AssociatedObligation, AssociatedPathKind, Binding, Budget, Builder, Definition, Diagnostic,
     Explicit, ExternalCrate, Generics, Id, ImplementationCrateAuthority, Invocation, Namespace,
-    Owner, Polarity, Shape, Sysroot, Trait, TraitObligation, Visibility,
+    Owner, Polarity, Reading, Shape, Sysroot, Trait, TraitObligation, Visibility,
 };
 
 /// A value as the protocol writes it, kept verbatim.
@@ -1675,13 +1675,13 @@ impl engine::Oracle for Builder<'_, '_, '_, '_> {
             }
             Unit::Implementations(hash) => {
                 let def_id = self.definition(hash)?;
-                self.expand_implementations(def_id, true)
+                self.expand_implementations(def_id, Reading::Implementations)
             }
             // A trait's items are its headers' members: the middle level
             // reads them, each at the middle level (D1127.1).
             Unit::Headers(hash) => {
                 let def_id = self.definition(hash)?;
-                self.expand_implementations(def_id, false)?;
+                self.expand_implementations(def_id, Reading::Headers)?;
                 if self.tcx.def_kind(def_id) == DefKind::Trait {
                     self.expand_selected_surface(def_id)?;
                 }

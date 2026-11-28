@@ -305,6 +305,18 @@ impl<'tcx> TraitObligation<'tcx> {
     }
 }
 
+/// How much of a definition's impl tables a unit reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Reading {
+    /// Every impl table, with a nominal type's inherent impls
+    /// (`Unit::Implementations`).
+    Implementations,
+    /// A nominal type's inherent names and its trait impl headers, with no
+    /// inherent impl, as the middle level reads them (`Unit::Headers`,
+    /// D1127.1).
+    Headers,
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum AssociatedDemandKind {
     SelectedMember,
@@ -2898,11 +2910,8 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
         self.emit_definition(def_id, namespace, &definition, alias)
     }
 
-    /// A definition's impl tables. With `members`, a nominal type's
-    /// inherent impls too; without, as the middle level reads it
-    /// (`Unit::Headers`, D1127.1), only its inherent names and its trait
-    /// impl headers.
-    fn expand_implementations(&mut self, def_id: DefId, members: bool) -> Result<(), String> {
+    /// A definition's impl tables, as `reading` reads them.
+    fn expand_implementations(&mut self, def_id: DefId, reading: Reading) -> Result<(), String> {
         self.budget.items(1)?;
         let kind = self.tcx.def_kind(def_id);
         self.breadcrumb(
@@ -3010,7 +3019,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 names.sort_unstable();
                 names.dedup();
                 self.emissions.push(Emission::Inherent { names });
-                let inherent_count = if members {
+                let inherent_count = if reading == Reading::Implementations {
                     self.tcx.inherent_impls(def_id).len()
                 } else {
                     0
@@ -3046,7 +3055,7 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                 // The middle level reads the bucket and leaves it, so the
                 // type's `Implementations`, if it is read at `Selected`
                 // later, requests the same candidates.
-                let candidates = if members {
+                let candidates = if reading == Reading::Implementations {
                     self.implementation_index
                         .get_mut(&def_id.krate)
                         .and_then(|index| take_owned_candidate_bucket(index, &def_id))
