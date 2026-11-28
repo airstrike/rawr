@@ -19,9 +19,8 @@ use super::reach::Reach;
 use super::Prepared;
 use crate::ImmutableString;
 
-/// The format of a prepared set's file, which [`key`] covers. Format 10
-/// seeds every item the direct dependencies make nameable (D1127.5).
-const FORMAT: u32 = 10;
+/// The format of a prepared set's file, which [`key`] covers.
+const FORMAT: u32 = 9;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
@@ -257,6 +256,12 @@ fn key(graph: &super::located::Graph, within: &BTreeSet<usize>, directory: &Path
     use sha2::Digest as _;
     let mut digest = sha2::Sha256::new();
     digest.update(FORMAT.to_le_bytes());
+    // The measurement switches give another set (D1122.4, D1123.3).
+    for switch in ["RAWR_PREPARED_NAMEABLE"] {
+        if std::env::var_os(switch).is_some_and(|on| on == "1") {
+            digest.update(switch);
+        }
+    }
     digest.update(super::canonical::FORMAT.to_le_bytes());
     digest.update(toolchain(directory).as_bytes());
     for &index in within {
