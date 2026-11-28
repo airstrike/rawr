@@ -3872,8 +3872,11 @@ fn resolve_methods(
     }
     let traits = trait_table(items, std_traits)?;
     fill_trait_defaults(items, &traits);
-    check_generic_arity(items, &traits)?;
-    check_trait_bounds(items, &traits)?;
+    check_generic_arity(items, &traits, past)?;
+    check_trait_bounds(items, &traits, past)?;
+    if past.went {
+        return Ok(None);
+    }
     for shell in items.iter_mut() {
         if let item::Kind::Impl(item) = &mut shell.kind {
             erase_iterator_owner(item);
@@ -5072,6 +5075,7 @@ pub(crate) const OPERATOR_TRAITS: [(&str, &str, &str); 22] = [
 fn check_trait_bounds(
     items: &[item::Shell],
     traits: &BTreeMap<ImmutableString, (program::source::Id, item::Trait)>,
+    past: &mut Past<'_>,
 ) -> Result<(), LocatedError> {
     // A type's parameter may have a default, as iced's `Container<'a, W,
     // Theme = crate::Theme>` has; a function's or an impl's may not.
@@ -5179,7 +5183,7 @@ fn check_trait_bounds(
             item::Kind::Function(item) => check(&item.generics),
             item::Kind::Use(_) => Ok(()),
         };
-        checked.map_err(|error| LocatedError::primary(shell.source, error))?;
+        past.item(checked.map_err(|error| LocatedError::primary(shell.source, error)))?;
     }
     Ok(())
 }
@@ -6767,6 +6771,7 @@ fn dyn_own_incompatibility(
 fn check_generic_arity(
     items: &[item::Shell],
     traits: &BTreeMap<ImmutableString, (program::source::Id, item::Trait)>,
+    past: &mut Past<'_>,
 ) -> Result<(), LocatedError> {
     let arity = items
         .iter()
@@ -6879,7 +6884,7 @@ fn check_generic_arity(
             item::Kind::Function(item) => function(item),
             item::Kind::Use(_) => Ok(()),
         };
-        checked.map_err(|error| LocatedError::primary(shell.source, error))?;
+        past.item(checked.map_err(|error| LocatedError::primary(shell.source, error)))?;
     }
     Ok(())
 }

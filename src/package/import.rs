@@ -369,6 +369,7 @@ impl crate::Engine {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(refused) = refused_bindings(
+                    "resolving",
                     |error| demanded_miss(contract, error),
                     crate_bindings.as_ref(),
                     &sources,
@@ -564,6 +565,7 @@ impl crate::Engine {
                     };
                     if let Some(source) = source
                         && let Some(refused) = refused_bindings(
+                            "lowering",
                             |error| demanded_miss(contract, error),
                             crate_bindings.as_ref(),
                             &sources,
@@ -1132,6 +1134,7 @@ fn next_round(
 /// fails after its demand is read.
 #[cfg(not(target_arch = "wasm32"))]
 fn refused_bindings<'e>(
+    phase: &str,
     demandable: impl Fn(&crate::resolve::Error) -> Option<(String, bool, bool)>,
     bindings: Option<&super::crate_source::Bindings>,
     sources: &[diagnostic::Source],
@@ -1178,7 +1181,7 @@ fn refused_bindings<'e>(
                     .collect::<Vec<_>>()
                     .join(", ")
             );
-            eprintln!("rawr: the first miss's error: {}", first.1);
+            eprintln!("rawr: the first miss's error ({phase}): {}", first.1);
         }
         let deferred = deferred
             .into_iter()
@@ -1212,7 +1215,7 @@ fn refused_bindings<'e>(
                     .join("::"),
             );
         }
-        eprintln!("rawr: the first refusal's error: {}", first.1);
+        eprintln!("rawr: the first refusal's error ({phase}): {}", first.1);
     }
     Some(super::Error::import(Error::PreparedRefused { count }))
 }
@@ -6220,8 +6223,14 @@ mod tests {
             crate::diagnostic::Source::new("pair.rs", written.as_str()).expect("source"),
         ];
         let (sum, half) = (error("sum"), error("half"));
-        let refused =
-            super::refused_bindings(|_| None, Some(&bindings), &sources, (1, &sum), [(1, &half)]);
+        let refused = super::refused_bindings(
+            "resolving",
+            |_| None,
+            Some(&bindings),
+            &sources,
+            (1, &sum),
+            [(1, &half)],
+        );
         let refused = refused.map(|refused| refused.to_string());
         assert_eq!(
             refused.as_deref(),
@@ -6236,6 +6245,7 @@ mod tests {
         );
         // Refused already, they refuse nothing again.
         assert!(super::refused_bindings(
+            "resolving",
             |_| None,
             Some(&bindings),
             &sources,
@@ -6292,6 +6302,7 @@ mod tests {
             _ => None,
         };
         let missed = super::refused_bindings(
+            "resolving",
             demandable,
             Some(&bindings),
             &sources,
