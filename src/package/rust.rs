@@ -394,8 +394,9 @@ fn declared_types(text: &str) -> std::collections::BTreeSet<&str> {
 
 /// The program's path that `path`, written in the program module `module`
 /// of a crate module's generic items, names by `crate` or `super`
-/// (`Package::crate_source_path`). `None` for a path that starts
-/// otherwise.
+/// (`Package::crate_source_path`), by a crate the defining crate depends
+/// on, or by a module the crate module declares. `None` for a path that
+/// starts otherwise.
 fn crate_source_seed(
     entry: &super::graph::Package,
     module: &str,
@@ -408,14 +409,19 @@ fn crate_source_seed(
     let rest = match path.first()?.as_str() {
         "crate" => &path[1..],
         _ if supers > 0 => &path[supers..],
-        // A crate the defining crate names by a dependency of its own.
+        // A crate the defining crate names by a dependency of its own, or
+        // a module the crate module declares.
         first => {
-            let alias = entry.crate_source_extern(module, first)?;
-            return Some(
-                std::iter::once(alias.clone())
-                    .chain(path[1..].iter().map(|segment| segment.as_str().into()))
-                    .collect(),
-            );
+            let tail = path[1..]
+                .iter()
+                .map(|segment| crate::ImmutableString::from(segment.as_str()))
+                .collect::<Vec<_>>();
+            if let Some(alias) = entry.crate_source_extern(module, first) {
+                return Some(std::iter::once(alias.clone()).chain(tail).collect());
+            }
+            return entry
+                .crate_source_child(module, first, &tail)
+                .map(|(_, routed)| routed);
         }
     };
     let rest = rest

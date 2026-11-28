@@ -69,6 +69,11 @@ pub(crate) struct Located {
     /// when it has one: the program then links the crate under that name
     /// alone, never beside a hidden dependency (D1120.4).
     direct: Option<ImmutableString>,
+    /// Each module the module declares, by name, sorted, with the path
+    /// from its crate's root another crate reaches its items by: rustc's
+    /// uniform paths read softbuffer's `use backend_dispatch::*;` after
+    /// `mod backend_dispatch;` as the child's.
+    pub(crate) children: Vec<(ImmutableString, Box<[ImmutableString]>)>,
 }
 
 /// A package of the program's graph, as `cargo metadata` describes it.
@@ -325,6 +330,7 @@ pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Locate
     // pub use osx::*;` is.
     let nameable = graph.nameable(mount.as_deref().unwrap_or(path));
     Some(Located {
+        children: graph.child_routes(&module),
         features: graph.features(module.package).to_vec(),
         nameable,
         mount,
@@ -1097,26 +1103,53 @@ impl Graph {
     /// written as its parent.
     fn module_path(&self, opening: &Module, module: &Module) -> Option<String> {
         let root = self.crate_path(opening, module.package)?;
-        let path = module.path.iter().map(ToString::to_string);
-        let written = if self.named(module) {
-            std::iter::once(root).chain(path).collect::<Vec<_>>()
-        } else if self.globbed_privately(module)
+        let written = std::iter::once(root)
+            .chain(self.route(module).iter().map(ToString::to_string))
+            .collect::<Vec<_>>();
+        Some(written.join("::"))
+    }
+
+    /// The path from its crate's root by which another crate reaches the
+    /// items of `module`: its own when it can name it, its parent's when
+    /// the parent globs it publicly, else its canonical copy's registry,
+    /// whose [`super::ITEMS`] re-exports them.
+    fn route(&self, module: &Module) -> Vec<ImmutableString> {
+        if self.named(module) {
+            return module.path.clone();
+        }
+        if self.globbed_privately(module)
             && let Some(parent) = self.parent(module)
             && self.named(&parent)
         {
             // Its items are its parent's, as `mod helpers; pub use
             // helpers::*;` gives them.
-            std::iter::once(root)
-                .chain(parent.path.iter().map(ToString::to_string))
-                .collect()
-        } else {
-            std::iter::once(root)
-                .chain([super::REGISTRY.to_owned()])
-                .chain(path)
-                .chain([super::ITEMS.to_owned()])
-                .collect()
-        };
-        Some(written.join("::"))
+            return parent.path;
+        }
+        std::iter::once(ImmutableString::from(super::REGISTRY))
+            .chain(module.path.iter().cloned())
+            .chain([ImmutableString::from(super::ITEMS)])
+            .collect()
+    }
+
+    /// Each module `module` declares, by name, sorted, with the path from
+    /// its crate's root another crate reaches its items by
+    /// ([`Graph::route`]).
+    fn child_routes(&self, module: &Module) -> Vec<(ImmutableString, Box<[ImmutableString]>)> {
+        let mut routes: Vec<_> = self
+            .parsed(module)
+            .modules
+            .iter()
+            .filter_map(|item| {
+                let child = self.child(module, &item.name, HOPS)?;
+                Some((
+                    ImmutableString::from(item.name.as_str()),
+                    self.route(&child).into(),
+                ))
+            })
+            .collect();
+        routes.sort();
+        routes.dedup_by(|a, b| a.0 == b.0);
+        routes
     }
 
     /// Whether another crate can name `module` from its crate's root

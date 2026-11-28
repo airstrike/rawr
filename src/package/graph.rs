@@ -124,6 +124,9 @@ struct CrateModule {
     /// Whether the program can name the module
     /// (`crate_source::located::Located::nameable`).
     nameable: bool,
+    /// Each module the module declares, with the path from its crate's
+    /// root to its items (`crate_source::located::Located::children`).
+    children: Vec<(ImmutableString, Box<[ImmutableString]>)>,
 }
 
 /// Where a program module of a crate module's generic items
@@ -161,6 +164,10 @@ struct CrateSourceRoot {
     /// Each crate the defining crate names by a dependency of its own,
     /// with the program's name for it, sorted.
     externs: Box<[(ImmutableString, ImmutableString)]>,
+    /// Each module the crate module declares, by name, sorted, with the
+    /// path from the crate's root to its items
+    /// (`crate_source::located::Located::children`).
+    children: Box<[(ImmutableString, Box<[ImmutableString]>)]>,
 }
 
 /// One `use` declaration of a marked module that a native module's path
@@ -409,6 +416,44 @@ impl Package {
             .binary_search_by(|(written, _)| written.as_str().cmp(name))
             .ok()?;
         Some(&found.externs[at].1)
+    }
+
+    /// Where a path that starts at the module `name` goes, with `rest`
+    /// after it, when the crate module whose program module is `module`
+    /// declares a module `name`: rustc's uniform paths read softbuffer's
+    /// `use backend_dispatch::*;` after `mod backend_dispatch;` as the
+    /// root's own child. The first is the crate's path to it from `crate`
+    /// (`crate::backend_dispatch::*`), the second the program's path to
+    /// its items, through the canonical copy's registry when the program
+    /// can't name the child.
+    pub(crate) fn crate_source_child(
+        &self,
+        module: &str,
+        name: &str,
+        rest: &[ImmutableString],
+    ) -> Option<(Vec<ImmutableString>, Vec<ImmutableString>)> {
+        let found = self
+            .crate_source_roots
+            .iter()
+            .find(|root| root.module.as_str() == module)?;
+        let at = found
+            .children
+            .binary_search_by(|(child, _)| child.as_str().cmp(name))
+            .ok()?;
+        let (child, route) = &found.children[at];
+        let declared = std::iter::once(ImmutableString::from("crate"))
+            .chain(found.path.iter().cloned())
+            .chain([child.clone()])
+            .chain(rest.iter().cloned())
+            .collect();
+        let routed = found
+            .root
+            .iter()
+            .chain(route.iter())
+            .chain(rest)
+            .cloned()
+            .collect();
+        Some((declared, routed))
     }
 
     /// The program's path to `rest`, an item the crate module whose program
@@ -1935,6 +1980,7 @@ impl<'a> Builder<'a> {
                     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
                     demand,
                     externs: found.externs.into_boxed_slice(),
+                    children: found.children.into_boxed_slice(),
                 });
             let module_root = file.parent().unwrap_or(&root).to_path_buf();
             self.load_module_text(
@@ -1985,13 +2031,15 @@ impl<'a> Builder<'a> {
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
         let imported = Vec::new();
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        let (mount, nameable) = self.packages[package.0]
+        let (mount, nameable, children) = self.packages[package.0]
             .cargo
             .as_ref()
             .and_then(|cargo| super::crate_source::located::locate(&cargo.path, path))
-            .map_or((None, true), |located| (located.mount, located.nameable));
+            .map_or((None, true, Vec::new()), |located| {
+                (located.mount, located.nameable, located.children)
+            });
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-        let (mount, nameable) = (None, true);
+        let (mount, nameable, children) = (None, true, Vec::new());
         let found = |file| CrateModule {
             file,
             root: Box::new([alias.clone()]),
@@ -2006,6 +2054,7 @@ impl<'a> Builder<'a> {
             inline: None,
             spelled: None,
             nameable,
+            children: children.clone(),
         };
         let flat = file.with_extension("rs");
         if self.is_file(&flat) {
@@ -2068,6 +2117,7 @@ impl<'a> Builder<'a> {
             spelled,
             inline: located.inline,
             nameable: located.nameable,
+            children: located.children,
         })
     }
 

@@ -936,6 +936,9 @@ impl<'a> Resolver<'a> {
                         continue;
                     };
                     let segments = path_segments(prefix);
+                    let segments = self
+                        .crate_source_start(context, &segments)
+                        .map_or(segments, Vec::into_boxed_slice);
                     // `pub use Shade::*;` re-exports the enum's variants,
                     // and `pub use inner::*;` the module's names (#1349).
                     let public = used.header.visibility.is_some();
@@ -1954,7 +1957,7 @@ impl<'a> Resolver<'a> {
             .and_then(|block| self.in_blocks(context, &segments, block))
             .unwrap_or(segments);
         let segments = self
-            .crate_source_extern(context, &segments)
+            .crate_source_start(context, &segments)
             .map_or(segments, Vec::into_boxed_slice);
         let module: ImmutableString = segments.join("::").into();
         let Some(names) = self.glob_names(context, &segments) else {
@@ -2381,7 +2384,7 @@ impl<'a> Resolver<'a> {
                     .and_then(|block| self.in_blocks(context, &path, block))
                     .unwrap_or(path);
                 let path = self
-                    .crate_source_extern(context, &path)
+                    .crate_source_start(context, &path)
                     .map_or(path, Vec::into_boxed_slice);
                 let module_only = parsed.binds_module_only(&name);
                 // `use ::image::ColorType;` names the crate `image`, never a
@@ -2935,6 +2938,18 @@ impl<'a> Resolver<'a> {
         if let Some(spelled) = self.crate_source_extern(context, path) {
             return Some(spelled);
         }
+        // A path into a child the crate module declares is its items'
+        // route, unless the child has a program module of its own. A name
+        // alone is a value or type of the module, as a function beside a
+        // module of its name, never the module.
+        if path.len() > 1
+            && let Some((declared, routed)) = self.crate_source_child(context, path)
+        {
+            return self
+                .crate_source_child_module(context, &declared)
+                .is_none()
+                .then_some(routed);
+        }
         let supers = path
             .iter()
             .take_while(|segment| *segment == "super")
@@ -3068,6 +3083,64 @@ impl<'a> Resolver<'a> {
     }
 
     /// `path` in a program module of a crate module (`crate_source`) when
+    /// it starts at a module the crate module declares, by its name or
+    /// `self::`, and no item of the program module's, as rustc's uniform
+    /// paths read softbuffer's `use backend_dispatch::*;` after `mod
+    /// backend_dispatch;`: the crate's path to it from `crate`, and the
+    /// program's path to its items (`Package::crate_source_child`).
+    fn crate_source_child(
+        &self,
+        context: &Context,
+        path: &[ImmutableString],
+    ) -> Option<(Vec<ImmutableString>, Vec<ImmutableString>)> {
+        let module = context.namespace.modules.first()?;
+        if context.namespace.modules.len() != 1 || !crate::package::crate_source::is_name(module) {
+            return None;
+        }
+        let path = match path.split_first()? {
+            (first, rest) if first == "self" => rest,
+            _ => path,
+        };
+        let (first, rest) = path.split_first()?;
+        if self.tables.declaration(&context.address(first)).is_some() {
+            return None;
+        }
+        self.tables
+            .crate_source_child(context.package, module, first, rest)
+    }
+
+    /// The path a program module of a crate module starts at a crate the
+    /// defining crate names (`crate_source_extern`) or at one of the crate
+    /// module's own children (`crate_source_child`) stands for.
+    fn crate_source_start(
+        &self,
+        context: &Context,
+        path: &[ImmutableString],
+    ) -> Option<Vec<ImmutableString>> {
+        self.crate_source_extern(context, path).or_else(|| {
+            let (declared, routed) = self.crate_source_child(context, path)?;
+            Some(
+                self.crate_source_child_module(context, &declared)
+                    .unwrap_or(routed),
+            )
+        })
+    }
+
+    /// The program module of the child module `declared` names from
+    /// `crate` (`crate_source_child`), and the rest of it there, when the
+    /// child has one of its own. The crate module's own program module
+    /// holds no child: the child's items are its route then.
+    fn crate_source_child_module(
+        &self,
+        context: &Context,
+        declared: &[ImmutableString],
+    ) -> Option<Vec<ImmutableString>> {
+        let module = context.namespace.modules.first()?;
+        self.crate_source_sibling(context, declared)
+            .filter(|mapped| mapped.get(1) != Some(module))
+    }
+
+    /// `path` in a program module of a crate module (`crate_source`) when
     /// it starts at a crate the defining crate names by a dependency of its
     /// own and no item of the module's: the program's path through its
     /// name for that crate, as harfrust's `read_fonts::tables::aat` is
@@ -3104,6 +3177,11 @@ impl<'a> Resolver<'a> {
         let module = context.namespace.modules.first()?;
         if context.namespace.modules.len() != 1 || !crate::package::crate_source::is_name(module) {
             return None;
+        }
+        if path.len() > 1
+            && let Some((declared, _)) = self.crate_source_child(context, path)
+        {
+            return self.crate_source_child_module(context, &declared);
         }
         let supers = path
             .iter()

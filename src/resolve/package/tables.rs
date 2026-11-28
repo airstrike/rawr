@@ -393,6 +393,19 @@ impl Tables {
             .cloned()
     }
 
+    /// Where a path of the program module `module` of `package` that
+    /// starts at a module `name` its crate module declares goes, with
+    /// `rest` after it (`Package::crate_source_child`).
+    pub(super) fn crate_source_child(
+        &self,
+        package: graph::Id,
+        module: &str,
+        name: &str,
+        rest: &[ImmutableString],
+    ) -> Option<(Vec<ImmutableString>, Vec<ImmutableString>)> {
+        self.packages[package.index()].crate_source_child(module, name, rest)
+    }
+
     /// The program module path `spelled` of `package` goes through
     /// (`Package::crate_source_module`).
     pub(super) fn crate_source_module(
