@@ -290,6 +290,10 @@ pub(crate) struct LoweringFailure {
     /// What else the same pass missed (`miss_of`): the crates are asked for
     /// it all at once (#662).
     unknowns: Vec<Error>,
+    /// Each later body's own failure, at the source it is in, so a
+    /// failure in each crate-source binding of the pass refuses its item
+    /// in the same round (D1120.4).
+    others: Vec<(program::source::Id, Error)>,
 }
 
 #[derive(Debug)]
@@ -302,12 +306,23 @@ pub(crate) enum LoweringEvidence {
     Unmapped(ImmutableString),
 }
 
+impl LoweringEvidence {
+    /// The source the failure is in, when it is mapped to one.
+    pub(crate) const fn source(&self) -> Option<program::source::Id> {
+        match self {
+            Self::Original(source) | Self::Generated { source, .. } => Some(*source),
+            Self::Unmapped(_) => None,
+        }
+    }
+}
+
 impl LoweringFailure {
     fn original(source: program::source::Id, error: crate::ParseError) -> Self {
         Self {
             evidence: LoweringEvidence::Original(source),
             error,
             unknowns: Vec::new(),
+            others: Vec::new(),
         }
     }
 
@@ -316,6 +331,7 @@ impl LoweringFailure {
             evidence: LoweringEvidence::Generated { source, span },
             error,
             unknowns: Vec::new(),
+            others: Vec::new(),
         }
     }
 
@@ -324,6 +340,7 @@ impl LoweringFailure {
             evidence: LoweringEvidence::Unmapped(reason.into()),
             error,
             unknowns: Vec::new(),
+            others: Vec::new(),
         }
     }
 
@@ -369,8 +386,19 @@ impl LoweringFailure {
     pub(crate) fn also(&mut self, other: Self) {
         if let crate::ParseErrorType::Resolution(error) = other.error.err_type() {
             self.keep([error.clone()]);
+            if let Some(source) = other.evidence.source() {
+                self.others.push((source, error.clone()));
+            }
         }
         self.unknowns.extend(other.unknowns);
+        self.others.extend(other.others);
+    }
+
+    /// Each later body's failure the pass kept ([`Self::also`]), at its
+    /// source.
+    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
+    pub(crate) fn take_others(&mut self) -> Vec<(program::source::Id, Error)> {
+        std::mem::take(&mut self.others)
     }
 
     /// Keep each of `errors` that misses an item Rawr doesn't know.

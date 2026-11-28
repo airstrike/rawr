@@ -336,11 +336,11 @@ impl crate::Engine {
                         .with_rust_misses(misses));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                if let Some(refused) = refused_binding(
+                if let Some(refused) = refused_bindings(
                     crate_bindings.as_ref(),
                     &sources,
-                    failure.primary.index(),
-                    &failure.error,
+                    (failure.primary.index(), &failure.error),
+                    [],
                 ) {
                     return Err(refused);
                 }
@@ -423,6 +423,10 @@ impl crate::Engine {
                 // What the pass missed besides this failure, asked for
                 // with it (#662).
                 let unknowns = failure.take_unknowns();
+                // Each later body's failure, whose bindings are refused
+                // with this one's (D1120.4).
+                #[cfg(not(target_arch = "wasm32"))]
+                let others = failure.take_others();
                 let mut misses = unknowns
                     .iter()
                     .filter_map(|unknown| match rust_miss(contract, unknown) {
@@ -523,11 +527,11 @@ impl crate::Engine {
                         crate::resolve::LoweringEvidence::Unmapped(_) => None,
                     };
                     if let Some(source) = source
-                        && let Some(refused) = refused_binding(
+                        && let Some(refused) = refused_bindings(
                             crate_bindings.as_ref(),
                             &sources,
-                            source.index(),
-                            resolution,
+                            (source.index(), resolution),
+                            others.iter().map(|(source, error)| (source.index(), error)),
                         )
                     {
                         return Err(proving(refused));
@@ -1074,22 +1078,81 @@ fn next_round(
     }))
 }
 
-/// The failure that checks again once `error`, in the source at `source`
-/// of `sources`, is a failure inside a program module's binding of a
-/// prepared item (D1120.4): the item is refused for the configuration and
-/// the next check binds it no more, so one item rawr's check can't take
-/// stops no program. The binding is the one whose text holds the error's
-/// span, else each one that writes the name the error misses, as a binding
-/// that names a type through the module's glob fails at the glob. `None`
-/// when no binding is refused anew.
+/// The failure that checks again once `first`, an error in the source at
+/// its index of `sources`, is a failure inside a program module's binding
+/// of a prepared item (D1120.4): the item is refused for the configuration
+/// and the next check binds it no more, so one item rawr's check can't
+/// take stops no program. Each of `others`, a later failure of the same
+/// pass, refuses its binding's item with it, so a check refuses every
+/// failing binding it found in one round. `None` when `first` refuses no
+/// binding anew.
+///
+/// Under D1127.3 an unknown member a binding misses through under-demand
+/// is demanded before it is refused. That needs the demand the round has
+/// read, which the round's owner holds (`new_demand` in rawr-import-cli).
+/// The filter goes here, on `first` and each of `others`: a miss whose
+/// path that demand doesn't hold yet refuses nothing and is demanded.
 #[cfg(not(target_arch = "wasm32"))]
-fn refused_binding(
+fn refused_bindings<'e>(
     bindings: Option<&super::crate_source::Bindings>,
+    sources: &[diagnostic::Source],
+    first: (usize, &'e crate::resolve::Error),
+    others: impl IntoIterator<Item = (usize, &'e crate::resolve::Error)>,
+) -> Option<super::Error> {
+    let bindings = bindings?;
+    let (module, items) = bound_items(bindings, sources, first.0, first.1)?;
+    let mut refused =
+        std::collections::BTreeMap::<&[ImmutableString], std::collections::BTreeSet<String>>::new();
+    refused.entry(module).or_default().extend(items);
+    for (source, error) in others {
+        if let Some((module, items)) = bound_items(bindings, sources, source, error) {
+            refused.entry(module).or_default().extend(items);
+        }
+    }
+    let mut count = 0;
+    for (module, items) in &refused {
+        let items = items.iter().map(String::as_str).collect::<Vec<_>>();
+        if super::crate_source::prepared::refuse(&bindings.file, module, &items) {
+            count += items.len();
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+        for (module, items) in &refused {
+            eprintln!(
+                "rawr: rawr's check refused {} of `{}`, which the next check binds no more",
+                items
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                module
+                    .iter()
+                    .map(ImmutableString::as_str)
+                    .collect::<Vec<_>>()
+                    .join("::"),
+            );
+        }
+        eprintln!("rawr: the first refusal's error: {}", first.1);
+    }
+    Some(super::Error::import(Error::PreparedRefused { count }))
+}
+
+/// The prepared module whose binding `error`, in the source at `source` of
+/// `sources`, failed in, with the items it refuses: the item of the
+/// binding whose text holds the error's span, else each one whose binding
+/// writes the name the error misses, as a binding that names a type
+/// through the module's glob fails at the glob. `None` when the error is
+/// in no program module that binds prepared items, or refuses no item.
+#[cfg(not(target_arch = "wasm32"))]
+fn bound_items<'b>(
+    bindings: &'b super::crate_source::Bindings,
     sources: &[diagnostic::Source],
     source: usize,
     error: &crate::resolve::Error,
-) -> Option<super::Error> {
-    let bindings = bindings?;
+) -> Option<(&'b [ImmutableString], Vec<String>)> {
     let (_, module) = bindings
         .modules
         .iter()
@@ -1101,9 +1164,8 @@ fn refused_binding(
         start.line().unwrap_or(1),
         start.position().unwrap_or(1),
     );
-    let refused_import;
     let items = match super::crate_source::bound::bound_item(text, at) {
-        Some(item) => vec![item],
+        Some(item) => vec![item.to_owned()],
         None => {
             let (path, _) = diagnostic_path(error)?;
             let path = path.split('<').next().unwrap_or(&path);
@@ -1111,32 +1173,15 @@ fn refused_binding(
             let writing = super::crate_source::bound::items_writing(text, name);
             // An import of the module's own that no binding's name explains,
             // as glam's `use core::arch::aarch64::*;`, is refused itself.
-            refused_import = super::crate_source::generic::refused_import(text, at)
-                .filter(|_| writing.is_empty());
-            match &refused_import {
-                Some(import) => vec![import.as_str()],
-                None => writing,
+            match super::crate_source::generic::refused_import(text, at)
+                .filter(|_| writing.is_empty())
+            {
+                Some(import) => vec![import],
+                None => writing.into_iter().map(str::to_owned).collect(),
             }
         }
     };
-    if items.is_empty() || !super::crate_source::prepared::refuse(&bindings.file, module, &items) {
-        return None;
-    }
-    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
-        eprintln!(
-            "rawr: rawr's check refused {} of `{}`, which the next check binds no more: {}",
-            items.join(", "),
-            module
-                .iter()
-                .map(ImmutableString::as_str)
-                .collect::<Vec<_>>()
-                .join("::"),
-            error
-        );
-    }
-    Some(super::Error::import(Error::PreparedRefused {
-        count: items.len(),
-    }))
+    (!items.is_empty()).then_some((&**module, items))
 }
 
 /// The instances the check refused at crate items that run from source
@@ -6018,5 +6063,65 @@ mod tests {
             reference: crate::Span::NONE,
         })
         .is_none());
+    }
+
+    /// Every failing binding a check found is refused in one round, each
+    /// in its own module, not one binding per round (D1120.4).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_checks_failing_bindings_are_refused_together() {
+        let text = "pub struct Pair { pub left: u8 }\n\
+                    impl Pair {\n\
+                    pub fn sum(&self) -> u8 { self.left }\n\
+                    pub fn half(&self) -> u8 { self.left }\n\
+                    pub fn keep(&self) -> u8 { self.left }\n\
+                    }\n";
+        let written = crate::package::crate_source::bound::functions(text, &[], &|_| true);
+        let error = |name: &str| {
+            let at = written.find(&format!("Pair::{name}(")).expect(&written);
+            let line = written[..at].matches('\n').count() + 1;
+            let column = at - written[..at].rfind('\n').map_or(0, |end| end + 1) + 1;
+            let position = crate::Position::new(
+                u16::try_from(line).expect("a short text"),
+                u16::try_from(column).expect("a short text"),
+            );
+            crate::resolve::Error::UnknownMember {
+                owner: "Pair".into(),
+                member: name.into(),
+                reference: crate::Span::new(position, position),
+            }
+        };
+        let directory =
+            std::env::temp_dir().join(format!("rawr-refused-together-{}", std::process::id()));
+        let file = directory.join("set.refused");
+        let _ = std::fs::remove_file(&file);
+        let module: Box<[crate::ImmutableString]> = Box::new(["demo".into(), "pair".into()]);
+        let bindings = crate::package::crate_source::Bindings {
+            file: file.clone(),
+            modules: vec![(1, module.clone())],
+        };
+        let sources = [
+            crate::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            crate::diagnostic::Source::new("pair.rs", written.as_str()).expect("source"),
+        ];
+        let (sum, half) = (error("sum"), error("half"));
+        let refused = super::refused_bindings(Some(&bindings), &sources, (1, &sum), [(1, &half)]);
+        let refused = refused.map(|refused| refused.to_string());
+        assert_eq!(
+            refused.as_deref(),
+            Some("rawr's check refused 2 prepared items; check it again")
+        );
+        let kept = std::fs::read_to_string(&file).expect("the refusals are kept");
+        let mut lines = kept.lines().collect::<Vec<_>>();
+        lines.sort_unstable();
+        assert_eq!(
+            lines,
+            ["demo::pair\timpl#0::half", "demo::pair\timpl#0::sum"]
+        );
+        // Refused already, they refuse nothing again.
+        assert!(
+            super::refused_bindings(Some(&bindings), &sources, (1, &sum), [(1, &half)]).is_none()
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }
