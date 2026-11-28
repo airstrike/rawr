@@ -7,7 +7,7 @@
 //! depends on a marked one is refused at load (native code never depends on
 //! marked code).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::project::cargo::features::{Enabled, Operator};
@@ -889,120 +889,6 @@ pub(crate) struct Generic {
     /// The traits that hold inherent methods of the crate's concrete
     /// types, declared after the module's text.
     pub(crate) declared: String,
-}
-
-/// The names of the generic items of the crate modules `modules` (their
-/// texts) that the program, whose module texts are `program`, reaches:
-/// each name its code writes, and each that a reached item writes in
-/// turn, a generic type's impls with it, and each the generic methods of
-/// a concrete type write, which the program module keeps whatever it
-/// names. A lowercase name a path goes on from, as `iced` of
-/// `iced::run`, names a module or a crate, never a function.
-pub(crate) fn reached_names(program: &[&str], modules: &[&str]) -> BTreeSet<String> {
-    let mut reached = BTreeSet::new();
-    let mut pending: Vec<String> = program.iter().flat_map(|text| named(text)).collect();
-    // Each generic item by its name, with the text that names what it
-    // reaches.
-    let mut items: Vec<(&str, String)> = Vec::new();
-    for text in modules {
-        let tokens = placed(text);
-        let module = module_items(text, &tokens);
-        for item in &module {
-            match item.keyword {
-                "fn" | "struct" | "enum" | "union" | "type" if item.generic => {
-                    let Some(name) = item.name else { continue };
-                    let mut written = text[item.bytes.clone()].to_owned();
-                    if matches!(item.keyword, "struct" | "enum" | "union") {
-                        for other in module.iter().filter(|other| {
-                            other.keyword == "impl"
-                                && impl_owner(&tokens[other.header.clone()]) == Some(name)
-                        }) {
-                            written.push('\n');
-                            written.push_str(&text[other.bytes.clone()]);
-                        }
-                    }
-                    items.push((name, written));
-                }
-                // A concrete impl's signatures and associated types are
-                // what the runner's bindings of it name (`bound`). Its
-                // concrete methods' bodies stay native, and what they name
-                // is native code's to call: only its generic methods run
-                // from source, each where the program reaches it by its
-                // name, as iced's `Tag::of` doesn't where only the native
-                // `Tag::stateless` names it.
-                "impl" if !item.generic => {
-                    let mut written = text[item.bytes.clone()].to_owned();
-                    if item.header.end < item.end {
-                        let body = &tokens[item.header.end + 1..item.end];
-                        let mut methods = module_items(text, body)
-                            .into_iter()
-                            .filter(|method| method.keyword == "fn")
-                            .collect::<Vec<_>>();
-                        methods.sort_by_key(|method| std::cmp::Reverse(method.bytes.start));
-                        for method in methods {
-                            let start = method.bytes.start - item.bytes.start;
-                            let signature_end = body[method.header.end].1 - item.bytes.start;
-                            let end = method.bytes.end - item.bytes.start;
-                            if let (Some(name), true) = (method.name, method.generic) {
-                                items.push((name, text[method.bytes.clone()].to_owned()));
-                                written.replace_range(start..end, "");
-                            } else {
-                                written.replace_range(signature_end..end, ";");
-                            }
-                        }
-                    }
-                    pending.extend(named(&written));
-                }
-                // A trait's provided method the program reaches by its name
-                // runs from source where its impl leaves it to the trait
-                // (`crate_source::provided`).
-                "trait" if item.header.end < item.end => {
-                    let body = &tokens[item.header.end + 1..item.end];
-                    for method in module_items(text, body) {
-                        if let (Some(name), "fn") = (method.name, method.keyword) {
-                            items.push((name, text[method.bytes.clone()].to_owned()));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    while let Some(name) = pending.pop() {
-        if !reached.insert(name.clone()) {
-            continue;
-        }
-        for (item, written) in &items {
-            if *item == name {
-                pending.extend(named(written));
-            }
-        }
-    }
-    reached
-}
-
-/// The names `text` writes, but a lowercase one a path goes on from.
-fn named(text: &str) -> Vec<String> {
-    let tokens = placed(text);
-    tokens
-        .iter()
-        .enumerate()
-        .filter_map(|(index, (token, _))| {
-            let Token::Ident(name, _) = token else {
-                return None;
-            };
-            let pathed = matches!(
-                tokens.get(index + 1..index + 4),
-                Some([
-                    (Token::Punct(b':'), _),
-                    (Token::Punct(b':'), _),
-                    (Token::Ident(..), _)
-                ])
-            );
-            let lowercase = name.starts_with(|first: char| first.is_ascii_lowercase());
-            (!(pathed && lowercase)).then(|| (*name).to_owned())
-        })
-        .collect()
 }
 
 /// Where the visibility `pub` or `pub(..)` at `at` of `text` ends.

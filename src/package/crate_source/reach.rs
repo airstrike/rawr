@@ -32,6 +32,20 @@ use super::written::{Receiver, Use, Written};
 #[derive(Debug, Default)]
 pub(crate) struct Reach {
     pub(crate) items: Vec<Reached>,
+    /// Each from-source node a check may include from source, by its
+    /// canonical identity (D1130.1): filled by [`Reach::prepared`] alone.
+    pub(crate) included: BTreeMap<Canonical, Included>,
+}
+
+/// What a check includes from source with one from-source node, when an
+/// instance needs it (D1130.1): the names its module's program module
+/// keeps for it (`polyglot::generic_items`), by package index and module
+/// path, and the nodes its typed edges reach. A call by name never feeds
+/// it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Included {
+    pub(crate) names: BTreeSet<(usize, Vec<String>, String)>,
+    pub(crate) follows: BTreeSet<Canonical>,
 }
 
 /// One crate item a program reaches.
@@ -141,7 +155,10 @@ impl Reach {
         if let Some(cells) = walk.cells.as_mut() {
             cells.write(crates);
         }
-        walk.into_reach()
+        let included = walk.included();
+        let mut reach = walk.into_reach();
+        reach.included = included;
+        reach
     }
 
     /// What the generic items of the packages the program's direct
@@ -1233,7 +1250,91 @@ impl Walk<'_> {
                 Node::Impl(_) | Node::Header(_) => {}
             }
         }
-        Reach { items }
+        Reach {
+            items,
+            included: BTreeMap::new(),
+        }
+    }
+
+    /// Each from-source crate node reached, with what a check includes
+    /// with it ([`Included`]).
+    fn included(&self) -> BTreeMap<Canonical, Included> {
+        let closures = Closures::of(self);
+        // A type's program module keeps its impls with it, so each impl
+        // node reached is a typed edge of its type's.
+        let mut impls = BTreeMap::<ItemId, Vec<Node>>::new();
+        for &node in &self.reached {
+            if let Node::Impl(impl_) | Node::Member(impl_, _) = node
+                && let Some(owner) = self.self_type(impl_)
+            {
+                impls.entry(owner).or_default().push(node);
+            }
+        }
+        let mut included = BTreeMap::<Canonical, Included>::new();
+        for &node in &self.reached {
+            if !closures.followed(node) {
+                continue;
+            }
+            let mut next = closures.typed(node);
+            if let Node::Item(item) = node {
+                next.extend(impls.get(&item).into_iter().flatten());
+            }
+            let entry = included.entry(self.node_canonical(node)).or_default();
+            entry.names.extend(self.included_names(node));
+            entry.follows.extend(
+                next.into_iter()
+                    .filter(|next| closures.followed(*next))
+                    .map(|next| self.node_canonical(next)),
+            );
+        }
+        included
+    }
+
+    /// The names `node`'s module's program module keeps it by: an item by
+    /// its name; an impl and its members by their type's, in the impl's
+    /// module and the type's; a concrete impl's generic method by its own
+    /// name too; and a trait's provided member by its name and the
+    /// trait's.
+    fn included_names(&self, node: Node) -> Vec<(usize, Vec<String>, String)> {
+        let named = |module: ModuleId, name: &str| {
+            (
+                module.package,
+                self.crates.package(module.package).modules[module.module]
+                    .path
+                    .clone(),
+                name.to_owned(),
+            )
+        };
+        match node {
+            Node::Item(item) => {
+                let package = self.crates.package(item.module.package);
+                vec![named(
+                    item.module,
+                    &package.modules[item.module.module].items[item.item].name,
+                )]
+            }
+            Node::Impl(impl_) | Node::Header(impl_) | Node::Member(impl_, _) => {
+                let mut names = Vec::new();
+                if let Some(owner) = self.self_type(impl_) {
+                    let name = self.crates.canonical(owner).name;
+                    names.push(named(impl_.module, &name));
+                    names.push(named(owner.module, &name));
+                }
+                if let Node::Member(..) = node
+                    && let Some(member) = self.member_name(node)
+                {
+                    names.push(named(impl_.module, &member));
+                }
+                names
+            }
+            Node::Provided(item, _) => {
+                let mut names = vec![named(item.module, &self.crates.canonical(item).name)];
+                if let Some(member) = self.member_name(node) {
+                    names.push(named(item.module, &member));
+                }
+                names
+            }
+        }
     }
 }
 
@@ -1326,6 +1427,20 @@ impl<'w, 'c> Closures<'w, 'c> {
     /// name and the members its calls name by name.
     fn step(&self, node: Node) -> Vec<Node> {
         let walk = self.walk;
+        let mut next = self.typed(node);
+        for (name, by_name) in walk.calls.get(&node).into_iter().flatten() {
+            let members = self.named.get(name).into_iter().flatten();
+            next.extend(members.filter(|member| {
+                *by_name == ByName::Every || matches!(member, Node::Provided(..))
+            }));
+        }
+        next
+    }
+
+    /// What `node`'s own text reaches by its typed edges alone: its edges
+    /// and the members its wants name, never its calls by name (D1130.1).
+    fn typed(&self, node: Node) -> Vec<Node> {
+        let walk = self.walk;
         let mut next = walk
             .edges
             .get(&node)
@@ -1340,12 +1455,6 @@ impl<'w, 'c> Closures<'w, 'c> {
                     .map(|(impl_, index)| Node::Member(impl_, index)),
             );
             next.extend(self.provided(*item, member));
-        }
-        for (name, by_name) in walk.calls.get(&node).into_iter().flatten() {
-            let members = self.named.get(name).into_iter().flatten();
-            next.extend(members.filter(|member| {
-                *by_name == ByName::Every || matches!(member, Node::Provided(..))
-            }));
         }
         next
     }

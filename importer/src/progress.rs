@@ -388,15 +388,33 @@ pub(crate) fn probed() {
 static RUNNER_UNITS: AtomicUsize = AtomicUsize::new(0);
 /// How many times this process ran Cargo to build a runner.
 static RUNNER_BUILDS: AtomicUsize = AtomicUsize::new(0);
+/// Whether a round grew what the next check includes from source since
+/// the last runner build ([`grew_from_source`]).
+static GREW_FROM_SOURCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Note that a round grew what the next check includes from source
+/// (D1130.1): the prepared set covers what it runs, so a runner build
+/// again after it is a miss of the prepared set.
+pub fn grew_from_source() {
+    GREW_FROM_SOURCE.store(true, Ordering::Relaxed);
+}
 
 /// Count one runner build and the units it compiled, from its JSON
 /// `messages`. With `RAWR_VERBOSE`, say which units it compiled, in
 /// Cargo's order, and the time from its start to its last artifact,
 /// `took` (#1795).
 pub(crate) fn runner_built(messages: &[u8], took: Duration) {
-    RUNNER_BUILDS.fetch_add(1, Ordering::Relaxed);
+    let built = RUNNER_BUILDS.fetch_add(1, Ordering::Relaxed);
     let compiled = compiled_units(messages);
     RUNNER_UNITS.fetch_add(compiled.len(), Ordering::Relaxed);
+    // A build again after a round that grew what the check includes from
+    // source is one the prepared set should have covered (D1130.1).
+    if GREW_FROM_SOURCE.swap(false, Ordering::Relaxed) && built > 0 && !compiled.is_empty() {
+        eprintln!(
+            "rawr: the runner builds again after a round that grew what its check includes \
+             from source: a miss of the prepared set"
+        );
+    }
     if !verbose() {
         return;
     }

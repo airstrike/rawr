@@ -1704,7 +1704,7 @@ impl<'a> Builder<'a> {
         // Those its checks found too (D1120.2), kept in a Cargo package's
         // Rawr directory.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        let (modules, prepared) = match &self.packages[package.0].cargo {
+        let (modules, prepared, included) = match &self.packages[package.0].cargo {
             Some(cargo) => {
                 let rawr =
                     rawr_import::location::rawr_directory_here(&self.packages[package.0].root);
@@ -1737,15 +1737,26 @@ impl<'a> Builder<'a> {
                     !dependencies.is_empty(),
                     &path_dependencies,
                 );
-                (
-                    super::crate_source::modules_in(&rawr, &key),
-                    super::crate_source::prepared::prepared(&program, &linked),
-                )
+                let prepared = super::crate_source::prepared::prepared(&program, &linked);
+                // Those its checks found, with what the instances they
+                // found include from source (D1130.1).
+                let modules = super::crate_source::modules_in(&rawr, &key);
+                let seeds = super::crate_source::seeds_in(&rawr, &key);
+                let included = prepared.included_for(
+                    seeds
+                        .iter()
+                        .map(|(seed, module)| (seed.as_str(), &module[..])),
+                );
+                (modules, prepared, included)
             }
-            None => (Vec::new(), Default::default()),
+            None => (Vec::new(), Default::default(), BTreeMap::new()),
         };
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-        let (modules, prepared) = (Vec::new(), super::crate_source::Prepared::default());
+        let (modules, prepared, included) = (
+            Vec::<Box<[ImmutableString]>>::new(),
+            super::crate_source::Prepared::default(),
+            BTreeMap::<Box<[ImmutableString]>, std::collections::BTreeSet<String>>::new(),
+        );
         self.packages[package.0].crate_source_demand = prepared
             .paths
             .iter()
@@ -1760,11 +1771,14 @@ impl<'a> Builder<'a> {
             .map(|(spelled, bound)| (Box::from(spelled.as_str()), Box::from(bound.as_str())))
             .collect();
         // The kept modules, whose generic items a round runs from source,
-        // then each other module with a prepared item, whose generic items
-        // stay native.
+        // then each module the prepared walk reaches a from-source body
+        // in, a routing shell from the start that holds generic items only
+        // once an instance includes some (D1130.1), then each other module
+        // with a prepared item, whose generic items stay native.
         let kept = modules.len();
         let modules = modules
             .into_iter()
+            .chain(prepared.kept.iter().cloned())
             // A crate's root is a prepared module too (D1123.4), though no
             // kept module is one (`crate_source::modules_in`).
             .chain(prepared.modules.keys().cloned())
@@ -1776,6 +1790,20 @@ impl<'a> Builder<'a> {
         for (path, names) in &prepared.modules {
             if let Some(found) = self.crate_module_file(package, path) {
                 prepared_at.insert((found.file, found.module), (path.clone(), names.clone()));
+            }
+        }
+        // The names each kept module's program module includes from
+        // source, by its file and its path in its crate, whatever path
+        // the program reaches it by: an instance's item and what its typed
+        // edges reach, never a name another module's text writes
+        // (D1130.1).
+        let mut included_at = BTreeMap::<_, std::collections::BTreeSet<String>>::new();
+        for (path, names) in included {
+            if let Some(found) = self.crate_module_file(package, &path) {
+                included_at
+                    .entry((found.file, found.module))
+                    .or_default()
+                    .extend(names);
             }
         }
         let mut places = Vec::new();
@@ -1806,6 +1834,7 @@ impl<'a> Builder<'a> {
                 Some((at, bound)) => (Some(at.clone()), bound.clone()),
                 None => (None, std::collections::BTreeSet::new()),
             };
+            let reached = included_at.remove(&place).unwrap_or_default();
             places.push(place);
             let Ok(text) = self.read_to_string(&found.file) else {
                 continue;
@@ -1870,7 +1899,13 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            opened.push((path, found, text, selected, (index < kept, bound, at)));
+            opened.push((
+                path,
+                found,
+                text,
+                selected,
+                (index < kept || !reached.is_empty(), bound, at, reached),
+            ));
         }
         if !opened.is_empty()
             && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")
@@ -1883,28 +1918,14 @@ impl<'a> Builder<'a> {
         if opened.is_empty() {
             return Ok(());
         }
-        // The generic items the program's own modules reach, through each
-        // other across the opened modules.
         let (name, root) = {
             let package = &self.packages[package.0];
             (package.name.clone(), package.root.clone())
         };
-        let program = self
-            .sources
-            .iter()
-            .filter(|source| source.package() == name.as_str())
-            .map(source::Source::text)
-            .collect::<Vec<_>>();
-        let modules = opened
-            .iter()
-            .filter(|(_, _, _, _, (kept, ..))| *kept)
-            .map(|(_, _, _, selected, _)| selected.as_str())
-            .collect::<Vec<_>>();
-        let reached = super::polyglot::reached_names(&program, &modules);
-        let reached = |name: &str| reached.contains(name);
         let unreached = |_: &str| false;
-        for (path, found, text, selected, (kept, bound, at)) in opened {
-            let reached: &dyn Fn(&str) -> bool = if kept { &reached } else { &unreached };
+        for (path, found, text, selected, (kept, bound, at, included)) in opened {
+            let included = |name: &str| included.contains(name);
+            let reached: &dyn Fn(&str) -> bool = if kept { &included } else { &unreached };
             let imported = found
                 .imported
                 .iter()

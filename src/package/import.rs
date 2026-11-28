@@ -1095,17 +1095,19 @@ fn next_round(
 ) -> Option<super::Error> {
     let modules = instances
         .iter()
-        .map(|instance| instance.module.clone())
+        .map(|instance| {
+            let canonical = &instance.item.canonical;
+            (
+                instance.module.clone(),
+                super::crate_source::seed(&canonical.package, &canonical.module, &canonical.name),
+            )
+        })
         .collect::<Vec<_>>();
-    if modules.is_empty()
-        || !super::crate_source::keep_in(
-            &rawr_import::location::rawr_directory_here(project),
-            key,
-            &modules,
-        )
-    {
+    let rawr = rawr_import::location::rawr_directory_here(project);
+    if modules.is_empty() || !super::crate_source::keep_in(&rawr, key, &modules) {
         return None;
     }
+    rawr_import::progress::grew_from_source();
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
         eprintln!(
             "rawr: {} crate generic instances run from source next round",

@@ -24,9 +24,11 @@ use crate::ImmutableString;
 /// format 11 refuses a binding's miss only after its demand (D1127.3), and
 /// format 12 keeps each module's other spellings (D1123.1), format 13
 /// spells them from the crates named by a hidden dependency too, format
-/// 14 spells each module above a prepared one, and format 15 reaches a
-/// typed method call's members whether its type is reached or not.
-const FORMAT: u32 = 15;
+/// 14 spells each module above a prepared one, format 15 reaches a
+/// typed method call's members whether its type is reached or not, and
+/// format 16 keeps each module the walk reaches a from-source body in,
+/// with what a check includes with each such body (D1130.1).
+const FORMAT: u32 = 16;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
@@ -111,6 +113,33 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
             .entry(path)
             .or_default()
             .insert(item.canonical.name.clone());
+    }
+    // Each from-source item the walk reaches, with the names a check
+    // includes with it and the items its typed edges reach (D1130.1). Its
+    // module is kept from the start, as a shell an instance fills.
+    let module_key = |package: usize, module: &[String]| {
+        roots.get(&package).map(|crate_root| {
+            std::iter::once(crate_root.clone())
+                .chain(module.iter().map(|segment| segment.as_str().into()))
+                .collect::<Box<[ImmutableString]>>()
+        })
+    };
+    let seed_of = |canonical: &super::index::scope::Canonical| {
+        super::seed(&canonical.package, &canonical.module, &canonical.name)
+    };
+    for (canonical, included) in &reach.included {
+        let mut inclusion = super::Inclusion::default();
+        for (package, module, name) in &included.names {
+            if let Some(key) = module_key(*package, module) {
+                // A crate root is no kept module (`crate_source::modules_in`).
+                if key.len() >= 2 {
+                    prepared.kept.insert(key.clone());
+                }
+                inclusion.names.insert((key, name.clone()));
+            }
+        }
+        inclusion.follows = included.follows.iter().map(seed_of).collect();
+        prepared.included.insert(seed_of(canonical), inclusion);
     }
     let direct = graph
         .dependencies_of(root)
@@ -201,10 +230,11 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
             .collect::<Box<[ImmutableString]>>();
         // A module above a prepared one is spelled too: its spelling is
         // the prefix of theirs, as iced_widget's `core` is iced_core's root.
-        if !prepared
+        if !(prepared
             .modules
             .keys()
             .any(|module| module.starts_with(&key))
+            || prepared.kept.iter().any(|module| module.starts_with(&key)))
             || !graph.nameable(&key)
         {
             continue;
@@ -228,11 +258,13 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
         eprintln!(
             "rawr: the runner's prepared items were found in {:.1} s: {} in {} modules, \
-             {} generic paths",
+             {} generic paths, {} kept modules, {} from-source items",
             started.elapsed().as_secs_f64(),
             prepared.modules.values().map(BTreeSet::len).sum::<usize>(),
             prepared.modules.len(),
-            prepared.paths.len()
+            prepared.paths.len(),
+            prepared.kept.len(),
+            prepared.included.len()
         );
     }
     let partial = file.with_extension("partial");
@@ -459,8 +491,44 @@ fn written(prepared: &Prepared) -> String {
         text.push_str(bound);
         text.push('\n');
     }
+    for module in &prepared.kept {
+        text.push(KEPT);
+        text.push_str(&module.join("::"));
+        text.push('\n');
+    }
+    for (seed, inclusion) in &prepared.included {
+        // An item with no name of its own still marks its seed.
+        text.push(INCLUDED);
+        text.push_str(seed);
+        text.push('\n');
+        for (module, name) in &inclusion.names {
+            text.push(INCLUDED);
+            text.push_str(seed);
+            text.push('\t');
+            text.push_str(&module.join("::"));
+            text.push('\t');
+            text.push_str(name);
+            text.push('\n');
+        }
+        for follow in &inclusion.follows {
+            text.push(FOLLOWS);
+            text.push_str(seed);
+            text.push('\t');
+            text.push_str(follow);
+            text.push('\n');
+        }
+    }
     text
 }
+
+/// What starts a kept module's line in a prepared set's file: no path
+/// starts with it.
+const KEPT: char = '>';
+
+/// What starts a line of a from-source item's names, and of one item its
+/// typed edges reach, in a prepared set's file (D1130.1).
+const INCLUDED: char = '~';
+const FOLLOWS: char = '^';
 
 /// What sets a module's other spelling apart from the path its items are
 /// bound at on a line of a prepared set's file: no path holds it.
@@ -470,6 +538,36 @@ const SPELLED: char = '=';
 fn read(text: &str) -> Prepared {
     let mut prepared = Prepared::default();
     for line in text.lines() {
+        if let Some(module) = line.strip_prefix(KEPT) {
+            prepared
+                .kept
+                .insert(module.split("::").map(ImmutableString::from).collect());
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix(INCLUDED) {
+            let mut fields = rest.split('\t');
+            let seed = fields.next().unwrap_or_default();
+            let inclusion = prepared.included.entry(seed.to_owned()).or_default();
+            if let (Some(module), Some(name)) = (fields.next(), fields.next()) {
+                inclusion.names.insert((
+                    module.split("::").map(ImmutableString::from).collect(),
+                    name.to_owned(),
+                ));
+            }
+            continue;
+        }
+        if let Some((seed, follow)) = line
+            .strip_prefix(FOLLOWS)
+            .and_then(|rest| rest.split_once('\t'))
+        {
+            prepared
+                .included
+                .entry(seed.to_owned())
+                .or_default()
+                .follows
+                .insert(follow.to_owned());
+            continue;
+        }
         if let Some((spelled, bound)) = line.split_once(SPELLED) {
             prepared
                 .spellings

@@ -4399,8 +4399,9 @@ fn a_crate_trait_a_source_module_imports_by_name_bounds_its_generic_method() {
 /// the value's own field `&mut self.labels` to a generic function, as
 /// iced's `Container::diff` calls `Tree::diff_children`, which hands
 /// `&mut self.children` on. A program call lends a local array to the
-/// method too. The runner holds no instance of the generic items. The
-/// output is `cargo run`'s.
+/// method too. The runner holds no instance of the generic function; the
+/// instance at the crate's own `Label` has fixed arguments, so it may be
+/// native code's (D1121.8, D1130.1). The output is `cargo run`'s.
 #[test]
 fn a_crate_generic_method_takes_a_field_as_a_slice_and_lends_a_native_field() {
     let root = lane(Some("tinted_tallied.rs"));
@@ -4431,9 +4432,10 @@ fn a_crate_generic_method_takes_a_field_as_a_slice_and_lends_a_native_field() {
     for entry in fs::read_dir(&adapters).unwrap() {
         bound.push_str(&fs::read_to_string(entry.unwrap().path()).unwrap());
     }
-    for generic in ["diff_children", "Tallied"] {
-        assert!(!bound.contains(generic), "{generic} is bound:\n{bound}");
-    }
+    assert!(
+        !bound.contains("diff_children"),
+        "diff_children is bound:\n{bound}"
+    );
 }
 
 /// A call in an instance of a generic function takes a parameter its

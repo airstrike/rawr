@@ -107,6 +107,118 @@ pub(crate) struct Prepared {
     /// `iced::widget::container::rounded_box` finds the one the runner
     /// binds.
     pub(crate) spellings: std::collections::BTreeMap<String, String>,
+    /// Each crate module the prepared walk reaches a body that runs from
+    /// source in, which exists from the start as a routing shell
+    /// (D1130.1): its items enter the check only as an instance needs
+    /// them ([`Prepared::included`]).
+    #[cfg_attr(
+        not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+        allow(
+            dead_code,
+            reason = "only a Cargo package's start includes per instance"
+        )
+    )]
+    pub(crate) kept: std::collections::BTreeSet<Box<[ImmutableString]>>,
+    /// What a check includes from source with each from-source item the
+    /// walk reaches, by its [`seed`] (D1130.1).
+    #[cfg_attr(
+        not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+        allow(
+            dead_code,
+            reason = "only a Cargo package's start includes per instance"
+        )
+    )]
+    pub(crate) included: std::collections::BTreeMap<String, Inclusion>,
+}
+
+/// What a check includes from source with one from-source item, once an
+/// instance needs it (D1130.1): the names its module's program module
+/// keeps for it, by the program's path to the module, and the items its
+/// typed edges reach, by their seeds.
+#[cfg_attr(
+    not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+    allow(
+        dead_code,
+        reason = "only a Cargo package's start includes per instance"
+    )
+)]
+#[derive(Debug, Default)]
+pub(crate) struct Inclusion {
+    pub(crate) names: std::collections::BTreeSet<(Box<[ImmutableString]>, String)>,
+    pub(crate) follows: std::collections::BTreeSet<String>,
+}
+
+/// The text a from-source item is kept by as an instance's seed and in a
+/// prepared set (D1130.1): its canonical identity, its package's id, its
+/// module's path in its package and its name there.
+#[cfg_attr(
+    not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+    allow(
+        dead_code,
+        reason = "only a Cargo package's start includes per instance"
+    )
+)]
+pub(crate) fn seed(package: &str, module: &[String], name: &str) -> String {
+    format!("{package}|{}|{name}", module.join("::"))
+}
+
+#[cfg_attr(
+    not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+    allow(
+        dead_code,
+        reason = "only a Cargo package's start includes per instance"
+    )
+)]
+impl Prepared {
+    /// The names of each module, by the program's path to it, that the
+    /// check includes from source for `seeds` (D1130.1): their names, and
+    /// those of each item their typed edges reach in turn. A seed the
+    /// prepared walk didn't reach, a miss of the prepared set, is
+    /// included by its own name at `fallback`'s module.
+    pub(crate) fn included_for<'s>(
+        &self,
+        seeds: impl IntoIterator<Item = (&'s str, &'s [ImmutableString])>,
+    ) -> std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>
+    {
+        let mut names = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut pending = Vec::new();
+        for (seed, module) in seeds {
+            if self.included.contains_key(seed) {
+                pending.push(seed.to_owned());
+                continue;
+            }
+            // `impl#N::member` and `Trait::member` by the member's name.
+            let name = seed.rsplit('|').next().unwrap_or(seed);
+            let name = name.rsplit("::").next().unwrap_or(name);
+            names
+                .entry(Box::from(module))
+                .or_default()
+                .insert(name.to_owned());
+        }
+        while let Some(seed) = pending.pop() {
+            if !seen.insert(seed.clone()) {
+                continue;
+            }
+            let Some(inclusion) = self.included.get(&seed) else {
+                continue;
+            };
+            for (module, name) in &inclusion.names {
+                names
+                    .entry(module.clone())
+                    .or_default()
+                    .insert(name.clone());
+            }
+            pending.extend(
+                inclusion
+                    .follows
+                    .iter()
+                    .filter(|next| !seen.contains(*next))
+                    .cloned(),
+            );
+        }
+        names
+    }
 }
 
 /// The program modules of crate modules that bind prepared items, and
@@ -296,7 +408,7 @@ pub(crate) fn modules_in(rawr: &std::path::Path, key: &str) -> Vec<Box<[Immutabl
     let Ok(text) = std::fs::read_to_string(rawr.join(KEPT).join(key)) else {
         return modules;
     };
-    for line in text.lines() {
+    for line in text.lines().filter(|line| !line.starts_with(SEED)) {
         let path = line
             .split("::")
             .map(ImmutableString::from)
@@ -308,19 +420,49 @@ pub(crate) fn modules_in(rawr: &std::path::Path, key: &str) -> Vec<Box<[Immutabl
     modules
 }
 
-/// Keep `found` with the crate modules kept for the program `key` names in
-/// `rawr`, and whether that grew them. Another program's are dropped.
+/// The seeds of the instances the checks of the program `key` names found
+/// to run from source, kept in `rawr` (D1130.1): each one's [`seed`] and
+/// the program's path to its module.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn keep_in(rawr: &std::path::Path, key: &str, found: &[Box<[ImmutableString]>]) -> bool {
+pub(crate) fn seeds_in(rawr: &std::path::Path, key: &str) -> Vec<(String, Box<[ImmutableString]>)> {
+    let Ok(text) = std::fs::read_to_string(rawr.join(KEPT).join(key)) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|line| line.strip_prefix(SEED)?.split_once('\t'))
+        .map(|(seed, module)| {
+            (
+                seed.to_owned(),
+                module.split("::").map(ImmutableString::from).collect(),
+            )
+        })
+        .collect()
+}
+
+/// What starts an instance's seed's line among the kept modules' lines.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const SEED: char = '#';
+
+/// Keep `found`, each instance's module and its [`seed`], with the crate
+/// modules and seeds kept for the program `key` names in `rawr`, and
+/// whether that grew them (D1130.1). Another program's are dropped.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn keep_in(
+    rawr: &std::path::Path,
+    key: &str,
+    found: &[(Box<[ImmutableString]>, String)],
+) -> bool {
     let directory = rawr.join(KEPT);
     let file = directory.join(key);
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     let mut kept = text.lines().map(str::to_owned).collect::<Vec<_>>();
     let before = kept.len();
-    for path in found {
-        let line = path.join("::");
-        if !kept.contains(&line) {
-            kept.push(line);
+    for (path, seed) in found {
+        let module = path.join("::");
+        for line in [module.clone(), format!("{SEED}{seed}\t{module}")] {
+            if !kept.contains(&line) {
+                kept.push(line);
+            }
         }
     }
     if kept.len() == before {
@@ -360,4 +502,54 @@ pub(crate) fn name<S: AsRef<str>>(path: &[S]) -> ImmutableString {
         name.push_str(segment.as_ref());
     }
     name.into()
+}
+
+#[cfg(test)]
+mod included_tests {
+    use super::{Inclusion, Prepared};
+    use crate::ImmutableString;
+
+    /// A seed includes its names and those its typed edges reach in turn,
+    /// and a seed the prepared walk missed is included by its own name at
+    /// its module (D1130.1).
+    #[test]
+    fn a_seed_includes_what_its_typed_edges_reach() {
+        let module = |path: &str| -> Box<[ImmutableString]> {
+            path.split("::").map(ImmutableString::from).collect()
+        };
+        let mut prepared = Prepared::default();
+        let mut edge = |seed: &str, at: &str, name: &str, follows: &[&str]| {
+            prepared.included.insert(
+                seed.to_owned(),
+                Inclusion {
+                    names: [(module(at), name.to_owned())].into(),
+                    follows: follows.iter().map(|follow| (*follow).to_owned()).collect(),
+                },
+            );
+        };
+        edge(
+            "w|container|Container",
+            "w::container",
+            "Container",
+            &["w|layout|positioned"],
+        );
+        edge("w|layout|positioned", "w::layout", "positioned", &[]);
+        edge("w|other|unsafe_read", "w::other", "unsafe_read", &[]);
+        let container = module("w::container");
+        let missed = module("w::text");
+        let included = prepared.included_for([
+            ("w|container|Container", &container[..]),
+            ("w|text|impl#3::shaped", &missed[..]),
+        ]);
+        let names = |at: &str| {
+            included
+                .get(&module(at))
+                .map(|names| names.iter().cloned().collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        assert_eq!(names("w::container"), ["Container"]);
+        assert_eq!(names("w::layout"), ["positioned"]);
+        assert_eq!(names("w::text"), ["shaped"]);
+        assert!(names("w::other").is_empty());
+    }
 }

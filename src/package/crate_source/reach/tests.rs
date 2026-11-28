@@ -522,6 +522,84 @@ fn a_typed_method_call_reaches_its_receivers_member_alone() {
     assert_eq!(news("untyped"), ["impl#0::new", "impl#1::new"]);
 }
 
+/// What a check includes with a from-source item follows its typed edges
+/// alone (D1130.1): a typed call includes its receiver's member, a call
+/// by name includes no member, and a type includes its impls.
+#[test]
+fn an_inclusion_follows_typed_edges_never_calls_by_name() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-included", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("shapes/src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"included\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nshapes = { path = \"shapes\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/Cargo.toml"),
+        "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/src/lib.rs"),
+        "pub struct Square<T>(pub T);\n\
+         impl<T: Clone> Square<T> {\n    \
+             pub fn make(value: T) -> Self { Square(value) }\n    \
+             pub fn new(&self) -> Self { Square(self.0.clone()) }\n}\n\
+         pub fn typed<T: Clone>(value: T) -> Square<T> {\n    \
+             let square = Square::make(value);\n    square.new()\n}\n\
+         pub fn untyped<T: Clone, U>(value: T, made: impl Fn(T) -> U) -> U {\n    \
+             let shape = made(value);\n    shape.new()\n}\n",
+    )
+    .unwrap();
+    let main = "fn main() {\n    let _ = shapes::typed(1);\n    \
+                let _ = shapes::untyped(3, shapes::Square::make);\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let within = (0..crates.graph().package_ids().count())
+        .filter(|index| !crates.is_program(*index))
+        .collect::<std::collections::BTreeSet<_>>();
+    let reach = Reach::prepared(&crates, &within, None);
+    let _ = std::fs::remove_dir_all(&root);
+    let follows = |name: &str| {
+        let (_, included) = reach
+            .included
+            .iter()
+            .find(|(canonical, _)| canonical.name == name)
+            .unwrap_or_else(|| panic!("no inclusion of {name}: {:?}", reach.included));
+        included
+            .follows
+            .iter()
+            .map(|canonical| canonical.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let typed = follows("typed");
+    assert!(typed.contains(&"impl#0::new".to_owned()), "{typed:?}");
+    let untyped = follows("untyped");
+    assert!(
+        !untyped.iter().any(|name| name.ends_with("::new")),
+        "{untyped:?}"
+    );
+    let square = follows("Square");
+    assert!(square.contains(&"impl#0::new".to_owned()), "{square:?}");
+    let (_, new) = reach
+        .included
+        .iter()
+        .find(|(canonical, _)| canonical.name == "impl#0::new")
+        .unwrap();
+    assert!(
+        new.names.iter().any(|(_, _, name)| name == "Square"),
+        "{:?}",
+        new.names
+    );
+}
+
 /// The prepared walk keeps each crate's rows in its cell (D1129.1), and a
 /// walk that reads them back reaches what the walk that read the text did.
 #[test]

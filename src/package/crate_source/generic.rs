@@ -15,7 +15,7 @@
 /// A runner's program, whose runner is built, takes no binding functions
 /// ([`Bindings::Left`]), and a check's binds only the concrete items
 /// `bound` names (`prepared`). A generic item stays only when `reached` has its
-/// name (`polyglot::reached_names`). `registry` is the program's path to
+/// name (an instance included it, D1130.1). `registry` is the program's path to
 /// the module's forwarders in its crate's canonical copy (`canonical`),
 /// whose glob gives its bodies the module's private items as rustc lets
 /// the module's own name them. A module the program can't name takes its
@@ -470,22 +470,5 @@ mod tests {
             &|_| true,
         );
         assert!(!unreached.contains("for Label {"), "{unreached}");
-    }
-
-    /// A concrete method's body is native code, so a generic method only
-    /// it names is not reached, as iced's `Tag::of` named by the native
-    /// `Tag::stateless`; the impl's signatures and associated types are,
-    /// as the runner's bindings name them.
-    #[test]
-    fn a_concrete_methods_body_reaches_nothing() {
-        let module = "pub type Edge<'a, P> = Box<dyn Fn(&P) -> char + 'a>;\n\
-                      impl Tag {\n\
-                      pub fn of<T>() -> Self { Self(Made::of::<T>()) }\n\
-                      pub fn stateless(edge: Edge<'_, Ink>) -> Self { Self::of::<()>() }\n\
-                      }\n";
-        let reached = crate::package::polyglot::reached_names(&["Tag::stateless"], &[module]);
-        assert!(reached.contains("Edge"), "{reached:?}");
-        assert!(!reached.contains("of"), "{reached:?}");
-        assert!(!reached.contains("Made"), "{reached:?}");
     }
 }
