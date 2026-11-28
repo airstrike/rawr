@@ -162,13 +162,8 @@ pub(in crate::package::crate_source) fn forwarders(
     text: &str,
     tokens: &[(Token<'_>, usize)],
 ) -> String {
-    let bound = Bound {
-        text,
-        written: String::new(),
-        count: 0,
-        key: String::new(),
-    };
     let items = polyglot::module_items(text, tokens);
+    let bound = Bound::new(text, tokens, &items);
     let mut private = Private::of(text, tokens, &items);
     let mut written = String::new();
     for item in &items {

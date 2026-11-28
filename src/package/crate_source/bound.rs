@@ -12,6 +12,7 @@ use crate::package::polyglot::{self, ModuleItem, Token};
 
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 mod forwarded;
+mod projected;
 
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(super) use forwarded::{cfgs, forwarders};
@@ -208,12 +209,7 @@ pub(crate) fn derived(
         });
     }
     let derives = derives_of(&tokens, item).unwrap_or_default();
-    let bound = Bound {
-        text,
-        written: String::new(),
-        count: 0,
-        key: String::new(),
-    };
+    let bound = Bound::new(text, &tokens, &items);
     let mut impls = Vec::new();
     let mut excluded = Vec::new();
     for item in items
@@ -369,13 +365,8 @@ fn lends_for_static(written: &str) -> bool {
 /// names each one, never the module as a whole (D1120.5).
 pub(crate) fn functions(text: &str, imported: &[Derived], wanted: &dyn Fn(&str) -> bool) -> String {
     let tokens = polyglot::placed(text);
-    let mut bound = Bound {
-        text,
-        written: String::new(),
-        count: 0,
-        key: String::new(),
-    };
     let items = polyglot::module_items(text, &tokens);
+    let mut bound = Bound::new(text, &tokens, &items);
     // The module's private types, which no other crate names (D1120.3):
     // nothing of theirs is bound, nor anything whose signature names one.
     let private = items
@@ -618,6 +609,24 @@ struct Bound<'t> {
     /// The prepared item the bindings being written bind: its name, or
     /// `impl#N::member` for an impl's member.
     key: String,
+    /// The projections the module's concrete trait impls normalize.
+    projections: projected::Projections,
+}
+
+impl<'t> Bound<'t> {
+    /// The bindings of `text`, whose tokens are `tokens` and whose module
+    /// items are `items`, with none written yet.
+    fn new(text: &'t str, tokens: &[(Token<'_>, usize)], items: &[ModuleItem<'_>]) -> Self {
+        let mut bound = Self {
+            text,
+            written: String::new(),
+            count: 0,
+            key: String::new(),
+            projections: projected::Projections::default(),
+        };
+        bound.projections = projected::Projections::of(&bound, tokens, items);
+        bound
+    }
 }
 
 impl Bound<'_> {
@@ -676,6 +685,7 @@ impl Bound<'_> {
                 at = start + value.len();
             }
         }
+        self.projections.normalize(&mut written);
         written
     }
 
@@ -1448,6 +1458,35 @@ mod tests {
         // private type is bound.
         assert!(!bound.contains("Vec"), "{bound}");
         assert!(!bound.contains("Cache"), "{bound}");
+    }
+
+    /// An impl's associated type that projects through another impl of the
+    /// module is written as the type rustc normalizes it to: `Add` is
+    /// `Add<Self>` by its default, so half's `<bf16 as Add<bf16>>::Output`
+    /// is `bf16`. A projection no impl of the module gives stays as it is.
+    #[test]
+    fn a_projection_through_the_modules_own_impl_is_its_type() {
+        let text = "use core::ops::{Add, Neg};\n\
+                    pub struct Half(pub u16);\n\
+                    pub trait Scale<By = Self> { type Out; fn scale(self, by: By) -> Self::Out; }\n\
+                    impl Add for Half { type Output = Self; fn add(self, rhs: Self) -> Self::Output { rhs } }\n\
+                    impl Add<&Half> for Half { type Output = <Half as Add<Half>>::Output; \
+                    fn add(self, rhs: &Half) -> Self::Output { self } }\n\
+                    impl Neg for Half { type Output = <Half as Add>::Output; fn neg(self) -> Self::Output { self } }\n\
+                    impl Scale for Half { type Out = u8; fn scale(self, by: Half) -> u8 { 0 } }\n\
+                    impl Scale<u8> for Half { type Out = <Half as Scale>::Out; \
+                    fn scale(self, by: u8) -> Self::Out { 0 } }\n\
+                    impl Half { pub fn other(self) -> <Half as Iterator>::Item { 0 } }\n";
+        let written = super::functions(text, &[], &|_| true);
+        for expected in [
+            "(__a0: Half, __a1: &Half) -> Half {",
+            "(__a0: Half) -> Half {\n    <Half as Neg>::neg(__a0)",
+            "(__a0: Half, __a1: u8) -> u8 {",
+            "-> <Half as Iterator>::Item {",
+        ] {
+            assert!(written.contains(expected), "{expected}\nin\n{written}");
+        }
+        assert!(!written.contains("as Add<Half>>::Output"), "{written}");
     }
 
     /// A failure inside a binding names the item it binds, and a name a
