@@ -1776,6 +1776,7 @@ impl<'a> Builder<'a> {
         // once an instance includes some (D1130.1), then each other module
         // with a prepared item, whose generic items stay native.
         let kept = modules.len();
+        let shells = prepared.kept.len();
         let modules = modules
             .into_iter()
             .chain(prepared.kept.iter().cloned())
@@ -1816,6 +1817,17 @@ impl<'a> Builder<'a> {
             if places.contains(&place) {
                 continue;
             }
+            // A shell no instance included an item of yet opens later, or
+            // as a prepared module below: opened now, it would demand its
+            // forwarders, which an API holds no generic alias of
+            // (rangemap's `inclusive_set::Intersection`).
+            if (kept..kept + shells).contains(&index)
+                && included_at
+                    .get(&place)
+                    .is_none_or(std::collections::BTreeSet::is_empty)
+            {
+                continue;
+            }
             // A kept module globbed into its parent stands for the
             // parent's path, so it holds the program module of a prepared
             // parent, whose items stay native through its glob. Kept
@@ -1830,11 +1842,11 @@ impl<'a> Builder<'a> {
             if !names.insert(name) {
                 continue;
             }
+            let reached = included_at.remove(&place).unwrap_or_default();
             let (at, bound) = match prepared_at.get(&place) {
                 Some((at, bound)) => (Some(at.clone()), bound.clone()),
                 None => (None, std::collections::BTreeSet::new()),
             };
-            let reached = included_at.remove(&place).unwrap_or_default();
             places.push(place);
             let Ok(text) = self.read_to_string(&found.file) else {
                 continue;
