@@ -24,7 +24,7 @@ use crate::package::polyglot::{self, Token};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 10;
+pub(crate) const FORMAT: u32 = 11;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -486,6 +486,27 @@ fn manifest(text: &str, crate_directory: &Path) -> String {
         for (_, target) in targets.iter_mut() {
             if let Some(target) = target.as_table_like_mut() {
                 absolute(target);
+            }
+        }
+    }
+    // A `[lints]` level that denies or forbids warns instead, as
+    // [`relaxed`] makes an inner attribute's: the copy's generated items
+    // are written as the crate never is, and no `allow` lifts a `forbid`.
+    if let Some(lints) = document.get_mut("lints").and_then(Item::as_table_like_mut) {
+        for (_, tool) in lints.iter_mut() {
+            let Some(tool) = tool.as_table_like_mut() else {
+                continue;
+            };
+            for (_, lint) in tool.iter_mut() {
+                let level = match lint.as_table_like_mut() {
+                    Some(table) => table.get_mut("level"),
+                    None => Some(lint),
+                };
+                if let Some(level) = level
+                    && matches!(level.as_str(), Some("deny" | "forbid"))
+                {
+                    *level = toml_edit::value("warn");
+                }
             }
         }
     }
