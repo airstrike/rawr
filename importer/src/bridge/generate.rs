@@ -6240,7 +6240,7 @@ fn send_frame(stream: &mut std::os::unix::net::UnixStream, tag: u8, payload: &[u
     let length = 5_usize.checked_add(payload.len()).ok_or_else(|| std::io::Error::other("frame length"))?;
     if length > 8 * 1024 * 1024 { return Err(std::io::Error::other("frame limit")); }
     stream.write_all(&(length as u32).to_be_bytes())?;
-    stream.write_all(&14_u32.to_be_bytes())?;
+    stream.write_all(&15_u32.to_be_bytes())?;
     stream.write_all(&[tag])?;
     stream.write_all(payload)?;
     stream.flush()
@@ -6269,7 +6269,7 @@ fn receive_frame(stream: &mut std::os::unix::net::UnixStream) -> std::io::Result
     if !(5..=8 * 1024 * 1024).contains(&length) { return Err(std::io::Error::other("frame bound")); }
     let mut frame = vec![0_u8; length];
     stream.read_exact(&mut frame)?;
-    if frame[..4] != 14_u32.to_be_bytes() { return Err(std::io::Error::other("wire version")); }
+    if frame[..4] != 15_u32.to_be_bytes() { return Err(std::io::Error::other("wire version")); }
     Ok((frame[4], frame.split_off(5)))
 }
 
@@ -7102,7 +7102,7 @@ fn send_frame(stream: &mut std::os::unix::net::UnixStream, tag: u8, payload: &[u
     let length = 5_usize.checked_add(payload.len()).ok_or_else(|| std::io::Error::other("frame length"))?;
     if length > 8 * 1024 * 1024 { return Err(std::io::Error::other("frame limit")); }
     stream.write_all(&(length as u32).to_be_bytes())?;
-    stream.write_all(&14_u32.to_be_bytes())?;
+    stream.write_all(&15_u32.to_be_bytes())?;
     stream.write_all(&[tag])?;
     stream.write_all(payload)?;
     stream.flush()
@@ -7131,7 +7131,7 @@ fn receive_frame(stream: &mut std::os::unix::net::UnixStream) -> std::io::Result
     if !(5..=8 * 1024 * 1024).contains(&length) { return Err(std::io::Error::other("frame bound")); }
     let mut frame = vec![0_u8; length];
     stream.read_exact(&mut frame)?;
-    if frame[..4] != 14_u32.to_be_bytes() { return Err(std::io::Error::other("wire version")); }
+    if frame[..4] != 15_u32.to_be_bytes() { return Err(std::io::Error::other("wire version")); }
     Ok((frame[4], frame.split_off(5)))
 }
 
@@ -7367,7 +7367,7 @@ fn send_frame(stream: &mut std::os::unix::net::UnixStream, tag: u8, payload: &[u
     let length = 5_usize.checked_add(payload.len()).ok_or_else(|| std::io::Error::other("frame length"))?;
     if length > 8 * 1024 * 1024 { return Err(std::io::Error::other("frame limit")); }
     stream.write_all(&(length as u32).to_be_bytes())?;
-    stream.write_all(&14_u32.to_be_bytes())?;
+    stream.write_all(&15_u32.to_be_bytes())?;
     stream.write_all(&[tag])?;
     stream.write_all(payload)?;
     stream.flush()
@@ -7396,7 +7396,7 @@ fn receive_frame(stream: &mut std::os::unix::net::UnixStream) -> std::io::Result
     if !(5..=8 * 1024 * 1024).contains(&length) { return Err(std::io::Error::other("frame bound")); }
     let mut frame = vec![0_u8; length];
     stream.read_exact(&mut frame)?;
-    if frame[..4] != 14_u32.to_be_bytes() { return Err(std::io::Error::other("wire version")); }
+    if frame[..4] != 15_u32.to_be_bytes() { return Err(std::io::Error::other("wire version")); }
     Ok((frame[4], frame.split_off(5)))
 }
 
@@ -31809,7 +31809,7 @@ mod tests {
             (LIFECYCLE_PROFILE_RUNNER_MAIN, "9 if pending.is_none()"),
         ] {
             let source = std::str::from_utf8(runner).expect("runner source is UTF-8");
-            assert!(source.contains("&14_u32.to_be_bytes()"));
+            assert!(source.contains("&15_u32.to_be_bytes()"));
             assert!(source.contains(prepare_marker));
             assert!(source.contains("25 if payload.len() == 48"));
             assert!(source.contains("26 if payload.len() == 48"));
