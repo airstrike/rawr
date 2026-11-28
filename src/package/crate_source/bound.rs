@@ -443,21 +443,19 @@ pub(crate) fn forwarder_names(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Each of `prepared`'s members of an inherent impl of `text`
-/// (`impl#N::name`, as [`functions`] names them) as the path through its
-/// type that rustc resolves it by, `Ty::name` for `impl Ty { fn name }`,
-/// so a demand reads that one name of the type (D1127.2). A trait impl's
-/// member, and one of an impl whose type is no path, gives none.
+/// Each of `prepared`'s impl members of `text` (`impl#N::name`, as
+/// [`functions`] names them) as the path through its type that rustc
+/// resolves it by: `Ty::name` for `impl Ty { fn name }` and for `impl
+/// Trait for Ty { fn name }`, so a demand reads that name of the type
+/// (D1127.2), as a miss of it demands. A member of an impl whose type is
+/// no path, as `&[u8]`, gives none.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn inherent_members<'a>(
-    text: &str,
-    prepared: impl Iterator<Item = &'a str>,
-) -> Vec<String> {
+pub(crate) fn impl_members<'a>(text: &str, prepared: impl Iterator<Item = &'a str>) -> Vec<String> {
     let tokens = polyglot::placed(text);
     let owners = polyglot::module_items(text, &tokens)
         .iter()
         .filter(|item| item.keyword == "impl")
-        .map(|item| inherent_owner(&tokens[item.header.clone()]))
+        .map(|item| owner_path(&tokens[item.header.clone()]))
         .collect::<Vec<_>>();
     prepared
         .filter_map(|member| {
@@ -468,11 +466,11 @@ pub(crate) fn inherent_members<'a>(
         .collect()
 }
 
-/// The type path an inherent impl whose header is `header` is for
-/// (`a::Ty` of `impl<'a> a::Ty<'a>`), or `None` for a trait impl or a type
-/// that is no path, as `dyn Any`.
+/// The type path the impl whose header is `header` is for (`a::Ty` of
+/// `impl<'a> Trait for a::Ty<'a>`), or `None` for a type that is no path,
+/// as `dyn Any` or `&[u8]`.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-fn inherent_owner(header: &[(Token<'_>, usize)]) -> Option<String> {
+fn owner_path(header: &[(Token<'_>, usize)]) -> Option<String> {
     let mut rest = header;
     // The impl's own parameters.
     if rest
@@ -497,14 +495,14 @@ fn inherent_owner(header: &[(Token<'_>, usize)]) -> Option<String> {
         .iter()
         .position(|(token, _)| matches!(token, Token::Ident("where", _)))
         .unwrap_or(rest.len());
-    if rest[..end]
+    let rest = &rest[..end];
+    // A trait impl's type comes after its `for`.
+    let rest = rest
         .iter()
-        .any(|(token, _)| matches!(token, Token::Ident("for", _)))
-    {
-        return None;
-    }
+        .position(|(token, _)| matches!(token, Token::Ident("for", _)))
+        .map_or(rest, |at| &rest[at + 1..]);
     let mut path = String::new();
-    for (token, _) in &rest[..end] {
+    for (token, _) in rest {
         match token {
             Token::Ident("dyn" | "impl", _) => return None,
             Token::Ident(name, _) => path.push_str(name),
@@ -1598,17 +1596,18 @@ mod tests {
             ["Retained", "impl#0::count"]
         );
     }
-    /// A prepared inherent member is demanded through its type, and a
-    /// trait impl's member through no path of it (D1127.2).
+    /// A prepared impl member is demanded through its type, and one of a
+    /// type that is no path through none (D1127.2).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     #[test]
-    fn a_prepared_inherent_member_is_its_types_path() {
+    fn a_prepared_impl_member_is_its_types_path() {
         let text = "pub struct Clipboard;\n\
                     impl Clipboard { pub fn new() -> Self { Clipboard } }\n\
                     impl Default for Clipboard { fn default() -> Self { Clipboard } }\n\
                     impl<'a> view::Set<'a> where Self: Sized { pub fn text(&self) {} }\n\
-                    impl dyn Any { pub fn is(&self) -> bool { true } }\n";
-        let members = super::inherent_members(
+                    impl dyn Any { pub fn is(&self) -> bool { true } }\n\
+                    impl Deref for &[u8] { fn deref(&self) -> &[u8] { self } }\n";
+        let members = super::impl_members(
             text,
             [
                 "Clipboard",
@@ -1616,10 +1615,14 @@ mod tests {
                 "impl#1::default",
                 "impl#2::text",
                 "impl#3::is",
+                "impl#4::deref",
                 "impl#9::gone",
             ]
             .into_iter(),
         );
-        assert_eq!(members, ["Clipboard::new", "view::Set::text"]);
+        assert_eq!(
+            members,
+            ["Clipboard::new", "Clipboard::default", "view::Set::text"]
+        );
     }
 }

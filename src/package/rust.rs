@@ -269,7 +269,7 @@ impl Graph {
                 );
             }
         }
-        // Each prepared inherent member through its type, where rustc
+        // Each prepared impl member through its type, where rustc
         // resolves the type from the module (D1127.2).
         for (module, demand) in entry.crate_source_demands() {
             for member in &demand.members {
@@ -382,15 +382,15 @@ pub(crate) struct CrateModuleDemand {
     relative: Box<[String]>,
     /// The program's path to the module itself.
     own: String,
-    /// Each prepared inherent member as its impl writes its type,
+    /// Each prepared impl member as its impl writes its type,
     /// `Ty::name`.
     members: Box<[String]>,
 }
 
 impl CrateModuleDemand {
     /// The demand of `text`, a crate module's prepared program text, whose
-    /// prepared items are `prepared`, and whose prepared inherent members
-    /// are `members` (`Ty::name`, `bound::inherent_members`) at the
+    /// prepared items are `prepared`, and whose prepared impl members
+    /// are `members` (`Ty::name`, `bound::impl_members`) at the
     /// module's path `own`. An impl's member, `impl#N::name`, names no path
     /// of its own.
     pub(crate) fn of<'a, S: AsRef<str>>(

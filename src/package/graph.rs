@@ -1959,10 +1959,10 @@ impl<'a> Builder<'a> {
                     // through the registry glob by names no text writes, as a
                     // private struct's literal, so both forms demand each.
                     let forwarders = super::crate_source::bound::forwarder_names(&selected);
-                    // Each prepared inherent member through its type at the
+                    // Each prepared impl member through its type at the
                     // module's own path, so the demand reads that one name
                     // of it (D1127.2).
-                    let members = super::crate_source::bound::inherent_members(
+                    let members = super::crate_source::bound::impl_members(
                         &selected,
                         names.iter().map(String::as_str),
                     );
