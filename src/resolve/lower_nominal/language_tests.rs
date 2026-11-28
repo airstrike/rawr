@@ -2351,6 +2351,25 @@ fn language_explicit_return() {
     rejected("pub fn run() -> i64 { let f = |x: i64| -> i64 { return true; }; f(1) } run()");
 }
 
+/// A function type whose output closes its generic list by `>>` in an
+/// item header, as harfrust's `Option<fn(&T) -> Box<dyn Any>>` field, a
+/// `dyn Fn` and an `Fn` bound in a generic list do.
+#[test]
+fn language_fn_types_whose_output_closes_a_generic_list() {
+    let value = run(r#"
+        struct Shaper { create: Option<fn(i64) -> Box<i64>>, each: Vec<Box<dyn Fn(i64) -> Option<i64>>> }
+        fn made<F: Fn(i64) -> Option<i64>>(f: F) -> i64 { f(1).unwrap() }
+        fn boxed(x: i64) -> Box<i64> { Box::new(x + 1) }
+        pub fn run() -> i64 {
+            let shaper = Shaper { create: Some(boxed), each: vec![Box::new(|x| Some(x * 2))] };
+            let created = (shaper.create.unwrap())(1);
+            *created + (shaper.each[0])(3).unwrap() + made(|x| Some(x + 9))
+        }
+        run()
+    "#);
+    assert_eq!(value, 2 + 6 + 10);
+}
+
 #[test]
 fn language_fn_types_in_item_headers() {
     let value = run(r#"

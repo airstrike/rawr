@@ -4036,7 +4036,21 @@ fn parse_bounds_with(
             let start = *position;
             let kind = fn_trait_type(name);
             input.next();
-            bounds.push(parse_fn_signature(input, start, kind, false)?);
+            let mut split = None;
+            bounds.push(parse_fn_signature(input, &mut split, start, kind, false)?);
+            match closing.as_deref_mut() {
+                // `<F: Fn() -> Vec<u8>>`: the `>>` also closes the list.
+                Some(closing) if split.is_some() => {
+                    *closing = split;
+                    erase_bounds_lifetimes(
+                        &mut bounds[first_bound..],
+                        &mut projections[first_projection..],
+                        &binder,
+                    );
+                    return Ok(bounds);
+                }
+                _ => reject_split(split)?,
+            }
         } else {
             let mut split = None;
             let mut bindings = Vec::new();
@@ -5122,8 +5136,20 @@ fn malformed_receiver<T>(input: &mut TokenStream) -> ParseResult<T> {
 /// A function's output after its `->`: a type, or the never type `!`,
 /// the builtin path `!`, which stable Rust names only there.
 fn parse_output_type(input: &mut TokenStream) -> ParseResult<type_ref::Type> {
+    let mut split = None;
+    let output = parse_output_type_split(input, &mut split)?;
+    reject_split(split)?;
+    Ok(output)
+}
+
+/// [`parse_output_type`] inside a generic list, where a `>>` that ends
+/// the output may close the list too (`Option<fn(u8) -> Box<u8>>`).
+fn parse_output_type_split(
+    input: &mut TokenStream,
+    split: &mut Option<Position>,
+) -> ParseResult<type_ref::Type> {
     let Some((Token::Bang, position)) = input.peek() else {
-        return parse_type(input);
+        return parse_type_split(input, split);
     };
     let span = token_span(*position, "!");
     input.next();
@@ -5450,7 +5476,7 @@ fn parse_type_split(
         {
             let kind = fn_trait_type(name);
             input.next();
-            let mut path = parse_fn_signature(input, start, kind, false)?;
+            let mut path = parse_fn_signature(input, split, start, kind, false)?;
             erase_path_lifetimes(&mut path, &binder);
             return skip_fn_bounds(input, split, path).map(type_ref::Type::Path);
         }
@@ -5589,7 +5615,7 @@ fn parse_type_split(
     // function type; `impl Iterator<Item = T>`.
     match fn_type_start(input)? {
         Some(ImplStart::Fn(start, kind, binder, pointer)) => {
-            let mut path = parse_fn_signature(input, start, kind, pointer)?;
+            let mut path = parse_fn_signature(input, split, start, kind, pointer)?;
             erase_path_lifetimes(&mut path, &binder);
             return skip_fn_bounds(input, split, path).map(type_ref::Type::Path);
         }
@@ -6032,8 +6058,12 @@ fn fn_trait_type(name: &str) -> &'static str {
 /// arguments are the inputs, then the output (`()` when omitted). A `fn`
 /// pointer's output may be `!`; an `Fn` trait's is its `Output` type,
 /// where `!` is unstable.
+///
+/// A `>>` that ends the output and closes one more generic list is left in
+/// `split`, as [`parse_type_split`] leaves it.
 fn parse_fn_signature(
     input: &mut TokenStream,
+    split: &mut Option<Position>,
     start: Position,
     kind: &'static str,
     pointer: bool,
@@ -6057,9 +6087,9 @@ fn parse_fn_signature(
     let output = if matches!(input.peek(), Some((Token::ThinArrow, _))) {
         input.next();
         let output = if pointer {
-            parse_output_type(input)?
+            parse_output_type_split(input, split)?
         } else {
-            parse_type(input)?
+            parse_type_split(input, split)?
         };
         end = output.span().end();
         output
