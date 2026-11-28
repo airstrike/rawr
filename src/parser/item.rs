@@ -5477,11 +5477,16 @@ fn parse_type_split(
     if let Some((Token::LessThan, position)) = input.peek() {
         let start = *position;
         input.next();
-        let base = parse_type(input)?;
-        let qualified = if let Some((Token::As, position)) = input.peek() {
+        // A `>>` that ends the type or the trait closes this path too, as
+        // `<bf16 as Add<bf16>>::Output` does.
+        let mut closed = None;
+        let base = parse_type_split(input, &mut closed)?;
+        let qualified = if closed.is_none()
+            && let Some((Token::As, position)) = input.peek()
+        {
             let position = *position;
             input.next();
-            let trait_path = parse_path(input)?;
+            let trait_path = parse_path_split(input, &mut closed)?;
             let span = Span::new(position, trait_path.span.end());
             Some(type_ref::Segment {
                 name: crate::item::Name {
@@ -5494,7 +5499,9 @@ fn parse_type_split(
         } else {
             None
         };
-        expect(input, Token::GreaterThan, "to close a qualified type path")?;
+        if closed.is_none() {
+            expect(input, Token::GreaterThan, "to close a qualified type path")?;
+        }
         expect(input, Token::DoubleColon, "after a qualified type path")?;
         let rest = parse_path_split(input, split)?;
         let type_ref::Type::Path(base) = base else {
@@ -6280,7 +6287,9 @@ fn parse_path_bindings(
             span: segment_span,
         });
 
-        if !matches!(input.peek(), Some((Token::DoubleColon, _))) {
+        // A `>>` that closed an outer list too ends the path: a `::` after
+        // it is the outer path's (`<T as Add<T>>::Output`).
+        if split.is_some() || !matches!(input.peek(), Some((Token::DoubleColon, _))) {
             break;
         }
 

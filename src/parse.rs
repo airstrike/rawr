@@ -388,4 +388,20 @@ mod tests {
             assert!(error.to_string().contains(attribute));
         }
     }
+
+    /// A qualified type whose trait's arguments and path end in one `>>`
+    /// reads as it does with the two apart, as rustc reads it.
+    #[test]
+    fn a_qualified_type_closes_with_its_traits_double_angle() {
+        let engine = Engine::new();
+        for written in [
+            "fn sum(a: i32) -> <i32 as Joined<i32>>::Output { a }",
+            "fn sum(a: i32) -> <i32 as Joined<i32> >::Output { a }",
+            "fn sum(a: Vec<i32>) -> <Vec<i32>>::Item { a }",
+        ] {
+            engine
+                .parse_unit(written)
+                .unwrap_or_else(|error| panic!("{written}: {error}"));
+        }
+    }
 }
