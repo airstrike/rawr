@@ -148,7 +148,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
     let file = crate::package::manifest::script::home()
         .join("prepared")
         .join(key(&graph, &within, directory));
-    let refusals = file.with_extension("refused");
+    let refusals = refusals_of(&file, crate::package::import::BUILD);
     if let Ok(text) = std::fs::read_to_string(&file) {
         return without_refused(read(&text), refusals);
     }
@@ -458,6 +458,14 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
         .and_then(|()| std::fs::write(&partial, written(&prepared)))
         .and_then(|()| std::fs::rename(&partial, &file));
     without_refused(prepared, refusals)
+}
+
+/// The file that keeps the refusals of the check of the prepared set kept
+/// in `file`, by the build of rawr whose check it is: a refusal's inputs
+/// are the set and the check that refused it, so another build, which may
+/// have fixed the gap, starts with none (D1120.4).
+fn refusals_of(file: &Path, build: &str) -> std::path::PathBuf {
+    file.with_extension(format!("{build}.refused"))
 }
 
 /// `prepared` without the items its configuration's check refused, kept in
@@ -1014,6 +1022,29 @@ mod tests {
         );
         assert!(prepared.refused(&module, "AllocFamily"));
         assert_eq!(prepared.refusals.as_deref(), Some(refusals.as_path()));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A refusal is kept by the build of rawr whose check refused it, so a
+    /// build that fixed its gap binds the item again.
+    #[test]
+    fn a_refusal_is_kept_by_the_build_that_refused_it() {
+        let directory =
+            std::env::temp_dir().join(format!("rawr-prepared-rebuilt-{}", std::process::id()));
+        let file = directory.join("set");
+        let module = ["iced_core".into(), "shell".into()];
+        let set = "iced_core::shell\tReceipt\niced_core::shell\tShell\n";
+        let before = super::refusals_of(&file, "0123");
+        assert!(super::refuse(&before, &module, &["Receipt"]));
+        let refused = super::without_refused(super::read(set), before);
+        assert!(refused.refused(&module, "Receipt"));
+        let after = super::refusals_of(&file, "4567");
+        let fixed = super::without_refused(super::read(set), after);
+        assert!(!fixed.refused(&module, "Receipt"));
+        assert_eq!(
+            fixed.modules[&module[..]].iter().collect::<Vec<_>>(),
+            ["Receipt", "Shell"]
+        );
         let _ = std::fs::remove_dir_all(&directory);
     }
 }
