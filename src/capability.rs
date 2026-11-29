@@ -661,6 +661,7 @@ pub(crate) fn resolve(
         })
         .collect();
 
+    let objects = objects(items);
     loop {
         let previous = resolved.clone();
         let mut next = previous.clone();
@@ -684,12 +685,26 @@ pub(crate) fn resolve(
                 }
                 if capability == Kind::Default {
                     if !set.contains(capability)
-                        && request.supports(definition, capability, &previous)
+                        && request.supports(
+                            definition,
+                            capability,
+                            Known {
+                                types: &previous,
+                                objects: &objects,
+                            },
+                        )
                     {
                         set.insert(capability);
                     }
                 } else if set.contains(capability)
-                    && !request.supports(definition, capability, &previous)
+                    && !request.supports(
+                        definition,
+                        capability,
+                        Known {
+                            types: &previous,
+                            objects: &objects,
+                        },
+                    )
                 {
                     set.remove(capability);
                 }
@@ -714,7 +729,16 @@ pub(crate) fn resolve(
                     Error::InvalidDerive {
                         owner: request.owner.clone(),
                         capability: capability.name().into(),
-                        reason: request.reason(definition, capability, &resolved).into(),
+                        reason: request
+                            .reason(
+                                definition,
+                                capability,
+                                Known {
+                                    types: &resolved,
+                                    objects: &objects,
+                                },
+                            )
+                            .into(),
                         attribute: request.spans[&capability],
                         declaration: request.owner_span,
                     },
@@ -724,6 +748,51 @@ pub(crate) fn resolve(
     }
 
     Ok(resolved)
+}
+
+/// What a derive's members are proved against: the program's types'
+/// capabilities so far, and each program trait's as a `dyn` type.
+#[derive(Clone, Copy)]
+struct Known<'a> {
+    types: &'a BTreeMap<type_def::Id, Set>,
+    objects: &'a BTreeMap<ImmutableString, Set>,
+}
+
+/// The capabilities each program trait's `dyn` type has: those its
+/// supertraits name, through their own supertraits. Traits are known by
+/// name crate-wide, so two traits of one name give what both give.
+fn objects(items: &[item::Shell]) -> BTreeMap<ImmutableString, Set> {
+    let mut declared = BTreeMap::<&ImmutableString, Vec<&item::Trait>>::new();
+    for shell in items {
+        if let item::Kind::Trait(declaration) = &shell.kind {
+            declared
+                .entry(&declaration.name.text)
+                .or_default()
+                .push(declaration);
+        }
+    }
+    let mut objects = BTreeMap::new();
+    for name in declared.keys() {
+        let mut given = None::<Set>;
+        for declaration in &declared[name] {
+            let mut set = Set::new();
+            let mut seen = Vec::new();
+            let mut pending = vec![*declaration];
+            while let Some(each) = pending.pop() {
+                set.0 |= each.supertraits.0 .0;
+                for parent in &each.supertraits.1 {
+                    if seen.contains(&&parent.text) {
+                        continue;
+                    }
+                    seen.push(&parent.text);
+                    pending.extend(declared.get(&parent.text).into_iter().flatten());
+                }
+            }
+            given = Some(given.map_or(set, |given| Set(given.0 & set.0)));
+        }
+        objects.insert((*name).clone(), given.unwrap_or_default());
+    }
+    objects
 }
 
 /// rustc's error for an attribute among `attributes`, on `shell`'s item
@@ -825,43 +894,33 @@ impl Request {
         })
     }
 
-    fn supports(
-        &self,
-        definition: type_def::Id,
-        capability: Kind,
-        resolved: &BTreeMap<type_def::Id, Set>,
-    ) -> bool {
+    fn supports(&self, definition: type_def::Id, capability: Kind, known: Known<'_>) -> bool {
         if capability == Kind::Default && self.kind == type_def::Kind::Enum {
             return self.enum_default.is_ok();
         }
-        if capability == Kind::Copy && !resolved[&definition].contains(Kind::Clone) {
+        if capability == Kind::Copy && !known.types[&definition].contains(Kind::Clone) {
             return false;
         }
-        if capability == Kind::Eq && !resolved[&definition].contains(Kind::PartialEq) {
+        if capability == Kind::Eq && !known.types[&definition].contains(Kind::PartialEq) {
             return false;
         }
         // `Ord: Eq + PartialOrd`, `PartialOrd: PartialEq`.
-        if capability == Kind::PartialOrd && !resolved[&definition].contains(Kind::PartialEq) {
+        if capability == Kind::PartialOrd && !known.types[&definition].contains(Kind::PartialEq) {
             return false;
         }
         if capability == Kind::Ord
-            && !(resolved[&definition].contains(Kind::Eq)
-                && resolved[&definition].contains(Kind::PartialOrd))
+            && !(known.types[&definition].contains(Kind::Eq)
+                && known.types[&definition].contains(Kind::PartialOrd))
         {
             return false;
         }
 
         self.members
             .iter()
-            .all(|ty| type_supports(ty, capability, resolved))
+            .all(|ty| type_supports(ty, capability, known))
     }
 
-    fn reason(
-        &self,
-        definition: type_def::Id,
-        capability: Kind,
-        resolved: &BTreeMap<type_def::Id, Set>,
-    ) -> &'static str {
+    fn reason(&self, definition: type_def::Id, capability: Kind, known: Known<'_>) -> &'static str {
         if capability == Kind::Default
             && let Err(reason) = self.enum_default
         {
@@ -870,28 +929,28 @@ impl Request {
         if capability == Kind::Copy && !self.requested.contains(Kind::Clone) {
             return "Copy requires Clone";
         }
-        if capability == Kind::Copy && !resolved[&definition].contains(Kind::Clone) {
+        if capability == Kind::Copy && !known.types[&definition].contains(Kind::Clone) {
             return "Clone could not be proven";
         }
         if capability == Kind::Eq && !self.requested.contains(Kind::PartialEq) {
             return "Eq requires PartialEq";
         }
-        if capability == Kind::Eq && !resolved[&definition].contains(Kind::PartialEq) {
+        if capability == Kind::Eq && !known.types[&definition].contains(Kind::PartialEq) {
             return "PartialEq could not be proven";
         }
-        if capability == Kind::PartialOrd && !resolved[&definition].contains(Kind::PartialEq) {
+        if capability == Kind::PartialOrd && !known.types[&definition].contains(Kind::PartialEq) {
             return "PartialOrd requires PartialEq";
         }
         if capability == Kind::Ord
-            && !(resolved[&definition].contains(Kind::Eq)
-                && resolved[&definition].contains(Kind::PartialOrd))
+            && !(known.types[&definition].contains(Kind::Eq)
+                && known.types[&definition].contains(Kind::PartialOrd))
         {
             return "Ord requires Eq and PartialOrd";
         }
         if self
             .members
             .iter()
-            .any(|ty| !type_supports(ty, capability, resolved))
+            .any(|ty| !type_supports(ty, capability, known))
         {
             return "a field or variant payload doesn't implement it";
         }
@@ -899,16 +958,12 @@ impl Request {
     }
 }
 
-pub(crate) fn type_supports(
-    ty: &type_ref::Type,
-    capability: Kind,
-    resolved: &BTreeMap<type_def::Id, Set>,
-) -> bool {
+fn type_supports(ty: &type_ref::Type, capability: Kind, known: Known<'_>) -> bool {
     match ty {
         type_ref::Type::Unit(_) => true,
         type_ref::Type::Tuple { members, .. } => members
             .iter()
-            .all(|member| type_supports(member, capability, resolved)),
+            .all(|member| type_supports(member, capability, known)),
         // A shared `&T` is `Copy` and `Clone`, and derives the comparison
         // and `Debug` traits from `T`.
         type_ref::Type::Reference {
@@ -922,7 +977,7 @@ pub(crate) fn type_supports(
             | Kind::Eq
             | Kind::PartialOrd
             | Kind::Ord
-            | Kind::Hash => type_supports(target, capability, resolved),
+            | Kind::Hash => type_supports(target, capability, known),
             _ => false,
         },
         // A `&mut T` derives the comparison and `Debug` traits from `T`,
@@ -933,17 +988,17 @@ pub(crate) fn type_supports(
             | Kind::Eq
             | Kind::PartialOrd
             | Kind::Ord
-            | Kind::Hash => type_supports(target, capability, resolved),
+            | Kind::Hash => type_supports(target, capability, known),
             _ => false,
         },
         // `Option<T>` is `Default`, and otherwise derives from `T`.
         type_ref::Type::Path(_) if let Some(element) = ty.option_element() => {
-            capability == Kind::Default || type_supports(element, capability, resolved)
+            capability == Kind::Default || type_supports(element, capability, known)
         }
         // `Vec<T>` and `VecDeque<T>` are `Default`, and otherwise derive
         // from `T`.
         type_ref::Type::Path(_) if let Some(element) = ty.sequence_element() => {
-            capability == Kind::Default || type_supports(element, capability, resolved)
+            capability == Kind::Default || type_supports(element, capability, known)
         }
         // `[T; N]` derives from `T`; Rust's `Default` stops at 32 elements
         // (and holds for `[T; 0]` whatever `T`), so an array of a const
@@ -953,7 +1008,7 @@ pub(crate) fn type_supports(
                 (Kind::Default, Some(0)) => true,
                 (Kind::Default, None) => false,
                 (Kind::Default, Some(length)) if length > 32 => false,
-                _ => type_supports(element, capability, resolved),
+                _ => type_supports(element, capability, known),
             }
         }
         // Maps and sets are `Default`, never `Copy`, and otherwise derive
@@ -965,7 +1020,7 @@ pub(crate) fn type_supports(
                 Kind::PartialOrd | Kind::Ord | Kind::Hash if name.starts_with("Hash") => false,
                 _ => arguments
                     .iter()
-                    .all(|argument| type_supports(argument, capability, resolved)),
+                    .all(|argument| type_supports(argument, capability, known)),
             }
         }
         // `RefCell<T>` and `Cell<T>` are never `Copy` or `Hash`, and
@@ -976,14 +1031,21 @@ pub(crate) fn type_supports(
             !matches!(capability, Kind::Copy | Kind::Hash)
                 && (cell == "RefCell"
                     || matches!(capability, Kind::Default | Kind::Send | Kind::Static)
-                    || type_supports(element, Kind::Copy, resolved))
-                && type_supports(element, capability, resolved)
+                    || type_supports(element, Kind::Copy, known))
+                && type_supports(element, capability, known)
         }
         // std's `dyn Error` is `Debug`, its supertrait.
         type_ref::Type::Path(_) if ty.dyn_trait() == Some("Error") => capability == Kind::Debug,
+        // A program's `dyn Trait` has what its supertraits give, as
+        // `dyn Window` of `trait Window: Debug` is `Debug`.
+        type_ref::Type::Path(_)
+            if let Some(supertraits) = ty.dyn_trait().and_then(|name| known.objects.get(name)) =>
+        {
+            supertraits.contains(capability)
+        }
         // `Reverse<T>` derives everything from `T`.
         type_ref::Type::Path(_) if let Some(element) = ty.reverse_element() => {
-            type_supports(element, capability, resolved)
+            type_supports(element, capability, known)
         }
         // `Box<T>` derives from `T`, and is never `Copy`. `Rc<T>` and
         // `Arc<T>` are `Clone` for any `T`, and an `Rc` is not `Send`.
@@ -991,7 +1053,7 @@ pub(crate) fn type_supports(
             match (pointer, capability) {
                 (_, Kind::Copy) | ("Rc", Kind::Send) => false,
                 ("Rc" | "Arc", Kind::Clone) => true,
-                _ => type_supports(element, capability, resolved),
+                _ => type_supports(element, capability, known),
             }
         }
         // A `Weak` is `Clone`, `Debug` and `Default` for any `T`, and
@@ -1001,7 +1063,7 @@ pub(crate) fn type_supports(
             match (weak, capability) {
                 (_, Kind::Clone | Kind::Debug | Kind::Default) => true,
                 ("Weak", Kind::Send) => false,
-                (_, Kind::Send | Kind::Static) => type_supports(element, capability, resolved),
+                (_, Kind::Send | Kind::Static) => type_supports(element, capability, known),
                 _ => false,
             }
         }
@@ -1017,8 +1079,8 @@ pub(crate) fn type_supports(
         // `Result<T, E>` is never `Default`, and otherwise derives from both.
         type_ref::Type::Path(_) if let Some((ok, err)) = ty.result_elements() => {
             capability != Kind::Default
-                && type_supports(ok, capability, resolved)
-                && type_supports(err, capability, resolved)
+                && type_supports(ok, capability, known)
+                && type_supports(err, capability, known)
         }
         type_ref::Type::Path(path) => match &path.target {
             type_ref::Target::Builtin => builtin_supports(&path.name, capability),
@@ -1032,7 +1094,8 @@ pub(crate) fn type_supports(
             type_ref::Target::Host { definition, .. } => {
                 definition.capabilities().contains(capability)
             }
-            type_ref::Target::Script { definition, .. } => resolved
+            type_ref::Target::Script { definition, .. } => known
+                .types
                 .get(definition)
                 .is_some_and(|set| set.contains(capability)),
         },
@@ -1108,6 +1171,26 @@ mod tests {
 
         assert!(!capabilities.contains(Kind::Send));
         assert!(!capabilities.contains(Kind::Static));
+    }
+
+    #[test]
+    fn a_dyn_field_derives_what_its_traits_supertraits_give() {
+        let engine = Engine::new();
+        let unit = engine
+            .parse_unit(
+                "use std::fmt::Debug; \
+                 trait Handle: Debug {} \
+                 trait Window: Handle {} \
+                 #[derive(Debug)] struct Shell<'a> { window: &'a dyn Window }",
+            )
+            .unwrap();
+        let program = resolve::resolve(unit, &engine.host_registry).unwrap();
+
+        assert!(program.types()[0].capabilities().contains(Kind::Debug));
+        let unit = engine
+            .parse_unit("trait Plain {} #[derive(Debug)] struct Shell<'a> { plain: &'a dyn Plain }")
+            .unwrap();
+        assert!(resolve::resolve(unit, &engine.host_registry).is_err());
     }
 
     #[test]
