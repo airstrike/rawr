@@ -8900,6 +8900,53 @@ main();
 }
 
 #[test]
+fn an_impls_fn_bound_on_its_own_parameter() {
+    // `impl<W, A, B, F> Widget<B> for Map<W, F, A> where F: Fn(A) -> B`,
+    // as iced_core's `widget.rs` writes it, and the inline form.
+    let output = printed(
+        r#"
+use std::marker::PhantomData;
+trait Widget<M> {
+    fn draw(&self) -> M;
+}
+struct Count(i32);
+impl Widget<i32> for Count {
+    fn draw(&self) -> i32 {
+        self.0
+    }
+}
+struct Map<W, F, A> {
+    widget: W,
+    mapper: F,
+    input: PhantomData<A>,
+}
+impl<W, A, B, F> Widget<B> for Map<W, F, A>
+where
+    W: Widget<A>,
+    F: Fn(A) -> B,
+{
+    fn draw(&self) -> B {
+        (self.mapper)(self.widget.draw())
+    }
+}
+struct Twice<F>(F);
+impl<F: Fn(i32) -> i32> Twice<F> {
+    fn run(&self, value: i32) -> i32 {
+        (self.0)((self.0)(value))
+    }
+}
+fn main() {
+    let map = Map { widget: Count(4), mapper: |n: i32| n * 10, input: PhantomData };
+    println!("{}", map.draw());
+    println!("{}", Twice(|n: i32| n + 1).run(1));
+}
+main();
+"#,
+    );
+    assert_eq!(output, "40\n3\n");
+}
+
+#[test]
 fn a_methods_where_self_is_sized_outlives_a_lifetime() {
     // `where Self: Sized + 'b` in a trait impl's method, as iced_core's
     // `Element`'s `Widget::_boxed` writes it.

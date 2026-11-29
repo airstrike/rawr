@@ -3129,7 +3129,7 @@ fn parse_impl(
     let (mut generics, mut lifetimes) = parse_generics(input)?;
     let first = parse_type(input)?;
     // `impl Trait for Type`.
-    let (trait_, owner) = if matches!(input.peek(), Some((Token::For, _))) {
+    let (mut trait_, mut owner) = if matches!(input.peek(), Some((Token::For, _))) {
         let type_ref::Type::Path(path) = first else {
             let position = input.peek().expect("token streams always end with EOF").1;
             return Err(
@@ -3235,6 +3235,13 @@ fn parse_impl(
 
     let close = expect(input, Token::RightBrace, "to close an impl block")?;
     let end = after(close, 1);
+    erase_impl_fn_bounds(
+        &mut generics,
+        &lifetimes.bounds,
+        &mut trait_,
+        &mut owner,
+        &mut functions,
+    );
 
     // `Self` in a signature names the impl's owner, and `Self::Output` (or
     // `<Self as Trait>::Output`) the impl's associated type, as in Rust.
@@ -6234,25 +6241,9 @@ fn erase_fn_bounds(
             }
             replacement
         } else {
-            let Some(bound) = generic.bounds.iter().find(|bound| {
-                matches!(&bound.segments[..], [segment] if type_ref::is_fn_type(&segment.name.text))
-            }) else {
+            let Some(replacement) = fn_bound_type(generic, outlives) else {
                 continue;
             };
-            let mut bound = bound.clone();
-            for (_, lifetime) in outlives
-                .iter()
-                .filter(|(parameter, _)| parameter.text == generic.name.text)
-            {
-                bound_fn_type(
-                    &mut bound,
-                    type_ref::Lifetime {
-                        name: lifetime.clone(),
-                        span: lifetime.span,
-                    },
-                );
-            }
-            let replacement = type_ref::Type::Path(bound);
             for parameter in parameters.iter_mut() {
                 replace_named(&mut parameter.ty, &generic.name.text, &replacement);
             }
@@ -6263,6 +6254,74 @@ fn erase_fn_bounds(
         };
         // The parameter stays a slot of the turbofish, as rustc counts it
         // (`each::<usize, _>(..)`), which the replacement fills.
+        generic.bounds = Box::default();
+        generic.projections = Box::default();
+        generic.fixed = Some(replacement);
+    }
+}
+
+/// The function type a parameter bounded by `Fn(A) -> B` stands for,
+/// bounded by the parameter's `outlives` bounds.
+fn fn_bound_type(
+    generic: &crate::item::GenericParam,
+    outlives: &[(crate::item::Name, crate::item::Name)],
+) -> Option<type_ref::Type> {
+    let bound = generic.bounds.iter().find(|bound| {
+        matches!(&bound.segments[..], [segment] if type_ref::is_fn_type(&segment.name.text))
+    })?;
+    let mut bound = bound.clone();
+    for (_, lifetime) in outlives
+        .iter()
+        .filter(|(parameter, _)| parameter.text == generic.name.text)
+    {
+        bound_fn_type(
+            &mut bound,
+            type_ref::Lifetime {
+                name: lifetime.clone(),
+                span: lifetime.span,
+            },
+        );
+    }
+    Some(type_ref::Type::Path(bound))
+}
+
+/// An impl's parameter bounded by `Fn(A) -> B` is that function type, as a
+/// function's own is (`erase_fn_bounds`): `impl<F: Fn(A) -> B> Widget<B>
+/// for Map<W, F, A>` is the impl for `Map<W, fn(A) -> B, A>`, and each
+/// method's signature names the function type where it writes `F`.
+fn erase_impl_fn_bounds(
+    generics: &mut [crate::item::GenericParam],
+    outlives: &[(crate::item::Name, crate::item::Name)],
+    trait_: &mut Option<type_ref::Path>,
+    owner: &mut type_ref::Type,
+    functions: &mut [crate::item::Function],
+) {
+    for generic in generics.iter_mut() {
+        let Some(replacement) = fn_bound_type(generic, outlives) else {
+            continue;
+        };
+        let name = &generic.name.text;
+        let trait_arguments = trait_
+            .iter_mut()
+            .flat_map(|path| path.segments.iter_mut())
+            .flat_map(|segment| segment.arguments.iter_mut())
+            .filter_map(|argument| match argument {
+                type_ref::Argument::Type(ty) => Some(ty),
+                type_ref::Argument::Lifetime(_) => None,
+            });
+        let signatures = functions.iter_mut().flat_map(|function| {
+            function
+                .parameters
+                .iter_mut()
+                .map(|parameter| &mut parameter.ty)
+                .chain(function.output.iter_mut())
+        });
+        for ty in std::iter::once(&mut *owner)
+            .chain(trait_arguments)
+            .chain(signatures)
+        {
+            replace_named(ty, name, &replacement);
+        }
         generic.bounds = Box::default();
         generic.projections = Box::default();
         generic.fixed = Some(replacement);
