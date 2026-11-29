@@ -32,10 +32,11 @@ use crate::ImmutableString;
 /// (D1130.2), format 18 each crate trait's object, and no std trait's
 /// impl at an instance, format 19 an impl whose self type takes its own
 /// defaults (`impl Size`), format 20 no trait object's plan, format 21
-/// each crate trait's object again, and format 22 none, since the
-/// adapter of a `dyn` plan's method that takes a program's trait object
-/// fails the runner's build (E0597, E0521).
-const FORMAT: u32 = 22;
+/// each crate trait's object again, whose stand-in spells a `Cow<'_,
+/// str>` output as the trait does, format 22 none, and format 23 each
+/// again, since a call whose text output borrows the object opens no
+/// frame.
+const FORMAT: u32 = 23;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is

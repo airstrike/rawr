@@ -15616,17 +15616,30 @@ fn static_str(
 
 /// Whether the call's output borrows what it takes, so it opens a scope
 /// frame (D558 tier 1): as its signature says, or because the instance
-/// fills a type parameter the output names with a `&str`.
+/// fills a type parameter the output names with a `&str`. An output Rawr
+/// copies into its own text at once, as `operation::Text::text`'s
+/// `Fragment<'_>` borrows its object, keeps nothing borrowed past the
+/// call, so it opens none.
 fn instance_opens(
     signature: &crate::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> bool {
-    signature.scope().is_some()
+    !copied_text(signature.output()) && signature.scope().is_some()
         || signature.inputs().iter().any(|input| {
             matches!(input, convert::Type::Parameter(index)
                 if output_names(signature.output(), *index)
                     && lends_str(input, signature, substitutions))
         })
+}
+
+/// Whether a value of `ty` is text Rawr copies when the call gives it,
+/// or an option of one.
+fn copied_text(ty: &convert::Type) -> bool {
+    match ty {
+        convert::Type::Builtin(convert::Builtin::Text) => true,
+        convert::Type::Option(element) => copied_text(element),
+        _ => false,
+    }
 }
 
 /// A call whose output borrows its `&str` inputs (D558 tier 1), as
@@ -31294,6 +31307,22 @@ mod tests {
             written.contains(".map(::std::borrow::Cow::Owned)"),
             "{written}"
         );
+    }
+
+    #[test]
+    fn a_call_whose_text_output_borrows_its_object_opens_no_frame() {
+        // `<dyn operation::Text as Text>::text(&self) -> Fragment<'_>`:
+        // the `Cow` is copied into Rawr's text at once, so the call needs
+        // no `'static` opening that would hold the object (E0597).
+        use crate::classify::representability::signature::{Scope, Signature};
+        let signature = |output| {
+            Signature::new(Box::default(), Box::default(), output).with_scope(Some(Scope::Borrows))
+        };
+        assert!(!super::instance_opens(
+            &signature(Type::Builtin(Builtin::Text)),
+            &[]
+        ));
+        assert!(super::instance_opens(&signature(Type::Unit), &[]));
     }
 
     #[test]
