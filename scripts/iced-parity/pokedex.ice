@@ -1,4 +1,4 @@
 viewport: 1024x768
-mode: Immediate
+mode: Zen
 -----
-expect "Searching for Pokémon..."
+expect "Keep searching!"

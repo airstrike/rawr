@@ -48,7 +48,10 @@
 // adapters name the program type as `iced::Application<_>`. Trying costs about
 // 5 s per warm example, so it is opt-in until that's fixed.) A hash counts only
 // when both cargo runs agree on it, so frames that show the clock or a random
-// seed don't count as mismatches.
+// seed don't count as mismatches. A test whose final state is meant to vary
+// (a random pick, a network fetch) is named in <name>.rs by an
+// `// iced-parity: unhashed <test>` line: its runners must agree that it passed
+// or where it failed, and its frame hash isn't compared.
 //
 // An example whose own Rust names the wgpu backend (integration's controls
 // are typed to iced_wgpu's renderer, so tiny-skia can't draw them) needs a
@@ -418,6 +421,14 @@ function backend(dir) {
   return named === null ? "tiny-skia" : named[1];
 }
 
+// The tests the example's extra Rust names with `// iced-parity: unhashed
+// <test>` lines, whose final state differs between runs by design, so only
+// their outcome is compared, not their frame hash.
+function unhashed(dir) {
+  const parity = fs.readFileSync(path.join(dir, "src/parity.rs"), "utf8");
+  return new Set([...parity.matchAll(/^\/\/ iced-parity: unhashed (\S+)$/gm)].map((m) => m[1]));
+}
+
 function testEnv(dir) {
   const home = path.join(scratchDir(dir), "home");
   fs.mkdirSync(home, { recursive: true });
@@ -586,6 +597,10 @@ async function check(name) {
     differences.push(`simulator half doesn't build: ${rawr.error}`);
   }
   const unstable = [];
+  // An unhashed test's detail without the frame hash runTests appends.
+  const varying = unhashed(dir);
+  const outcome = (test, detail) =>
+    varying.has(test) && detail !== undefined ? detail.replace(/ [0-9a-f]{16}$/, "") : detail;
   // Tests cargo can't draw headless here aren't compared: neither runner can
   // give them an outcome on this machine.
   const headless = Object.keys(cargo.tests).filter((test) => cargo.tests[test] === "headless");
@@ -599,9 +614,9 @@ async function check(name) {
       differences.push(`${test}: cargo ${ours ?? "absent"}, rawr ${theirs ?? "absent"}`);
       continue;
     }
-    const detail = cargo.details[test];
-    if (detail === rawr.details[test]) continue;
-    if (detail !== again.details[test]) {
+    const detail = outcome(test, cargo.details[test]);
+    if (detail === outcome(test, rawr.details[test])) continue;
+    if (detail !== outcome(test, again.details[test])) {
       unstable.push(test);
       continue;
     }
