@@ -283,6 +283,20 @@ fn respelled(written: &str, spell: &dyn Fn(&str) -> Option<String>) -> Option<St
     Some(spelled)
 }
 
+/// Whether `written` projects an associated item of a parameter of
+/// `arguments`, as `A::Paragraph`.
+fn projects(written: &str, arguments: &[(String, String)]) -> bool {
+    arguments.iter().any(|(parameter, _)| {
+        written
+            .match_indices(&format!("{parameter}::"))
+            .any(|(at, _)| {
+                !written[..at].chars().next_back().is_some_and(|before| {
+                    before.is_alphanumeric() || before == '_' || before == ':'
+                })
+            })
+    })
+}
+
 /// `written` with each identifier that names a parameter of `arguments`
 /// written as that parameter's type: a path's later segment, a lifetime
 /// and a field are no parameter.
@@ -1273,6 +1287,16 @@ impl Bound<'_> {
             let Some(mut binding) = self.binding(body, &method, Some(&owner)) else {
                 continue;
             };
+            // A projection on a parameter, as `&A::Paragraph`, has no
+            // spelling at the instance rustc reads as one type (E0223).
+            if binding
+                .parameters
+                .iter()
+                .chain(std::iter::once(&binding.output))
+                .any(|written| projects(written, arguments))
+            {
+                continue;
+            }
             for parameter in &mut binding.parameters {
                 *parameter = substituted(parameter, arguments);
             }
@@ -1319,14 +1343,7 @@ impl Bound<'_> {
             .trim();
         let written = substituted(written, arguments);
         let body = &tokens[item.header.end + 1..item.end];
-        let associated = self
-            .associated(body)
-            .into_iter()
-            .map(|associated| Associated {
-                value: substituted(&associated.value, arguments),
-                ..associated
-            })
-            .collect();
+        let associated = self.associated(body);
         let owner = match written.split_once(" for ") {
             Some((trait_name, ty)) => Owner {
                 ty: ty.trim().to_owned(),
@@ -1356,6 +1373,16 @@ impl Bound<'_> {
             let Some(mut binding) = self.binding(body, &method, Some(&owner)) else {
                 continue;
             };
+            // A projection on a parameter, as `&A::Paragraph`, has no
+            // spelling at the instance rustc reads as one type (E0223).
+            if binding
+                .parameters
+                .iter()
+                .chain(std::iter::once(&binding.output))
+                .any(|written| projects(written, arguments))
+            {
+                continue;
+            }
             for parameter in &mut binding.parameters {
                 *parameter = substituted(parameter, arguments);
             }
@@ -1831,8 +1858,8 @@ mod tests {
     }
     /// A generic impl binds at each instance the configuration fixes, its
     /// parameters written as the instance's types, and a method with
-    /// parameters of its own or a private inherent one binds nothing
-    /// (D1130.2).
+    /// parameters of its own, a private inherent one or one that projects
+    /// on a parameter binds nothing (D1130.2).
     #[test]
     fn a_generic_impl_binds_at_each_fixed_instance() {
         let text = "pub trait Draw { fn draw(&self) -> u32; }\n\
@@ -1841,7 +1868,8 @@ mod tests {
                     impl<A, B> Renderer<A, B> {\n    \
                         pub fn first(&self, other: B) -> u8 { 0 }\n    \
                         fn hidden(&self) {}\n    \
-                        pub fn each<T>(&self, _: T) {}\n}\n";
+                        pub fn each<T>(&self, _: T) {}\n    \
+                        pub fn shaped(&self, _: A::Shape) {}\n}\n";
         let arguments = vec![
             ("A".to_owned(), "x::Gpu".to_owned()),
             ("B".to_owned(), "x::Soft".to_owned()),
@@ -1863,7 +1891,7 @@ mod tests {
             "{written}"
         );
         assert!(
-            !written.contains("hidden") && !written.contains("each"),
+            !written.contains("hidden") && !written.contains("each") && !written.contains("shaped"),
             "{written}"
         );
     }

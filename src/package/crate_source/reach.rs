@@ -39,6 +39,10 @@ pub(crate) struct Reach {
     /// with the members it reaches there (D1130.2): filled by
     /// [`Reach::prepared`] alone.
     pub(crate) instances: Vec<fixed::Instanced>,
+    /// The shape closure (D1130.3), measured by the prepared walk of a
+    /// test.
+    #[cfg(test)]
+    pub(crate) shapes: Vec<shape::Shaped>,
 }
 
 /// What a check includes from source with one from-source node, when an
@@ -161,9 +165,15 @@ impl Reach {
         }
         let included = walk.included();
         let instances = walk.instanced();
+        #[cfg(test)]
+        let shapes = walk.shapes();
         let mut reach = walk.into_reach();
         reach.included = included;
         reach.instances = instances;
+        #[cfg(test)]
+        {
+            reach.shapes = shapes;
+        }
         reach
     }
 
@@ -1260,6 +1270,8 @@ impl Walk<'_> {
             items,
             included: BTreeMap::new(),
             instances: Vec::new(),
+            #[cfg(test)]
+            shapes: Vec::new(),
         }
     }
 
@@ -1485,5 +1497,7 @@ impl<'w, 'c> Closures<'w, 'c> {
 
 pub(crate) mod cell;
 pub(crate) mod fixed;
+#[cfg(test)]
+mod shape;
 #[cfg(test)]
 mod tests;

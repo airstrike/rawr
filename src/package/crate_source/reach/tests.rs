@@ -251,6 +251,56 @@ fn measure() {
         Reach::of(&crates)
     };
     let reached = started.elapsed();
+    // D1130.2's fixed instances and D1130.3's shape closure.
+    let plans = reach
+        .instances
+        .iter()
+        .filter(|instanced| instanced.impl_.starts_with("dyn#"))
+        .count();
+    eprintln!(
+        "{} impls at fixed instances and {plans} trait object plans, {} members",
+        reach.instances.len() - plans,
+        reach
+            .instances
+            .iter()
+            .map(|instanced| instanced.members.len())
+            .sum::<usize>()
+    );
+    let concrete = reach
+        .shapes
+        .iter()
+        .filter(|shaped| !shaped.generic)
+        .collect::<Vec<_>>();
+    eprintln!(
+        "shape closure: {} types ({} concrete), {} entries ({} of concrete types), {} enums",
+        reach.shapes.len(),
+        concrete.len(),
+        reach.shapes.iter().map(super::shape::Shaped::entries).sum::<usize>(),
+        concrete.iter().map(|shaped| shaped.entries()).sum::<usize>(),
+        reach
+            .shapes
+            .iter()
+            .filter(|shaped| shaped.kind == crate::package::crate_source::index::package::Kind::Enum)
+            .count()
+    );
+    if let Some(out) = std::env::var_os("RAWR_REACH_INSTANCES") {
+        let mut lines = reach
+            .instances
+            .iter()
+            .map(|instanced| format!("{:?}", instanced))
+            .chain(reach.shapes.iter().map(|shaped| {
+                format!(
+                    "shape {}::{} {:?} {:?}",
+                    shaped.canonical.module.join("::"),
+                    shaped.canonical.name,
+                    shaped.kind,
+                    shaped.variants
+                )
+            }))
+            .collect::<Vec<_>>();
+        lines.sort();
+        std::fs::write(out, lines.join("\n")).unwrap();
+    }
     let (lookups, foreign) = crates.lookups_kept();
     eprintln!("{lookups} lookups kept, {foreign} made from another module");
     let mut by_package = std::collections::BTreeMap::<String, (usize, usize)>::new();
@@ -724,4 +774,16 @@ fn an_impl_joins_at_each_instance_an_alias_or_a_default_fixes() {
         "{:?}",
         reach.instances
     );
+    // The shape closure holds the reached types and their field types,
+    // each with its fields (D1130.3).
+    let shape = |name: &str| {
+        reach
+            .shapes
+            .iter()
+            .find(|shaped| shaped.canonical.name == name)
+            .map(|shaped| (shaped.variants.clone(), shaped.entries()))
+    };
+    assert_eq!(shape("Rect"), Some((vec![1], 4)), "{:?}", reach.shapes);
+    assert_eq!(shape("Renderer"), Some((vec![2], 6)), "{:?}", reach.shapes);
+    assert_eq!(shape("Gpu"), Some((vec![0], 2)), "{:?}", reach.shapes);
 }
