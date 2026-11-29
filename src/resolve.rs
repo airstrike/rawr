@@ -3872,6 +3872,7 @@ fn resolve_methods(
     }
     let traits = trait_table(items, std_traits)?;
     fill_trait_defaults(items, &traits);
+    fill_type_defaults(items);
     check_generic_arity(items, &traits, past)?;
     check_trait_bounds(items, &traits, past)?;
     if past.went {
@@ -6779,6 +6780,101 @@ fn dyn_own_incompatibility(
         }
     }
     None
+}
+
+/// Fill each script type's defaulted arguments into the item headers that
+/// write it without them, as rustc reads a type: `-> Preedit` of `struct
+/// Preedit<T = String>` is `-> Preedit<String>`, and a default naming an
+/// earlier parameter takes that parameter's argument. A missing argument
+/// without a default stays missing, for the arity check to report.
+fn fill_type_defaults(items: &mut [item::Shell]) {
+    let declared = items
+        .iter()
+        .filter_map(|shell| match &shell.kind {
+            item::Kind::Struct(item) => Some((item.definition, item.generics.clone())),
+            item::Kind::Enum(item) => Some((item.definition, item.generics.clone())),
+            _ => None,
+        })
+        .filter(|(_, generics)| generics.iter().any(|generic| generic.default.is_some()))
+        .collect::<BTreeMap<_, _>>();
+    if declared.is_empty() {
+        return;
+    }
+    fn fill(ty: &mut type_ref::Type, declared: &BTreeMap<type_def::Id, Box<[item::Generic]>>) {
+        match ty {
+            type_ref::Type::Unit(_) => {}
+            type_ref::Type::Tuple { members, .. } => {
+                for member in members.iter_mut() {
+                    fill(member, declared);
+                }
+            }
+            type_ref::Type::Reference { target, .. } => fill(target, declared),
+            type_ref::Type::Path(path) => {
+                let mut arguments = path.arguments.to_vec();
+                for argument in &mut arguments {
+                    if let type_ref::Argument::Type(ty) = argument {
+                        fill(ty, declared);
+                    }
+                }
+                if let type_ref::Target::Script { definition, .. } = &path.target
+                    && let Some(generics) = declared.get(definition)
+                {
+                    let mut written = arguments
+                        .iter()
+                        .filter_map(|argument| match argument {
+                            type_ref::Argument::Type(ty) => Some(ty.clone()),
+                            type_ref::Argument::Lifetime(_) => None,
+                        })
+                        .collect::<Vec<_>>();
+                    for generic in generics.iter().skip(written.len()) {
+                        let Some(default) = &generic.default else {
+                            break;
+                        };
+                        let parameters = generics
+                            .iter()
+                            .map(|generic| generic.name.text.clone())
+                            .zip(written.iter().cloned())
+                            .collect::<Vec<_>>();
+                        let filled = substitute_parameters(default, &parameters);
+                        written.push(filled.clone());
+                        arguments.push(type_ref::Argument::Type(filled));
+                    }
+                }
+                path.arguments = arguments.into_boxed_slice();
+            }
+        }
+    }
+    let function = |function: &mut item::Function| {
+        for parameter in &mut function.parameters {
+            fill(&mut parameter.ty, &declared);
+        }
+        if let Some(output) = &mut function.output {
+            fill(output, &declared);
+        }
+    };
+    for shell in items {
+        match &mut shell.kind {
+            item::Kind::Struct(item) => {
+                for field in &mut item.fields {
+                    fill(&mut field.ty, &declared);
+                }
+            }
+            item::Kind::Enum(item) => {
+                for variant in &mut item.variants {
+                    for ty in &mut variant.payload {
+                        fill(ty, &declared);
+                    }
+                }
+            }
+            item::Kind::Impl(item) => {
+                fill(&mut item.owner, &declared);
+                item.functions.iter_mut().for_each(function);
+            }
+            item::Kind::Trait(item) => item.functions.iter_mut().for_each(function),
+            item::Kind::Function(item) => function(item),
+            item::Kind::Use(_) => {}
+        }
+    }
 }
 
 /// Each use of a script type in an item header gives it exactly as many

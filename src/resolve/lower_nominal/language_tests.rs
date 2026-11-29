@@ -16156,3 +16156,24 @@ fn language_a_path_goes_on_through_a_module_an_import_binds() {
     ";
     assert_eq!(run(source), 24_151);
 }
+
+/// A program type written in a signature without its defaulted arguments
+/// takes its defaults, as rustc reads it: `-> Preedit` of `struct
+/// Preedit<T = String>` is `Preedit<String>`.
+#[test]
+fn a_types_defaulted_parameter_fills_a_signature_that_omits_it() {
+    let source = "#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Preedit<T = String> { pub content: T, pub size: Option<u32> }
+impl<T: AsRef<str>> Preedit<T> {
+    pub fn to_owned(&self) -> Preedit {
+        Preedit { content: self.content.as_ref().to_owned(), size: self.size }
+    }
+}
+let owned = Preedit { content: \"hi\", size: None }.to_owned();
+println!(\"{owned:?} {}\", owned.content.len());
+";
+    assert_eq!(
+        printed(source),
+        "Preedit { content: \"hi\", size: None } 2\n"
+    );
+}
