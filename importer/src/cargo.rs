@@ -344,6 +344,32 @@ impl Prepared {
         Ok(Some(crate::record::Record::new(instances)))
     }
 
+    /// The rows of each call of the generic bodies of the crates whose
+    /// cells were missing, as this run's check wrote them beside each
+    /// one's artifact (D1132.2), by artifact. A fresh unit keeps the rows
+    /// its last check wrote. `None` when shared bindings replayed and no
+    /// check ran.
+    ///
+    /// # Errors
+    ///
+    /// The rows of an artifact can't be read.
+    pub fn recorded_calls(&self) -> std::io::Result<Option<Vec<(PathBuf, String)>>> {
+        let resolution::owner::Resolved::Owner(owner) = &self.owner else {
+            return Ok(None);
+        };
+        let basis = crate::expand::Basis::of(owner.expansion());
+        let mut calls = Vec::new();
+        for (_, artifact, _) in basis.externs.iter() {
+            let artifact = Path::new(&**artifact);
+            match std::fs::read_to_string(crate::record::calls_beside(artifact)) {
+                Ok(rows) => calls.push((artifact.to_path_buf(), rows)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Some(calls))
+    }
+
     /// What native code uses of the marked modules, as this run's check
     /// recorded it beside the generated crates' artifacts (D935.3), a
     /// build that stopped before its probe's too. `None` when shared

@@ -234,7 +234,7 @@ impl rustc_driver::Callbacks for Checked {
             result = write(tcx, &self.artifact);
         }
         if result.is_ok() && self.called.is_some() {
-            let calls = calls::beside(&self.artifact);
+            let calls = record::calls_beside(&self.artifact);
             result = fs::write(&calls, calls::recorded(tcx))
                 .map_err(|error| format!("writing {}: {error}", calls.display()));
         }

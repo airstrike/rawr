@@ -40,6 +40,13 @@ pub fn calls_entry(manifest: &Path) -> String {
     entry
 }
 
+/// The file the calls of the unit whose artifact is `artifact` go to,
+/// beside it, so a replayed check keeps them (D1132.2).
+#[must_use]
+pub fn calls_beside(artifact: &Path) -> PathBuf {
+    artifact.with_extension("rawr-calls")
+}
+
 /// The extension of a record beside its unit's `.rmeta`.
 const EXTENSION: &str = "rawr-instances";
 

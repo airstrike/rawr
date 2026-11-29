@@ -3,7 +3,7 @@
 //! identity, the generic arguments it takes written in the body's own
 //! parameters, and the receiver as adjusted. A crate whose manifest
 //! directory [`crate::record::CALLS`] names is checked in this process and its record is
-//! written beside its `.rmeta` ([`beside`]), as D866's record is, so a
+//! written beside its `.rmeta` ([`crate::record::calls_beside`]), as D866's record is, so a
 //! replayed check keeps it; the caller copies it into the crate's cell,
 //! keyed by its Merkle key (D1126.2, D1132.2).
 //!
@@ -32,11 +32,6 @@ pub(super) fn named(manifest: &std::path::Path) -> Option<String> {
         .lines()
         .any(|root| std::path::Path::new(root) == manifest)
         .then(|| crate::record::calls_entry(manifest))
-}
-
-/// The file the record of the unit whose artifact is `artifact` goes to.
-pub(super) fn beside(artifact: &std::path::Path) -> std::path::PathBuf {
-    artifact.with_extension("calls")
 }
 
 /// The record of the crate `tcx` checks, as its file holds it.
