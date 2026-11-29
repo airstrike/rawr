@@ -3478,18 +3478,25 @@ impl<'a> Resolver<'a> {
             if self.tables.crate_source_prepared(context.package, &module) {
                 return None;
             }
-            // A name only the program module's glob of its crate module
-            // gives is the crate's, at its native path, as `$crate::
+            // A child module only the program module's glob of its crate
+            // module gives is the crate's, at its native path, as `$crate::
             // widgets::Widget::boxed` through a crate root's program module
-            // is the crate's `widgets`: only the module's own items are
-            // the program's.
+            // is the crate's `widgets`. An item the module doesn't declare
+            // yet stays the program module's, which a later round fills.
             if let Some(next) = path.get(split) {
                 let item = Address {
                     package: package.clone(),
                     modules: Box::new([module.clone()]),
                     name: next.clone(),
                 };
-                self.tables.declaration(&item)?;
+                if self.tables.declaration(&item).is_none()
+                    && matches!(
+                        self.host.entry(&path[..=split].join("::")),
+                        Some(host::Entry::Module)
+                    )
+                {
+                    return None;
+                }
             }
             // The module a crate module is globbed into keeps its other
             // items native too. A name that is a macro there too stays the
