@@ -17,6 +17,9 @@ mod projected;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(super) use forwarded::{cfgs, forwarders};
 
+/// What starts the key of a trait object's plan (`reach::fixed::DYN`).
+const DYN: &str = "dyn#";
+
 /// The prefix of each function that binds a concrete item.
 pub(super) const BINDING: &str = "__rawr_bind_";
 
@@ -176,12 +179,22 @@ struct Binding {
 /// call can be written of, is left out with its rule (`excluded`). A
 /// generic impl is left to the program's uses. `None` when `text` defines
 /// no such type, it is generic, or it gives neither.
-#[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
+#[cfg(test)]
 pub(crate) fn derived(
     text: &str,
     defined: &str,
     spell: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Derived> {
+    written_derived(text, defined)?.spelled(defined, spell)
+}
+
+/// [`derived`] in the defining module's own words, before any naming
+/// module spells them: a function of the defining text and the type's
+/// name alone, so each naming module's [`WrittenDerived::spelled`] reads
+/// it once (`located::imported`). `None` as [`derived`] gives it, but for
+/// a name with no spelling.
+#[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
+pub(crate) fn written_derived(text: &str, defined: &str) -> Option<WrittenDerived> {
     let tokens = polyglot::placed(text);
     let items = polyglot::module_items(text, &tokens);
     let item = items
@@ -196,42 +209,101 @@ pub(crate) fn derived(
     let parameters = header
         .first()
         .is_some_and(|(token, _)| *token == Token::Punct(b'<'));
-    let name = spell(defined)?;
     // A type whose every parameter has a default is named alone at those
     // defaults, as iced's `Rectangle` is `Rectangle<f32>`: its derives are
     // that instance's, which the crate compiles once the module names it.
     if parameters {
-        return defaulted(text, header).then(|| Derived {
-            name,
+        return defaulted(text, header).then(|| WrittenDerived {
             derives: derived_traits(&tokens, item),
             impls: Vec::new(),
-            excluded: Vec::new(),
         });
     }
     let derives = derives_of(&tokens, item).unwrap_or_default();
     let bound = Bound::new(text, &tokens, &items);
     let mut impls = Vec::new();
-    let mut excluded = Vec::new();
     for item in items
         .iter()
         .filter(|item| item.keyword == "impl" && !item.generic)
     {
-        match bound.trait_impl_bindings(&tokens, item, defined, spell) {
-            Some(Ok(mut bindings)) => impls.append(&mut bindings),
-            Some(Err(rule)) => {
-                let start = tokens[item.header.start].1;
-                let header = text[start..tokens[item.header.end].1].trim().to_owned();
-                excluded.push((header, rule));
-            }
-            None => {}
+        if let Some(bindings) = bound.trait_impl_bindings(&tokens, item, defined) {
+            let start = tokens[item.header.start].1;
+            let header = text[start..tokens[item.header.end].1].trim().to_owned();
+            impls.push((header, bindings));
         }
     }
-    (!derives.is_empty() || !impls.is_empty() || !excluded.is_empty()).then_some(Derived {
-        name,
-        derives,
-        impls,
-        excluded,
-    })
+    (!derives.is_empty() || !impls.is_empty()).then_some(WrittenDerived { derives, impls })
+}
+
+/// What [`written_derived`] reads of a type: its derives, and each
+/// concrete trait impl by its header, with its bindings in the defining
+/// module's words or the rule that leaves it out.
+#[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
+#[derive(Debug)]
+pub(crate) struct WrittenDerived {
+    derives: Vec<&'static str>,
+    impls: Vec<(String, Result<Vec<Binding>, &'static str>)>,
+}
+
+#[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
+impl WrittenDerived {
+    /// The type `defined` as a naming module whose `spell` gives each
+    /// name's path names it ([`derived`]): an impl with a name it has no
+    /// path to is left out (`UNNAMED`).
+    pub(crate) fn spelled(
+        &self,
+        defined: &str,
+        spell: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<Derived> {
+        let name = spell(defined)?;
+        let mut impls = Vec::new();
+        let mut excluded = Vec::new();
+        for (header, bindings) in &self.impls {
+            let spelled = match bindings {
+                Ok(bindings) => bindings
+                    .iter()
+                    .map(|binding| binding.spelled(spell))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or(UNNAMED),
+                Err(rule) => Err(*rule),
+            };
+            match spelled {
+                Ok(mut bindings) => impls.append(&mut bindings),
+                Err(rule) => excluded.push((header.clone(), rule)),
+            }
+        }
+        Some(Derived {
+            name,
+            derives: self.derives.clone(),
+            impls,
+            excluded,
+        })
+    }
+}
+
+#[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
+impl Binding {
+    /// The binding with each name of its types and its path spelled as
+    /// `spell` gives it ([`respelled`]); `None` when one has no spelling.
+    fn spelled(&self, spell: &dyn Fn(&str) -> Option<String>) -> Option<Self> {
+        let spelled = |written: &str| respelled(written, spell);
+        let parameters = self
+            .parameters
+            .iter()
+            .map(|parameter| {
+                let (argument, ty) = parameter.split_once(": ")?;
+                Some(format!("{argument}: {}", spelled(ty)?))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            lifetimes: self.lifetimes.clone(),
+            parameters,
+            output: spelled(&self.output)?,
+            discarded: self.discarded,
+            path: spelled(&self.path)?,
+            arguments: self.arguments.clone(),
+            receiver: self.receiver,
+        })
+    }
 }
 
 impl Derived {
@@ -440,6 +512,18 @@ pub(crate) fn functions(
     for item in &items {
         if item.keyword == "impl" {
             impls += 1;
+        }
+        // A crate trait's object at each instance a prepared signature
+        // fixes is called through its plan (D1121.6, D1130.2).
+        if item.keyword == "trait"
+            && let Some(name) = item.name
+            && let Some(fixed) = instances.get(&format!("{DYN}{name}"))
+        {
+            let member = |method: &str| wanted(&format!("{DYN}{name}::{method}"));
+            for arguments in fixed {
+                bound.key = format!("{DYN}{name}");
+                bound.dyn_methods(&tokens, item, name, arguments, &unnamed, &member);
+            }
         }
         if item.generic {
             // A generic impl at each instance the configuration fixes
@@ -1232,6 +1316,68 @@ impl Bound<'_> {
         }
     }
 
+    /// A call through the object of the trait `item`, named `name`, at
+    /// the instance where each of its parameters takes its type of
+    /// `arguments`, of each method `wanted` names: `Self` is `dyn
+    /// Trait<..>`, as rustc's vtable call is.
+    fn dyn_methods(
+        &mut self,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
+        name: &str,
+        arguments: &[(String, String)],
+        unnamed: &dyn Fn(&str) -> bool,
+        wanted: &dyn Fn(&str) -> bool,
+    ) {
+        let key = format!("{}::", self.key);
+        let named = if arguments.is_empty() {
+            name.to_owned()
+        } else {
+            let types = arguments
+                .iter()
+                .map(|(_, ty)| ty.as_str())
+                .collect::<Vec<_>>();
+            format!("{name}<{}>", types.join(", "))
+        };
+        let owner = Owner {
+            ty: format!("dyn {named}"),
+            qualified: Some(format!("<dyn {named} as {named}>")),
+            associated: Vec::new(),
+        };
+        let body = &tokens[item.header.end + 1..item.end];
+        for method in polyglot::module_items(self.text, body) {
+            let Some(method_name) = method.name.filter(|method| wanted(method)) else {
+                continue;
+            };
+            if method.keyword != "fn" || method.generic {
+                continue;
+            }
+            self.key = format!("{key}{method_name}");
+            let Some(mut binding) = self.binding(body, &method, Some(&owner)) else {
+                continue;
+            };
+            // A projection on a parameter, as `&A::Paragraph`, has no
+            // spelling at the instance rustc reads as one type (E0223).
+            if binding
+                .parameters
+                .iter()
+                .chain(std::iter::once(&binding.output))
+                .any(|written| projects(written, arguments))
+            {
+                continue;
+            }
+            for parameter in &mut binding.parameters {
+                *parameter = substituted(parameter, arguments);
+            }
+            binding.output = substituted(&binding.output, arguments);
+            let signature = format!("{} {}", binding.parameters.join(", "), binding.output);
+            if unnamed(&signature) {
+                continue;
+            }
+            self.write(&binding);
+        }
+    }
+
     /// A call of each method `wanted` names of `item`, a generic impl, at
     /// the instance where each of its parameters takes its type of
     /// `arguments`: its header and its methods' signatures with each
@@ -1324,17 +1470,16 @@ impl Bound<'_> {
     }
 
     /// The bindings of the methods of `item`, a concrete trait impl for the
-    /// type `defined` of this text, each name spelled by `spell`
-    /// ([`respelled`]). `None` for an impl of another type or of no trait;
-    /// the rule that leaves it out where no call of a method can be
-    /// written.
+    /// type `defined` of this text, in this text's words, which a naming
+    /// module spells (`Binding::spelled`). `None` for an impl of another
+    /// type or of no trait; the rule that leaves it out where no call of a
+    /// method can be written.
     #[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
     fn trait_impl_bindings(
         &self,
         tokens: &[(Token<'_>, usize)],
         item: &ModuleItem<'_>,
         defined: &str,
-        spell: &dyn Fn(&str) -> Option<String>,
     ) -> Option<Result<Vec<Binding>, &'static str>> {
         let owner = self.impl_owner(tokens, item)?;
         if owner.qualified.is_none() || owner.ty != defined {
@@ -1361,29 +1506,7 @@ impl Bound<'_> {
             let Some(binding) = binding else {
                 return Some(Err(UNCALLED));
             };
-            let spelled = |written: &str| respelled(written, spell);
-            let parameters = binding
-                .parameters
-                .iter()
-                .map(|parameter| {
-                    let (argument, ty) = parameter.split_once(": ")?;
-                    Some(format!("{argument}: {}", spelled(ty)?))
-                })
-                .collect::<Option<Vec<_>>>();
-            let (Some(parameters), Some(output), Some(path)) =
-                (parameters, spelled(&binding.output), spelled(&binding.path))
-            else {
-                return Some(Err(UNNAMED));
-            };
-            bindings.push(Binding {
-                lifetimes: binding.lifetimes,
-                parameters,
-                output,
-                discarded: binding.discarded,
-                path,
-                arguments: binding.arguments,
-                receiver: binding.receiver,
-            });
+            bindings.push(binding);
         }
         Some(Ok(bindings))
     }
@@ -1815,6 +1938,31 @@ mod tests {
         );
         assert!(
             !written.contains("hidden") && !written.contains("each") && !written.contains("shaped"),
+            "{written}"
+        );
+    }
+
+    /// A trait's object at a fixed instance binds a call of each method
+    /// through the object, its parameters written as the instance's types
+    /// (D1121.6, D1130.2).
+    #[test]
+    fn a_trait_object_binds_its_methods_at_a_fixed_instance() {
+        let text = "pub trait Operation<T = ()> {\n    \
+                    fn container(&mut self, depth: u8, each: &mut dyn FnMut(&mut dyn Operation<T>));\n    \
+                    fn finish(&self) -> Option<T> { None }\n}\n";
+        let mut instances = super::Instances::new();
+        instances
+            .entry("dyn#Operation".to_owned())
+            .or_default()
+            .insert(vec![("T".to_owned(), "()".to_owned())]);
+        let written = super::functions(text, &[], &|_| true, &instances);
+        assert!(
+            written.contains("<dyn Operation<()> as Operation<()>>::finish(__a0)"),
+            "{written}"
+        );
+        assert!(written.contains("-> Option<()>"), "{written}");
+        assert!(
+            written.contains("__a2: &mut dyn FnMut(&mut dyn Operation<()>)"),
             "{written}"
         );
     }

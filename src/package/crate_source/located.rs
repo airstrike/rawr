@@ -128,6 +128,10 @@ pub(crate) struct Graph {
     /// What each crate module a program names brings into scope
     /// ([`imported`]), by the program's path to it.
     imported: RefCell<BTreeMap<Vec<ImmutableString>, Vec<super::bound::Derived>>>,
+    /// What each type a crate module imports gives, in its defining
+    /// module's words, by that module and the type's name: read once
+    /// however many modules import it (`bound::written_derived`).
+    written: RefCell<BTreeMap<(Place, String), Written>>,
     /// The files whose state this graph was read from: Cargo's view of the
     /// graph and the texts both follow them ([`Graph::current`]).
     stamps: Vec<(PathBuf, Option<Stamp>)>,
@@ -146,6 +150,10 @@ type Read = (Option<Stamp>, Rc<str>);
 
 /// A module by its package's index and its path from the package's root.
 type Place = (usize, Vec<ImmutableString>);
+
+/// What a type a crate module imports gives, in its defining module's
+/// words (`bound::written_derived`), or `None` when it gives nothing.
+type Written = Rc<Option<super::bound::WrittenDerived>>;
 
 /// The stamp of `file`, `None` when it can't be read.
 fn stamp(file: &Path) -> Option<Stamp> {
@@ -488,7 +496,18 @@ impl Graph {
                 }
                 self.spelling(&module, &defined, word)
             };
-            if let Some(derived) = super::bound::derived(&defined.text, last, &spell) {
+            let key = ((defined.package, defined.path.clone()), last.clone());
+            let known = self.written.borrow().get(&key).cloned();
+            let written = known.unwrap_or_else(|| {
+                let written = Rc::new(super::bound::written_derived(&defined.text, last));
+                self.written.borrow_mut().insert(key, Rc::clone(&written));
+                written
+            });
+            if let Some(derived) = written
+                .as_ref()
+                .as_ref()
+                .and_then(|written| written.spelled(last, &spell))
+            {
                 if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
                     for (header, rule) in derived.excluded() {
                         eprintln!(
@@ -783,6 +802,7 @@ impl Graph {
             definitions: RefCell::new(BTreeMap::new()),
             homes: RefCell::new(BTreeMap::new()),
             imported: RefCell::new(BTreeMap::new()),
+            written: RefCell::new(BTreeMap::new()),
             stamps,
             checksums,
         })
@@ -823,6 +843,7 @@ impl Graph {
             self.definitions.borrow_mut().clear();
             self.homes.borrow_mut().clear();
             self.imported.borrow_mut().clear();
+            self.written.borrow_mut().clear();
         }
     }
 
