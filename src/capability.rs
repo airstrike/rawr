@@ -662,7 +662,11 @@ pub(crate) fn resolve(
         .collect();
 
     let mut objects = objects(items);
-    native_objects(items, host, &mut objects);
+    native_objects(
+        requests.values().flat_map(|request| request.members.iter()),
+        host,
+        &mut objects,
+    );
     loop {
         let previous = resolved.clone();
         let mut next = previous.clone();
@@ -794,39 +798,49 @@ fn objects(items: &[item::Shell]) -> BTreeMap<ImmutableString, Set> {
     objects
 }
 
-/// The capabilities of each crate trait's `dyn` type a `use` names, by
-/// the name it binds, as rustc elaborates the trait's supertraits (the
-/// header's `supertraits`): `dyn Window` of iced_core's `trait Window:
-/// HasWindowHandle + HasDisplayHandle + Debug` is `Debug`. A program
-/// trait of the same name keeps its own.
-fn native_objects(
-    items: &[item::Shell],
+/// The capabilities of each crate trait's `dyn` type among the derives'
+/// `members`, by the name the resolver writes it with (its path,
+/// `type_ref::native_trait`), as rustc elaborates the trait's supertraits
+/// (the header's `supertraits`): `dyn Window` of iced_core's `trait Window:
+/// HasWindowHandle + HasDisplayHandle + Debug` is `Debug`, whether a `use`
+/// or a path names it.
+fn native_objects<'a>(
+    members: impl IntoIterator<Item = &'a type_ref::Type>,
     host: &crate::host::Registry,
     objects: &mut BTreeMap<ImmutableString, Set>,
 ) {
     #[cfg(feature = "rust-import")]
-    for shell in items {
-        let item::Kind::Use(used) = &shell.kind else {
-            continue;
-        };
-        for binding in &used.bindings {
-            if objects.contains_key(&binding.name.text) {
-                continue;
+    {
+        let mut pending = members.into_iter().collect::<Vec<_>>();
+        while let Some(ty) = pending.pop() {
+            match ty {
+                type_ref::Type::Unit(_) => {}
+                type_ref::Type::Tuple { members, .. } => pending.extend(members.iter()),
+                type_ref::Type::Reference { target, .. } => pending.push(target),
+                type_ref::Type::Path(path) => {
+                    pending.extend(path.arguments.iter().filter_map(|argument| match argument {
+                        type_ref::Argument::Type(ty) => Some(ty),
+                        type_ref::Argument::Lifetime(_) => None,
+                    }));
+                    let Some(name) = ty.dyn_trait() else {
+                        continue;
+                    };
+                    if !type_ref::is_native_trait(name) || objects.contains_key(name) {
+                        continue;
+                    }
+                    let Some(header) = crate::host::path::Path::parse(name)
+                        .ok()
+                        .and_then(|path| host.trait_header(&path))
+                    else {
+                        continue;
+                    };
+                    objects.insert(name.into(), supertraits_give(&header.supertraits));
+                }
             }
-            let Some(header) = crate::host::path::Path::parse(binding.qualified.clone())
-                .ok()
-                .and_then(|path| host.trait_header(&path))
-            else {
-                continue;
-            };
-            objects.insert(
-                binding.name.text.clone(),
-                supertraits_give(&header.supertraits),
-            );
         }
     }
     #[cfg(not(feature = "rust-import"))]
-    let _ = (items, host, objects);
+    let _ = (members.into_iter(), host, objects);
 }
 
 /// What a `dyn` type of a trait whose elaborated supertraits are
@@ -1245,6 +1259,42 @@ mod tests {
         assert!(!given.contains(super::Kind::Send));
     }
 
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn a_crate_traits_dyn_field_derives_its_supertraits_by_its_path() {
+        let resolved = |supertraits: &[&str], source: &str| {
+            let mut engine = Engine::new();
+            let mut builder = facade::Builder::new("ui", facade::Abi::new(1).unwrap()).unwrap();
+            builder
+                .trait_header(
+                    "Window",
+                    [0x57; 32],
+                    Box::default(),
+                    Box::default(),
+                    None,
+                    None,
+                    Box::default(),
+                    supertraits.iter().map(|path| (*path).into()).collect(),
+                )
+                .unwrap();
+            let mut allocation = crate::host::TestImportAllocation::default();
+            let (facade, _) = builder
+                .finish_imported(Box::default(), &mut allocation)
+                .unwrap();
+            engine.register_host_facade(facade).unwrap();
+            let unit = engine.parse_unit(source).unwrap();
+            resolve::resolve(unit, &engine.host_registry).map(|_| ())
+        };
+        for source in [
+            "#[derive(Debug)] struct Shell<'a> { window: &'a dyn ui::Window }",
+            "#[derive(Debug)] struct Shell<'a> { window: Option<&'a dyn ui::Window> }",
+        ] {
+            let debug = resolved(&["core::fmt::Debug"], source);
+            assert!(debug.is_ok(), "{source}: {}", debug.err().unwrap());
+            assert!(resolved(&[], source).is_err(), "{source}");
+        }
+    }
+
     #[test]
     fn a_dyn_field_derives_what_its_traits_supertraits_give() {
         let engine = Engine::new();
@@ -1263,6 +1313,49 @@ mod tests {
             .parse_unit("trait Plain {} #[derive(Debug)] struct Shell<'a> { plain: &'a dyn Plain }")
             .unwrap();
         assert!(resolve::resolve(unit, &engine.host_registry).is_err());
+    }
+
+    #[test]
+    fn a_dyn_field_of_a_trait_a_use_reaches_derives_its_supertraits() {
+        // iced_core's `shell.rs` reaches `trait Window` of `window.rs`
+        // through `use crate::Window`.
+        let compiled = |window: &str| {
+            let root = std::path::Path::new("/derive-fixture");
+            let entry = root.join("src/main.rs");
+            let snapshot = crate::package::snapshot::Snapshot::new(
+                entry.clone(),
+                vec![
+                    (
+                        root.join("Cargo.toml"),
+                        "[package]\nname = \"shells\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+                            .into(),
+                    ),
+                    (
+                        entry,
+                        "// rawr\nmod shell;\nmod window;\npub use window::Window;\n\
+                         fn main() {\n    let shell: Option<shell::Shell<'static>> = None;\n    \
+                         println!(\"{shell:?}\");\n}\n"
+                            .into(),
+                    ),
+                    (root.join("src/window.rs"), format!("// rawr\n{window}\n").into()),
+                    (
+                        root.join("src/shell.rs"),
+                        "// rawr\nuse crate::Window;\n\
+                         #[derive(Debug)]\npub struct Shell<'a> {\n    window: &'a dyn Window,\n}\n"
+                            .into(),
+                    ),
+                ],
+            )
+            .unwrap();
+            Engine::new()
+                .compile_package_snapshot(&snapshot)
+                .map_err(|error| error.to_string())
+        };
+
+        let debug = compiled("use std::fmt::Debug;\npub trait Window: Debug {}");
+        assert!(debug.is_ok(), "{}", debug.err().unwrap());
+        let plain = compiled("pub trait Window {}").err().unwrap();
+        assert!(plain.contains("doesn't implement `Debug`"), "{plain}");
     }
 
     #[test]
