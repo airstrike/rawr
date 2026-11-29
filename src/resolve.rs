@@ -2739,7 +2739,11 @@ fn resolve_item(
         crate::item::Parsed::Use(_) => item::Kind::Use(
             resolved_use.expect("predeclared use items retain their resolved bindings"),
         ),
-        crate::item::Parsed::Struct(parsed) => {
+        crate::item::Parsed::Struct(mut parsed) => {
+            let own = own_type(&parsed.name, &parsed.generics, &parsed.lifetimes);
+            for field in parsed.fields.iter_mut() {
+                own_self(&mut field.ty, &own);
+            }
             let (definition, key) = declared_type(&parsed.name, types);
             let (scope, generics, where_bounds) = bounded_scope(
                 parsed.generics,
@@ -2807,7 +2811,13 @@ fn resolve_item(
                 form: parsed.form,
             })
         }
-        crate::item::Parsed::Enum(parsed) => {
+        crate::item::Parsed::Enum(mut parsed) => {
+            let own = own_type(&parsed.name, &parsed.generics, &parsed.lifetimes);
+            for variant in parsed.variants.iter_mut() {
+                for ty in variant.payload.iter_mut() {
+                    own_self(ty, &own);
+                }
+            }
             let (definition, key) = declared_type(&parsed.name, types);
             let (scope, generics, where_bounds) = bounded_scope(
                 parsed.generics,
@@ -5532,6 +5542,74 @@ fn resolve_projections(
         past.item(located(resolved))?;
     }
     Ok(())
+}
+
+/// The type a struct or enum declaration named `name` declares, at its own
+/// lifetimes and parameters: what `Self` is in its fields, as rustc reads
+/// `Sequence(Vec<Self>)` of `enum Edit<'a, T>` as `Vec<Edit<'a, T>>`.
+fn own_type(
+    name: &crate::item::Name,
+    generics: &[crate::item::GenericParam],
+    lifetimes: &crate::item::Lifetimes,
+) -> crate::item::type_ref::Segment {
+    use crate::item::type_ref::{Argument, Lifetime, Path, Segment, Type};
+    let span = name.span;
+    let lifetimes = lifetimes.params.iter().map(|lifetime| {
+        Argument::Lifetime(Lifetime {
+            name: lifetime.clone(),
+            span,
+        })
+    });
+    let parameters = generics.iter().map(|generic| {
+        Argument::Type(Type::Path(Path {
+            segments: Box::new([Segment {
+                name: generic.name.clone(),
+                arguments: Box::default(),
+                span,
+            }]),
+            span,
+            global: false,
+        }))
+    });
+    Segment {
+        name: name.clone(),
+        arguments: lifetimes.chain(parameters).collect(),
+        span,
+    }
+}
+
+/// `ty`, a field's type, with each `Self` the declaration's own type `own`
+/// at the place `Self` is written (`own_type`).
+fn own_self(ty: &mut crate::item::type_ref::Type, own: &crate::item::type_ref::Segment) {
+    use crate::item::type_ref::{Argument, Type};
+    match ty {
+        Type::Path(path) => {
+            if let [segment] = &mut *path.segments
+                && segment.name.text == "Self"
+                && segment.arguments.is_empty()
+            {
+                let span = segment.span;
+                *segment = own.clone();
+                segment.span = span;
+                segment.name.span = span;
+                return;
+            }
+            for segment in path.segments.iter_mut() {
+                for argument in segment.arguments.iter_mut() {
+                    if let Argument::Type(ty) = argument {
+                        own_self(ty, own);
+                    }
+                }
+            }
+        }
+        Type::Tuple { members, .. } => {
+            for member in members.iter_mut() {
+                own_self(member, own);
+            }
+        }
+        Type::Reference { target, .. } => own_self(target, own),
+        Type::Unit(_) => {}
+    }
 }
 
 /// `ty` with the trait parameter `Self` replaced by `owner`, and `Self::Name`

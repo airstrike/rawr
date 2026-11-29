@@ -14480,3 +14480,26 @@ main();
         "{report}"
     );
 }
+
+#[test]
+fn self_in_a_type_definition_is_the_type_at_its_own_parameters() {
+    // In a struct's fields and an enum's variants `Self` is the type being
+    // defined at its own lifetimes and parameters, as rustc reads
+    // `Sequence(Vec<Self>)` (E0411 only outside a type definition).
+    let output = printed(
+        r#"
+enum Edit<T> { One(T), Sequence(Vec<Self>) }
+struct Tree<'a> { name: &'a str, children: Vec<Self> }
+fn count<T>(edit: &Edit<T>) -> usize {
+    match edit { Edit::One(_) => 1, Edit::Sequence(edits) => edits.iter().map(count).sum() }
+}
+fn main() {
+    let edit = Edit::Sequence(vec![Edit::One(1), Edit::Sequence(vec![Edit::One(2), Edit::One(3)])]);
+    let tree = Tree { name: "root", children: vec![Tree { name: "leaf", children: Vec::new() }] };
+    println!("{} {} {}", count(&edit), tree.name, tree.children[0].name);
+}
+main();
+"#,
+    );
+    assert_eq!(output, "3 root leaf\n");
+}
