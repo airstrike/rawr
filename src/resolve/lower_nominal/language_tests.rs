@@ -16504,3 +16504,64 @@ println!(\"{} {}\", f(\"a\"), g([1u8, 2].into_iter()));
 ";
     assert_eq!(printed(source), "1 2\n");
 }
+
+/// futures-util's `delegate_async_write!();` in an impl body.
+#[test]
+fn a_macro_call_expands_in_an_impl_body() {
+    let source = "macro_rules! getter { ($name:ident) => { fn $name(&self) -> u8 { self.0 } } }
+struct S(u8);
+impl S { getter!(get); getter! { other } }
+println!(\"{} {}\", S(5).get(), S(5).other());
+";
+    assert_eq!(printed(source), "5 5\n");
+}
+
+/// lru's `#![allow(..)]` at the head of an impl body.
+#[test]
+fn an_inner_attribute_opens_an_impl_body() {
+    let source = "struct S;
+impl S {
+    #![allow(unused)]
+    fn f(&self) -> u8 { 1 }
+}
+trait T {
+    #![allow(unused)]
+    fn g(&self) -> u8 { 2 }
+}
+impl T for S { #![allow(unused)] }
+println!(\"{} {}\", S.f(), S.g());
+";
+    assert_eq!(printed(source), "1 2\n");
+}
+
+/// wgpu's `async fn` in a trait: it parses as an inherent one does.
+#[test]
+fn an_async_function_in_a_trait_parses() {
+    assert_eq!(
+        run("trait T { async fn go(&self) -> i64; } pub fn run() -> i64 { 0 } run()"),
+        0
+    );
+    assert_eq!(
+        run("trait T { async fn go(&self) -> i64 { 1 } } pub fn run() -> i64 { 0 } run()"),
+        0
+    );
+    // An impl's body is a future, which a program without the core's
+    // future has none of, as an inherent `async fn`'s is.
+    let error = rejected(
+        "trait T { async fn go(&self) -> i64; } struct S; \
+         impl T for S { async fn go(&self) -> i64 { 1 } } pub fn run() -> i64 { 0 } run()",
+    );
+    assert!(error.contains("`async` is not supported"), "{error}");
+}
+
+/// softbuffer's `type Item<'a> where Self: 'a;`, a generic associated
+/// type's `where` clause, in a trait and in an impl.
+#[test]
+fn an_associated_type_takes_a_where_clause() {
+    let source = "trait Lend { type Item<'a> where Self: 'a; fn first(&self) -> Option<Self::Item<'_>>; }
+struct V(Vec<u8>);
+impl Lend for V { type Item<'a> = &'a u8 where Self: 'a; fn first(&self) -> Option<&u8> { self.0.first() } }
+println!(\"{:?}\", V(vec![1]).first());
+";
+    assert_eq!(printed(source), "Some(1)\n");
+}

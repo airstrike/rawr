@@ -721,51 +721,10 @@ fn expand_items(
     path: Vec<(Token, Position)>,
 ) -> ParseResult<(Option<ParsedItems>, Span)> {
     let at = path[0].1;
-    // The expansion reads the name, `!` and the delimited tokens.
-    let mut call = vec![path.last().cloned().expect("a path has a name")];
-    call.push(input.next().expect("peeked `!`"));
-    let (open, position) = input.next().expect("token streams always end with EOF");
-    let braced = matches!(open, Token::LeftBrace | Token::MapStart);
-    if !matches!(
-        open,
-        Token::LeftBrace | Token::MapStart | Token::LeftParen | Token::LeftBracket | Token::Unit
-    ) {
-        return Err(unexpected(
-            format!("expected one of `(`, `[`, or `{{`, found {}", found(&open)),
-            "expected one of `(`, `[`, or `{`",
-            None,
-            &open,
-            position,
-        ));
-    }
-    // The lexer reads `()` as one token, a group already closed, which
-    // ends the call `lay_out` reads.
-    let mut depth = usize::from(open != Token::Unit);
-    let mut end = if open == Token::Unit {
-        after(position, 1)
-    } else {
-        position
-    };
-    call.push((open, position));
-    while depth > 0 {
-        let (token, position) = input.next().expect("token streams always end with EOF");
-        match &token {
-            Token::LeftBrace | Token::LeftParen | Token::LeftBracket | Token::MapStart => {
-                depth += 1;
-            }
-            Token::RightBrace | Token::RightParen | Token::RightBracket => depth -= 1,
-            Token::EOF => {
-                return Err(PERR::MissingToken(
-                    Token::RightBrace.into(),
-                    "to close a macro call".into(),
-                )
-                .into_err(position));
-            }
-            Token::LexError(error) => return Err(error.clone().into_err(position)),
-            _ => {}
-        }
-        end = position;
-        call.push((token, position));
+    let (call, braced) = read_call(input, path)?;
+    let mut end = call.last().expect("a call has its delimiters").1;
+    if matches!(call.last(), Some((Token::Unit, _))) {
+        end = after(end, 1);
     }
     if !braced {
         match input.peek() {
@@ -793,6 +752,56 @@ fn expand_items(
         return Ok((None, span));
     }
     Ok((Some((items, masked)), span))
+}
+
+/// The tokens of the macro call at `path`, read from its `!` through its
+/// closing delimiter: the call's last name, `!` and the delimited tokens,
+/// and whether its delimiters are braces.
+fn read_call(
+    input: &mut TokenStream,
+    path: Vec<(Token, Position)>,
+) -> ParseResult<(Vec<(Token, Position)>, bool)> {
+    // The expansion reads the name, `!` and the delimited tokens.
+    let mut call = vec![path.last().cloned().expect("a path has a name")];
+    call.push(input.next().expect("peeked `!`"));
+    let (open, position) = input.next().expect("token streams always end with EOF");
+    let braced = matches!(open, Token::LeftBrace | Token::MapStart);
+    if !matches!(
+        open,
+        Token::LeftBrace | Token::MapStart | Token::LeftParen | Token::LeftBracket | Token::Unit
+    ) {
+        return Err(unexpected(
+            format!("expected one of `(`, `[`, or `{{`, found {}", found(&open)),
+            "expected one of `(`, `[`, or `{`",
+            None,
+            &open,
+            position,
+        ));
+    }
+    // The lexer reads `()` as one token, a group already closed, which
+    // ends the call `lay_out` reads.
+    let mut depth = usize::from(open != Token::Unit);
+    call.push((open, position));
+    while depth > 0 {
+        let (token, position) = input.next().expect("token streams always end with EOF");
+        match &token {
+            Token::LeftBrace | Token::LeftParen | Token::LeftBracket | Token::MapStart => {
+                depth += 1;
+            }
+            Token::RightBrace | Token::RightParen | Token::RightBracket => depth -= 1,
+            Token::EOF => {
+                return Err(PERR::MissingToken(
+                    Token::RightBrace.into(),
+                    "to close a macro call".into(),
+                )
+                .into_err(position));
+            }
+            Token::LexError(error) => return Err(error.clone().into_err(position)),
+            _ => {}
+        }
+        call.push((token, position));
+    }
+    Ok((call, braced))
 }
 
 /// `[T; N]` naming a crate `const N: usize = 3;` reads as `[T; 3]`, as rustc
@@ -1457,10 +1466,15 @@ fn parse_enabled_item(
             false,
         )
         .map(crate::item::Parsed::Function),
-        (Token::Reserved(text), _) if text.as_str() == "async" => {
-            parse_async_function(input, tokenizer_control, attributes, visibility, start)
-                .map(crate::item::Parsed::Function)
-        }
+        (Token::Reserved(text), _) if text.as_str() == "async" => parse_async_function(
+            input,
+            tokenizer_control,
+            attributes,
+            visibility,
+            start,
+            false,
+        )
+        .map(crate::item::Parsed::Function),
         (Token::Const, _) => {
             input.next();
             parse_const_item(input, tokenizer_control, attributes, visibility, start)
@@ -3168,70 +3182,8 @@ fn parse_impl(
     let header_end = after(open, 1);
     let mut functions = Vec::new();
     let mut associated = Vec::new();
-
-    while !matches!(input.peek(), Some((Token::RightBrace, _))) {
-        {
-            let (attributes, visibility, function_start) = parse_leading(input)?;
-            if cfg_disabled(&attributes) {
-                skip_item(input)?;
-                continue;
-            }
-
-            // `type Output = i64;`
-            if is_associated_type(input) {
-                input.next();
-                let name = parse_name(input, "after 'type'")?;
-                // `type Class<'a> = StyleFn<'a, Self>;`: a generic associated
-                // type's lifetimes, which Rawr erases as every lifetime.
-                skip_associated_lifetimes(input)?;
-                expect(input, Token::Equals, "after an associated type name")?;
-                let ty = parse_type(input)?;
-                expect(input, Token::SemiColon, "after an associated type")?;
-                associated.push((name, ty));
-                continue;
-            }
-            if matches!(input.peek(), Some((Token::Fn, _))) {
-                functions.push(parse_function(
-                    input,
-                    tokenizer_control,
-                    attributes,
-                    visibility,
-                    function_start,
-                    false,
-                )?);
-                continue;
-            }
-            if matches!(input.peek(), Some((Token::Reserved(text), _)) if text.as_str() == "async")
-            {
-                functions.push(parse_async_function(
-                    input,
-                    tokenizer_control,
-                    attributes,
-                    visibility,
-                    function_start,
-                )?);
-                continue;
-            }
-            if matches!(input.peek(), Some((Token::Const, _))) {
-                functions.push(parse_associated_const(
-                    input,
-                    tokenizer_control,
-                    attributes,
-                    visibility,
-                    function_start,
-                    false,
-                )?);
-                continue;
-            }
-        }
-
-        let position = input.peek().expect("token streams always end with EOF").1;
-        return Err(PERR::MissingToken(
-            "fn".into(),
-            "for an associated function inside an impl block".into(),
-        )
-        .into_err(position));
-    }
+    skip_body_inner_attributes(input)?;
+    parse_impl_items(input, tokenizer_control, &mut functions, &mut associated)?;
 
     let close = expect(input, Token::RightBrace, "to close an impl block")?;
     let end = after(close, 1);
@@ -3278,6 +3230,178 @@ fn parse_impl(
         associated: associated.into_boxed_slice(),
         span: Span::new(start, end),
     })
+}
+
+/// The associated items of an impl body, through its `}` or the end of
+/// a macro's expansion laid out in it.
+fn parse_impl_items(
+    input: &mut TokenStream,
+    tokenizer_control: &TokenizerControl,
+    functions: &mut Vec<crate::item::Function>,
+    associated: &mut Vec<(crate::item::Name, type_ref::Type)>,
+) -> ParseResult<()> {
+    while !matches!(input.peek(), Some((Token::RightBrace | Token::EOF, _))) {
+        {
+            let (attributes, visibility, function_start) = parse_leading(input)?;
+            if cfg_disabled(&attributes) {
+                skip_item(input)?;
+                continue;
+            }
+
+            // `type Output = i64;`
+            if is_associated_type(input) {
+                input.next();
+                let name = parse_name(input, "after 'type'")?;
+                // `type Class<'a> = StyleFn<'a, Self>;`: a generic associated
+                // type's lifetimes, which Rawr erases as every lifetime.
+                skip_associated_lifetimes(input)?;
+                skip_associated_where(input)?;
+                expect(input, Token::Equals, "after an associated type name")?;
+                let ty = parse_type(input)?;
+                skip_associated_where(input)?;
+                expect(input, Token::SemiColon, "after an associated type")?;
+                associated.push((name, ty));
+                continue;
+            }
+            if matches!(input.peek(), Some((Token::Fn, _))) {
+                functions.push(parse_function(
+                    input,
+                    tokenizer_control,
+                    attributes,
+                    visibility,
+                    function_start,
+                    false,
+                )?);
+                continue;
+            }
+            if matches!(input.peek(), Some((Token::Reserved(text), _)) if text.as_str() == "async")
+            {
+                functions.push(parse_async_function(
+                    input,
+                    tokenizer_control,
+                    attributes,
+                    visibility,
+                    function_start,
+                    false,
+                )?);
+                continue;
+            }
+            // `delegate_x!();`: a call of the program's own macro, whose
+            // expansion's items are the impl's.
+            if attributes.is_empty()
+                && visibility.is_none()
+                && let Some((Token::Identifier(_), _)) = input.peek()
+            {
+                let first = input.next().expect("peeked a name");
+                let Some(path) = call_path(input, first) else {
+                    return Err(PERR::MissingToken(
+                        "fn".into(),
+                        "for an associated function inside an impl block".into(),
+                    )
+                    .into_err(function_start));
+                };
+                expand_impl_items(input, path, functions, associated)?;
+                continue;
+            }
+            if matches!(input.peek(), Some((Token::Const, _))) {
+                functions.push(parse_associated_const(
+                    input,
+                    tokenizer_control,
+                    attributes,
+                    visibility,
+                    function_start,
+                    false,
+                )?);
+                continue;
+            }
+        }
+
+        let position = input.peek().expect("token streams always end with EOF").1;
+        return Err(PERR::MissingToken(
+            "fn".into(),
+            "for an associated function inside an impl block".into(),
+        )
+        .into_err(position));
+    }
+    Ok(())
+}
+
+/// The call at `path` of a macro where an impl's item goes, read through
+/// its closing delimiter and the `;` after a call in parentheses or
+/// brackets: the program's own macro's expansion is read as the impl's
+/// items, as rustc expands it there.
+fn expand_impl_items(
+    input: &mut TokenStream,
+    path: Vec<(Token, Position)>,
+    functions: &mut Vec<crate::item::Function>,
+    associated: &mut Vec<(crate::item::Name, type_ref::Type)>,
+) -> ParseResult<()> {
+    let at = path[0].1;
+    let own = match path.as_slice() {
+        [(Token::Identifier(name), _)] => super::item_macro::lookup(name.as_str()),
+        [(Token::Identifier(first), _), _, (Token::Identifier(name), _)]
+            if first.as_str() == "crate" =>
+        {
+            super::item_macro::lookup(name.as_str())
+        }
+        _ => None,
+    };
+    let Some(rules) = own else {
+        return Err(PERR::BadInput(crate::LexError::ImproperSymbol(
+            "!".into(),
+            "a call of a crate's macro inside an impl block is not supported in Rawr yet".into(),
+        ))
+        .into_err(at));
+    };
+    let (call, braced) = read_call(input, path)?;
+    if !braced {
+        expect(
+            input,
+            Token::SemiColon,
+            "after a macro call inside an impl block",
+        )?;
+    }
+    let Some((text, _)) = super::item_macro::lay_out(&rules, &call, "crate", false, false) else {
+        return Err(PERR::BadInput(crate::LexError::ImproperSymbol(
+            "!".into(),
+            format!(
+                "no rules of the macro `{}` expected these tokens",
+                rules.name()
+            ),
+        ))
+        .into_err(at));
+    };
+    // An error in the expansion is the call's, as rustc reports it there.
+    let at_call = |mut error: crate::ParseError| {
+        error.1 = at;
+        error
+    };
+    let engine = Engine::new_raw();
+    let inputs = [text.as_str()];
+    let (stream, control) = engine.lex(&inputs);
+    control.borrow_mut().rust = true;
+    let expansion = &mut stream.peekable();
+    super::item_macro::nested(|| {
+        parse_impl_items(expansion, &control, functions, associated)?;
+        expect(
+            expansion,
+            Token::EOF,
+            "after the items of a macro's expansion",
+        )
+    })
+    .map(|_| ())
+    .map_err(at_call)
+}
+
+/// Each inner attribute (`#![allow(..)]`) at the head of an impl's or a
+/// trait's body: a lint or documentation attribute, which Rawr ignores.
+fn skip_body_inner_attributes(input: &mut TokenStream) -> ParseResult<()> {
+    while matches!(input.peek(), Some((Token::Reserved(text), _)) if text.as_str() == "#!") {
+        input.next();
+        expect(input, Token::LeftBracket, "after '#!' in an attribute")?;
+        skip_to_attribute_end(input)?;
+    }
+    Ok(())
 }
 
 /// `type` starting an associated type item.
@@ -3416,6 +3540,7 @@ fn parse_trait(
     let mut associated = Vec::new();
     let mut associated_bounds = Vec::new();
     let mut associated_projections = Vec::new();
+    skip_body_inner_attributes(input)?;
 
     while !matches!(input.peek(), Some((Token::RightBrace, _))) {
         {
@@ -3440,6 +3565,7 @@ fn parse_trait(
                     Vec::new()
                 };
                 associated_projections.push(projections.into_boxed_slice());
+                skip_associated_where(input)?;
                 expect(
                     input,
                     Token::SemiColon,
@@ -3459,6 +3585,22 @@ fn parse_trait(
                     true,
                 )?;
                 // A required function's body span is its `;`.
+                provided.push(function.body_span.end() != after(function.body_span.start(), 1));
+                functions.push(function);
+                continue;
+            }
+            // `async fn connect(&self) -> T;`: a function whose output is
+            // `impl Future<Output = T>`, as an inherent one is.
+            if matches!(input.peek(), Some((Token::Reserved(text), _)) if text.as_str() == "async")
+            {
+                let function = parse_async_function(
+                    input,
+                    tokenizer_control,
+                    attributes,
+                    visibility,
+                    function_start,
+                    true,
+                )?;
                 provided.push(function.body_span.end() != after(function.body_span.start(), 1));
                 functions.push(function);
                 continue;
@@ -3549,6 +3691,7 @@ fn parse_async_function(
     attributes: Box<[crate::item::Attribute]>,
     visibility: Option<crate::item::Visibility>,
     start: Position,
+    declaration: bool,
 ) -> ParseResult<crate::item::Function> {
     let (_, at) = input.next().expect("the caller peeked `async`");
     let mut function = parse_function(
@@ -3557,7 +3700,7 @@ fn parse_async_function(
         attributes,
         visibility,
         start,
-        false,
+        declaration,
     )?;
     let keyword = token_span(at, "async");
     let output = function
@@ -3856,6 +3999,18 @@ fn skip_associated_lifetimes(input: &mut TokenStream) -> ParseResult<()> {
         .into_err(position)),
         _ => Ok(()),
     }
+}
+
+/// A generic associated type's `where Self: 'a`: outlives bounds on the
+/// lifetimes Rawr erases, and on `Self`, which Rawr reads none of.
+fn skip_associated_where(input: &mut TokenStream) -> ParseResult<()> {
+    parse_where_with(
+        input,
+        &mut [],
+        None,
+        &mut crate::item::Lifetimes::default(),
+        None,
+    )
 }
 
 fn parse_generics(
