@@ -2088,6 +2088,9 @@ pub(super) fn builtin_code(ty: &Ty) -> Option<crate::INT> {
         Ty::Unit => -9,
         Ty::Result(..) => -10,
         Ty::Tuple(_) => crate::resolve::TUPLE_OWNER,
+        // A `fn` pointer, a function item or a closure: a function value at
+        // runtime. A choice of functions is an array (`Ty::FnChoice`).
+        Ty::Fn { .. } | Ty::FnItem { .. } | Ty::Callable { .. } => crate::resolve::FN_OWNER,
         Ty::Boxed(inner) => return builtin_code(inner),
         _ => return None,
     })
@@ -2153,6 +2156,7 @@ pub(super) fn builtin_type_key(value: &Dynamic) -> Option<crate::INT> {
         Union::Char(..) => -6,
         Union::Array(..) => -8,
         Union::Unit(..) => -9,
+        Union::FnPtr(..) => crate::resolve::FN_OWNER,
         Union::Variant(..) if crate::option::is(value) => -7,
         Union::Variant(..) if crate::result::is(value) => -10,
         Union::Variant(..) if value.is::<counted::Counted>() => COUNTED_KEY,

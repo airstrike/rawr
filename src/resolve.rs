@@ -4454,6 +4454,12 @@ pub(crate) const ARRAY_OWNER: i64 = -14;
 /// arity its own Self type.
 pub(crate) const TUPLE_OWNER: i64 = -15;
 
+/// The impl owner of the function types `fn(A) -> B` (`builtin_owner`),
+/// and of an impl for every type of a bound `Fn(A) -> B`, which is the
+/// impl for that function type (`parser::item::erase_impl_fn_bounds`):
+/// a function value at runtime, as each of Rawr's callables is.
+pub(crate) const FN_OWNER: i64 = -16;
+
 /// The owner of a blanket impl bounded by `IntoIterator<Item = X>` or
 /// `Iterator<Item = X>` (a crate's `impl<'a, T, Message> IntoView<'a,
 /// Message> for T where T: IntoIterator<Item = Element<'a, Message>>`) is
@@ -4553,6 +4559,9 @@ pub(crate) fn builtin_owner(ty: &type_ref::Type) -> Option<(i64, ImmutableString
                 // `[T; N]` owns its impls apart from `[T]` and `Vec<T>`,
                 // each length its own Self type.
                 name if crate::item::type_ref::array_length(name).is_some() => ARRAY_OWNER,
+                name if crate::item::type_ref::is_fn_type(name) => {
+                    return Some((FN_OWNER, full_type_name(ty).into()));
+                }
                 _ => return None,
             }
         }

@@ -247,7 +247,7 @@ impl<'a> Parser<'a> {
         }
         let use_ = if called {
             let body = Body::of(path.definition)?;
-            if turbofish && !matches!(body, Body::Iterator(_)) {
+            if turbofish && !matches!(body, Body::Iterator(_) | Body::TypeName) {
                 return None;
             }
             Use::Call(body)
@@ -324,6 +324,7 @@ impl<'a> Parser<'a> {
                 self.parse_iterator_source(constructor, &function.written, function.reference)
             }
             Body::Identity => self.parse_identity(&function),
+            Body::TypeName => self.parse_type_name(&function),
             Body::SliceFromMut => self.parse_slice_from_mut(&function),
         }
     }
@@ -392,6 +393,131 @@ impl<'a> Parser<'a> {
         let mut sliced = self.operator_expr(source, ty, call);
         sliced.lvalue = Some(lvalue);
         Ok(sliced)
+    }
+
+    /// The call of `core::any::type_name::<T>()`, its path read: rustc's
+    /// name of `T`, known where the body is read, as a monomorphised body
+    /// knows it. A type rawr can't spell as rustc does is refused.
+    fn parse_type_name(&mut self, function: &StdFunction) -> Result<ParsedExpr, Error> {
+        let types = self.pending_turbofish.take().unwrap_or_default();
+        let (arguments, end) =
+            self.parse_call_arguments(&format!("`{}` arguments", function.written))?;
+        let call = span(function.reference.start(), end);
+        if !arguments.is_empty() {
+            return Err(Error::argument_count(
+                crate::resolve::Callee::Function,
+                function.written.clone(),
+                0,
+                arguments.len(),
+                call,
+            ));
+        }
+        let ty = match types.as_slice() {
+            [ty] => self.inference.resolve(ty),
+            _ => self.inference.fresh(),
+        };
+        let Some(name) = self.rustc_type_name(&ty) else {
+            return Err(Error::UnsupportedNominalSyntax {
+                construct: crate::resolve::Unsupported::construct(format!(
+                    "`std::any::type_name` of `{}`",
+                    ty.name(&self.models)
+                ))
+                .with_help(
+                    "rawr spells std's types, the program's own and a crate's by their path",
+                ),
+                source: call,
+            });
+        };
+        self.flow().set_origins(call, Vec::new());
+        Ok(self.literal(format!("{name:?}"), Ty::Str, call))
+    }
+
+    /// `ty` as rustc's `type_name` spells it: each nominal type by the path
+    /// of its definition, with its type arguments and no lifetimes. `None`
+    /// for a type still open, a generic parameter, or one whose definition
+    /// path rawr doesn't know.
+    fn rustc_type_name(&self, ty: &Ty) -> Option<String> {
+        let list = |types: &[Ty]| {
+            types
+                .iter()
+                .map(|ty| self.rustc_type_name(ty))
+                .collect::<Option<Vec<_>>>()
+                .map(|names| names.join(", "))
+        };
+        let applied = |head: &str, arguments: &[Ty]| match arguments {
+            [] => Some(head.to_owned()),
+            arguments => Some(format!("{head}<{}>", list(arguments)?)),
+        };
+        match ty {
+            Ty::Never => Some("!".into()),
+            Ty::Unit => Some("()".into()),
+            Ty::UnsizedStr => Some("str".into()),
+            Ty::Str => Some("&str".into()),
+            Ty::Reference { mutable, target } => Some(format!(
+                "&{}{}",
+                if *mutable { "mut " } else { "" },
+                self.rustc_type_name(target)?
+            )),
+            Ty::Tuple(members) => match &members[..] {
+                [one] => Some(format!("({},)", self.rustc_type_name(one)?)),
+                members => Some(format!("({})", list(members)?)),
+            },
+            Ty::Array {
+                element,
+                kind: sequence::Kind::Array(sequence::Length::Fixed(length)),
+            } => Some(format!("[{}; {length}]", self.rustc_type_name(element)?)),
+            Ty::Array {
+                element,
+                kind: sequence::Kind::Slice,
+            } => Some(format!("[{}]", self.rustc_type_name(element)?)),
+            Ty::Script(definition, arguments) => {
+                let key = self
+                    .models
+                    .definition(*definition)
+                    .definition()
+                    .key()
+                    .clone();
+                // A crate module's item rawr reads from source is under a
+                // program module rustc doesn't have.
+                if key
+                    .modules()
+                    .iter()
+                    .any(|module| module.starts_with("__rawr"))
+                {
+                    return None;
+                }
+                let root = self.crate_root();
+                let path = std::iter::once(root.as_str())
+                    .chain(key.modules().iter().map(ImmutableString::as_str))
+                    .chain(std::iter::once(key.name()))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                applied(&path, arguments)
+            }
+            #[cfg(feature = "rust-import")]
+            Ty::Host { proof, arguments } => {
+                // A private item's facade path is its module's under the
+                // registry (`crate_source::REGISTRY`), which re-exports it
+                // from `crate_source::ITEMS`: its definition's path is the
+                // module's.
+                let path = proof.definition.path();
+                let path = path
+                    .split("::")
+                    .filter(|segment| {
+                        *segment != crate::package::crate_source::REGISTRY
+                            && *segment != crate::package::crate_source::ITEMS
+                    })
+                    .collect::<Vec<_>>();
+                if path.iter().any(|segment| segment.starts_with("__rawr")) {
+                    return None;
+                }
+                applied(&path.join("::"), arguments)
+            }
+            ty => {
+                let (definition, arguments) = super::std_impl::std_definition(ty)?;
+                applied(definition, &arguments)
+            }
+        }
     }
 
     /// The call of `core::convert::identity`, its path read: `fn
@@ -1012,6 +1138,8 @@ enum Body {
     Identity,
     /// `core::slice::from_mut`.
     SliceFromMut,
+    /// `core::any::type_name`.
+    TypeName,
     /// `std::iter::repeat` and std::iter's other iterator sources.
     Iterator(iterator::Constructor),
 }
@@ -1022,6 +1150,7 @@ impl Body {
         match definition {
             "core::convert::identity" => Some(Self::Identity),
             "core::slice::raw::from_mut" => Some(Self::SliceFromMut),
+            "core::any::type_name" => Some(Self::TypeName),
             _ => iterator::Constructor::of(definition).map(Self::Iterator),
         }
     }

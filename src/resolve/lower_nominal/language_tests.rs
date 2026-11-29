@@ -12438,6 +12438,62 @@ fn language_circle_std_size_of_and_sleep() {
 }
 
 #[test]
+fn a_trait_impl_for_every_callable_of_a_signature_runs_on_functions_and_closures() {
+    let value = run(r#"
+        trait View<S> { fn view(&self, state: &S) -> i64; }
+        impl<S, T> View<S> for T where T: Fn(&S) -> i64 {
+            fn view(&self, state: &S) -> i64 { self(state) * 10 }
+        }
+        trait Update<S, M> { fn update(&self, state: &mut S, message: M) -> Vec<M>; }
+        impl<S, M, C, T> Update<S, M> for T where T: Fn(&mut S, M) -> C, C: Into<Vec<M>> {
+            fn update(&self, state: &mut S, message: M) -> Vec<M> { self(state, message).into() }
+        }
+        fn double(x: &i64) -> i64 { x * 2 }
+        fn through(view: fn(&i64) -> i64) -> i64 { view.view(&4) }
+        fn bump(state: &mut i64, by: i64) -> Vec<i64> { *state += by; vec![by] }
+        fn drive(update: fn(&mut i64, i64) -> Vec<i64>, state: &mut i64) -> Vec<i64> {
+            update.update(state, 1000)
+        }
+        pub fn run() -> i64 {
+            let plus = |x: &i64| *x + 1;
+            let mut state = 0;
+            let sent = drive(bump, &mut state);
+            double.view(&1) + plus.view(&2) + through(plus) + state + sent.len() as i64
+        }
+        run()
+    "#);
+    assert_eq!(value, 20 + 30 + 50 + 1000 + 1);
+}
+
+#[test]
+fn std_any_type_name_spells_a_known_type_as_rustc_does() {
+    let value = run_string(
+        r#"
+        use std::any::type_name;
+        struct Point<T>(T);
+        pub fn run() -> String {
+            let _ = Point(1u8).0;
+            [
+                type_name::<i32>(),
+                std::any::type_name::<&str>(),
+                type_name::<Vec<Option<String>>>(),
+                type_name::<(bool, [u8; 2])>(),
+                type_name::<Point<u8>>(),
+            ]
+            .join(" | ")
+        }
+        run()
+    "#,
+    );
+    let (std, point) = value.rsplit_once(" | ").expect("five names");
+    assert_eq!(
+        std,
+        "i32 | &str | alloc::vec::Vec<core::option::Option<alloc::string::String>> | (bool, [u8; 2])"
+    );
+    assert!(point.ends_with("::Point<u8>"), "{point}");
+}
+
+#[test]
 fn language_circle_std_char_ranges_iterate() {
     let value = run_string(
         r#"

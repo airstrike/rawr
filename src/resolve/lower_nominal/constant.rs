@@ -453,17 +453,23 @@ impl<'a> Parser<'a> {
         path.is_file().then_some(path)
     }
 
-    /// `module_path!()`: the crate's name and the modules of the item
-    /// being read, as `app::geometry`.
-    pub(super) fn module_path(&self) -> String {
-        let root = match self.entry_file() {
+    /// The program crate's name, which its paths start with in rustc's
+    /// `module_path!()` and `type_name`.
+    pub(super) fn crate_root(&self) -> String {
+        match self.entry_file() {
             Some(entry) => cargo_env::crate_name(&entry, self.models.workspace.as_deref()),
             None => std::path::Path::new(&self.source_identity())
                 .file_stem()
                 .and_then(|stem| stem.to_str())
                 .unwrap_or_default()
                 .replace('-', "_"),
-        };
+        }
+    }
+
+    /// `module_path!()`: the crate's name and the modules of the item
+    /// being read, as `app::geometry`.
+    pub(super) fn module_path(&self) -> String {
+        let root = self.crate_root();
         let modules = self
             .callable
             .as_ref()
