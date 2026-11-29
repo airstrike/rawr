@@ -5462,7 +5462,13 @@ fn resolve_projections(
         let resolved = match &mut shell.kind {
             item::Kind::Function(function) => {
                 let generics = function.generics.clone();
-                resolve_item(&generics, &[], &mut signature(function))
+                let mut unwritten = Unwritten::of(&generics);
+                let resolved = resolve_item(
+                    &generics,
+                    &[],
+                    &mut signature(function).chain(unwritten.projections()),
+                );
+                resolved.map(|()| unwritten.settle_function(function))
             }
             item::Kind::Impl(item) => {
                 let impl_generics = item.generics.clone();
@@ -5472,17 +5478,33 @@ fn resolve_projections(
                         .chain(function.generics.iter())
                         .cloned()
                         .collect::<Vec<_>>();
-                    past.item(located(resolve_item(
+                    let mut unwritten = Unwritten::of(&function.generics);
+                    let resolved = resolve_item(
                         &generics,
                         &[],
-                        &mut signature(function),
-                    )))?;
+                        &mut signature(function).chain(unwritten.projections()),
+                    );
+                    past.item(located(
+                        resolved.map(|()| unwritten.settle_function(function)),
+                    ))?;
                 }
-                resolve_item(
+                let mut unwritten = Unwritten::of(&impl_generics);
+                let resolved = resolve_item(
                     &impl_generics,
                     &[],
-                    &mut item.associated.iter_mut().map(|(_, ty)| ty),
-                )
+                    &mut item
+                        .associated
+                        .iter_mut()
+                        .map(|(_, ty)| ty)
+                        .chain(unwritten.projections()),
+                );
+                resolved.map(|()| {
+                    // Each method's lifetimes hold its impl's outlives bounds.
+                    let renamed = unwritten.settle(&mut item.generics);
+                    for function in item.functions.iter_mut() {
+                        rename(&mut [], &mut function.lifetimes.bounds, &renamed);
+                    }
+                })
             }
             item::Kind::Trait(declared) => {
                 let own = std::iter::once(declared.name.text.clone())
@@ -5493,7 +5515,13 @@ fn resolve_projections(
                     .iter_mut()
                     .try_for_each(|function| {
                         let generics = function.generics.clone();
-                        resolve_item(&generics, &own, &mut signature(function))
+                        let mut unwritten = Unwritten::of(&generics);
+                        let resolved = resolve_item(
+                            &generics,
+                            &own,
+                            &mut signature(function).chain(unwritten.projections()),
+                        );
+                        resolved.map(|()| unwritten.settle_function(function))
                     })
                     .and_then(|()| {
                         // `Self::For` of `type Fore: Iterator<Item = Self::For>;`.
@@ -5510,28 +5538,164 @@ fn resolve_projections(
             }
             item::Kind::Struct(item) => {
                 let generics = item.generics.clone();
-                resolve_item(
+                let mut unwritten = Unwritten::of(&generics);
+                let resolved = resolve_item(
                     &generics,
                     &[],
-                    &mut item.fields.iter_mut().map(|field| &mut field.ty),
-                )
+                    &mut item
+                        .fields
+                        .iter_mut()
+                        .map(|field| &mut field.ty)
+                        .chain(unwritten.projections()),
+                );
+                resolved.map(|()| {
+                    let renamed = unwritten.settle(&mut item.generics);
+                    rename(&mut item.where_bounds, &mut item.regions.bounds, &renamed);
+                })
             }
             item::Kind::Enum(item) => {
                 let generics = item.generics.clone();
-                resolve_item(
+                let mut unwritten = Unwritten::of(&generics);
+                let resolved = resolve_item(
                     &generics,
                     &[],
                     &mut item
                         .variants
                         .iter_mut()
-                        .flat_map(|variant| variant.payload.iter_mut()),
-                )
+                        .flat_map(|variant| variant.payload.iter_mut())
+                        .chain(unwritten.projections()),
+                );
+                resolved.map(|()| {
+                    let renamed = unwritten.settle(&mut item.generics);
+                    rename(&mut item.where_bounds, &mut item.regions.bounds, &renamed);
+                })
             }
             item::Kind::Use(_) => Ok(()),
         };
         past.item(located(resolved))?;
     }
     Ok(())
+}
+
+/// The equalities among a list of generic parameters that `where` bounds
+/// wrote without their traits (`K::Owned: 'static` of `K: ToOwned`), each
+/// with the projection `resolve_projections` finds the trait of, as it
+/// finds a signature's `K::Owned`: from the traits that `K`'s bounds name,
+/// as rustc resolves their paths, std's from the std table (D711).
+struct Unwritten(Vec<UnwrittenEquality>);
+
+struct UnwrittenEquality {
+    /// The parameter whose bound it is: `K`.
+    owner: usize,
+    /// Its place among the parameter's equalities.
+    equality: usize,
+    /// `K::Owned`, of no trait until it is resolved.
+    projection: type_ref::Type,
+}
+
+impl Unwritten {
+    fn of(generics: &[item::Generic]) -> Self {
+        let mut unwritten = Vec::new();
+        for (owner, generic) in generics.iter().enumerate() {
+            for (equality, (trait_name, name, _)) in generic.projections.iter().enumerate() {
+                if trait_name.text != crate::item::type_ref::UNWRITTEN_TRAIT {
+                    continue;
+                }
+                let base = type_ref::Type::Path(type_ref::Path {
+                    name: generic.name.text.clone(),
+                    target: type_ref::Target::Parameter,
+                    arguments: Box::default(),
+                    span: generic.name.span,
+                });
+                unwritten.push(UnwrittenEquality {
+                    owner,
+                    equality,
+                    projection: type_ref::Type::Path(type_ref::Path {
+                        name: name.text.clone(),
+                        target: type_ref::Target::Projection(Box::new(base), None),
+                        arguments: Box::default(),
+                        span: name.span,
+                    }),
+                });
+            }
+        }
+        Self(unwritten)
+    }
+
+    fn projections(&mut self) -> impl Iterator<Item = &mut type_ref::Type> {
+        self.0.iter_mut().map(|unwritten| &mut unwritten.projection)
+    }
+
+    /// `function`'s parameters and outlives bounds, settled ([`Self::settle`]).
+    fn settle_function(self, function: &mut item::Function) {
+        let renamed = self.settle(&mut function.generics);
+        rename(&mut [], &mut function.lifetimes.bounds, &renamed);
+    }
+
+    /// `generics` with each equality given the trait its projection
+    /// resolved to, and the parameter lifted for it named for that trait,
+    /// as rustc prints `<K as ToOwned>::Owned`: each lifted parameter's old
+    /// name and new.
+    fn settle(self, generics: &mut [item::Generic]) -> Vec<(ImmutableString, ImmutableString)> {
+        let mut renamed = Vec::new();
+        for UnwrittenEquality {
+            owner,
+            equality,
+            projection,
+        } in self.0
+        {
+            let type_ref::Type::Path(type_ref::Path {
+                target: type_ref::Target::Projection(_, Some(found)),
+                ..
+            }) = projection
+            else {
+                unreachable!("`resolve_projections` gives each projection its trait or fails");
+            };
+            let generic = &mut generics[owner];
+            let mut equalities = generic.projections.to_vec();
+            let (trait_name, name, lifted) = &mut equalities[equality];
+            if let type_ref::Type::Path(lifted) = lifted {
+                let settled = ImmutableString::from(crate::item::type_ref::projection_parameter(
+                    &generic.name.text,
+                    &found,
+                    &name.text,
+                ));
+                renamed.push((
+                    std::mem::replace(&mut lifted.name, settled.clone()),
+                    settled,
+                ));
+            }
+            trait_name.text = found;
+            generic.projections = equalities.into_boxed_slice();
+        }
+        rename(generics, &mut [], &renamed);
+        renamed
+    }
+}
+
+/// Each parameter of `generics` and each outlives bound of `bounds` named
+/// by an old name in `renamed`, by its new name.
+fn rename(
+    generics: &mut [item::Generic],
+    bounds: &mut [(ImmutableString, ImmutableString)],
+    renamed: &[(ImmutableString, ImmutableString)],
+) {
+    let new = |old: &ImmutableString| {
+        renamed
+            .iter()
+            .find(|(from, _)| from == old)
+            .map(|(_, to)| to.clone())
+    };
+    for generic in generics {
+        if let Some(to) = new(&generic.name.text) {
+            generic.name.text = to;
+        }
+    }
+    for (longer, _) in bounds {
+        if let Some(to) = new(longer) {
+            *longer = to;
+        }
+    }
 }
 
 /// `ty` with the trait parameter `Self` replaced by `owner`, and `Self::Name`

@@ -16505,6 +16505,24 @@ println!(\"{} {}\", f(\"a\"), g([1u8, 2].into_iter()));
     assert_eq!(printed(source), "1 2\n");
 }
 
+/// A `where` bound on an associated type that names no trait
+/// (`T::Output: Debug`) bounds the associated type of the one bound that
+/// declares it, as std's declarations in the std table say (D711):
+/// `SliceIndex`'s `Output` beside `Clone`, `IntoFuture`'s `IntoFuture`
+/// and `ToOwned`'s `Owned`. Neither `Clone` nor `Copy` declares `Item`.
+#[test]
+fn a_where_clause_finds_its_associated_types_trait_in_the_std_table() {
+    let source = "use std::future::IntoFuture;
+fn f<T: Clone + std::slice::SliceIndex<[u8]>>(_: T) -> usize where T::Output: std::fmt::Debug { 1 }
+fn g<F: IntoFuture + Clone>(_: F) -> usize where F::IntoFuture: Clone { 2 }
+fn h<K: ToOwned + ?Sized>(_: &K) -> usize where K::Owned: Clone + 'static { 3 }
+println!(\"{} {}\", f(0usize), h(\"a\"));
+";
+    assert_eq!(printed(source), "1 3\n");
+    let error = rejected("fn f<T: Clone + Copy>(_: T) -> usize where T::Item: Copy { 1 } f(1)");
+    assert!(error.contains("Unknown member 'T::Item'"), "{error}");
+}
+
 /// futures-util's `delegate_async_write!();` in an impl body.
 #[test]
 fn a_macro_call_expands_in_an_impl_body() {

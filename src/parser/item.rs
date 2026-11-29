@@ -2862,7 +2862,7 @@ fn parse_struct(
     if matches!(input.peek(), Some((Token::SemiColon, _))) {
         let semicolon = expect(input, Token::SemiColon, "to terminate a unit struct")?;
         let end = after(semicolon, 1);
-        let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others)?;
+        let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others);
         return Ok(crate::item::Struct {
             header: crate::item::Header {
                 attributes,
@@ -2921,7 +2921,7 @@ fn parse_struct(
         )?;
         let semicolon = expect(input, Token::SemiColon, "to terminate a tuple struct")?;
         let end = after(semicolon, 1);
-        let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others)?;
+        let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others);
         return Ok(crate::item::Struct {
             header: crate::item::Header {
                 attributes,
@@ -2965,7 +2965,7 @@ fn parse_struct(
 
     let close = expect(input, Token::RightBrace, "to close a struct")?;
     let end = after(close, 1);
-    let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others)?;
+    let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others);
 
     Ok(crate::item::Struct {
         header: crate::item::Header {
@@ -3030,7 +3030,7 @@ fn parse_enum(
         &mut lifetimes,
         Some(&mut others),
     )?;
-    let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others)?;
+    let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others);
     let open = expect(input, Token::LeftBrace, "after an enum name")?;
     let header_end = after(open, 1);
     let mut variants = Vec::new();
@@ -3198,7 +3198,7 @@ fn parse_impl(
         &mut lifetimes,
         Some(&mut others),
     )?;
-    lift_where_bounds(&mut generics, &mut lifetimes, others)?;
+    lift_where_bounds(&mut generics, &mut lifetimes, others);
     let open = expect(input, Token::LeftBrace, "after an impl owner")?;
     let header_end = after(open, 1);
     let mut functions = Vec::new();
@@ -3948,7 +3948,7 @@ fn parse_function_rest(
         Subject::SizedSelf(span) => Some(span),
         _ => None,
     });
-    lift_where_bounds(&mut generics, &mut lifetimes, others)?;
+    lift_where_bounds(&mut generics, &mut lifetimes, others);
     lift_impl_parameters(&mut generics, &mut parameters);
     erase_fn_bounds(
         &mut generics,
@@ -4639,47 +4639,6 @@ fn associated_of(
         .then(|| (base.name.clone(), trait_name, name.name.clone()))
 }
 
-/// The associated types std's trait `name` declares, or None for a trait
-/// that isn't std's: `Item` of `Iterator`.
-fn std_associated_types(name: &str) -> Option<&'static [&'static str]> {
-    Some(match name {
-        "Iterator" | "DoubleEndedIterator" | "ExactSizeIterator" => &["Item"],
-        "IntoIterator" => &["Item", "IntoIter"],
-        "Deref" => &["Target"],
-        "Add" | "Sub" | "Mul" | "Div" | "Rem" | "Neg" | "Not" | "BitAnd" | "BitOr" | "BitXor"
-        | "Shl" | "Shr" | "Index" | "Future" | "IntoFuture" => &["Output"],
-        "FromStr" => &["Err"],
-        "TryFrom" | "TryInto" => &["Error"],
-        "Clone" | "Copy" | "Debug" | "Display" | "PartialEq" | "Eq" | "PartialOrd" | "Ord"
-        | "Hash" | "Default" | "Sized" | "Send" | "Sync" | "Unpin" | "AsRef" | "AsMut" | "From"
-        | "Into" | "Borrow" | "BorrowMut" | "ToString" | "Error" => &[],
-        "ToOwned" => &["Owned"],
-        _ => return None,
-    })
-}
-
-/// The trait among `generic`'s bounds that declares its associated type
-/// `name`, as rustc finds `I::Item`: a std trait that declares it, else
-/// the one other trait, which may.
-fn associated_owner(
-    generic: &crate::item::GenericParam,
-    name: &crate::item::Name,
-) -> Option<crate::item::Name> {
-    let mut maybe = Vec::new();
-    for bound in &generic.bounds {
-        let last = &bound.segments.last()?.name;
-        match std_associated_types(&last.text) {
-            Some(declared) if declared.contains(&name.text.as_str()) => return Some(last.clone()),
-            Some(_) => {}
-            None => maybe.push(last),
-        }
-    }
-    match maybe[..] {
-        [owner] => Some(owner.clone()),
-        _ => None,
-    }
-}
-
 /// Each of a function's `where` bounds on a type other than its parameters,
 /// as a parameter of its own, lifted as an argument-position `impl Trait`
 /// is, which the bounds bound.
@@ -4687,14 +4646,17 @@ fn associated_owner(
 /// An associated type of a parameter (`I::Item: Display`) is the parameter
 /// that the equality `I: IntoIterator<Item = ..>` fixes
 /// (`type_ref::projection_parameter`), or the parameter an equality already
-/// names (`I: Iterator<Item = T>`). Any other type (`Vec<T>: Debug`) is a
-/// parameter fixed to it (`fixed`), which each call checks the bounds of and
-/// the body assumes, as rustc reads the clause.
+/// names (`I: Iterator<Item = T>`). Its trait is the one the path writes,
+/// else an iterator bound's for `Item`, which rawr's iterator type stands
+/// for, else [`type_ref::UNWRITTEN_TRAIT`], which the resolver replaces.
+/// Any other type (`Vec<T>: Debug`) is a parameter fixed to it (`fixed`),
+/// which each call checks the bounds of and the body assumes, as rustc
+/// reads the clause.
 fn lift_where_bounds(
     generics: &mut Vec<crate::item::GenericParam>,
     lifetimes: &mut crate::item::Lifetimes,
     bounded: Vec<WhereBound>,
-) -> ParseResult<()> {
+) {
     let mut outlives = lifetimes.bounds.to_vec();
     for bound in bounded {
         let parameter = match bound.subject {
@@ -4702,7 +4664,18 @@ fn lift_where_bounds(
                 base,
                 trait_name,
                 name,
-            } => associated_parameter(generics, &base, trait_name, &name)?,
+            } => {
+                // `T::Err: Debug` of `T: FromStr`: which of `T`'s bounds
+                // declares `Err` is the resolver's to find, as rustc
+                // resolves the bounds' paths (`resolve::Unwritten`).
+                let trait_name = trait_name
+                    .or_else(|| iterator_item(generics, &base, &name))
+                    .unwrap_or_else(|| crate::item::Name {
+                        text: type_ref::UNWRITTEN_TRAIT.into(),
+                        span: name.span,
+                    });
+                associated_parameter(generics, &base, trait_name, &name)
+            }
             Subject::Type(ty) => fixed_parameter(generics, ty),
             // `Self` is no parameter of the function's.
             Subject::SizedSelf(_) => continue,
@@ -4722,7 +4695,6 @@ fn lift_where_bounds(
         );
     }
     lifetimes.bounds = outlives.into_boxed_slice();
-    Ok(())
 }
 
 /// A type's `where` bounds on types other than its parameters (`struct
@@ -4733,10 +4705,41 @@ fn split_where_bounds(
     generics: &mut Vec<crate::item::GenericParam>,
     lifetimes: &mut crate::item::Lifetimes,
     bounded: Vec<WhereBound>,
-) -> ParseResult<Box<[crate::item::GenericParam]>> {
+) -> Box<[crate::item::GenericParam]> {
     let declared = generics.len();
-    lift_where_bounds(generics, lifetimes, bounded)?;
-    Ok(generics.split_off(declared).into_boxed_slice())
+    lift_where_bounds(generics, lifetimes, bounded);
+    generics.split_off(declared).into_boxed_slice()
+}
+
+/// The iterator trait among `generics`' bounds whose `Item` the parameter
+/// `base`'s `name` is, when `name` is `Item`: `Iterator` of `I: Iterator +
+/// Clone`. rawr's iterator type stands for that bound (`erase_fn_bounds`),
+/// and its item is the parameter it lifts.
+fn iterator_item(
+    generics: &[crate::item::GenericParam],
+    base: &crate::item::Name,
+    name: &crate::item::Name,
+) -> Option<crate::item::Name> {
+    if name.text != "Item" {
+        return None;
+    }
+    let generic = generics
+        .iter()
+        .find(|generic| generic.name.text == base.text)?;
+    Some(iterator_bound(generic)?.segments.last()?.name.clone())
+}
+
+/// `generic`'s bound by an iterator trait, bare or by its std path, which
+/// rawr's iterator type stands for: `Iterator` of `I: Iterator + Clone`.
+fn iterator_bound(generic: &crate::item::GenericParam) -> Option<&type_ref::Path> {
+    generic.bounds.iter().find(|bound| {
+        bound.segments.split_last().is_some_and(|(last, prefix)| {
+            iterator_trait(&last.name.text).is_some()
+                && prefix
+                    .iter()
+                    .all(|module| matches!(module.name.text.as_str(), "std" | "core" | "iter"))
+        })
+    })
 }
 
 /// The index in `generics` of the parameter that stands for the associated
@@ -4745,20 +4748,13 @@ fn split_where_bounds(
 fn associated_parameter(
     generics: &mut Vec<crate::item::GenericParam>,
     base: &crate::item::Name,
-    trait_name: Option<crate::item::Name>,
+    trait_name: crate::item::Name,
     name: &crate::item::Name,
-) -> ParseResult<usize> {
+) -> usize {
     let owner = generics
         .iter()
         .position(|generic| generic.name.text == base.text)
         .expect("`associated_of` finds a declared parameter");
-    let Some(trait_name) = trait_name.or_else(|| associated_owner(&generics[owner], name)) else {
-        return Err(PERR::MissingToken(
-            "a declared generic parameter".into(),
-            "for a `where` clause bound other than `Sized` or an auto trait".into(),
-        )
-        .into_err(name.span.start()));
-    };
     let named = generics[owner]
         .projections
         .iter()
@@ -4774,11 +4770,11 @@ fn associated_parameter(
                     .iter()
                     .position(|generic| generic.name.text == segment.name.text) =>
         {
-            Ok(index)
+            index
         }
         // `I: Iterator<Item = Vec<T>>, I::Item: Debug`: a bound on the type
         // the equality names.
-        Some(ty) => Ok(fixed_parameter(generics, ty)),
+        Some(ty) => fixed_parameter(generics, ty),
         None => {
             let text = type_ref::projection_parameter(&base.text, &trait_name.text, &name.text);
             let parameter = crate::item::Name {
@@ -4806,7 +4802,7 @@ fn associated_parameter(
                 constant: None,
                 fixed: None,
             });
-            Ok(generics.len() - 1)
+            generics.len() - 1
         }
     }
 }
@@ -6600,14 +6596,7 @@ fn erase_fn_bounds(
     // `I: Iterator` with no `Item = T`: `I::Item` is a parameter of its
     // own, as a `where I::Item: ..` clause lifts it.
     for index in 0..generics.len() {
-        let Some(bound) = generics[index].bounds.iter().find(|bound| {
-            bound.segments.split_last().is_some_and(|(last, prefix)| {
-                iterator_trait(&last.name.text).is_some()
-                    && prefix
-                        .iter()
-                        .all(|module| matches!(module.name.text.as_str(), "std" | "core" | "iter"))
-            })
-        }) else {
+        let Some(bound) = iterator_bound(&generics[index]) else {
             continue;
         };
         let trait_name = bound.segments[bound.segments.len() - 1].name.clone();
@@ -6623,8 +6612,7 @@ fn erase_fn_bounds(
                 span: bound.span,
             };
             let base = generics[index].name.clone();
-            associated_parameter(generics, &base, Some(trait_name), &item)
-                .expect("`associated_parameter` fails only for a bound naming no trait");
+            associated_parameter(generics, &base, trait_name, &item);
         }
     }
     for generic in generics.iter_mut() {
