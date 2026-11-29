@@ -6860,9 +6860,25 @@ fn fill_type_defaults(items: &mut [item::Shell]) {
 }
 
 /// Apply `visit` to each type an item header of `items` writes: fields,
-/// variant payloads, impl owners, and function parameters and outputs.
+/// variant payloads, impl owners, function parameters and outputs, and
+/// the types their bounds name.
 fn header_types(items: &mut [item::Shell], visit: &mut dyn FnMut(&mut type_ref::Type)) {
+    // A bound's trait arguments and associated types, as `Size` of an
+    // argument's `impl Into<Size>`.
+    fn generics(generics: &mut [item::Generic], visit: &mut dyn FnMut(&mut type_ref::Type)) {
+        for generic in generics {
+            for (_, arguments) in generic.trait_arguments.iter_mut() {
+                for ty in arguments.iter_mut() {
+                    visit(ty);
+                }
+            }
+            for (_, _, ty) in generic.projections.iter_mut() {
+                visit(ty);
+            }
+        }
+    }
     fn function(function: &mut item::Function, visit: &mut dyn FnMut(&mut type_ref::Type)) {
+        generics(&mut function.generics, visit);
         for parameter in &mut function.parameters {
             visit(&mut parameter.ty);
         }
@@ -6886,6 +6902,7 @@ fn header_types(items: &mut [item::Shell], visit: &mut dyn FnMut(&mut type_ref::
             }
             item::Kind::Impl(item) => {
                 visit(&mut item.owner);
+                generics(&mut item.generics, visit);
                 for each in item.functions.iter_mut() {
                     function(each, visit);
                 }

@@ -16331,3 +16331,23 @@ println!(\"{:?}\", owned);
         "Preedit { content: \"cd\" } Preedit { content: \"ef\" }\nSome(Preedit { content: \"ab\" })\n"
     );
 }
+
+/// iced's `impl Size { fn expand(self, other: impl Into<Size>) -> Self }` of
+/// `struct Size<T = f32>`: a type an argument-position `impl Trait`'s
+/// bound writes without its defaulted arguments takes the defaults, as
+/// rustc fills `Into<Size>` to `Into<Size<f32>>`.
+#[test]
+fn an_impl_trait_bounds_type_written_without_its_defaulted_arguments_takes_them() {
+    let source = "#[derive(Debug, Clone, Copy)]
+struct Size<T = f32> { width: T, height: T }
+impl From<f32> for Size { fn from(side: f32) -> Self { Size { width: side, height: side } } }
+impl Size {
+    fn expand(self, other: impl Into<Size>) -> Self {
+        let other = other.into();
+        Size { width: self.width + other.width, height: self.height + other.height }
+    }
+}
+println!(\"{:?}\", Size { width: 1.0, height: 2.0 }.expand(3.0));
+";
+    assert_eq!(printed(source), "Size { width: 4.0, height: 5.0 }\n");
+}
