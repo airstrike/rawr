@@ -649,6 +649,16 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
                 model::ObjectBound::Trait(_) => {}
             }
         }
+        self.callable(inputs?, output)
+    }
+
+    /// The callable of `inputs` and `output` (unit when `None`), each input
+    /// `&T` a borrow: `Definition::callable` at the inputs, then the output.
+    fn callable(
+        &self,
+        inputs: &[model::Type],
+        output: Option<&model::Type>,
+    ) -> Option<convert::Type> {
         let input = |ty: &model::Type| match ty {
             model::Type::Reference { mutability, ty, .. } => Some(convert::Type::Borrowed {
                 mutable: *mutability == model::Mutability::Mutable,
@@ -656,7 +666,7 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
             }),
             ty => self.ty(ty),
         };
-        let arguments = inputs?
+        let arguments = inputs
             .iter()
             .map(input)
             .chain([output.map_or(Some(convert::Type::Unit), |output| self.ty(output))])
@@ -664,6 +674,72 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
         Some(convert::Type::Nominal {
             definition: crate::surface::identity::Definition::callable(),
             arguments,
+        })
+    }
+
+    /// Whether `trait_id` is one of `Fn`, `FnMut` and `FnOnce`.
+    fn calls(&self, trait_id: &api::identity::Definition) -> bool {
+        self.model(&identity(trait_id))
+            .and_then(|definition| definition.display_path().last())
+            .is_some_and(|name| matches!(name, "Fn" | "FnMut" | "FnOnce"))
+    }
+
+    /// An impl's bound `ty: Fn(A..) -> R` (or `FnMut`, `FnOnce`) as the
+    /// bound of `ty` by [`Definition::callable`] at the callable of its
+    /// inputs and output, `R` the bound `<ty as FnOnce<(A..)>>::Output ==
+    /// R` among `predicates` gives: a callable's signature is what rustc
+    /// infers the impl's parameters from, as `State` and `Message` of
+    /// `impl<T: Fn(&mut State, Message) -> C> UpdateFn<State, Message> for
+    /// T` given a function.
+    ///
+    /// [`Definition::callable`]: crate::surface::identity::Definition::callable
+    fn call_bound(
+        &self,
+        predicate: &model::Predicate,
+        predicates: &[&model::Predicate],
+    ) -> Option<ImplBound> {
+        let model::Predicate::Bound {
+            ty,
+            bound:
+                model::Bound::Trait {
+                    trait_id,
+                    arguments,
+                    polarity: model::Polarity::Positive,
+                    ..
+                },
+        } = predicate
+        else {
+            return None;
+        };
+        if !self.calls(trait_id) {
+            return None;
+        }
+        let Some(model::Argument::Type(model::Type::Tuple(inputs))) = arguments.last() else {
+            return None;
+        };
+        let output = predicates.iter().find_map(|predicate| match predicate {
+            model::Predicate::ProjectionEquality {
+                projection:
+                    model::Type::Projection {
+                        trait_id,
+                        arguments,
+                        ..
+                    },
+                ty: value,
+            } if self.calls(trait_id)
+                && arguments
+                    .iter()
+                    .find(|argument| !matches!(argument, model::Argument::Lifetime(_)))
+                    == Some(&model::Argument::Type(ty.clone())) =>
+            {
+                Some(value)
+            }
+            _ => None,
+        });
+        Some(ImplBound {
+            ty: self.ty(ty)?,
+            trait_identity: *crate::surface::identity::Definition::callable().as_bytes(),
+            arguments: Box::new([self.callable(inputs, output)?]),
         })
     }
 
@@ -899,6 +975,15 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
                     arguments: self.trait_arguments(trait_id, arguments)?,
                 })
             })
+            .collect::<Vec<_>>();
+        let predicates = generics.predicates().collect::<Vec<_>>();
+        let bounds = bounds
+            .into_iter()
+            .chain(
+                predicates
+                    .iter()
+                    .filter_map(|predicate| self.call_bound(predicate, &predicates)),
+            )
             .collect();
         let projections = generics
             .predicates()

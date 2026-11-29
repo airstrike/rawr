@@ -172,6 +172,19 @@ impl<'a> Parser<'a> {
         depth: usize,
     ) -> Result<(), Selection> {
         let ty = self.inference.resolve(ty);
+        // An impl's bound `T: Fn(A..) -> R` is the callable of `A..` and
+        // `R` (`surface::headers::call_bound`): a function's or closure's
+        // signature fixes the impl's parameters in it, as rustc infers
+        // `State` and `Message` of `impl<T: Fn(&mut State, Message) -> C>
+        // UpdateFn<State, Message> for T` from the function `T` is.
+        if identity == *rawr_import::surface::identity::Definition::callable().as_bytes() {
+            return match arguments {
+                [call] if !matches!(ty, Ty::Infer(_)) && !self.unify_type(call, &ty) => {
+                    Err(Selection::None(ty.name(&self.models).to_string()))
+                }
+                _ => Ok(()),
+            };
+        }
         // A script type's own impl of the trait, which fixes what it can
         // and is compiled for the use (D629). Otherwise a crate's blanket
         // impl may lead to the script's own impl of another trait.
