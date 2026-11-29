@@ -94,10 +94,20 @@ enum Target {
 }
 
 impl Target {
-    /// The namespace an import of the target binds its name in.
-    const fn namespace(&self) -> item::Namespace {
+    /// The namespace an import of the target binds its name in: a crate's
+    /// macro binds in the macro namespace, as `pub use crate::m as column;`
+    /// does, so a glob's `column` macro beside it is shadowed.
+    fn namespace(&self) -> item::Namespace {
         match self {
             Self::Module | Self::Trait(_) | Self::Type(_) => item::Namespace::Type,
+            Self::HostItem { definitions, .. }
+                if !definitions.is_empty()
+                    && definitions
+                        .iter()
+                        .all(|definition| definition.kind().is_macro()) =>
+            {
+                item::Namespace::Macro
+            }
             Self::Item(_) | Self::HostItem { .. } => item::Namespace::Value,
             Self::HostModuleItem { .. } => item::Namespace::Both,
         }
