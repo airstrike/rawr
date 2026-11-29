@@ -45,6 +45,10 @@ pub(crate) struct Reach {
     pub(crate) shapes: Vec<shape::Shaped>,
 }
 
+/// A name a module's program module keeps an item by: its package, its
+/// module's path in the package and the name.
+pub(crate) type Named = (usize, Vec<String>, String);
+
 /// What a check includes from source with one from-source node, when an
 /// instance needs it (D1130.1): the names its module's program module
 /// keeps for it (`polyglot::generic_items`), by package index and module
@@ -52,7 +56,7 @@ pub(crate) struct Reach {
 /// it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Included {
-    pub(crate) names: BTreeSet<(usize, Vec<String>, String)>,
+    pub(crate) names: BTreeSet<Named>,
     pub(crate) follows: BTreeSet<Canonical>,
 }
 
@@ -277,6 +281,7 @@ impl<'c> Walk<'c> {
             calls: BTreeMap::new(),
             joins: BTreeMap::new(),
             flags: BTreeMap::new(),
+            imports: BTreeMap::new(),
             cells: None,
             typed: None,
         }
@@ -333,6 +338,8 @@ struct Walk<'c> {
     joins: BTreeMap<ImplId, Vec<ItemId>>,
     /// What rule C's tests read in a node's own text (D1125.2).
     flags: BTreeMap<Node, Flags>,
+    /// The imports each node's paths pass through (`Row::imports`).
+    imports: BTreeMap<Node, BTreeSet<(ModuleId, String)>>,
     /// The crates' cells the walk reads its rows from and keeps them in,
     /// when it keeps them.
     cells: Option<cell::Cells>,
@@ -351,6 +358,10 @@ struct Row {
     wants: Vec<(ItemId, String)>,
     calls: Vec<(String, ByName)>,
     flags: Flags,
+    /// Each import another module binds a segment of a path the text
+    /// writes by (`Crates::imports_on`), which keeping the node from
+    /// source keeps too.
+    imports: Vec<(ModuleId, String)>,
 }
 
 /// How much of an item a demand edge reads (D1127.1), joined by max: a
@@ -840,6 +851,12 @@ impl Walk<'_> {
     fn apply(&mut self, from: Node, row: &Row) {
         let known = self.flags.entry(from).or_default();
         *known = known.join(row.flags);
+        if !row.imports.is_empty() {
+            self.imports
+                .entry(from)
+                .or_default()
+                .extend(row.imports.iter().cloned());
+        }
         self.level = row.level;
         for &node in &row.edges {
             self.edge(node);
@@ -886,6 +903,8 @@ impl Walk<'_> {
                 Use::Call => &[Namespace::Value, Namespace::Type],
                 Use::Other => &[Namespace::Type, Namespace::Value],
             };
+            row.imports
+                .extend(self.crates.imports_on(module, &path.segments));
             for namespace in namespaces {
                 match self.crates.resolve(module, &path.segments, *namespace) {
                     Some(Resolved::Item(item)) => row.edges.push(Node::Item(item)),
@@ -917,6 +936,8 @@ impl Walk<'_> {
             }
         }
         for (trait_path, member) in &written.qualified {
+            row.imports
+                .extend(self.crates.imports_on(module, trait_path));
             if let Some(Resolved::Item(item)) =
                 self.crates.resolve(module, trait_path, Namespace::Type)
             {
@@ -1320,7 +1341,7 @@ impl Walk<'_> {
     /// module and the type's; a concrete impl's generic method by its own
     /// name too; and a trait's provided member by its name and the
     /// trait's.
-    fn included_names(&self, node: Node) -> Vec<(usize, Vec<String>, String)> {
+    fn included_names(&self, node: Node) -> Vec<Named> {
         let named = |module: ModuleId, name: &str| {
             (
                 module.package,
@@ -1330,6 +1351,19 @@ impl Walk<'_> {
                 name.to_owned(),
             )
         };
+        let imports = self
+            .imports
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .map(|(module, name)| named(*module, name));
+        let mut names = self.own_names(node, &named);
+        names.extend(imports);
+        names
+    }
+
+    /// The names `node` itself is kept by (`included_names`).
+    fn own_names(&self, node: Node, named: &dyn Fn(ModuleId, &str) -> Named) -> Vec<Named> {
         match node {
             Node::Item(item) => {
                 let package = self.crates.package(item.module.package);

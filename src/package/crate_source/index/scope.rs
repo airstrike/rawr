@@ -374,6 +374,36 @@ impl Crates {
         })
     }
 
+    /// Each import another module than `from` binds a segment of `path`,
+    /// written in `from`, by: `(widget, Operation)` of `widget::Operation`
+    /// where `widget` says `pub use operation::Operation;`. A module that
+    /// keeps the path's item from source keeps these too, so the path
+    /// resolves there as rustc resolves it.
+    pub(crate) fn imports_on(&self, from: ModuleId, path: &[String]) -> Vec<(ModuleId, String)> {
+        let mut found = Vec::new();
+        for end in 1..path.len() {
+            let Some(Resolved::Module(module)) = self.resolve(from, &path[..end], Namespace::Type)
+            else {
+                break;
+            };
+            let segment = &path[end];
+            if module == from {
+                continue;
+            }
+            let package = self.package(module.package);
+            let declared = &package.modules[module.module];
+            if !declared.items.iter().any(|item| item.name == *segment)
+                && declared
+                    .imports
+                    .iter()
+                    .any(|import| import.bound.as_ref() == Some(segment))
+            {
+                found.push((module, segment.clone()));
+            }
+        }
+        found
+    }
+
     /// What `path`, written in `from`, names in `namespace` (its last
     /// segment's; the others are modules or types). `Self` names nothing
     /// here: its impl knows what it is.

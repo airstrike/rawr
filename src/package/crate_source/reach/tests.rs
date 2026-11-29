@@ -867,3 +867,67 @@ fn a_recorded_call_fixes_a_generic_member_at_a_joined_instance() {
     assert!(sets[0].1.contains("name: \"Color\""), "{sets:?}");
     assert!(!sets[0].1.contains("name: \"T\""), "{sets:?}");
 }
+
+/// A from-source body's signature that names a trait through its module's
+/// re-export (`dyn widget::Operation` of `use crate::widget;`, where
+/// `widget` says `pub use operation::Operation;`) includes the re-export
+/// with the trait, so the kept `widget` module names it as rustc does.
+#[test]
+fn an_inclusion_keeps_the_reexport_a_signature_names_a_trait_by() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-reexported", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("shapes/src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"reexported\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nshapes = { path = \"shapes\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/Cargo.toml"),
+        "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/src/lib.rs"),
+        "pub mod widget {\n    \
+             pub mod operation {\n        \
+                 pub trait Operation<T = ()> { fn go(&mut self); }\n    }\n    \
+             pub use operation::Operation;\n}\n\
+         pub mod overlay {\n    \
+             use crate::widget;\n    \
+             pub trait Overlay<M> { fn operate(&mut self, operation: &mut dyn widget::Operation); }\n    \
+             pub struct Map<M>(pub M);\n    \
+             impl<M> Overlay<M> for Map<M> {\n        \
+                 fn operate(&mut self, operation: &mut dyn widget::Operation) { operation.go() }\n    }\n\
+         }\n",
+    )
+    .unwrap();
+    let main = "use shapes::overlay::Overlay;\nfn main() {\n    \
+                let _ = shapes::overlay::Map(1);\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let within = (0..crates.graph().package_ids().count())
+        .filter(|index| !crates.is_program(*index))
+        .collect::<std::collections::BTreeSet<_>>();
+    let reach = Reach::prepared(&crates, &within, None, None);
+    let _ = std::fs::remove_dir_all(&root);
+    let (_, operate) = reach
+        .included
+        .iter()
+        .find(|(canonical, _)| canonical.name == "impl#0::operate")
+        .unwrap_or_else(|| panic!("no inclusion of operate: {:?}", reach.included.keys()));
+    assert!(
+        operate
+            .names
+            .iter()
+            .any(|(_, module, name)| module == &["widget".to_owned()] && name == "Operation"),
+        "{:?}",
+        operate.names
+    );
+}

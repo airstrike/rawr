@@ -46,8 +46,9 @@ use crate::ImmutableString;
 /// fixed instance at the arguments its crates' recorded calls fix
 /// (D1131.2), on an instance's line keyed by its `impl#N::name`, and
 /// format 30 names a type of a private module by its crate root's
-/// re-export.
-const FORMAT: u32 = 30;
+/// re-export. Format 31 includes with a from-source body each import its
+/// paths pass through in another module (`Crates::imports_on`).
+const FORMAT: u32 = 31;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

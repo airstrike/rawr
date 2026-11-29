@@ -18,7 +18,8 @@ use crate::package::crate_source::index::scope::{Crates, ImplId, ItemId, ModuleI
 use crate::package::crate_source::index::store;
 
 /// The format of a cell, which each key covers.
-const FORMAT: u32 = 1;
+/// Format 2 keeps each row's imports (`Row::imports`).
+const FORMAT: u32 = 2;
 
 /// The cells of a walk's crates, each read once and written back when it
 /// grew.
@@ -65,6 +66,8 @@ struct Stored {
     wants: Vec<(Target, String)>,
     calls: Vec<(String, ByName)>,
     flags: Flags,
+    /// Each import by its module's package id and place, and its name.
+    imports: Vec<(String, usize, String)>,
 }
 
 impl Cells {
@@ -104,6 +107,16 @@ impl Cells {
             };
             row.wants.push((item, member.clone()));
         }
+        for (package, module, name) in &stored.imports {
+            let package = crates.graph().index_of(package)?;
+            row.imports.push((
+                ModuleId {
+                    package,
+                    module: *module,
+                },
+                name.clone(),
+            ));
+        }
         Some(row)
     }
 
@@ -127,6 +140,14 @@ impl Cells {
                 .collect(),
             calls: row.calls.clone(),
             flags: row.flags,
+            imports: row
+                .imports
+                .iter()
+                .map(|(module, name)| {
+                    let package = crates.graph().package(module.package).id.clone();
+                    (package, module.module, name.clone())
+                })
+                .collect(),
         };
         self.cell(crates, package).rows.insert(local(node), stored);
         self.grown.insert(package);
