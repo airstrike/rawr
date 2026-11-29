@@ -4193,6 +4193,14 @@ fn parse_where_with(
             _ => {
                 if let Some(others) = others.as_deref_mut() {
                     let subject = match associated_of(&predicate, generics) {
+                        // `K::Owned: 'static`: an outlives bound on an
+                        // associated type, whose lifetimes Rawr erases.
+                        Some(_) if bounds.is_empty() && projections.is_empty() => {
+                            if matches!(input.peek(), Some((Token::Comma, _))) {
+                                input.next();
+                            }
+                            continue;
+                        }
                         Some((base, trait_name, name)) => Some(Subject::Associated {
                             base,
                             trait_name,
@@ -4264,6 +4272,19 @@ fn parse_where_with(
                 projections,
                 lifetimes: bounded,
             });
+            if matches!(input.peek(), Some((Token::Comma, _))) {
+                input.next();
+            }
+            continue;
+        }
+        // A method's `where Self: 'static` (iced's `Application::run`): an
+        // outlives bound on the impl's own type, which names no lifetime
+        // parameter of the method's to bound.
+        if name.text == "Self"
+            && self_bounds.is_none()
+            && projections.is_empty()
+            && bounds.iter().all(is_auto_trait)
+        {
             if matches!(input.peek(), Some((Token::Comma, _))) {
                 input.next();
             }
@@ -4443,7 +4464,8 @@ fn std_associated_types(name: &str) -> Option<&'static [&'static str]> {
         "TryFrom" | "TryInto" => &["Error"],
         "Clone" | "Copy" | "Debug" | "Display" | "PartialEq" | "Eq" | "PartialOrd" | "Ord"
         | "Hash" | "Default" | "Sized" | "Send" | "Sync" | "Unpin" | "AsRef" | "AsMut" | "From"
-        | "Into" | "Borrow" | "BorrowMut" | "ToString" | "ToOwned" | "Error" => &[],
+        | "Into" | "Borrow" | "BorrowMut" | "ToString" | "Error" => &[],
+        "ToOwned" => &["Owned"],
         _ => return None,
     })
 }

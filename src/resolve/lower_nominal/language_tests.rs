@@ -16481,3 +16481,26 @@ println!(\"{:?} {:?}\", v, w);
         "Vector { x: 4, y: 6 } Vector { x: 1.5, y: 2.5 }\n"
     );
 }
+
+/// iced's `fn run(self) where Self: 'static`.
+#[test]
+fn a_where_clause_bounds_self() {
+    let source = "struct A<P>(P);
+impl<P: Copy> A<P> { fn f(self) -> u8 where Self: 'static, P: Clone { 1 } }
+trait T { fn g(&self) -> u8 where Self: 'static { 2 } }
+impl<P> T for A<P> {}
+println!(\"{} {}\", A(1).f(), A(1).g());
+";
+    assert_eq!(printed(source), "1 2\n");
+}
+
+/// futures' `where K::Owned: 'static` and a `where` bound on a type that
+/// is no parameter.
+#[test]
+fn a_where_clause_bounds_a_projection() {
+    let source = "fn f<K: ToOwned + ?Sized>(k: &K) -> usize where K::Owned: 'static { let _ = k.to_owned(); 1 }
+fn g<I: Iterator>(i: I) -> usize where I::Item: Copy + 'static { i.count() }
+println!(\"{} {}\", f(\"a\"), g([1u8, 2].into_iter()));
+";
+    assert_eq!(printed(source), "1 2\n");
+}
