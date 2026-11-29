@@ -52,6 +52,22 @@ impl<L: Layer<M>, M> Layer<M> for Map<L> {
         // A variant through the module's re-export of its private child's
         // enum, as iced_core's `Shell::new` writes
         // `window::RedrawRequest::Wait`.
+        // A block's `use` of a module and its item, which an impl the
+        // block declares names in its header, as iced_widget's `opaque`
+        // writes `use crate::core::widget::tree::{self, Tree};` and its
+        // `Opaque`'s `fn tag(&self) -> tree::Tag`.
+        use crate::gauge::operation::{self, Collect};
+        struct Tally;
+        impl Tally {
+            fn kept(&self, collect: Collect) -> operation::Collect {
+                collect
+            }
+        }
+        let _kept = Tally::kept;
+        // A body's path through a block's `use` of a module, as `opaque`'s
+        // `mouse::Interaction::None` after its `use crate::core::mouse;`.
+        use crate::plane;
+        let _moved = plane::Vector::new(1.0_f32, 0.0);
         let level = gauge::Level::Under;
         let _shift = Vector::new(0.0_f32, 0.0);
         operation.note(&format!("{level:?}"));

@@ -4880,8 +4880,11 @@ fn a_native_output_that_borrows_its_receiver_and_a_lent_node_crosses_back_throug
 /// body names a variant through `gauge`'s re-export of its private child's
 /// enum, as iced_core's `Shell::new` writes `window::RedrawRequest::Wait`,
 /// and the child imports its parent's private import, as iced_core's
-/// `layout::flex` writes `use crate::layout::Vector;`. Each output is
-/// `cargo run`'s.
+/// `layout::flex` writes `use crate::layout::Vector;`. A block of the
+/// impl's body imports a module, which an impl the block declares names
+/// in its header and the body names in a call, as iced_widget's `opaque`
+/// writes `use crate::core::widget::tree::{self, Tree};` and `tree::Tag`.
+/// Each output is `cargo run`'s.
 #[test]
 fn a_crate_impl_names_a_trait_through_a_modules_reexport_of_its_child() {
     let root = lane(Some("layered.rs"));

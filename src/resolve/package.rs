@@ -1097,7 +1097,9 @@ impl<'a> Resolver<'a> {
         let mut statements = None;
         for body in unit_bodies(&unit.parsed, &mut statements) {
             for call in qualified_calls(body) {
-                let scoped = self.in_blocks(&unit.context, &call.path, call.path_span);
+                let scoped = self
+                    .in_blocks(&unit.context, &call.path, call.path_span)
+                    .or_else(|| block_use_path(&unit.parsed, &call.path, call.path_span));
                 let path = scoped.as_deref().unwrap_or(&call.path);
                 let source = program::source::Id::from_index(unit.context.source.index());
                 // `crate::widgets::button(..)` in a program module of a crate
@@ -2958,6 +2960,7 @@ impl<'a> Resolver<'a> {
                 })
                 .cloned()
                 .collect::<Vec<_>>();
+            self.block_use_header_types(context, &members, &visible, &mut scoped);
             super::module_header_types(&members, &visible, self.host, &mut scoped);
             if let Some(error) = super::resolve_aliases(&members, &mut scoped, self.host) {
                 return Err(Failure {
@@ -2969,6 +2972,60 @@ impl<'a> Resolver<'a> {
             block_types.insert(block, scoped);
         }
         Ok(block_types)
+    }
+
+    /// The types the headers of a block's `members` name through a module
+    /// one of the block's `uses` binds, into `types` by how they are
+    /// written: `tree::Tag` after the block's `use crate::core::widget::
+    /// tree::{self, Tree};`, as iced_widget's `opaque` writes it, resolved
+    /// from the module the block is in, so a program module of a crate
+    /// module spells its `crate::` path as the crate's.
+    fn block_use_header_types(
+        &self,
+        context: &Context,
+        members: &[&crate::item::Parsed],
+        uses: &[Option<item::Use>],
+        types: &mut BTreeMap<ImmutableString, type_ref::Target>,
+    ) {
+        let mut paths = Vec::new();
+        for member in members {
+            collect_item_type_paths(member, &mut paths);
+        }
+        for path in paths {
+            let written = path_segments(path);
+            let [first, rest @ ..] = &*written else {
+                continue;
+            };
+            let name = ImmutableString::from(written.join("::"));
+            if rest.is_empty() || path.global || types.contains_key(&name) {
+                continue;
+            }
+            let Some(binding) = uses
+                .iter()
+                .flatten()
+                .flat_map(|used| used.bindings.iter())
+                .find(|binding| {
+                    binding.name.text == *first
+                        && matches!(
+                            binding.target,
+                            item::Import::Module | item::Import::ModuleItem { .. }
+                        )
+                })
+            else {
+                continue;
+            };
+            let segments = binding
+                .qualified
+                .split("::")
+                .map(ImmutableString::from)
+                .chain(rest.iter().cloned())
+                .collect::<Vec<_>>();
+            if let Ok(Target::Type(target)) =
+                self.resolve_any_path(context, &segments, path.span, &mut BTreeSet::new())
+            {
+                types.insert(name, target);
+            }
+        }
     }
 
     /// The types the `paths` among the qualified paths of `parsed_items`'
@@ -5758,6 +5815,42 @@ fn header(parsed: &crate::item::Parsed) -> Option<&crate::item::Header> {
         crate::item::Parsed::Function(item) => Some(&item.header),
         crate::item::Parsed::TypeAlias(item) => Some(&item.header),
     }
+}
+
+/// `path`, written at `at`, from the path of the module a block's `use`
+/// around it binds its first segment to: `crate::core::mouse::Interaction`
+/// for `mouse::Interaction` after the block's `use crate::core::mouse;`,
+/// as iced_widget's `opaque` writes it. So a program module of a crate
+/// module spells it as the module's own `use` is spelled.
+fn block_use_path(
+    parsed: &parse::Unit,
+    path: &[ImmutableString],
+    at: Span,
+) -> Option<Box<[ImmutableString]>> {
+    let (first, rest) = path.split_first()?;
+    if rest.is_empty() {
+        return None;
+    }
+    parsed
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            crate::item::Parsed::Use(used) => {
+                let block = item.scope()?;
+                super::block::encloses(block, at).then_some((block, used))
+            }
+            _ => None,
+        })
+        // The innermost block's binding, which starts last, shadows an
+        // outer one's.
+        .filter_map(|(block, used)| {
+            let (_, bound) = use_paths(used)
+                .into_iter()
+                .find(|(name, _)| name.text == *first)?;
+            Some((block, bound))
+        })
+        .max_by_key(|(block, _)| block.start())
+        .map(|(_, bound)| bound.iter().chain(rest).cloned().collect())
 }
 
 fn use_paths(item: &crate::item::Use) -> Vec<UsePath> {
