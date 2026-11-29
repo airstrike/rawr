@@ -138,6 +138,18 @@ pub(crate) struct Prepared {
     /// parameters with the type it takes there, spelled by the program's
     /// path (D1130.2). Its members are the module's names (`modules`).
     pub(crate) instances: std::collections::BTreeMap<Box<[ImmutableString]>, bound::Instances>,
+    /// Each linked crate whose cell of calls was missing when this set
+    /// was computed (D1132.2): its manifest directory and the cell's file.
+    /// A set computed with one missing is never kept, so the start that
+    /// writes the cells computes it again from their rows (D1132.1).
+    #[cfg_attr(
+        not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+        allow(
+            dead_code,
+            reason = "only a Cargo package's start names its crates' calls"
+        )
+    )]
+    pub(crate) called: Vec<(std::path::PathBuf, std::path::PathBuf)>,
 }
 
 /// What a check includes from source with one from-source item, once an

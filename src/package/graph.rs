@@ -83,6 +83,10 @@ pub struct Package {
     /// bodies reach (`crate_source::Prepared::paths`), which the crates'
     /// API is resolved for from the first start (D1120.5).
     crate_source_demand: Vec<Box<str>>,
+    /// Each linked crate whose cell of calls was missing at load: its
+    /// manifest directory and the cell's file (D1132.2).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    crate_source_called: Vec<(PathBuf, PathBuf)>,
     /// The file that keeps the configuration's refused prepared items
     /// (`crate_source::Prepared::refusals`, D1120.4).
     crate_source_refusals: Option<PathBuf>,
@@ -372,6 +376,13 @@ impl Package {
     #[must_use]
     pub fn crate_sources(&self) -> &[(PathBuf, String)] {
         &self.crate_sources
+    }
+
+    /// Each linked crate whose cell of calls was missing at load, by its
+    /// manifest directory, with the cell's file (D1132.2).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_source_called(&self) -> &[(PathBuf, PathBuf)] {
+        &self.crate_source_called
     }
 
     /// The program's paths to the generic items its linked crates'
@@ -1562,6 +1573,8 @@ impl<'a> Builder<'a> {
             crate_sources: Vec::new(),
             crate_source_roots: Vec::new(),
             crate_source_demand: Vec::new(),
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            crate_source_called: Vec::new(),
             crate_source_refusals: None,
             crate_source_refused: None,
             crate_source_spellings: Vec::new(),
@@ -1776,6 +1789,10 @@ impl<'a> Builder<'a> {
         self.packages[package.0]
             .crate_source_refusals
             .clone_from(&prepared.refusals);
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        self.packages[package.0]
+            .crate_source_called
+            .clone_from(&prepared.called);
         // By its canonical path, as a snapshot names a file (D1120.4).
         self.packages[package.0].crate_source_refused = prepared
             .refusals

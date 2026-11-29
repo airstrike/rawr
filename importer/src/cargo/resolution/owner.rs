@@ -566,6 +566,10 @@ pub(crate) enum Resolved {
 pub(crate) struct Stopped {
     pub(crate) instances: crate::record::Record,
     pub(crate) uses: Option<crate::uses::Uses>,
+    /// The rows of calls each unit's check wrote, by its package id, when
+    /// the build stopped for the crates whose cells were missing
+    /// (D1132.1).
+    pub(crate) calls: Option<Vec<(Box<str>, String)>>,
 }
 
 /// The marker a cold attempt stops with when shared bindings answer it.
@@ -627,8 +631,16 @@ fn evaluate(
         attestation,
     };
     let store = cached.context.open_store()?;
+    // A build that stops for the rows of crates whose cells are missing
+    // is never answered by a kept product: its check writes them
+    // (D1132.1). It keeps no product of its own either.
+    let stopping = request.stops_for_calls();
+    let mut keyed = identity.as_bytes().to_vec();
+    if stopping {
+        keyed.extend_from_slice(b"rawr.resolution.calls/v1");
+    }
     let recipe = cached.context.discover_with_parents::<Product>(
-        identity.as_bytes(),
+        &keyed,
         &[node::Parent::validated(cached.attestation.as_ref())],
     )?;
     let accounts = node::account::Key::new()?;
@@ -671,15 +683,20 @@ fn evaluate(
     // A shared resolution whose request, toolchain, files and entries are
     // as they were: no Cargo and no tables (`memo`).
     let attestation = state.cached.attestation.content().digest().as_bytes();
-    if let Some(remembered) = state.current.as_ref().and_then(|current| {
-        memo::recall(
-            state.cached.context.rawr(),
-            state.identity.as_bytes(),
-            &attestation,
-            current,
-            &mut memos.witnessed,
-        )
-    }) {
+    if let Some(remembered) = state
+        .current
+        .as_ref()
+        .filter(|_| !stopping)
+        .and_then(|current| {
+            memo::recall(
+                state.cached.context.rawr(),
+                state.identity.as_bytes(),
+                &attestation,
+                current,
+                &mut memos.witnessed,
+            )
+        })
+    {
         return Ok(Resolved::Shared(Box::new(SharedReady {
             evaluation: state,
             parts: Parts::Remembered(Box::new(remembered)),
@@ -1155,7 +1172,9 @@ impl Evaluation {
             manifest: final_form.manifest(),
             lock: final_form.lock(),
         };
-        if let Ok(parts) = self.shared_parts(&basis, &mut tables) {
+        if !self.request.stops_for_calls()
+            && let Ok(parts) = self.shared_parts(&basis, &mut tables)
+        {
             left.shared = Some(parts);
             return Err(node::Error::State(SHARED));
         }
@@ -1172,6 +1191,23 @@ impl Evaluation {
             &self.limits,
             &self.limits,
         )?;
+        // A build whose crates' cells were missing stops after its check,
+        // and the prepared set is computed from the rows it wrote before
+        // anything is probed (D1132.1), as for new instances below.
+        if self.request.stops_for_calls() {
+            let calls = built
+                .recorded_calls()
+                .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))?;
+            let (instances, uses) = built
+                .recorded(&self.limits)
+                .unwrap_or_else(|| (self.request.kept.clone().unwrap_or_default(), None));
+            left.recorded = Some(Stopped {
+                instances,
+                uses,
+                calls: Some(calls),
+            });
+            return Err(node::Error::State(NEW_INSTANCES));
+        }
         // A check that recorded new instances is checked again with them,
         // whose build this probe would not be (D869), and so is one whose
         // uses have the crates written with other bodies (#1807).
@@ -1190,7 +1226,11 @@ impl Evaluation {
                 .zip(uses.as_ref())
                 .is_some_and(|(bodies, uses)| bodies.rewritten(uses));
             if new_instances || rewritten {
-                left.recorded = Some(Stopped { instances, uses });
+                left.recorded = Some(Stopped {
+                    instances,
+                    uses,
+                    calls: None,
+                });
                 return Err(node::Error::State(NEW_INSTANCES));
             }
         }

@@ -305,6 +305,28 @@ enum JsonContainer {
 }
 
 impl Evidence {
+    /// The rows of calls each unit's check wrote beside its `.rmeta`
+    /// (D1132.2), by the unit's package id, for each unit that has them.
+    #[cfg(feature = "rustc-driver")]
+    pub(crate) fn recorded_calls(&self) -> std::io::Result<Vec<(Box<str>, String)>> {
+        let mut calls = Vec::new();
+        for artifact in &self.artifacts {
+            let rmetas = artifact.outputs.iter().filter(|output| {
+                output
+                    .extension()
+                    .is_some_and(|extension| extension == "rmeta")
+            });
+            for rmeta in rmetas {
+                match std::fs::read_to_string(crate::record::calls_beside(rmeta)) {
+                    Ok(rows) => calls.push((artifact.package_id.clone(), rows)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(calls)
+    }
+
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn probe_directories(
         &self,
@@ -886,6 +908,13 @@ impl Build {
         allocation: &mut crate::extract::Allocation,
     ) -> Result<Box<[SelectedArtifact]>> {
         self.evidence.selected_artifacts(graph, allocation)
+    }
+
+    /// The rows of calls each unit's check wrote beside its `.rmeta`
+    /// (D1132.2), by the unit's package id.
+    #[cfg(feature = "rustc-driver")]
+    pub(crate) fn recorded_calls(&self) -> std::io::Result<Vec<(Box<str>, String)>> {
+        self.evidence.recorded_calls()
     }
 
     #[cfg(feature = "rustc-driver")]

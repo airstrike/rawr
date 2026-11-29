@@ -39,7 +39,15 @@ use crate::ImmutableString;
 /// `From<(T, T)>`, format 25 no longer did, since a non-`Send` future it
 /// gives, as js-sys's `JsFuture::from`, failed the runner build, and
 /// format 26 joins it again, since such a future fails alone (D1133).
-const FORMAT: u32 = 26;
+/// Format 27 is kept only once every linked crate's cell of calls is
+/// there, after the authoritative build that writes them (D1132.1).
+const FORMAT: u32 = 27;
+
+/// Where each linked crate's cell of calls is kept, under rawr's home
+/// (D1132.2).
+pub(crate) fn calls_store() -> std::path::PathBuf {
+    crate::package::manifest::script::home().join("calls")
+}
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
@@ -91,11 +99,23 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
     let Some(crates) = Crates::new(graph.clone(), &program.modules(), None) else {
         return Prepared::default();
     };
-    let cells = super::reach::cell::Cells::new(
+    let mut cells = super::reach::cell::Cells::new(
         within.clone(),
         directory,
         crate::package::manifest::script::home().join("edges"),
     );
+    // Each linked crate's cell of calls, by the same key as its cell of
+    // rows (D1132.2): one missing is named to the authoritative build,
+    // whose check writes it.
+    let store = calls_store();
+    let called = within
+        .iter()
+        .map(|&package| {
+            let file = cells.named(&crates, package, &store, "calls");
+            (graph.package(package).directory.clone(), file)
+        })
+        .filter(|(_, file)| !file.is_file())
+        .collect::<Vec<_>>();
     let reach = Reach::prepared(&crates, &within, Some(cells));
     let mut prepared = Prepared::default();
     // A trait impl's member is reached with its impl, as a call through
@@ -307,6 +327,12 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
             prepared.kept.len(),
             prepared.included.len()
         );
+    }
+    // A set computed while a crate's calls are missing is computed again
+    // once its cell is written, so it isn't kept (D1132.1).
+    if !called.is_empty() {
+        prepared.called = called;
+        return without_refused(prepared, refusals);
     }
     let partial = file.with_extension("partial");
     let _ = file

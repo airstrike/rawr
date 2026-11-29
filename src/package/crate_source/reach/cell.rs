@@ -157,6 +157,19 @@ impl Cells {
     }
 
     fn file(&mut self, crates: &Crates, package: usize) -> PathBuf {
+        self.named(crates, package, &self.store.clone(), "edges")
+    }
+
+    /// The file under `store` that keeps what the package at `package`
+    /// gives by the same Merkle key as its cell: its calls' rows
+    /// (D1132.2), whose extension is `extension`.
+    pub(crate) fn named(
+        &mut self,
+        crates: &Crates,
+        package: usize,
+        store: &Path,
+        extension: &str,
+    ) -> PathBuf {
         let key = self.key(crates, package, &mut BTreeSet::new());
         let name = crates
             .graph()
@@ -165,7 +178,7 @@ impl Cells {
             .chars()
             .filter(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
             .collect::<String>();
-        self.store.join(format!("{name}-{key}.edges"))
+        store.join(format!("{name}-{key}.{extension}"))
     }
 
     /// The Merkle key of the package at `package` (D1126.2): its id, or

@@ -40,6 +40,7 @@ impl Graph {
             None,
             app,
             &[],
+            &[],
             limits,
         )
         .map(Some)
@@ -72,6 +73,7 @@ impl Graph {
         script_project(entry)?;
         let (config, patches) = opened_crates(self, &config, &environment, copies)?;
         let app = app_crate(self, &environment, copies)?;
+        let called = copies.named_calls();
         request(
             entry,
             &config,
@@ -80,6 +82,7 @@ impl Graph {
             Some(universe),
             app,
             demand,
+            &called,
             limits,
         )
         .map(Some)
@@ -592,6 +595,98 @@ pub struct Copies {
     /// Each linked asset's original as it was linked: its length and its
     /// modification time.
     linked: std::collections::HashMap<std::path::PathBuf, (u64, std::time::SystemTime)>,
+    /// Each linked crate's copy whose cell of calls was missing when the
+    /// program was last loaded, with the cell's file (D1132.2).
+    called: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+    /// Whether one of `called` is named to the authoritative build for the
+    /// first time in this process, so the build stops for its rows.
+    calls_missing: bool,
+}
+
+/// Each copy of a linked crate this process named to an authoritative
+/// build for its calls (D1132.2). A copy stays named for the process, as
+/// each unit tracks its own entry in its env dep-info (D1132.3): naming it
+/// no longer would check it again.
+static NAMED_CALLS: std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+impl Copies {
+    /// Every copy this process names for its calls, the program's last
+    /// load's missing ones among them. Whether one is named for the first
+    /// time is [`Self::calls_missing`].
+    fn named_calls(&mut self) -> Vec<std::path::PathBuf> {
+        let mut named = NAMED_CALLS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.calls_missing = false;
+        for (copy, _) in &self.called {
+            self.calls_missing |= named.insert(copy.clone());
+        }
+        named.iter().cloned().collect()
+    }
+
+    /// Whether the last request named a copy whose cell of calls is
+    /// missing for the first time in this process, so its build is to
+    /// stop for the rows ([`rawr_import::cargo::Request::calls_missing`]).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn calls_missing(&self) -> bool {
+        self.calls_missing
+    }
+
+    /// Keeps each of `rows`, by its unit's package id, in the cell of the
+    /// copy it was built from (D1132.2), and says how many cells it wrote.
+    ///
+    /// # Errors
+    ///
+    /// A cell can't be written.
+    #[doc(hidden)]
+    pub fn keep_calls(&self, rows: &[(Box<str>, String)]) -> std::io::Result<usize> {
+        let mut kept = 0;
+        for (package, text) in rows {
+            let Some(directory) = path_package_directory(package) else {
+                continue;
+            };
+            let Some((_, file)) = self
+                .called
+                .iter()
+                .find(|(copy, _)| std::fs::canonicalize(copy).is_ok_and(|copy| copy == directory))
+            else {
+                continue;
+            };
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let partial = file.with_extension("partial");
+            std::fs::write(&partial, text)?;
+            std::fs::rename(&partial, file)?;
+            kept += 1;
+        }
+        Ok(kept)
+    }
+}
+
+/// The directory of a path package by its Cargo package id,
+/// `path+file:///dir#name@version`, as the file system names it.
+fn path_package_directory(package: &str) -> Option<std::path::PathBuf> {
+    let url = package.strip_prefix("path+file://")?;
+    let path = url.split('#').next()?;
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut rest = path.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        if byte == b'%'
+            && let Some(hex) = tail.get(..2)
+            && let Ok(decoded) = u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16)
+        {
+            bytes.push(decoded);
+            rest = &tail[2..];
+            continue;
+        }
+        bytes.push(byte);
+        rest = tail;
+    }
+    let path = std::path::PathBuf::from(String::from_utf8(bytes).ok()?);
+    Some(std::fs::canonicalize(&path).unwrap_or(path))
 }
 
 /// One copy as [`Copies`] last saw it hold its text: the text's digest and
@@ -678,6 +773,18 @@ fn opened_crates(
     }
     let mut config = config.clone();
     let mut patches = Vec::new();
+    // Each copy of a linked crate whose cell of calls is missing, named to
+    // the authoritative build by the copy's directory, which Cargo builds
+    // (D1132.2).
+    copies.called.clear();
+    let missing = entry.crate_source_called();
+    let called_for = |original: &Path| {
+        let original = std::fs::canonicalize(original).unwrap_or_else(|_| original.to_path_buf());
+        missing.iter().find_map(|(directory, file)| {
+            let directory = std::fs::canonicalize(directory).unwrap_or_else(|_| directory.clone());
+            (directory == original).then(|| file.clone())
+        })
+    };
     if crates.is_empty() && linked.trees.is_empty() {
         return Ok((config, patches));
     }
@@ -698,6 +805,9 @@ fn opened_crates(
             },
         )?;
         write_changed(files, &mut copies.written)?;
+        if let Some(file) = called_for(crate_directory) {
+            copies.called.push((directory.clone(), file));
+        }
         dependency.source = Source::Path(directory);
     }
     // A module of a crate no path dependency is, as a registry or git
@@ -814,6 +924,9 @@ fn opened_crates(
                 if std::fs::read_to_string(&file).ok().as_deref() != Some(pin.as_str()) {
                     std::fs::write(&file, &pin).map_err(io)?;
                 }
+            }
+            if let Some(file) = called_for(&package.directory) {
+                copies.called.push((destination.join(relative), file));
             }
             patches.push(Patch {
                 source: source.clone(),
@@ -2455,6 +2568,7 @@ fn request(
     universe: Option<rawr_import::cargo::universe::Catalog>,
     app: App,
     demand: &[Demanded],
+    called: &[std::path::PathBuf],
     limits: &Limits,
 ) -> rawr_import::Result<Request> {
     let mut builder = Request::builder(
@@ -2476,6 +2590,9 @@ fn request(
     }
     for directory in &app.recorded {
         builder = builder.record(directory);
+    }
+    for directory in called {
+        builder = builder.call(directory);
     }
     if let Some(universe) = universe {
         builder = builder.resolution_universe(universe);

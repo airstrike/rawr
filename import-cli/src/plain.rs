@@ -830,6 +830,15 @@ fn prepare_resolving(
             Err(error) => return Err(Error::rust(&graph, error)),
         };
         remembered = false;
+        // A linked crate whose cell of calls was missing at load stops the
+        // build after its check, so the prepared set is computed from the
+        // rows it wrote before anything is probed (D1132.1).
+        let calls_missing = copies.calls_missing();
+        let request = if calls_missing {
+            request.calls_missing()
+        } else {
+            request
+        };
         // The instances the last check recorded, read once for the round.
         let mut instances = rawr::package::instances::kept_in(&rawr);
         // A first build whose check records instances the table lacks stops
@@ -914,6 +923,23 @@ fn prepare_resolving(
             }
             None => false,
         };
+        // The rows of the crates whose cells were missing, kept in their
+        // cells, and the program loaded again, so its prepared set is
+        // computed from them (D1132.1).
+        if let Some(rows) = prepared.recorded_calls() {
+            let copies = match kept.as_deref_mut() {
+                Some(kept) => kept.copies(),
+                None => &mut own_copies,
+            };
+            let written = copies.keep_calls(rows).map_err(Error::other)?;
+            rawr_import::progress::note(
+                "calls",
+                &format!(
+                    "rawr: the authoritative build wrote the calls of {written} crates whose cells were missing"
+                ),
+            );
+            return prepare(build, target, None, revision, scope, cargo, kept);
+        }
         if new_instances || new_bodies {
             instances_retried |= new_instances;
             called_retried |= new_bodies;

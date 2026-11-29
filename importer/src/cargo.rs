@@ -275,6 +275,12 @@ pub struct Request {
     /// before its probe (#1807). It is no input of the product either.
     #[cfg(feature = "rustc-driver")]
     bodies: Option<crate::uses::Bodies>,
+    /// Whether a crate `called` names had no cell when the program was
+    /// loaded, so the build stops after its check, before the probe, and
+    /// the prepared set is computed from the rows it wrote (D1132.1). It
+    /// is no input of the product either.
+    #[cfg(feature = "rustc-driver")]
+    calls_missing: bool,
     /// The shared tables' replays the owner of this request kept from its
     /// last round (#1845). They are no input of the product: a replay is
     /// taken only for the same table and demand.
@@ -345,29 +351,15 @@ impl Prepared {
     }
 
     /// The rows of each call of the generic bodies of the crates whose
-    /// cells were missing, as this run's check wrote them beside each
-    /// one's artifact (D1132.2), by artifact. A fresh unit keeps the rows
-    /// its last check wrote. `None` when shared bindings replayed and no
-    /// check ran.
-    ///
-    /// # Errors
-    ///
-    /// The rows of an artifact can't be read.
-    pub fn recorded_calls(&self) -> std::io::Result<Option<Vec<(PathBuf, String)>>> {
-        let resolution::owner::Resolved::Owner(owner) = &self.owner else {
-            return Ok(None);
-        };
-        let basis = crate::expand::Basis::of(owner.expansion());
-        let mut calls = Vec::new();
-        for (_, artifact, _) in basis.externs.iter() {
-            let artifact = Path::new(&**artifact);
-            match std::fs::read_to_string(crate::record::calls_beside(artifact)) {
-                Ok(rows) => calls.push((artifact.to_path_buf(), rows)),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
+    /// cells were missing, by each unit's package id, as the build that
+    /// stopped for them wrote them beside each unit's artifact (D1132.2).
+    /// A fresh unit keeps the rows its last check wrote. `None` when the
+    /// build didn't stop for them.
+    pub fn recorded_calls(&self) -> Option<&[(Box<str>, String)]> {
+        match &self.owner {
+            resolution::owner::Resolved::Recorded(stopped) => stopped.calls.as_deref(),
+            resolution::owner::Resolved::Owner(_) | resolution::owner::Resolved::Shared(_) => None,
         }
-        Ok(Some(calls))
     }
 
     /// What native code uses of the marked modules, as this run's check
@@ -646,6 +638,16 @@ impl Built {
             crate::uses::Uses::recorded(selected.iter().map(|artifact| artifact.rmeta.as_path()))
                 .ok()?;
         Some((crate::record::Record::new(instances), uses))
+    }
+}
+
+#[cfg(feature = "rustc-driver")]
+impl Built {
+    /// The rows each unit's check wrote beside its artifact (D1132.2), by
+    /// its package id: every unit of the build, so a crate the program
+    /// reaches only through another has its rows too.
+    fn recorded_calls(&self) -> std::io::Result<Vec<(Box<str>, String)>> {
+        self.build.recorded_calls()
     }
 }
 
@@ -1074,6 +1076,25 @@ impl Request {
     pub fn kept_bodies(mut self, bodies: crate::uses::Bodies) -> Self {
         self.bodies = Some(bodies);
         self
+    }
+
+    /// This request, a crate of whose `called` had no cell when the
+    /// program was loaded (D1132.1): its authoritative build runs, though
+    /// shared bindings or a kept product would answer it, and stops after
+    /// its check, before its probe, with the rows it wrote
+    /// ([`Prepared::recorded_calls`]).
+    #[cfg(feature = "rustc-driver")]
+    #[must_use]
+    pub fn calls_missing(mut self) -> Self {
+        self.calls_missing = true;
+        self
+    }
+
+    /// Whether this request's build stops for the rows of crates whose
+    /// cells were missing.
+    #[cfg(feature = "rustc-driver")]
+    pub(crate) const fn stops_for_calls(&self) -> bool {
+        self.calls_missing && !self.called.is_empty()
     }
 
     /// This request, replaying the shared tables `kept` holds replays of
@@ -2751,6 +2772,8 @@ impl Builder {
             kept: None,
             #[cfg(feature = "rustc-driver")]
             bodies: None,
+            #[cfg(feature = "rustc-driver")]
+            calls_missing: false,
             #[cfg(feature = "rustc-driver")]
             tables: crate::extract::plan::replayed::Tables::default(),
         })
