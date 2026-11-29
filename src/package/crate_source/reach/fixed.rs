@@ -404,8 +404,16 @@ impl Walk<'_> {
         let Written::Path(_, written_arguments) = written_self else {
             return None;
         };
-        if written_arguments.len() != arguments.len() {
+        // A self type written with fewer arguments takes its own defaults
+        // for the rest, as `impl Size` is `impl Size<f32>`.
+        if written_arguments.len() > arguments.len() {
             return None;
+        }
+        if written_arguments.len() < arguments.len() {
+            let own = self.defaulted(item)?;
+            if own.get(written_arguments.len()..) != arguments.get(written_arguments.len()..) {
+                return None;
+            }
         }
         let mut taken = BTreeMap::<String, Type>::new();
         for (written, fixed) in written_arguments.iter().zip(arguments) {

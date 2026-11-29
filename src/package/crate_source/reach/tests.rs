@@ -724,8 +724,9 @@ fn an_impl_joins_at_each_instance_an_alias_or_a_default_fixes() {
          pub struct Rect<T = f32>(pub T);\n\
          impl Rect<f32> { pub fn area(&self) -> f32 { self.0 } }\n\
          impl Rect<u8> { pub fn small(&self) -> u8 { self.0 } }\n\
+         impl Rect { pub fn half(&self) -> f32 { self.0 / 2.0 } }\n\
          pub fn paint<R: Draw>(renderer: &R, rect: &Rect) -> f32 {\n    \
-             renderer.draw() as f32 + rect.area()\n}\n\
+             renderer.draw() as f32 + rect.area() + rect.half()\n}\n\
          pub fn measure<R>(renderer: &fallback::Renderer<R, R>) -> u32 { renderer.width() }\n\
          pub trait Visit<T = ()> {\n    \
              fn visit(&mut self, depth: u8);\n    \
@@ -767,6 +768,7 @@ fn an_impl_joins_at_each_instance_an_alias_or_a_default_fixes() {
         found,
         [
             (String::new(), 0, vec!["impl#2::area".to_owned()]),
+            (String::new(), 0, vec!["impl#4::half".to_owned()]),
             (String::new(), 1, vec!["dyn#Visit::visit".to_owned()]),
             ("fallback".to_owned(), 2, vec!["impl#0::draw".to_owned()]),
             ("fallback".to_owned(), 2, vec!["impl#1::width".to_owned()]),
