@@ -95,8 +95,10 @@ fn producer_of(
 /// format 32 plans each opaque type a recorded call makes a member call
 /// on (D1131.3), and format 33 only in a module the set binds already.
 /// Format 34 binds no method of a lifetime-only impl but its plans'.
-/// Format 35 reads a function that only returns `impl Trait` as concrete.
-const FORMAT: u32 = 35;
+/// Format 35 reads a function that only returns `impl Trait` as concrete,
+/// and format 36 names a generic item of a module no other crate can name
+/// by its canonical copy's registry.
+const FORMAT: u32 = 36;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -314,9 +316,11 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
             plan.insert(vec![(member.clone(), String::new())]);
         }
     }
-    // Each generic item the walk reaches in a module another crate can
-    // name, by the program's path to it, as a program module that runs a
-    // body naming it from source names it.
+    // Each generic item the walk reaches, by the program's path to it, as
+    // a program module that runs a body naming it from source names it:
+    // through its canonical copy's registry when no other crate can name
+    // its module, as iced_core's `overlay` names its private child's
+    // `Group` by `pub use group::Group;`.
     for item in reach
         .items
         .iter()
@@ -336,7 +340,12 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
                     .map(|segment| segment.as_str().into()),
             )
             .collect::<Vec<_>>();
-        if graph.nameable(&module) {
+        let route = if graph.nameable(&module) {
+            Some(module[1..].to_vec())
+        } else {
+            graph.routed(&module)
+        };
+        if let Some(route) = route {
             // An inherent impl's member by its type, as `Held::new`.
             let name = match item.canonical.name.split_once("::") {
                 Some((at, member)) if at.starts_with("impl#") => {
@@ -359,7 +368,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
                 super::located::hidden_name(crate_root)
             };
             let mut path = std::iter::once(alias.as_str())
-                .chain(module[1..].iter().map(ImmutableString::as_str))
+                .chain(route.iter().map(ImmutableString::as_str))
                 .collect::<Vec<_>>()
                 .join("::");
             path.push_str("::");
@@ -930,6 +939,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(background.as_deref(), Some("shapes::Background"));
         assert_eq!(hidden, None);
+    }
+
+    /// A generic item of a module no other crate can name is reached
+    /// through its canonical copy's registry, as iced_core's `overlay`
+    /// re-exports its private child's `Group`, and one of a public module
+    /// by its own path.
+    #[test]
+    fn a_private_modules_generic_item_is_routed_through_the_registry() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/tmp")
+            .join(format!("rawr-prepared-{}-routed", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("shapes/src")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"routed\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             publish = false\n\n[dependencies]\nshapes = { path = \"shapes\" }\n\n[workspace]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("shapes/Cargo.toml"),
+            "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             publish = false\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("shapes/src/lib.rs"),
+            "pub mod overlay { mod group { pub struct Group<T>(pub T); } pub use group::Group; }\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let graph = super::super::located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+        let route = |path: &[&str]| {
+            graph
+                .routed(
+                    &path
+                        .iter()
+                        .map(|&segment| segment.into())
+                        .collect::<Vec<_>>(),
+                )
+                .map(|route| route.join("::"))
+        };
+        let (private, public) = (
+            route(&["shapes", "overlay", "group"]),
+            route(&["shapes", "overlay"]),
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            private.as_deref(),
+            Some("__rawr_registry::overlay::group::__rawr_items")
+        );
+        assert_eq!(public.as_deref(), Some("overlay"));
     }
 
     /// An item the check refused is bound no more in its configuration,

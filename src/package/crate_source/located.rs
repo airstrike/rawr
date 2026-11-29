@@ -1299,6 +1299,26 @@ impl Graph {
         true
     }
 
+    /// The path from its crate's root by which another crate reaches the
+    /// items of the module at `path`, which starts at a crate's name as
+    /// [`Graph::nameable`]'s does: its own when another crate can name it,
+    /// else its canonical copy's registry ([`Graph::route`]), as a program
+    /// module names iced_core's `overlay::group::Group` through
+    /// `__rawr_registry::overlay::group::__rawr_items`.
+    pub(super) fn routed(&self, path: &[ImmutableString]) -> Option<Vec<ImmutableString>> {
+        let (first, rest) = path.split_first()?;
+        let mut module = self.index(&self.root).and_then(|root| {
+            self.root_module(
+                self.dependency(root, first)
+                    .or_else(|| self.reached(first))?,
+            )
+        })?;
+        for segment in rest {
+            module = self.child(&module, segment, HOPS)?;
+        }
+        Some(self.route(&module))
+    }
+
     /// Whether `module` gives another crate its child module `name`: a
     /// `pub` declaration of it, a public `use` that binds it, or a public
     /// glob of a module that gives it.
