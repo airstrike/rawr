@@ -6107,10 +6107,10 @@ fn bound_fn_type(path: &mut type_ref::Path, lifetime: type_ref::Lifetime) {
 
 /// What a type starting with `fn` or `impl` is.
 enum ImplStart {
-    /// `fn(..)` or `impl Fn*(..)`, its head consumed, its builtin name
+    /// `fn(..)` or `impl Fn*(..)`, its head consumed, its function type
     /// ([`fn_trait_type`]), the lifetimes a `for<'a>` after `impl` binds,
     /// and whether it is a `fn` pointer.
-    Fn(Position, &'static str, Vec<crate::item::Name>, bool),
+    Fn(Position, FnKind, Vec<crate::item::Name>, bool),
     /// `impl Iterator` (or another iterator trait), its builtin name and
     /// the trait's name as written.
     Iterator(&'static str, crate::item::Name, Position),
@@ -6128,7 +6128,10 @@ fn fn_type_start(input: &mut TokenStream) -> ParseResult<Option<ImplStart>> {
             input.next();
             return Ok(Some(ImplStart::Fn(
                 position,
-                type_ref::FN_POINTER_TYPE,
+                FnKind {
+                    name: type_ref::FN_POINTER_TYPE,
+                    asynchronous: false,
+                },
                 Vec::new(),
                 true,
             )));
@@ -6490,17 +6493,35 @@ fn iterator_type(name: &str, item: type_ref::Type, span: Span) -> type_ref::Type
 
 /// `Fn`, `FnMut` or `FnOnce`: Rawr's function values implement all three.
 fn is_fn_trait(name: &str) -> bool {
-    matches!(name, "Fn" | "FnMut" | "FnOnce")
+    matches!(
+        name,
+        "Fn" | "FnMut" | "FnOnce" | "AsyncFn" | "AsyncFnMut" | "AsyncFnOnce"
+    )
 }
 
-/// The builtin path name of the function type an `Fn`, `FnMut` or `FnOnce`
-/// bound is.
-fn fn_trait_type(name: &str) -> &'static str {
-    match name {
+/// Which function type a function trait's `(A) -> B` is.
+#[derive(Clone, Copy)]
+struct FnKind {
+    /// The builtin path name of the function type.
+    name: &'static str,
+    /// Whether the trait is an async one (`AsyncFnOnce(A) -> B`), whose
+    /// call returns `impl Future<Output = B>`, as rustc reads it.
+    asynchronous: bool,
+}
+
+/// The function type an `Fn`, `FnMut` or `FnOnce` bound is, or one of
+/// their async kin.
+fn fn_trait_type(name: &str) -> FnKind {
+    let (asynchronous, plain) = match name.strip_prefix("Async") {
+        Some(plain) => (true, plain),
+        None => (false, name),
+    };
+    let name = match plain {
         "Fn" => type_ref::FN_TYPE,
         "FnMut" => type_ref::FN_MUT_TYPE,
         _ => type_ref::FN_ONCE_TYPE,
-    }
+    };
+    FnKind { name, asynchronous }
 }
 
 /// `(A, B) -> C` after a function type's head: the builtin path `fn` whose
@@ -6514,7 +6535,7 @@ fn parse_fn_signature(
     input: &mut TokenStream,
     split: &mut Option<Position>,
     start: Position,
-    kind: &'static str,
+    kind: FnKind,
     pointer: bool,
 ) -> ParseResult<type_ref::Path> {
     let mut arguments = Vec::new();
@@ -6545,12 +6566,17 @@ fn parse_fn_signature(
     } else {
         type_ref::Type::Unit(Span::new(start, end))
     };
+    let output = if kind.asynchronous {
+        future_type(output, token_span(start, "async"))
+    } else {
+        output
+    };
     arguments.push(type_ref::Argument::Type(output));
     let span = Span::new(start, end);
     Ok(type_ref::Path {
         segments: Box::new([type_ref::Segment {
             name: crate::item::Name {
-                text: kind.into(),
+                text: kind.name.into(),
                 span: token_span(start, "fn"),
             },
             arguments: arguments.into_boxed_slice(),
