@@ -3870,9 +3870,10 @@ fn resolve_methods(
     if past.went {
         return Ok(None);
     }
-    let traits = trait_table(items, std_traits)?;
+    let mut traits = trait_table(items, std_traits)?;
     fill_trait_defaults(items, &traits);
     fill_type_defaults(items);
+    fill_dyn_defaults(items, &mut traits);
     check_generic_arity(items, &traits, past)?;
     check_trait_bounds(items, &traits, past)?;
     if past.went {
@@ -6844,35 +6845,131 @@ fn fill_type_defaults(items: &mut [item::Shell]) {
             }
         }
     }
-    let function = |function: &mut item::Function| {
+    header_types(items, &mut |ty| fill(ty, &declared));
+}
+
+/// Apply `visit` to each type an item header of `items` writes: fields,
+/// variant payloads, impl owners, and function parameters and outputs.
+fn header_types(items: &mut [item::Shell], visit: &mut dyn FnMut(&mut type_ref::Type)) {
+    fn function(function: &mut item::Function, visit: &mut dyn FnMut(&mut type_ref::Type)) {
         for parameter in &mut function.parameters {
-            fill(&mut parameter.ty, &declared);
+            visit(&mut parameter.ty);
         }
         if let Some(output) = &mut function.output {
-            fill(output, &declared);
+            visit(output);
         }
-    };
+    }
     for shell in items {
         match &mut shell.kind {
             item::Kind::Struct(item) => {
                 for field in &mut item.fields {
-                    fill(&mut field.ty, &declared);
+                    visit(&mut field.ty);
                 }
             }
             item::Kind::Enum(item) => {
                 for variant in &mut item.variants {
                     for ty in &mut variant.payload {
-                        fill(ty, &declared);
+                        visit(ty);
                     }
                 }
             }
             item::Kind::Impl(item) => {
-                fill(&mut item.owner, &declared);
-                item.functions.iter_mut().for_each(function);
+                visit(&mut item.owner);
+                for each in item.functions.iter_mut() {
+                    function(each, visit);
+                }
             }
-            item::Kind::Trait(item) => item.functions.iter_mut().for_each(function),
-            item::Kind::Function(item) => function(item),
+            item::Kind::Trait(item) => {
+                for each in item.functions.iter_mut() {
+                    function(each, visit);
+                }
+            }
+            item::Kind::Function(item) => function(item, visit),
             item::Kind::Use(_) => {}
+        }
+    }
+}
+
+/// Fill each program trait's defaulted arguments into the trait objects
+/// item headers write without them, as rustc reads `dyn Operation` of
+/// `trait Operation<T = ()>` as `dyn Operation<()>`, in `items` and in the
+/// signatures of `traits`, which the impls' are compared with. A default
+/// naming `Self` is the object itself.
+fn fill_dyn_defaults(
+    items: &mut [item::Shell],
+    traits: &mut BTreeMap<ImmutableString, (program::source::Id, item::Trait)>,
+) {
+    let defaulted = traits
+        .iter()
+        .filter(|(name, (_, declared))| {
+            !type_ref::is_native_trait(name)
+                && declared
+                    .generics
+                    .iter()
+                    .any(|generic| generic.default.is_some())
+        })
+        .map(|(name, (_, declared))| (name.clone(), declared.clone()))
+        .collect::<BTreeMap<_, _>>();
+    if defaulted.is_empty() {
+        return;
+    }
+    fn fill(ty: &mut type_ref::Type, defaulted: &BTreeMap<ImmutableString, item::Trait>) {
+        match ty {
+            type_ref::Type::Unit(_) => {}
+            type_ref::Type::Tuple { members, .. } => {
+                for member in members.iter_mut() {
+                    fill(member, defaulted);
+                }
+            }
+            type_ref::Type::Reference { target, .. } => fill(target, defaulted),
+            type_ref::Type::Path(_) => {
+                let written = ty.dyn_arguments().into_iter().cloned().collect::<Vec<_>>();
+                let filled = ty
+                    .dyn_trait()
+                    .and_then(|name| defaulted.get(name))
+                    .filter(|declared| written.len() < declared.generics.len())
+                    .map(|declared| with_trait_defaults(declared, &written, ty));
+                let type_ref::Type::Path(path) = ty else {
+                    return;
+                };
+                if let Some(filled) = filled {
+                    // The defaults go after the written arguments, before
+                    // the bindings.
+                    let at = path
+                        .arguments
+                        .iter()
+                        .position(|argument| {
+                            matches!(argument, type_ref::Argument::Type(type_ref::Type::Path(binding))
+                                if binding.name.starts_with(crate::item::type_ref::BINDING_PREFIX))
+                        })
+                        .unwrap_or(path.arguments.len());
+                    let mut arguments = path.arguments.to_vec();
+                    arguments.splice(
+                        at..at,
+                        filled[written.len()..]
+                            .iter()
+                            .cloned()
+                            .map(type_ref::Argument::Type),
+                    );
+                    path.arguments = arguments.into_boxed_slice();
+                }
+                for argument in path.arguments.iter_mut() {
+                    if let type_ref::Argument::Type(ty) = argument {
+                        fill(ty, defaulted);
+                    }
+                }
+            }
+        }
+    }
+    header_types(items, &mut |ty| fill(ty, &defaulted));
+    for (_, declared) in traits.values_mut() {
+        for function in declared.functions.iter_mut() {
+            for parameter in &mut function.parameters {
+                fill(&mut parameter.ty, &defaulted);
+            }
+            if let Some(output) = &mut function.output {
+                fill(output, &defaulted);
+            }
         }
     }
 }

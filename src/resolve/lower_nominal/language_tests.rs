@@ -16200,3 +16200,33 @@ println!(\"{owned:?} {} {:?}\", owned.content.len(), empty.content);
         "Preedit { content: \"hi\", size: None } 2 \"\"\n"
     );
 }
+
+/// A trait object written through a module's re-export of a trait with a
+/// defaulted parameter resolves as rustc resolves it: `dyn
+/// widget::Operation` of `use crate::widget;`, where `widget` says `pub
+/// use operation::Operation;` and the trait is `Operation<T = ()>`.
+#[test]
+fn a_dyn_trait_through_a_modules_reexport_resolves() {
+    let source = "mod widget {
+    pub mod operation {
+        pub trait Operation<T = ()> { fn go(&mut self) -> i64; }
+    }
+    pub use operation::Operation;
+}
+mod overlay {
+    use crate::widget;
+    pub struct Map;
+    pub trait Overlay { fn operate(&mut self, operation: &mut dyn widget::Operation) -> i64; }
+    impl Overlay for Map {
+        fn operate(&mut self, operation: &mut dyn widget::Operation) -> i64 { operation.go() + 1 }
+    }
+}
+struct Count;
+impl widget::Operation for Count { fn go(&mut self) -> i64 { 41 } }
+use overlay::Overlay;
+let mut count = Count;
+let mut map = overlay::Map;
+println!(\"{}\", map.operate(&mut count));
+";
+    assert_eq!(printed(source), "42\n");
+}
