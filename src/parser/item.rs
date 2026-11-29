@@ -4232,11 +4232,12 @@ fn parse_where_with(
                 continue;
             }
         };
-        // A method's `where Self: Sized`: it is no method of `dyn Trait`.
+        // A method's `where Self: Sized`, with any lifetime it outlives
+        // (`Self: Sized + 'b`, iced_core's `Widget::_boxed`): it is no
+        // method of `dyn Trait`.
         if name.text == "Self"
             && self_bounds.is_none()
             && projections.is_empty()
-            && bounded.is_empty()
             && bounds.iter().any(is_sized_trait)
             && bounds
                 .iter()

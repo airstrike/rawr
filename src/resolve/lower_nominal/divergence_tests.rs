@@ -8900,6 +8900,39 @@ main();
 }
 
 #[test]
+fn a_methods_where_self_is_sized_outlives_a_lifetime() {
+    // `where Self: Sized + 'b` in a trait impl's method, as iced_core's
+    // `Element`'s `Widget::_boxed` writes it.
+    let output = printed(
+        r#"
+trait Shape {
+    fn area(&self) -> i32;
+    fn boxed<'b>(self) -> Box<dyn Shape + 'b>
+    where
+        Self: Sized + 'b;
+}
+struct Square(i32);
+impl Shape for Square {
+    fn area(&self) -> i32 {
+        self.0 * self.0
+    }
+    fn boxed<'b>(self) -> Box<dyn Shape + 'b>
+    where
+        Self: Sized + 'b,
+    {
+        Box::new(self)
+    }
+}
+fn main() {
+    println!("{}", Square(3).boxed().area());
+}
+main();
+"#,
+    );
+    assert_eq!(output, "9\n");
+}
+
+#[test]
 fn a_parameter_takes_an_array_by_a_slice_pattern() {
     // `fn from([x, y]: [T; 2])`, as iced_core's `Point` writes it.
     let output = printed(
