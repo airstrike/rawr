@@ -813,10 +813,7 @@ impl PreludeOp {
                 vec![TypeId::of::<ImmutableString>()]
             }
             Self::StrSplit => vec![TypeId::of::<ImmutableString>(), TypeId::of::<Dynamic>()],
-            Self::Join => vec![
-                TypeId::of::<crate::Array>(),
-                TypeId::of::<ImmutableString>(),
-            ],
+            Self::Join => vec![TypeId::of::<Dynamic>(), TypeId::of::<ImmutableString>()],
             Self::Narrow => vec![
                 TypeId::of::<Dynamic>(),
                 TypeId::of::<crate::INT>(),
@@ -1530,10 +1527,31 @@ impl PreludeOp {
             | Self::WeakWeakCount
             | Self::WeakPtrEq => return counted::invoke(self, args),
             Self::Join => {
+                let separator = args[1].clone_cast::<ImmutableString>();
+                // A native vector a crate's `&mut` call filled, held where
+                // the program's is (D651): each element's own `Display`.
+                if let Some(place) = crate::place::get(args[0]) {
+                    let len = place
+                        .invoke(crate::place::Operation::Len, &mut [])?
+                        .as_int()
+                        .ok()
+                        .and_then(|len| usize::try_from(len).ok())
+                        .ok_or_else(|| invariant("a native sequence's length is not a usize"))?;
+                    let mut joined = String::new();
+                    for at in 0..len {
+                        if at > 0 {
+                            joined.push_str(&separator);
+                        }
+                        let piece = place
+                            .project(at)?
+                            .invoke(crate::place::Operation::Display, &mut [])?;
+                        joined.push_str(&piece.clone_cast::<ImmutableString>());
+                    }
+                    return Ok(Dynamic::from(ImmutableString::from(joined)));
+                }
                 let array = args[0]
                     .as_array_ref()
                     .map_err(|_| invariant("a slice is not an array at runtime"))?;
-                let separator = args[1].clone_cast::<ImmutableString>();
                 let mut joined = String::new();
                 for (index, piece) in array.iter().enumerate() {
                     if index > 0 {

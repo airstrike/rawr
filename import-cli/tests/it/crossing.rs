@@ -2114,6 +2114,17 @@ fn an_opaque_output_of_an_opaque_output_that_borrows_is_held_boxed() {
     );
 }
 
+/// A crate trait's method with a `&mut Vec<String>` argument, called on a
+/// program function's opaque `impl Widget` output in `main` and in the
+/// crate's `run`, fills the program's `Vec` where it is. The output is
+/// `cargo run`'s.
+#[test]
+fn a_crate_trait_method_fills_a_mut_argument_through_an_opaque_output() {
+    let (rawr, cargo) = both_printed("labelled_opaque.rs", "");
+    assert_eq!(rawr, cargo);
+    assert!(rawr.starts_with("main "), "{rawr}");
+}
+
 /// Two `let`s of an invariant text that borrows a string, passed to one
 /// call, and two of what `explain` gives on it, passed to another (#1335):
 /// Rust infers one lifetime for both borrows. In a view both are made in
