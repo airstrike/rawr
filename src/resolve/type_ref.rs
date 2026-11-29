@@ -1592,6 +1592,15 @@ fn through_scope(
         return Ok(path);
     };
     match types.get(first.name.text.as_str()) {
+        // A primitive's name a `use` binds to std's module of that name
+        // (`use core::isize;`) is the primitive in a type, as rustc reads
+        // it.
+        Some(Target::Std(std))
+            if path.segments.len() == 1
+                && super::std_path::primitive_module(&first.name.text, std) =>
+        {
+            Ok(path)
+        }
         Some(Target::Std(std)) => {
             let mut rest = path.segments.into_vec().into_iter();
             let first = rest.next().expect("a path has a first segment");

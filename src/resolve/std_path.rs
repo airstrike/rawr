@@ -537,6 +537,28 @@ pub(crate) fn not_yet(
     })
 }
 
+/// Whether `std`, which a `use` binds to `name`, is std's module of the
+/// primitive type `name`, as `core::isize` of `use core::isize;`. rustc
+/// reads such a name in a type as the primitive, so `Option<isize>`
+/// beside that `use` is `Option` of the primitive.
+pub(crate) fn primitive_module(name: &str, std: &str) -> bool {
+    const PRIMITIVES: [&str; 17] = [
+        "bool", "char", "str", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32",
+        "u64", "u128", "usize", "f32", "f64",
+    ];
+    PRIMITIVES.contains(&name)
+        && std.rsplit("::").next() == Some(name)
+        && std_segments(std).is_some()
+        && std_table::is_module(std)
+}
+
+/// Whether `member`, after the name `name` a `use` binds to `std`, is the
+/// primitive's own item, which rustc's legacy module repeats: `MAX` of
+/// `isize::MAX` after `use core::isize;` is `isize::MAX`.
+pub(crate) fn primitive_member(name: &str, std: &str, member: &str) -> bool {
+    primitive_module(name, std) && std_table::item(&format!("{name}::{member}")).is_some()
+}
+
 /// Whether the std path `path` names a macro, as `std::prelude::rust_2024::print`.
 pub(crate) fn is_macro(path: &str) -> bool {
     std_segments(path).is_some() && std_table::path(path, Namespace::Macro).is_some()
@@ -550,6 +572,15 @@ pub(crate) fn qualified(name: &str, binding: Option<&str>) -> Option<String> {
         Some((first, rest)) => (first, Some(rest)),
         None => (name, None),
     };
+    // A primitive's name bound to std's module of that name reads as the
+    // primitive, alone or before one of the primitive's own items:
+    // `isize` and `isize::MAX` after `use core::isize;`.
+    if let Some(binding) = binding
+        && rest.is_none_or(|rest| primitive_member(first, binding, rest))
+        && primitive_module(first, binding)
+    {
+        return None;
+    }
     let base = match binding {
         Some(binding) => binding.to_owned(),
         None if std_table::is_root(first) && rest.is_some() => first.to_owned(),

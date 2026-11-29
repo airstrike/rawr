@@ -1,5 +1,6 @@
 //! std items crate code names, which rawr reads as rustc does: std's
-//! iterator structs as rawr's iterators of their items.
+//! iterator structs as rawr's iterators of their items, and a primitive's
+//! name a `use` binds to std's module of that name as the primitive.
 
 use crate::Engine;
 
@@ -66,4 +67,24 @@ main();
 "#,
     );
     assert_eq!(output, "Some((0, 'x')) Some((1, 'y'))\n[11, 12] [13]\n");
+}
+
+#[test]
+fn a_primitive_module_a_use_binds_is_the_primitive_in_a_type() {
+    // rustc reads `isize` beside `use core::isize;` as the primitive in a
+    // type, and `isize::MAX` through the module, as num-traits writes.
+    let output = printed(
+        r#"
+use core::{isize, u8};
+fn widest(small: u8) -> Option<isize> {
+    let wide: isize = small as isize;
+    if wide < isize::MAX { Some(wide) } else { None }
+}
+fn main() {
+    println!("{:?} {}", widest(7), u8::MAX);
+}
+main();
+"#,
+    );
+    assert_eq!(output, "Some(7) 255\n");
 }
