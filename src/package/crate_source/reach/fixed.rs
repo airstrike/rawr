@@ -19,6 +19,10 @@ use crate::package::crate_source::index::package::Kind;
 use crate::package::crate_source::index::scope::{Canonical, ImplId, ItemId, ModuleId, Resolved};
 use crate::package::polyglot::{self, Token};
 
+/// What starts the key of a trait object's plan among a module's impls
+/// (`dyn#Operation`), which no `impl#N` does.
+pub(crate) const DYN: &str = "dyn#";
+
 /// The primitive types an argument may be, which name no item.
 const PRIMITIVES: [&str; 17] = [
     "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
@@ -93,7 +97,7 @@ impl Walk<'_> {
                 }
             }
         }
-        let mut found = Vec::new();
+        let mut found = self.dyn_plans();
         for (item, arguments) in instances {
             for &impl_ in impls.get(&item).into_iter().flatten() {
                 if let Some(instanced) = self.joined(impl_, item, &arguments) {
@@ -102,6 +106,157 @@ impl Walk<'_> {
             }
         }
         found
+    }
+
+    /// A plan of each trait object a reached signature of a package the
+    /// walk reads names at fixed arguments (D1121.6): a `dyn Operation`
+    /// at its trait's default `T = ()`, with each method it can call
+    /// through the object, by `dyn#Trait::name`.
+    fn dyn_plans(&self) -> Vec<Instanced> {
+        let mut plans = BTreeMap::<(ItemId, Vec<Type>), ()>::new();
+        for node in &self.reached {
+            let (module, file, bytes) = match *node {
+                Node::Item(item) => {
+                    let package = self.crates.package(item.module.package);
+                    let module = &package.modules[item.module.module];
+                    let declared = &module.items[item.item];
+                    if declared.kind != Kind::Fn {
+                        continue;
+                    }
+                    (
+                        item.module,
+                        module.file.clone(),
+                        declared.bytes.start..declared.signature,
+                    )
+                }
+                Node::Member(impl_, index) => {
+                    let package = self.crates.package(impl_.module.package);
+                    let module = &package.modules[impl_.module.module];
+                    let member = &module.impls[impl_.impl_].members[index];
+                    (
+                        impl_.module,
+                        module.file.clone(),
+                        member.bytes.start..member.signature,
+                    )
+                }
+                Node::Provided(item, index) => {
+                    let package = self.crates.package(item.module.package);
+                    let module = &package.modules[item.module.module];
+                    let member = &module.items[item.item].members[index];
+                    (
+                        item.module,
+                        module.file.clone(),
+                        member.bytes.start..member.signature,
+                    )
+                }
+                Node::Impl(_) | Node::Header(_) => continue,
+            };
+            if !self.reads(module.package) {
+                continue;
+            }
+            let Some(text) = self.crates.text(module.package, &file) else {
+                continue;
+            };
+            let Some(written_) = text.get(bytes) else {
+                continue;
+            };
+            let tokens = polyglot::placed(written_);
+            for (at, (token, _)) in tokens.iter().enumerate() {
+                if !matches!(token, Token::Ident("dyn", _)) {
+                    continue;
+                }
+                let end = path_end(&tokens, at + 1);
+                let Written::Path(segments, arguments) = written(written_, &tokens[at + 1..end])
+                else {
+                    continue;
+                };
+                if let Some(plan) = self.trait_at(module, &segments, &arguments) {
+                    plans.insert(plan, ());
+                }
+            }
+        }
+        plans
+            .into_keys()
+            .filter_map(|(trait_item, arguments)| self.dyn_plan(trait_item, &arguments))
+            .collect()
+    }
+
+    /// The trait `segments` names in `module`, at `arguments` and its own
+    /// defaults for the rest, when every one is fixed.
+    fn trait_at(
+        &self,
+        module: ModuleId,
+        segments: &[String],
+        arguments: &[Written],
+    ) -> Option<(ItemId, Vec<Type>)> {
+        let Some(Resolved::Item(item)) = self.crates.resolve(
+            module,
+            segments,
+            crate::package::crate_source::index::package::Namespace::Type,
+        ) else {
+            return None;
+        };
+        let package = self.crates.package(item.module.package);
+        let declared = &package.modules[item.module.module].items[item.item];
+        if declared.kind != Kind::Trait || !self.reads(item.module.package) {
+            return None;
+        }
+        let mut fixed = arguments
+            .iter()
+            .map(|argument| self.resolved(module, argument, DEPTH))
+            .collect::<Option<Vec<_>>>()?;
+        if fixed.len() < declared.parameters.len() {
+            let own = self.defaulted(item)?;
+            fixed.extend(own.into_iter().skip(fixed.len()));
+        }
+        (fixed.len() == declared.parameters.len()).then_some((item, fixed))
+    }
+
+    /// The plan of `trait_item`'s object at `arguments`: each method with
+    /// a receiver and no parameters of its own that doesn't need `Self:
+    /// Sized`.
+    fn dyn_plan(&self, trait_item: ItemId, arguments: &[Type]) -> Option<Instanced> {
+        let package = self.crates.package(trait_item.module.package);
+        let module = &package.modules[trait_item.module.module];
+        let declared = &module.items[trait_item.item];
+        let text = self.crates.text(trait_item.module.package, &module.file)?;
+        let key = format!("{DYN}{}", declared.name);
+        let members = declared
+            .members
+            .iter()
+            .filter(|member| member.kind == Kind::Fn && !member.generic)
+            .filter(|member| {
+                text.get(member.bytes.start..member.signature)
+                    .is_some_and(|signature| {
+                        let receiver = signature
+                            .split_once('(')
+                            .map(|(_, rest)| rest.trim_start())
+                            .is_some_and(|rest| {
+                                rest.starts_with("&self")
+                                    || rest.starts_with("&mut self")
+                                    || rest.starts_with("self")
+                                    || rest.starts_with("&'")
+                            });
+                        receiver && !signature.contains("Self: Sized")
+                    })
+            })
+            .map(|member| format!("{key}::{}", member.name))
+            .collect::<BTreeSet<_>>();
+        if members.is_empty() {
+            return None;
+        }
+        Some(Instanced {
+            package: trait_item.module.package,
+            module: self.crates.canonical(trait_item).module,
+            impl_: key,
+            arguments: declared
+                .parameters
+                .iter()
+                .cloned()
+                .zip(arguments.iter().map(|ty| self.canonical_type(ty)))
+                .collect(),
+            members,
+        })
     }
 
     /// The fixed types `item` names: its parameters' defaults, and its
@@ -490,6 +645,29 @@ fn arguments(
         }
     }
     None
+}
+
+/// The index past the path that starts at `from`: its segments, each
+/// with its generic list.
+fn path_end(tokens: &[(Token<'_>, usize)], from: usize) -> usize {
+    let mut index = from;
+    if tokens.get(index).map(|(token, _)| *token) == Some(Token::Punct(b':')) {
+        index += 2;
+    }
+    while let Some((Token::Ident(..), _)) = tokens.get(index) {
+        index += 1;
+        if tokens.get(index).map(|(token, _)| *token) == Some(Token::Punct(b'<')) {
+            match arguments(tokens, index) {
+                Some((_, close)) => index = close + 1,
+                None => return index,
+            }
+        }
+        match (tokens.get(index), tokens.get(index + 1)) {
+            (Some((Token::Punct(b':'), _)), Some((Token::Punct(b':'), _))) => index += 2,
+            _ => break,
+        }
+    }
+    index
 }
 
 /// Whether the identifier at byte `at` of `text` is a lifetime's.

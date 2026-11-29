@@ -28446,6 +28446,7 @@ fn render_impl_function(
     revealed: Option<&Revealed<'_>>,
 ) -> Result<String, request::Error> {
     use crate::surface::instance::ImplReceiver;
+    use std::fmt::Write as _;
     let drift = request::drift;
     let mut parameters = Vec::new();
     let mut values = Vec::new();
@@ -28686,8 +28687,16 @@ fn render_impl_function(
     let written = formatter.map(|position| {
         format!("Ok::<::core::fmt::Result, Error>(input_{position}.write_str(&value.to_string()))")
     });
+    // A `Cow<'_, str>` output, as iced's `operation::Text::text(&self) ->
+    // Fragment<'_>` gives: the trait's own type, owning the script's
+    // string. `'static` is a subtype of any lifetime the trait's output
+    // names, which rustc takes for an impl's output.
+    let text =
+        written.is_none() && matches!(returned, convert::Type::Builtin(convert::Builtin::Text));
     let rust = if written.is_some() {
         "::core::fmt::Result".to_owned()
+    } else if text {
+        "::std::borrow::Cow<'static, str>".to_owned()
     } else {
         rust
     };
@@ -28695,6 +28704,12 @@ fn render_impl_function(
         Some(written) => {
             converted.push_str(written);
             Ok(())
+        }
+        None if text => {
+            let mut owned = String::new();
+            render_from_dynamic(returned, "value", 0, &mut owned)?;
+            write!(converted, "({owned}).map(::std::borrow::Cow::Owned)")
+                .map_err(request::unwritable)
         }
         None => render_from_dynamic(returned, "value", 0, converted),
     };
@@ -31254,6 +31269,31 @@ mod tests {
         super::render_give(&Type::Builtin(Builtin::Text), "output", &mut give).unwrap();
         let give = String::from_utf8(give).unwrap();
         assert!(give.contains("Dynamic::from(output.to_string())"), "{give}");
+    }
+
+    #[test]
+    fn a_trait_methods_cow_str_output_is_spelled_as_a_cow_owning_the_scripts_string() {
+        // iced's `operation::Text::text(&self) -> Fragment<'_>`: the
+        // stand-in's method gives the trait's `Cow`, not a `String`
+        // (E0053).
+        let function = crate::surface::instance::ScriptImplFunction::new(
+            "text".into(),
+            Box::default(),
+            crate::surface::instance::ImplReceiver::Shared,
+            Box::default(),
+            Type::Builtin(Builtin::Text),
+        );
+        let written =
+            super::render_impl_function(&function, super::Callee::Object("text"), &[], None, None)
+                .unwrap();
+        assert!(
+            written.contains("fn text(&self) -> ::std::borrow::Cow<'static, str> {"),
+            "{written}"
+        );
+        assert!(
+            written.contains(".map(::std::borrow::Cow::Owned)"),
+            "{written}"
+        );
     }
 
     #[test]
