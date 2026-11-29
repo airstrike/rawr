@@ -183,21 +183,23 @@ impl<'a> Parser<'a> {
         false
     }
 
-    /// Whether the expression ahead is a call by a path that ends its
-    /// block, as `Err(MyErr) }` or `Fail::fail("z") }`: the tail whose
-    /// arguments the block's expected type reaches.
+    /// Whether the expression ahead is a call by a path, or a struct
+    /// literal, that ends its block, as `Err(MyErr) }`, `Fail::fail("z") }`
+    /// or `Preedit { .. } }`: the tail whose arguments or fields the
+    /// block's expected type reaches.
     pub(super) fn call_ends_block(&mut self) -> bool {
         let mut ahead = self.input.clone().map(|(token, _)| token);
-        loop {
+        let close = loop {
             if !matches!(ahead.next(), Some(Token::Identifier(_))) {
                 return false;
             }
             match ahead.next() {
                 Some(Token::DoubleColon) => {}
-                Some(Token::LeftParen) => break,
+                Some(Token::LeftParen) => break Token::RightParen,
+                Some(Token::LeftBrace) => break Token::RightBrace,
                 _ => return false,
             }
-        }
+        };
         let mut depth = 1_usize;
         while let Some(token) = ahead.next() {
             match token {
@@ -207,8 +209,10 @@ impl<'a> Parser<'a> {
                 Token::RightBracket | Token::RightParen | Token::RightBrace if depth > 1 => {
                     depth -= 1;
                 }
-                Token::RightParen => return matches!(ahead.next(), Some(Token::RightBrace)),
-                Token::RightBracket | Token::RightBrace | Token::EOF => return false,
+                _ if token == close => return matches!(ahead.next(), Some(Token::RightBrace)),
+                Token::RightBracket | Token::RightParen | Token::RightBrace | Token::EOF => {
+                    return false;
+                }
                 _ => {}
             }
         }

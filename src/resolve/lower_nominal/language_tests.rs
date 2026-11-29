@@ -16271,3 +16271,23 @@ println!(\"{:?} {:?}\", fixed, made);
         "Preedit { content: 0, size: None } Preedit { content: \"\", size: None }\n"
     );
 }
+
+/// iced's `impl Preedit { fn as_ref(&self) -> Preedit<&str> { Preedit {
+/// content: &self.content, .. } } }`: a generic struct literal's expected
+/// type fixes its fields' types, so a `&String` field coerces to `&str`.
+#[test]
+fn a_generic_struct_literals_expected_type_coerces_its_fields() {
+    let source = "#[derive(Debug)]
+struct Preedit<T> { content: T, size: u8 }
+fn view(owned: &Preedit<String>) -> Preedit<&str> {
+    Preedit { content: &owned.content, size: owned.size }
+}
+let owned = Preedit { content: String::from(\"ab\"), size: 3 };
+let shown: Preedit<&str> = Preedit { content: &owned.content, size: 1 };
+println!(\"{:?} {:?}\", view(&owned), shown);
+";
+    assert_eq!(
+        printed(source),
+        "Preedit { content: \"ab\", size: 3 } Preedit { content: \"ab\", size: 1 }\n"
+    );
+}

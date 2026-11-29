@@ -1018,6 +1018,12 @@ impl<'a> Parser<'a> {
         // they are as they were (#1885).
         #[cfg(feature = "rust-import")]
         self.read_fields(&definition);
+        // The type the literal is expected to have, which its fields are
+        // coerced to when it is the literal's: `content: &self.content` of
+        // a `Preedit<&str>` coerces the `&String` to a `&str`.
+        let expectation = self
+            .coercion_target()
+            .filter(|ty| matches!(ty, Ty::Script(id, _) if *id == definition.id()));
         self.next();
         let model = Nominal::Struct {
             definition: definition.clone(),
@@ -1091,6 +1097,14 @@ impl<'a> Parser<'a> {
             }
         }
         let end = self.expect(Token::RightBrace, "'}' after struct fields")?;
+        // The expectation is the literal's only when no postfix follows it.
+        if let Some(expected) = expectation
+            && !matches!(self.peek(), Token::Period | Token::LeftBracket)
+            && !matches!(self.peek(), Token::Reserved(keyword) if keyword.as_str() == "?")
+            && self.unifies(&expected, &struct_ty)
+        {
+            self.unify_type(&expected, &struct_ty);
+        }
         if let Some(field) = order
             .iter()
             .find(|field| !item.fields.iter().any(|known| known.name.text == **field))
