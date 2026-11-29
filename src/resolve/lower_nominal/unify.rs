@@ -159,11 +159,21 @@ impl<'a> Parser<'a> {
             }
             // Objects of one trait are one type here whatever auto traits
             // each writes: an object's `Send` is checked where a value
-            // becomes it and where a thread takes it.
+            // becomes it and where a thread takes it. Its arguments and
+            // bindings unify one by one, as `dyn Layer<_>` of a struct
+            // literal's field takes `dyn Layer<M>`.
             (
                 Ty::Dyn(expected_trait, expected_bindings, _),
                 Ty::Dyn(actual_trait, actual_bindings, _),
-            ) => expected_trait == actual_trait && expected_bindings == actual_bindings,
+            ) => {
+                expected_trait == actual_trait
+                    && expected_bindings.len() == actual_bindings.len()
+                    && expected_bindings.iter().zip(actual_bindings.iter()).all(
+                        |((expected_name, expected), (actual_name, actual))| {
+                            expected_name == actual_name && self.unify_type(expected, actual)
+                        },
+                    )
+            }
             (
                 Ty::Script(expected_id, expected_arguments),
                 Ty::Script(actual_id, actual_arguments),

@@ -16230,3 +16230,23 @@ println!(\"{}\", map.operate(&mut count));
 ";
     assert_eq!(printed(source), "42\n");
 }
+
+/// A generic struct's field of a trait object at the struct's parameter
+/// takes the constructor's argument of the same object, as iced's
+/// `overlay::Element::new(overlay: Box<dyn Overlay<Message, ..> + 'a>)`
+/// gives `Self { overlay }`: the object's argument unifies, as rustc's do.
+#[test]
+fn a_trait_objects_argument_unifies_with_a_fields_at_the_structs_parameter() {
+    let source = "trait Layer<M> { fn label(&self) -> i64; }
+struct Note;
+impl Layer<u8> for Note { fn label(&self) -> i64 { 41 } }
+struct Element<M> { layer: Box<dyn Layer<M>> }
+impl<M> Element<M> {
+    fn new(layer: Box<dyn Layer<M>>) -> Self { Self { layer } }
+    fn label(&self) -> i64 { self.layer.label() + 1 }
+}
+let element: Element<u8> = Element::new(Box::new(Note));
+println!(\"{}\", element.label());
+";
+    assert_eq!(printed(source), "42\n");
+}
