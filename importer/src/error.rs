@@ -73,10 +73,10 @@ pub enum Error {
 
     /// A Rust future a task runs is not `Send`, so the runner cannot run it.
     #[error(
-        "the future returned by `{function}` cannot be sent between threads safely \
-         ({location}); a task takes only a `Send` future, as iced's `Task::future` and \
-         tokio's `spawn` do, so hold only `Send` values, such as `Arc` in place of `Rc`, \
-         across each `.await`"
+        "rawr can't await the future returned by `{function}` ({location}): it isn't \
+         `Send`, and rawr's futures may be polled on any thread. This is a limit of rawr's \
+         runtime, which rustc doesn't have: hold `Send` values across each `.await`, such \
+         as `Arc` in place of `Rc`"
     )]
     NonSendFuture {
         /// The Rust function whose future is not `Send`.

@@ -654,15 +654,19 @@ impl Limits {
 
 /// The Rust function whose future a generated runner could not make a
 /// task of because it is not `Send`, with where rustc found its body:
-/// rustc's E0277 at a `task::lazy` call in the runner's adapters.
+/// rustc's E0277 at a `task::Lazy` call in the runner's adapters, whose
+/// call or captures rustc can't yet tell are `Send` when it dispatches.
 fn non_send_future(stderr: &str) -> Option<(Box<str>, Box<str>)> {
     let start = stderr.find("cannot be sent between threads safely")?;
     let block = &stderr[start..];
     let block = &block[..block.find("\nerror").unwrap_or(block.len())];
-    if !block.contains("task::lazy") {
+    if !block.contains("task::lazy") && !block.contains("task::Lazy") {
         return None;
     }
-    let call = block.split("lazy(move || ").nth(1)?;
+    let call = block
+        .split("lazy(move || ")
+        .nth(1)
+        .or_else(|| block.split("Lazy::new(move || ").nth(1))?;
     let function = call[..call.find('(')?].trim();
     let location = block
         .lines()

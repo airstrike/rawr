@@ -5924,6 +5924,17 @@ pub mod __rawr_profile_host {
             }
         }
 
+        impl<T: Send + 'static> Task<T> {
+            /// The task whose output `give` makes a Rawr value of, on the
+            /// thread that owns the program.
+            pub fn give<C>(self, give: impl FnOnce(T) -> C + Send + 'static) -> Task<Materialize>
+            where
+                C: FnOnce(Option<&host::runtime::Witness>) -> Result<Dynamic, String> + Send + 'static,
+            {
+                self.map(move |value| Box::new(give(value)) as Materialize)
+            }
+        }
+
         /// A Rust function that returns a future runs when the future is
         /// first polled, where its runtime is, as tokio's `sleep` needs.
         pub fn lazy<F>(make: impl FnOnce() -> F + Send + 'static) -> Task<F::Output>
@@ -5944,6 +5955,128 @@ pub mod __rawr_profile_host {
             Task(Box::new(move || Box::pin(make())))
         }
 
+        /// A call that makes a future, dispatched at its instance: `lazy`
+        /// where the call, its future and its output are `Send`, else a
+        /// `Local` (D1133.1).
+        pub struct Lazy<M>(std::cell::Cell<Option<M>>);
+
+        impl<M> Lazy<M> {
+            pub fn new(make: M) -> Self {
+                Self(std::cell::Cell::new(Some(make)))
+            }
+
+            fn take(&self) -> M {
+                self.0.take().expect("a future's call is made once")
+            }
+        }
+
+        pub trait ViaLazy<T> {
+            #[allow(clippy::wrong_self_convention)]
+            fn into_task(&self) -> Task<T>;
+        }
+
+        impl<M, F> ViaLazy<F::Output> for Lazy<M>
+        where
+            M: FnOnce() -> F + Send + 'static,
+            F: std::future::Future + Send + 'static,
+            F::Output: Send + 'static,
+        {
+            fn into_task(&self) -> Task<F::Output> {
+                lazy(self.take())
+            }
+        }
+
+        pub trait ViaLocalLazy<T> {
+            #[allow(clippy::wrong_self_convention)]
+            fn into_task(&self) -> Local<T>;
+        }
+
+        impl<M, F> ViaLocalLazy<F::Output> for &Lazy<M>
+        where
+            M: FnOnce() -> F + 'static,
+            F: std::future::Future + 'static,
+        {
+            fn into_task(&self) -> Local<F::Output> {
+                let make = self.take();
+                Local::new::<F>(Box::new(move || Box::pin(make())))
+            }
+        }
+
+        type LocalBoxed<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T>>>;
+
+        /// A Rust future that isn't `Send`, or whose call or output isn't,
+        /// which rustc found at its instance (D1133.1). A target with one
+        /// thread polls it there, as a browser page does. Elsewhere it is
+        /// rawr's runtime limit: rawr's futures may be polled on any
+        /// thread, so its await is refused, naming the future's type.
+        pub struct Local<T> {
+            make: Box<dyn FnOnce() -> LocalBoxed<T>>,
+            future: &'static str,
+        }
+
+        impl<T: 'static> Local<T> {
+            fn new<F>(make: Box<dyn FnOnce() -> LocalBoxed<T>>) -> Self {
+                Self { make, future: std::any::type_name::<F>() }
+            }
+
+            /// [`Task::give`] of this future.
+            pub fn give<C>(self, give: impl FnOnce(T) -> C + 'static) -> Task<Materialize>
+            where
+                C: FnOnce(Option<&host::runtime::Witness>) -> Result<Dynamic, String> + 'static,
+            {
+                #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+                {
+                    let local = OneThread((self.make, give));
+                    Task(Box::new(move || {
+                        let (make, give) = local.into_inner();
+                        Box::pin(OneThread(async move {
+                            let given = OneThread(give(make().await));
+                            Box::new(move |witness: Option<&host::runtime::Witness>| given.into_inner()(witness))
+                                as Materialize
+                        }))
+                    }))
+                }
+                #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+                {
+                    drop(give);
+                    let refusal = format!(
+                        "rawr can't await `{}`: it isn't `Send`, and rawr's futures may be polled on any thread. This is a limit of rawr's runtime, which rustc doesn't have: hold `Send` values across each `.await`, such as `Arc` in place of `Rc`",
+                        self.future
+                    );
+                    Task(Box::new(move || {
+                        Box::pin(async move { Box::new(move |_: Option<&host::runtime::Witness>| Err(refusal)) as Materialize })
+                    }))
+                }
+            }
+        }
+
+        /// What a target with one thread holds as `Send`: it never leaves
+        /// the thread that made it.
+        #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+        struct OneThread<T>(T);
+
+        // SAFETY: wasm32 without atomics has one thread, so the value is
+        // only ever on the thread that made it.
+        #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+        unsafe impl<T> Send for OneThread<T> {}
+
+        #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+        impl<T> OneThread<T> {
+            fn into_inner(self) -> T {
+                self.0
+            }
+        }
+
+        #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+        impl<F: std::future::Future> std::future::Future for OneThread<F> {
+            type Output = F::Output;
+
+            fn poll(self: std::pin::Pin<&mut Self>, context: &mut std::task::Context<'_>) -> std::task::Poll<F::Output> {
+                // SAFETY: the future is never moved out of its pin.
+                unsafe { self.map_unchecked_mut(|each| &mut each.0) }.poll(context)
+            }
+        }
+
         pub struct Project<T>(std::cell::Cell<Option<T>>);
 
         impl<T> Project<T> {
@@ -5956,13 +6089,27 @@ pub mod __rawr_profile_host {
             }
         }
 
+        // Three tiers, dispatched by autoref at the instance from
+        // `(&&Project::new(value)).into_task()`: a task, a `Send` future,
+        // then any other future (D1133.1).
         pub trait ViaTask<T> {
             #[allow(clippy::wrong_self_convention)]
             fn into_task(&self) -> Task<T>;
         }
 
-        impl<T> ViaTask<T> for Project<Task<T>> {
+        impl<T> ViaTask<T> for &Project<Task<T>> {
             fn into_task(&self) -> Task<T> {
+                self.take()
+            }
+        }
+
+        pub trait ViaLocalTask<T> {
+            #[allow(clippy::wrong_self_convention)]
+            fn into_task(&self) -> Local<T>;
+        }
+
+        impl<T> ViaLocalTask<T> for &Project<Local<T>> {
+            fn into_task(&self) -> Local<T> {
                 self.take()
             }
         }
@@ -5972,7 +6119,7 @@ pub mod __rawr_profile_host {
             fn into_task(&self) -> Task<T>;
         }
 
-        impl<F> ViaFuture<F::Output> for &Project<F>
+        impl<F> ViaFuture<F::Output> for &&Project<F>
         where
             F: std::future::Future + Send + 'static,
             F::Output: Send + 'static,
@@ -5980,6 +6127,21 @@ pub mod __rawr_profile_host {
             fn into_task(&self) -> Task<F::Output> {
                 let future = self.take();
                 Task(Box::new(move || Box::pin(future)))
+            }
+        }
+
+        pub trait ViaLocal<T> {
+            #[allow(clippy::wrong_self_convention)]
+            fn into_task(&self) -> Local<T>;
+        }
+
+        impl<F> ViaLocal<F::Output> for Project<F>
+        where
+            F: std::future::Future + 'static,
+        {
+            fn into_task(&self) -> Local<F::Output> {
+                let future = self.take();
+                Local::new::<F>(Box::new(move || Box::pin(future)))
             }
         }
 
@@ -14742,12 +14904,12 @@ fn render_adapter_steps(
                     // call (D683.2).
                     writeln!(
                         output,
-                        "    let output = __rawr_profile_host::task::lazy(move || async move {{\n{rebound}        {call}.await\n    }});"
+                        "    let output = {{\n        #[allow(unused_imports)]\n        use __rawr_profile_host::task::{{ViaLazy as _, ViaLocalLazy as _}};\n        (&__rawr_profile_host::task::Lazy::new(move || async move {{\n{rebound}        {call}.await\n    }})).into_task()\n    }};"
                     )
                 } else if lazy {
                     writeln!(
                         output,
-                        "    let output = __rawr_profile_host::task::lazy(move || {call});"
+                        "    let output = {{\n        #[allow(unused_imports)]\n        use __rawr_profile_host::task::{{ViaLazy as _, ViaLocalLazy as _}};\n        (&__rawr_profile_host::task::Lazy::new(move || {call})).into_task()\n    }};"
                     )
                 } else if let Some(owned) = &owned {
                     render_lent_cell(owned, &entries, &call, output)
@@ -15152,7 +15314,10 @@ fn render_adapter_steps(
                 }
                 write!(
                     output,
-                    "    let output = __rawr_profile_host::task::lazy(move || async move {{
+                    "    let output = {{
+        #[allow(unused_imports)]
+        use __rawr_profile_host::task::{{ViaLazy as _, ViaLocalLazy as _}};
+        (&__rawr_profile_host::task::Lazy::new(move || async move {{
         let mut held = held;
         held.get_mut().{}",
                     plan.name()
@@ -15168,7 +15333,7 @@ fn render_adapter_steps(
                 output.write_all(b"(").map_err(request::unwritable)?;
                 argument_list(signature.inputs().len(), 1, output)?;
                 output
-                    .write_all(b").await\n    });\n")
+                    .write_all(b").await\n    })).into_task()\n    };\n")
                     .map_err(request::unwritable)?;
                 let element = future_output(returned)
                     .ok_or_else(|| request::drift("borrowed async method output"))?;
@@ -24996,7 +25161,7 @@ fn render_give_task(
     };
     writeln!(
         output,
-        "    let task = {{\n        #[allow(unused_imports)]\n        use __rawr_profile_host::task::{{ViaFuture as _, ViaTask as _}};\n        (&__rawr_profile_host::task::Project::new({value})).into_task()\n    }};\n    Ok(__rawr_profile_host::task::{wrap}(task.map(|value| -> __rawr_profile_host::task::Materialize {{\n        Box::new(move |witness| {materialize}(witness, move |arguments| {{ let _ = &arguments; {converted} }}))\n    }})))"
+        "    let task = {{\n        #[allow(unused_imports)]\n        use __rawr_profile_host::task::{{ViaFuture as _, ViaLocal as _, ViaLocalTask as _, ViaTask as _}};\n        (&&__rawr_profile_host::task::Project::new({value})).into_task()\n    }};\n    Ok(__rawr_profile_host::task::{wrap}(task.give(|value| {{\n        move |witness: Option<&__rawr_internal::host::runtime::Witness>| {materialize}(witness, move |arguments| {{ let _ = &arguments; {converted} }})\n    }})))"
     )
     .map_err(request::unwritable)
 }
@@ -31088,6 +31253,30 @@ mod tests {
             unnamed.downcast_ref::<String>().map(String::as_str),
             Some("the generated Rust disagrees with the crates on closure output type")
         );
+    }
+
+    /// A future that isn't `Send` takes the third tier at its instance, so
+    /// its await is refused alone and the runner builds (D1133.1).
+    #[test]
+    fn a_future_that_isnt_send_takes_the_local_tier() {
+        let host = std::str::from_utf8(NEUTRAL_PROFILE_HOST_SOURCE).unwrap();
+        assert!(
+            host.contains("impl<F> ViaLocal<F::Output> for Project<F>\n        where\n            F: std::future::Future + 'static,\n"),
+            "{host}"
+        );
+        assert!(
+            host.contains("impl<M, F> ViaLocalLazy<F::Output> for &Lazy<M>"),
+            "{host}"
+        );
+        let mut task = Vec::new();
+        super::render_give_task(&super::convert::Type::Unit, "output", "imported", &mut task)
+            .unwrap();
+        let task = String::from_utf8(task).unwrap();
+        assert!(
+            task.contains("(&&__rawr_profile_host::task::Project::new(output)).into_task()"),
+            "{task}"
+        );
+        assert!(task.contains("task.give(|value|"), "{task}");
     }
 
     /// The runner of a program with no host profile: a Rust future is the
