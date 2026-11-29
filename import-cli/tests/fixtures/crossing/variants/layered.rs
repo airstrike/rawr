@@ -20,6 +20,8 @@ impl Layer<Message> for Note {
 
 fn main() {
     let mut element: layered::Element<Note, Message> = layered::Element::new(Note);
+    // The level the save's map names from source, which the runner holds.
+    println!("{:?}", gauge::Level::Under);
     println!("{:?}", element.collected());
     // Under a test's live session, the program stays until the file
     // `EVENTS_STOP` names exists, so a save restarts it.

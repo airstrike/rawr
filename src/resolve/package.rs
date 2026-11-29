@@ -4235,6 +4235,14 @@ impl<'a> Resolver<'a> {
         path: Vec<ImmutableString>,
         active: &mut BTreeSet<Address>,
     ) -> Option<Vec<ImmutableString>> {
+        // An import of a program module of a crate module's generic items
+        // into a child it declares, as iced_core's `window` writes `pub use
+        // redraw_request::RedrawRequest;`, is the child's route in the
+        // crate, though the API holds no item there yet: the check asks
+        // for it (`crate_source_spelled`).
+        if let Some(spelled) = self.crate_source_spelled(context, &path) {
+            return Some(spelled);
+        }
         if self.is_script_path(context, &path) {
             return self.spelling_from(context, &path, active);
         }

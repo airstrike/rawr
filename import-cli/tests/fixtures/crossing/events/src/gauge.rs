@@ -3,6 +3,9 @@
 
 pub mod operation;
 
+mod level;
+
+pub use level::Level;
 pub use operation::Operation;
 
 /// Notes `label` one level deeper for any layer, as iced's generic

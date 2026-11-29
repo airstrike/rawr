@@ -48,6 +48,11 @@ pub struct Map<L> {
 
 impl<L: Layer<M>, M> Layer<M> for Map<L> {
     fn operate(&mut self, operation: &mut dyn gauge::Operation) {
+        // A variant through the module's re-export of its private child's
+        // enum, as iced_core's `Shell::new` writes
+        // `window::RedrawRequest::Wait`.
+        let level = gauge::Level::Under;
+        operation.note(&format!("{level:?}"));
         gauge::deeper(&self.content, operation, self.label);
         gauge::operation::twice(&self.content, operation, "twice");
         self.content.operate(operation);
