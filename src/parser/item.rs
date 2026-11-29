@@ -525,6 +525,14 @@ fn parse_items_in(
                 if depth == 0
                     && boundary
                     && let Some((Token::Identifier(name), position)) = &token
+                    && name.as_str() == "union"
+                    && matches!(input.peek(), Some((Token::Identifier(_), _)))
+                {
+                    return Err(union_unsupported(*position));
+                }
+                if depth == 0
+                    && boundary
+                    && let Some((Token::Identifier(name), position)) = &token
                     && matches!(input.peek(), Some((Token::Bang | Token::DoubleColon, _)))
                 {
                     let start = (Token::Identifier(name.clone()), *position);
@@ -1482,12 +1490,25 @@ fn parse_enabled_item(
         (Token::Reserved(text), _) if text.as_str() == "static" => {
             parse_static(input, attributes, visibility, start)
         }
+        (Token::Identifier(name), position) if name.as_str() == "union" => {
+            Err(union_unsupported(*position))
+        }
         (_, position) => Err(PERR::MissingToken(
             "item".into(),
             "after item attributes or visibility".into(),
         )
         .into_err(*position)),
     }
+}
+
+/// A `union` item, whose fields share one place that Rawr's values have
+/// no layout for: it is refused by name where it is declared.
+fn union_unsupported(position: Position) -> crate::ParseError {
+    PERR::BadInput(crate::LexError::ImproperSymbol(
+        "union".into(),
+        "a `union` is not supported in Rawr yet".into(),
+    ))
+    .into_err(position)
 }
 
 /// `macro_rules! name { .. }`, or with `(..);` or `[..];`, checked as

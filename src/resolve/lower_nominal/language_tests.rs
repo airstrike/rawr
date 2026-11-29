@@ -16565,3 +16565,23 @@ println!(\"{:?}\", V(vec![1]).first());
 ";
     assert_eq!(printed(source), "Some(1)\n");
 }
+
+/// slotmap's `union SlotUnion<T> { .. }`: a `union` item parses, and
+/// Rawr refuses it by name, not as a syntax error.
+#[test]
+fn a_union_item_parses_and_is_refused_by_name() {
+    for source in [
+        "union U { a: u32, b: f32 } pub fn run() -> i64 { 0 } run()",
+        "union U<T: Copy> where T: Clone { a: T, b: u32 } pub fn run() -> i64 { 0 } run()",
+        "#[repr(C)] pub union U { a: u32 } pub fn run() -> i64 { 0 } run()",
+    ] {
+        let error = rejected(source);
+        assert!(error.contains("a `union` is not supported"), "{error}");
+    }
+    // `union` names a variable or a function, as in Rust.
+    assert_eq!(
+        run("fn union(n: i64) -> i64 { n } pub fn run() -> i64 { union(2) } run()"),
+        2
+    );
+    assert_eq!(run("pub fn run() -> i64 { let union = 3; union } run()"), 3);
+}
