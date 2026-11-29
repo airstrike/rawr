@@ -1554,7 +1554,16 @@ impl<'a> Parser<'a> {
             } else {
                 self.fresh_nominal(&model, member_span).0
             };
-            let source = self.default_source(&ty, member_span)?;
+            // A default built from its arguments' defaults, as `content: T`
+            // of `Preedit<T>` makes, is written once inference knows them,
+            // as `Default::default()` is.
+            let source = if contains_inference(&self.inference.resolve(&ty))
+                && default_value(&model, &self.models, &mut Vec::new()).is_none()
+            {
+                self.pending_default(ty.clone(), member_span)
+            } else {
+                self.default_source(&ty, member_span)?
+            };
             return Ok(ParsedExpr {
                 prelude: origin::Fragment::default(),
                 source,

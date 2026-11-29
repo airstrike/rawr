@@ -1989,6 +1989,12 @@ impl<'a> Parser<'a> {
                 origin::Fragment::join(vec![element; *length], ", ").surrounded("[", "]")
             }
             Ty::Option(_) => self.prelude_op(PreludeOp::None, []),
+            // A generic parameter's, as a derived `Default`'s field of type
+            // `T` gives: the default dispatcher run with its witness.
+            Ty::Param(name, _) if self.type_provides(&ty, capability::Kind::Default) => {
+                self.capture_witnesses();
+                format!("{DEFAULT_DISPATCHER}({})", witness_variable(name)).into()
+            }
             // `Range<T>`'s derived `Default`, `T`'s default at both ends,
             // and `RangeFull`.
             Ty::Range(element) => {
@@ -2068,17 +2074,23 @@ impl<'a> Parser<'a> {
                 }
                 // A derived `Default` with a field whose `Default` runs code
                 // is the struct of each field's `Default`, built each time.
+                // So is a generic struct's with a field whose `Default` is
+                // its argument's, as `content: T` of `Preedit<T>`, at the
+                // type's arguments.
                 if let Nominal::Struct { definition, item } = &model
-                    && item.generics.is_empty()
-                    && !self.models.default_folds(&ty, &mut Vec::new())
+                    && if item.generics.is_empty() {
+                        !self.models.default_folds(&ty, &mut Vec::new())
+                    } else {
+                        default_value(&model, &self.models, &mut Vec::new()).is_none()
+                    }
                 {
                     // Reused only while its fields are as they were (#1885).
                     #[cfg(feature = "rust-import")]
                     self.read_fields(definition);
-                    let fields = item
-                        .fields
+                    let fields = self
+                        .field_types(*id, arguments)
                         .iter()
-                        .map(|field| self.default_source(&Ty::from_resolved(&field.ty), span))
+                        .map(|field| self.default_source(field, span))
                         .collect::<Result<Vec<_>, _>>()?;
                     let helper = self.push_op(Op::Struct {
                         definition: definition.clone(),

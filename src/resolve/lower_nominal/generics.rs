@@ -1038,6 +1038,19 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// The placeholder of the default of `ty`, written at `call` once
+    /// inference knows `ty` ([`Self::finish_defaults`]).
+    pub(super) fn pending_default(&mut self, ty: Ty, call: Span) -> origin::Fragment {
+        // Wide enough for a struct built from its fields' defaults.
+        let placeholder = format!(
+            "__rawr_nominal_default_value_{:0228}",
+            self.pending_defaults.len()
+        );
+        self.capture_witnesses();
+        self.pending_defaults.push((placeholder.clone(), ty, call));
+        origin::Fragment::plain(placeholder)
+    }
+
     /// Write each `Default::default()` over its placeholder now that
     /// inference knows its type: the type's default, or the default
     /// dispatcher run with a generic parameter's witness.

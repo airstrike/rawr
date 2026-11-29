@@ -926,7 +926,7 @@ impl Parser<'_> {
 
     /// The types of the fields and variant payloads of the program's type
     /// `id` with `arguments`.
-    fn field_types(&self, id: type_def::Id, arguments: &[Ty]) -> Vec<Ty> {
+    pub(super) fn field_types(&self, id: type_def::Id, arguments: &[Ty]) -> Vec<Ty> {
         let substitution = self.nominal_substitution(id, arguments);
         match self.models.definition(id) {
             Nominal::Struct { item, .. } => item

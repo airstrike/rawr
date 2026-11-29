@@ -16250,3 +16250,24 @@ println!(\"{}\", element.label());
 ";
     assert_eq!(printed(source), "42\n");
 }
+
+/// iced's `#[derive(Default)] struct Preedit<T = String> { content: T, .. }`
+/// with `fn new() -> Self where T: Default { Self::default() }`: a derived
+/// `Default` on a struct with a bare parameter field holds where the
+/// parameter is `Default`, as rustc's derive bounds it.
+#[test]
+fn a_derived_default_holds_for_a_structs_bare_parameter_field() {
+    let source = "#[derive(Debug, Default)]
+struct Preedit<T> { content: T, size: Option<u8> }
+impl<T> Preedit<T> {
+    fn new() -> Self where T: Default { Self::default() }
+}
+let fixed: Preedit<u8> = Preedit::default();
+let made: Preedit<String> = Preedit::new();
+println!(\"{:?} {:?}\", fixed, made);
+";
+    assert_eq!(
+        printed(source),
+        "Preedit { content: 0, size: None } Preedit { content: \"\", size: None }\n"
+    );
+}

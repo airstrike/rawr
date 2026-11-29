@@ -485,15 +485,8 @@ impl<'a> Parser<'a> {
             // The type is the expected one, fixed by inference: the default
             // is written once it is known.
             let ty = self.inference.fresh();
-            // Wide enough for a struct built from its fields' defaults.
-            let placeholder = format!(
-                "__rawr_nominal_default_value_{:0228}",
-                self.pending_defaults.len()
-            );
-            self.capture_witnesses();
-            self.pending_defaults
-                .push((placeholder.clone(), ty.clone(), call));
-            return Ok(self.operator_expr(origin::Fragment::plain(placeholder), ty, call));
+            let placeholder = self.pending_default(ty.clone(), call);
+            return Ok(self.operator_expr(placeholder, ty, call));
         }
         if arguments.is_empty() {
             return Err(expects(1));
