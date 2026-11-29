@@ -95,7 +95,8 @@ fn producer_of(
 /// format 32 plans each opaque type a recorded call makes a member call
 /// on (D1131.3), and format 33 only in a module the set binds already.
 /// Format 34 binds no method of a lifetime-only impl but its plans'.
-const FORMAT: u32 = 34;
+/// Format 35 reads a function that only returns `impl Trait` as concrete.
+const FORMAT: u32 = 35;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

@@ -643,12 +643,6 @@ pub(crate) fn functions(
             }
         }
         if item.generic {
-            if item.keyword == "fn"
-                && let Some(name) = item.name.filter(|name| wanted(name))
-            {
-                name.clone_into(&mut bound.key);
-                bound.consumers(&tokens, item, None, &unnamed);
-            }
             // A generic impl at each instance the configuration fixes
             // binds as a concrete one does there (D1130.2).
             let at = impls.saturating_sub(1);
@@ -917,25 +911,14 @@ pub(super) fn public(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bo
         && !matches!(tokens.get(index + 1), Some((Token::Punct(b'('), _)))
 }
 
-/// Whether the function `item` of `text` is generic only by the `impl
-/// Trait` it gives: it declares no type or const parameter and takes no
-/// `impl Trait`.
-fn returns_opaque_only(text: &str, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool {
-    let header = &tokens[item.header.clone()];
-    let arrow = header
-        .windows(2)
-        .position(|pair| matches!(pair, [(Token::Punct(b'-'), _), (Token::Punct(b'>'), _)]));
-    let Some(arrow) = arrow else {
-        return false;
-    };
-    let declares = header.first().map(|(token, _)| *token) == Some(Token::Punct(b'<'))
-        && polyglot::type_parameter(text, &header[1..]);
-    let opaque = |tokens: &[(Token<'_>, usize)]| {
-        tokens
+/// Whether the concrete function `item` gives an `impl Trait`, a type
+/// no program names: rustc compiles it once in its crate, and a program
+/// calls the members of what it gives through its plan (D1131.3).
+fn returns_opaque(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool {
+    !item.generic
+        && tokens[item.header.clone()]
             .iter()
             .any(|(token, _)| matches!(token, Token::Ident("impl", _)))
-    };
-    !declares && !opaque(&header[..arrow]) && opaque(&header[arrow..])
 }
 
 /// The last segment of the type `ty` an impl is for, when it is a plain
@@ -1159,6 +1142,10 @@ impl Bound<'_> {
         owner: Option<&Owner>,
         unnamed: &dyn Fn(&str) -> bool,
     ) {
+        if returns_opaque(tokens, item) {
+            self.consumers(tokens, item, owner, unnamed);
+            return;
+        }
         let Some(mut binding) = self.binding(tokens, item, owner) else {
             return;
         };
@@ -1188,10 +1175,8 @@ impl Bound<'_> {
     }
 
     /// A call of each member a recorded call makes on the opaque type
-    /// `item` gives (D1131.3), on the value it gives: `item` has no type
-    /// parameter, and gives `impl Trait` in return position, which rawr
-    /// reads as a generic function's. Its plan's members are keyed by
-    /// the item's key.
+    /// the concrete function `item` gives (D1131.3), on the value it
+    /// gives. Its plan's members are keyed by the item's key.
     fn consumers(
         &mut self,
         tokens: &[(Token<'_>, usize)],
@@ -1202,7 +1187,7 @@ impl Bound<'_> {
         let Some(members) = self.consumed.get(&self.key).cloned() else {
             return;
         };
-        if !returns_opaque_only(self.text, tokens, item) {
+        if !returns_opaque(tokens, item) {
             return;
         }
         let Some(binding) = self.binding(tokens, item, owner) else {
@@ -1541,9 +1526,9 @@ impl Bound<'_> {
                 // A type at its lifetimes binds only its opaque plans: an
                 // adapter of its methods' borrows at the type's lifetime
                 // doesn't build yet (log's `Record<'a>::metadata`).
-                if method.generic || self.impl_lifetimes.is_some() {
+                if self.impl_lifetimes.is_some() {
                     self.consumers(body, &method, Some(&owner), unnamed);
-                } else {
+                } else if !method.generic {
                     self.function(body, &method, Some(&owner), unnamed);
                 }
             }
@@ -1626,7 +1611,7 @@ impl Bound<'_> {
             let Some(method_name) = method.name.filter(|method| wanted(method)) else {
                 continue;
             };
-            if method.keyword != "fn" || method.generic {
+            if method.keyword != "fn" || method.generic || returns_opaque(body, &method) {
                 continue;
             }
             self.key = format!("{key}{method_name}");
@@ -1709,7 +1694,10 @@ impl Bound<'_> {
             let Some(name) = method.name.filter(|name| wanted(name)) else {
                 continue;
             };
-            if method.keyword != "fn" || owner.qualified.is_none() && !public(body, &method) {
+            if method.keyword != "fn"
+                || owner.qualified.is_none() && !public(body, &method)
+                || returns_opaque(body, &method)
+            {
                 continue;
             }
             let sets = match (method.generic, instances.get(&format!("{key}{name}"))) {
@@ -1786,7 +1774,7 @@ impl Bound<'_> {
             if projected {
                 return Some(Err(PROJECTED));
             }
-            let binding = if method.generic {
+            let binding = if method.generic || returns_opaque(body, &method) {
                 None
             } else {
                 self.binding(body, &method, Some(&owner))

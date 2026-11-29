@@ -911,7 +911,8 @@ pub(crate) struct ModuleItem<'t> {
     pub(crate) keyword: &'t str,
     /// The name it declares, when it declares one.
     pub(crate) name: Option<&'t str>,
-    /// Whether it has a type or const parameter.
+    /// Whether it has a type or const parameter, or takes an `impl
+    /// Trait`.
     pub(crate) generic: bool,
     /// The token indices of its header: past its keyword, up to its body.
     pub(crate) header: std::ops::Range<usize>,
@@ -1021,9 +1022,7 @@ pub(crate) fn module_items<'t>(text: &str, tokens: &[(Token<'t>, usize)]) -> Vec
         let mut generic = bare.get(after_name) == Some(&Token::Punct(b'<'))
             && type_parameter(text, &tokens[after_name + 1..]);
         if keyword == "fn" && !generic {
-            generic = bare[after_name..body]
-                .iter()
-                .any(|token| matches!(token, Token::Ident("impl", _)));
+            generic = takes_opaque(&bare[after_name..body]);
         }
         items.push(ModuleItem {
             keyword,
@@ -1036,6 +1035,27 @@ pub(crate) fn module_items<'t>(text: &str, tokens: &[(Token<'t>, usize)]) -> Vec
         index = end + 1;
     }
     items
+}
+
+/// Whether the function header `header`, past its name, takes an `impl
+/// Trait` argument, which gives the function a type parameter. An `impl
+/// Trait` it returns gives it none: rustc compiles it once in its crate.
+fn takes_opaque(header: &[Token<'_>]) -> bool {
+    let mut depth = 0_usize;
+    for (index, token) in header.iter().enumerate() {
+        match token {
+            Token::Ident("impl", _) => return true,
+            Token::Punct(b'(' | b'[') => depth += 1,
+            Token::Punct(b')' | b']') => depth = depth.saturating_sub(1),
+            Token::Punct(b'-')
+                if depth == 0 && header.get(index + 1) == Some(&Token::Punct(b'>')) =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Where the item whose header starts at `index` ends, its `;` or the `}`
@@ -1864,6 +1884,34 @@ mod tests {
         );
         let header = &text[tokens[items[0].header.start].1..tokens[items[0].header.end].1];
         assert!(header.ends_with("{ MAX }> "), "{header}");
+    }
+
+    /// A method that only returns `impl Trait`, in an impl with only a
+    /// lifetime, is concrete, as rustc compiles it once in its crate. An
+    /// argument-position `impl Trait` makes one generic, also inside an
+    /// `impl Fn(u8) -> u8` it takes.
+    #[test]
+    fn a_return_position_impl_trait_makes_no_function_generic() {
+        let text = "impl<'a> Layout<'a> {\n    \
+                    pub fn iter(self) -> impl Iterator<Item = u8> + 'a { todo!() }\n    \
+                    pub fn feed(&self, f: impl Fn(u8) -> u8) -> u8 { todo!() }\n    \
+                    pub fn read(&self, from: &mut impl Read) {}\n}\n";
+        let tokens = super::placed(text);
+        let items = super::module_items(text, &tokens);
+        assert!(!items[0].generic);
+        let body = &tokens[items[0].header.end + 1..items[0].end];
+        let generic = super::module_items(text, body)
+            .iter()
+            .map(|method| (method.name, method.generic))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            generic,
+            [
+                (Some("iter"), false),
+                (Some("feed"), true),
+                (Some("read"), true)
+            ]
+        );
     }
 
     /// A crate root's inner attributes are blank at their places, and its

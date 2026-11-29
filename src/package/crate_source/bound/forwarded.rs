@@ -167,7 +167,9 @@ pub(in crate::package::crate_source) fn forwarders(
     let mut private = Private::of(text, tokens, &items);
     let mut written = String::new();
     for item in &items {
-        if item.generic {
+        // A function that gives an `impl Trait` is called through its
+        // plan (D1131.3), not forwarded.
+        if item.generic || item.keyword == "fn" && super::returns_opaque(tokens, item) {
             continue;
         }
         let cfgs = cfgs(text, tokens, item);
@@ -424,7 +426,11 @@ fn methods(
         let Some(name) = method.name.filter(|name| !raw(name)) else {
             continue;
         };
-        if method.keyword != "fn" || method.generic || (!wrapped && public(body, &method)) {
+        if method.keyword != "fn"
+            || method.generic
+            || super::returns_opaque(body, &method)
+            || (!wrapped && public(body, &method))
+        {
             continue;
         }
         let Some(binding) = bound.binding(body, &method, Some(owner)) else {
