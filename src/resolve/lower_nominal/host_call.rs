@@ -1213,6 +1213,11 @@ impl<'a> Parser<'a> {
                 .imported_member_elsewhere(&resolved, &member)
                 .unwrap_or(definition),
         };
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        let receiver = match self.private_method_call(receiver, &definition.path(), &member)? {
+            Ok(call) => return Ok(call),
+            Err(receiver) => receiver,
+        };
         #[cfg(feature = "rust-import")]
         if let Some(error) = self.unread_inherent(&definition, &member, member_span) {
             return Err(self.native_miss(true, error));
@@ -1580,6 +1585,64 @@ impl<'a> Parser<'a> {
 
     /// `value.name_mut()` of a facade type: a `&mut` place whose reader is
     /// `value.name()` and whose store is `Type::name_mut(value, new)`.
+    /// `receiver.member(..)` of a crate type's private method, which its
+    /// own module calls from source, as iced_core's `Bus::push` calls
+    /// `receipt.tracking()`: the forwarder its module's child declares
+    /// for it, `Type__member(receiver, ..)`, which the registry's glob
+    /// brings in (D1120.3). The receiver back when there is none.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(super) fn private_method_call(
+        &mut self,
+        receiver: ParsedExpr,
+        owner: &str,
+        member: &str,
+    ) -> Result<Result<ParsedExpr, ParsedExpr>, Error> {
+        if self.pending_arguments.is_some()
+            || !matches!(self.peek(), Token::LeftParen | Token::Unit)
+        {
+            return Ok(Err(receiver));
+        }
+        let Some(target) = self
+            .private_forwarder(owner, member)
+            .and_then(|forwarder| self.models.import(&forwarder))
+            .map(|binding| binding.target.clone())
+        else {
+            return Ok(Err(receiver));
+        };
+        let (item::Import::Item { definitions, owner }
+        | item::Import::ModuleItem { definitions, owner }) = target
+        else {
+            return Ok(Err(receiver));
+        };
+        let (written, end) = if matches!(self.peek(), Token::Unit) {
+            (Vec::new(), self.next().1)
+        } else {
+            self.parse_call_arguments("host method arguments")?
+        };
+        let call = span(receiver.span.start(), end);
+        // The forwarder takes the receiver as the method does: `&self` as
+        // a `&Type`, which the call borrows from the receiver's place.
+        let mut receiver = receiver;
+        let borrowed = definitions
+            .first()
+            .and_then(|item| item.signature().parameters().first())
+            .and_then(|parameter| match parameter.shape() {
+                crate::host::type_ref::Shape::Reference { mutable, .. } => Some(*mutable),
+                _ => None,
+            });
+        if let Some(mutable) = borrowed
+            && !matches!(self.inference.resolve(&receiver.ty), Ty::Reference { .. })
+        {
+            receiver.ty = Ty::Reference {
+                mutable,
+                target: Box::new(receiver.ty),
+            };
+        }
+        let arguments = std::iter::once(receiver).chain(written).collect();
+        self.call_host_function(&definitions, owner, arguments, call)
+            .map(Ok)
+    }
+
     pub(super) fn parse_host_accessor(
         &mut self,
         receiver: ParsedExpr,

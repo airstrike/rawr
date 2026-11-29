@@ -4883,6 +4883,23 @@ fn a_crate_impl_names_a_trait_through_a_modules_reexport_of_its_child() {
     );
 }
 
+/// A save that posts the program's message on a crate's generic bus runs
+/// its `push` from source, since the runner holds no instance at the
+/// program's type. The body calls its module's private constructor and
+/// method of a concrete type, `Receipt::new()` and `receipt.holders()`,
+/// as iced_core's `Bus::push` does, which rustc lets the module call
+/// (D1120.3). Each output is `cargo run`'s.
+#[test]
+fn a_crate_generic_body_calls_its_modules_private_methods_from_source() {
+    let root = lane(Some("posted.rs"));
+    let saved = printed_then_saved(&root, "posted_message.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        assert_eq!(rawr, "(1, 1)\n");
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert_eq!(saved, "(1, 1)\n(1, 1)\n(2, 1)\n");
+}
+
 /// A crate call whose trait argument the call leaves open and none of its
 /// item's inputs or output names fails at check, at the call: the
 /// runner's rustc couldn't infer it either, and its build once failed.

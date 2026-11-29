@@ -1762,6 +1762,20 @@ impl<'a> Parser<'a> {
     /// (`crate_source::updated`). The written fields are evaluated first, in
     /// written order, then the base, as rustc evaluates them. `None` where
     /// no forwarder is in scope.
+    /// The forwarder of the crate type `owner`'s member `member` that its
+    /// crate's visibility keeps from other crates, `Type__member`, when
+    /// the module's scope has it: a crate-source module's own call of its
+    /// private method (`bound::forwarded`, D1120.3).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(super) fn private_forwarder(&self, owner: &str, member: &str) -> Option<ImmutableString> {
+        let ty = owner.rsplit("::").next().unwrap_or(owner);
+        let forwarder: ImmutableString = format!("{ty}__{member}").into();
+        self.models
+            .import(&forwarder)
+            .is_some()
+            .then_some(forwarder)
+    }
+
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     fn private_literal(
         &mut self,
