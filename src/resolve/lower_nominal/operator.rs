@@ -1030,8 +1030,42 @@ impl<'a> Parser<'a> {
                 .find(|function| function.name.text == *member)
         {
             let arguments = rhs.map(|rhs| rhs.clone()).into_iter().collect::<Vec<_>>();
+            // `self.x += b.x` at `T: AddAssign`: the compound assignment's
+            // operand is the place's value, which a copy of takes the
+            // change and gives it back to be stored, as the script type's
+            // impl does (`operator_impl`).
+            let copy = (symbol.ends_with('=') && lhs.lvalue.is_none()).then(|| {
+                let copy = self.temporary("operand");
+                let outer = self.bindings.clone();
+                self.bindings.insert(
+                    copy.as_str().into(),
+                    Binding {
+                        ty: lhs_ty.clone(),
+                        mutable: true,
+                        available: true,
+                        declaration: lhs.span,
+                        kind: BindingKind::Local,
+                    },
+                );
+                (copy, outer)
+            });
+            let receiver = match &copy {
+                Some((copy, _)) => {
+                    let mut receiver = self.operator_expr(
+                        origin::Fragment::plain(copy.clone()),
+                        lhs_ty.clone(),
+                        lhs.span,
+                    );
+                    receiver.lvalue = Some(Lvalue::Binding {
+                        binding: copy.as_str().into(),
+                        ty: lhs_ty.clone(),
+                    });
+                    receiver
+                }
+                None => lhs.clone(),
+            };
             let mut value = self.call_trait_method(
-                lhs.clone(),
+                receiver,
                 lhs_ty.clone(),
                 &(*trait_name).into(),
                 function,
@@ -1039,6 +1073,15 @@ impl<'a> Parser<'a> {
                 lhs.span,
                 expression.end(),
             )?;
+            if let Some((copy, outer)) = copy {
+                self.bindings = outer;
+                let mut source = origin::Fragment::plain(format!("{{\nlet {copy} = "));
+                source.push(lhs.rendered_source());
+                source.push_text(";\n");
+                source.push(value.rendered_source());
+                source.push_text(format!(";\n{copy}\n}}"));
+                value = self.operator_expr(source, lhs_ty.clone(), expression);
+            }
             if symbol.ends_with('=') {
                 value.ty = lhs_ty;
             }

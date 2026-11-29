@@ -16351,3 +16351,29 @@ println!(\"{:?}\", Size { width: 1.0, height: 2.0 }.expand(3.0));
 ";
     assert_eq!(printed(source), "Size { width: 4.0, height: 5.0 }\n");
 }
+
+/// iced's `impl<T: AddAssign> AddAssign for Vector<T>`, whose
+/// `add_assign(&mut self, b: Self)` writes `self.x += b.x`: a compound
+/// assignment at a generic parameter's bound changes the field in place,
+/// as rustc calls `AddAssign::add_assign(&mut self.x, b.x)`.
+#[test]
+fn a_compound_assignment_at_a_parameters_bound_changes_a_field_in_place() {
+    let source = "#[derive(Debug, Clone, Copy)]
+struct Vector<T> { x: T, y: T }
+impl<T> std::ops::AddAssign for Vector<T> where T: std::ops::AddAssign {
+    fn add_assign(&mut self, b: Self) {
+        self.x += b.x;
+        self.y += b.y;
+    }
+}
+let mut v = Vector { x: 1, y: 2 };
+v += Vector { x: 3, y: 4 };
+let mut w = Vector { x: 0.5, y: 1.5 };
+w += Vector { x: 1.0, y: 1.0 };
+println!(\"{:?} {:?}\", v, w);
+";
+    assert_eq!(
+        printed(source),
+        "Vector { x: 4, y: 6 } Vector { x: 1.5, y: 2.5 }\n"
+    );
+}
