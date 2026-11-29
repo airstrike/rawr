@@ -44,8 +44,10 @@ use crate::ImmutableString;
 /// format 28 the same, since a set of 27 was kept before any cell was
 /// written. Format 29 keeps each generic member of a trait impl at a
 /// fixed instance at the arguments its crates' recorded calls fix
-/// (D1131.2), on an instance's line keyed by its `impl#N::name`.
-const FORMAT: u32 = 29;
+/// (D1131.2), on an instance's line keyed by its `impl#N::name`, and
+/// format 30 names a type of a private module by its crate root's
+/// re-export.
+const FORMAT: u32 = 30;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -194,7 +196,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
             .arguments
             .iter()
             .map(|(parameter, fixed)| {
-                Some((parameter.clone(), spelled(&graph, &roots, &direct, fixed)?))
+                Some((parameter.clone(), spelled(&crates, &roots, &direct, fixed)?))
             })
             .collect::<Option<Vec<_>>>()
         else {
@@ -218,7 +220,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
                     .iter()
                     .enumerate()
                     .map(|(at, fixed)| {
-                        Some((at.to_string(), spelled(&graph, &roots, &direct, fixed)?))
+                        Some((at.to_string(), spelled(&crates, &roots, &direct, fixed)?))
                     })
                     .collect::<Option<Vec<_>>>()
                 else {
@@ -426,15 +428,20 @@ pub(crate) fn refuse(refusals: &Path, module: &[ImmutableString], names: &[&str]
 
 /// The program's path to the fixed type `fixed`, with its arguments, as
 /// a binding in a prepared module writes it: a crate the program names by
-/// no dependency of its own by its hidden one. `None` for an item in a
-/// module no other crate can name.
+/// no dependency of its own by its hidden one. An item of a module no
+/// other crate can name is named by its crate root's re-export of it, as
+/// iced_core's `background::Background` is `iced_core::Background`.
+/// `None` for one with neither.
 fn spelled(
-    graph: &super::located::Graph,
+    crates: &Crates,
     roots: &BTreeMap<usize, ImmutableString>,
     direct: &BTreeSet<String>,
     fixed: &super::reach::fixed::Fixed,
 ) -> Option<String> {
+    use super::index::package::Namespace;
+    use super::index::scope::Resolved;
     use super::reach::fixed::Fixed;
+    let graph = crates.graph();
     let (canonical, arguments) = match fixed {
         Fixed::Primitive(name) => return Some(name.clone()),
         Fixed::Item(canonical, arguments) => (canonical, arguments),
@@ -444,7 +451,7 @@ fn spelled(
         Some(crate_root) => crate_root.clone(),
         None => ImmutableString::from(graph.library(index)?.0),
     };
-    let module = std::iter::once(crate_root.clone())
+    let mut module = std::iter::once(crate_root.clone())
         .chain(
             canonical
                 .module
@@ -453,7 +460,16 @@ fn spelled(
         )
         .collect::<Vec<_>>();
     if !graph.nameable(&module) {
-        return None;
+        let reexported = crates.resolve(
+            crates.root_of(index),
+            std::slice::from_ref(&canonical.name),
+            Namespace::Type,
+        );
+        if !matches!(reexported, Some(Resolved::Item(item)) if crates.canonical(item) == *canonical)
+        {
+            return None;
+        }
+        module.truncate(1);
     }
     let alias = if direct.contains(crate_root.as_str()) {
         crate_root
@@ -468,7 +484,7 @@ fn spelled(
     if !arguments.is_empty() {
         let arguments = arguments
             .iter()
-            .map(|argument| spelled(graph, roots, direct, argument))
+            .map(|argument| spelled(crates, roots, direct, argument))
             .collect::<Option<Vec<_>>>()?;
         path.push('<');
         path.push_str(&arguments.join(", "));
@@ -780,6 +796,63 @@ fn read(text: &str) -> Prepared {
 
 #[cfg(test)]
 mod tests {
+    /// A type of a private module is spelled by its crate root's
+    /// re-export, and one with no path another crate can write by none.
+    #[test]
+    fn a_private_modules_type_is_spelled_by_its_roots_reexport() {
+        use super::super::index::scope::{Canonical, Crates};
+        use super::super::reach::fixed::Fixed;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/tmp")
+            .join(format!("rawr-prepared-{}-spelled", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("shapes/src")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"spelled\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             publish = false\n\n[dependencies]\nshapes = { path = \"shapes\" }\n\n[workspace]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("shapes/Cargo.toml"),
+            "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             publish = false\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("shapes/src/lib.rs"),
+            "mod background { pub struct Background; pub struct Hidden; }\n\
+             pub use background::Background;\n",
+        )
+        .unwrap();
+        let main = "fn main() {}\n";
+        std::fs::write(root.join("src/main.rs"), main).unwrap();
+        let graph = super::super::located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+        let crates =
+            Crates::new(graph, &[(Vec::new(), root.join("src/main.rs"), main)], None).unwrap();
+        let shapes = (0..crates.graph().package_ids().count())
+            .find(|index| !crates.is_program(*index))
+            .unwrap();
+        let roots = std::iter::once((shapes, "shapes".into())).collect();
+        let direct = std::iter::once("shapes".to_owned()).collect();
+        let fixed = |name: &str| {
+            Fixed::Item(
+                Canonical {
+                    package: crates.graph().package(shapes).id.clone(),
+                    module: vec!["background".to_owned()],
+                    name: name.to_owned(),
+                },
+                Vec::new(),
+            )
+        };
+        let background = super::spelled(&crates, &roots, &direct, &fixed("Background"));
+        let hidden = super::spelled(&crates, &roots, &direct, &fixed("Hidden"));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(background.as_deref(), Some("shapes::Background"));
+        assert_eq!(hidden, None);
+    }
+
     /// An item the check refused is bound no more in its configuration,
     /// and refusing it again adds nothing (D1120.4).
     #[test]
