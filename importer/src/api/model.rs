@@ -185,6 +185,10 @@ pub enum Kind {
         /// it: `core::ops::Add` of `core::ops::arith::Add`.
         #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
         visible_path: Box<[Box<str>]>,
+        /// Each trait rustc elaborates as its supertrait, through the
+        /// supertraits' own, by its path as rustc prints it.
+        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        elaborated: Box<[Box<str>]>,
     },
     /// An associated type declaration or definition.
     AssociatedType {

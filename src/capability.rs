@@ -661,7 +661,8 @@ pub(crate) fn resolve(
         })
         .collect();
 
-    let objects = objects(items);
+    let mut objects = objects(items);
+    native_objects(items, host, &mut objects);
     loop {
         let previous = resolved.clone();
         let mut next = previous.clone();
@@ -793,6 +794,59 @@ fn objects(items: &[item::Shell]) -> BTreeMap<ImmutableString, Set> {
         objects.insert((*name).clone(), given.unwrap_or_default());
     }
     objects
+}
+
+/// The capabilities of each crate trait's `dyn` type a `use` names, by
+/// the name it binds, as rustc elaborates the trait's supertraits (the
+/// header's `supertraits`): `dyn Window` of iced_core's `trait Window:
+/// HasWindowHandle + HasDisplayHandle + Debug` is `Debug`. A program
+/// trait of the same name keeps its own.
+fn native_objects(
+    items: &[item::Shell],
+    host: &crate::host::Registry,
+    objects: &mut BTreeMap<ImmutableString, Set>,
+) {
+    #[cfg(feature = "rust-import")]
+    for shell in items {
+        let item::Kind::Use(used) = &shell.kind else {
+            continue;
+        };
+        for binding in &used.bindings {
+            if objects.contains_key(&binding.name.text) {
+                continue;
+            }
+            let Some(header) = crate::host::path::Path::parse(binding.qualified.clone())
+                .ok()
+                .and_then(|path| host.trait_header(&path))
+            else {
+                continue;
+            };
+            objects.insert(
+                binding.name.text.clone(),
+                supertraits_give(&header.supertraits),
+            );
+        }
+    }
+    #[cfg(not(feature = "rust-import"))]
+    let _ = (items, host, objects);
+}
+
+/// What a `dyn` type of a trait whose elaborated supertraits are
+/// `supertraits`, by their paths, derives: each std trait among them.
+#[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
+fn supertraits_give(supertraits: &[ImmutableString]) -> Set {
+    let mut set = Set::new();
+    for supertrait in supertraits {
+        let parts = supertrait.split("::").collect::<Vec<_>>();
+        let kind = match parts.as_slice() {
+            ["core" | "std", "marker", "Send"] => Some(Kind::Send),
+            _ => std_derive(&parts),
+        };
+        if let Some(kind) = kind {
+            set.insert(kind);
+        }
+    }
+    set
 }
 
 /// rustc's error for an attribute among `attributes`, on `shell`'s item
@@ -1171,6 +1225,20 @@ mod tests {
 
         assert!(!capabilities.contains(Kind::Send));
         assert!(!capabilities.contains(Kind::Static));
+    }
+
+    #[test]
+    fn a_crate_traits_elaborated_supertraits_give_its_dyn_types_derives() {
+        // iced_core's `trait Window: HasWindowHandle + HasDisplayHandle +
+        // Debug`, as the extraction elaborates it.
+        let given = super::supertraits_give(&[
+            "core::fmt::Debug".into(),
+            "raw_window_handle::HasDisplayHandle".into(),
+            "raw_window_handle::HasWindowHandle".into(),
+        ]);
+        assert!(given.contains(super::Kind::Debug));
+        assert!(!given.contains(super::Kind::Clone));
+        assert!(!given.contains(super::Kind::Send));
     }
 
     #[test]

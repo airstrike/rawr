@@ -203,6 +203,10 @@ pub(crate) struct TraitHeader {
     pub(crate) object: Option<Supertraits>,
     /// The names of its associated types.
     pub(crate) associated: Box<[ImmutableString]>,
+    /// Each trait rustc elaborates as its supertrait, by its path, as
+    /// `core::fmt::Debug` of iced_core's `Window`: what a `dyn` of it
+    /// derives (`capability`).
+    pub(crate) supertraits: Box<[ImmutableString]>,
 }
 
 /// The supertraits a trait's stand-in implements too, each by its path and
@@ -301,6 +305,7 @@ impl TraitHeader {
                 .transpose()?,
             object: self.object.clone(),
             associated: self.associated.clone(),
+            supertraits: self.supertraits.clone(),
         })
     }
 }
@@ -383,6 +388,7 @@ impl TraitHeader {
             call,
             object: self.object.clone(),
             associated: self.associated.clone(),
+            supertraits: self.supertraits.clone(),
         })
     }
 }
@@ -867,6 +873,7 @@ impl Builder {
         call: Option<host::type_ref::Type>,
         object: Option<Supertraits>,
         associated: Box<[ImmutableString]>,
+        supertraits: Box<[ImmutableString]>,
     ) -> Result<&mut Self, host::Error> {
         let path = host::path::Path::qualify(&self.root, &host::path::Path::parse(path)?);
         self.trait_headers
@@ -880,6 +887,7 @@ impl Builder {
             call,
             object,
             associated,
+            supertraits,
         });
         Ok(self)
     }

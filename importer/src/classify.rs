@@ -37,7 +37,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 341;
+const CLASSIFIER_VERSION: u32 = 342;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -20064,6 +20064,7 @@ mod tests {
                     provided: Box::default(),
                     generics: empty.clone(),
                     visible_path: Box::default(),
+                    elaborated: Box::default(),
                 },
                 Kind::Trait,
             ),

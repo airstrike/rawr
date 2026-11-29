@@ -3878,6 +3878,11 @@ fn build(
                 .iter()
                 .map(|name| ImmutableString::from(&**name))
                 .collect(),
+            header
+                .supertraits
+                .iter()
+                .map(|path| ImmutableString::from(&**path))
+                .collect(),
         )?;
     }
     for header in impl_headers {

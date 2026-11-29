@@ -146,7 +146,7 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // inherent items of one name (`Unit::InherentMember`, D1127.2). `driver.rs`,
 // `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
 // move with it.
-const PROTOCOL_SCHEMA: u32 = 117;
+const PROTOCOL_SCHEMA: u32 = 118;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -594,6 +594,11 @@ enum Shape {
         /// modules, as `core::ops::Add` of `core::ops::arith::Add`.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         visible_path: Vec<String>,
+        /// Each trait rustc elaborates as its supertrait, through the
+        /// supertraits' own, by its path as rustc prints it: `core::fmt::Debug`
+        /// of iced_core's `trait Window: .. + Debug` (schema 118).
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        elaborated: Vec<String>,
     },
     AssociatedType {
         bounds: Vec<Predicate>,
@@ -4003,7 +4008,46 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             } else {
                 Vec::new()
             },
+            elaborated: self.elaborated_supertraits(def_id)?,
         })
+    }
+
+    /// Each trait rustc elaborates as a supertrait of the trait `def_id`,
+    /// transitively, by its path: a sysroot trait's through public
+    /// modules, any other's as rustc prints it.
+    fn elaborated_supertraits(&mut self, def_id: DefId) -> Result<Vec<String>, String> {
+        let mut paths = Vec::new();
+        let mut seen = vec![def_id];
+        let mut pending = vec![def_id];
+        while let Some(each) = pending.pop() {
+            for (clause, _) in crate::compat::explicit_super_clauses(self.tcx, each)
+                .skip_binder()
+                .iter()
+            {
+                if let Some(bound) = clause.as_trait_clause()
+                    && !seen.contains(&bound.def_id())
+                {
+                    seen.push(bound.def_id());
+                    pending.push(bound.def_id());
+                }
+            }
+        }
+        for &supertrait in &seen[1..] {
+            let visible = if self.is_sysroot_crate(supertrait.krate)? {
+                self.sysroot_trait_path(supertrait)
+            } else {
+                Vec::new()
+            };
+            self.budget.items(1)?;
+            paths.push(if visible.is_empty() {
+                self.tcx.def_path_str(supertrait)
+            } else {
+                visible.join("::")
+            });
+        }
+        paths.sort_unstable();
+        paths.dedup();
+        Ok(paths)
     }
 
     /// A sysroot trait's path through public modules, as rustc prints it:

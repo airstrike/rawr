@@ -247,9 +247,18 @@ pub struct TraitHeader {
     /// The names of its associated types.
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     associated: Box<[Box<str>]>,
+    /// Each trait rustc elaborates as its supertrait, by its path.
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    supertraits: Box<[Box<str>]>,
 }
 
 impl TraitHeader {
+    /// Each trait rustc elaborates as its supertrait, through the
+    /// supertraits' own, by its path, as `core::fmt::Debug` of iced_core's
+    /// `trait Window: HasWindowHandle + HasDisplayHandle + Debug`.
+    pub fn supertraits(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.supertraits.iter().map(AsRef::as_ref)
+    }
     /// The names of its associated types, as `Class` of iced's
     /// `container::Catalog`.
     pub fn associated(&self) -> impl ExactSizeIterator<Item = &str> {

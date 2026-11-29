@@ -962,6 +962,7 @@ fn build(
                 header.call().and_then(|call| self::ty(call).ok()),
                 host::facade::stand_in(header.outputs()),
                 header.associated().map(ImmutableString::from).collect(),
+                header.supertraits().map(ImmutableString::from).collect(),
             )
             .map_err(|source| entry_error(facade.root(), header.path(), source.into()))?;
     }

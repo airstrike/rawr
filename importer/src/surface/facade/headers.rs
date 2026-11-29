@@ -37,7 +37,7 @@ pub(crate) enum Unit {
 pub(crate) enum Headed {
     /// A trait's header: none when the facade can't name the trait, and
     /// none inside when it can't write the header's types.
-    Trait(Option<Option<TraitHeader>>),
+    Trait(Option<Option<Box<TraitHeader>>>),
     /// An impl's header, or the headers of a function's opaque types.
     Impls(Box<[ImplHeader]>),
 }
@@ -222,7 +222,7 @@ impl<'a, 'g, P: api::Phase> Writer<'a, 'g, P> {
             };
             match (&*headed, unit) {
                 (Headed::Trait(Some(header)), Unit::Trait { path, .. }) => {
-                    named.push((path.clone(), header.clone()));
+                    named.push((path.clone(), header.as_deref().cloned()));
                 }
                 (Headed::Impls(headers), _) => impls.extend(headers.iter().cloned()),
                 _ => {}
@@ -266,7 +266,8 @@ fn write<P: api::Phase>(
                     crate::surface::identity::Definition::of(trait_id).as_bytes(),
                 )
                 .map(trait_header)
-                .transpose()?,
+                .transpose()?
+                .map(|header| header.map(Box::new)),
         ),
         Unit::Implementation(id) => {
             let implementation = api::reads::paused(|| {
@@ -344,6 +345,7 @@ fn trait_header(
         call,
         outputs: None,
         associated: header.associated,
+        supertraits: header.supertraits,
     }))
 }
 

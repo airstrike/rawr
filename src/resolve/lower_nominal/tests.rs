@@ -624,6 +624,7 @@ fn a_crate_traits_projection_of_a_builtin_type_is_its_impls_value() {
                 None,
                 None,
                 Box::from(["Err".into()]),
+                Box::default(),
             )
             .unwrap();
         if implemented {

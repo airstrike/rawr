@@ -5589,6 +5589,7 @@ fn shape(
             provided,
             generics,
             visible_path,
+            elaborated,
         } => model::Kind::Trait {
             unsafe_trait,
             auto_trait,
@@ -5600,6 +5601,7 @@ fn shape(
                 .into_iter()
                 .map(String::into_boxed_str)
                 .collect(),
+            elaborated: elaborated.into_iter().map(String::into_boxed_str).collect(),
         },
         protocol::Shape::AssociatedType {
             bounds: raw_bounds,

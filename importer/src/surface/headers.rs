@@ -34,6 +34,9 @@ pub struct TraitHeader {
     /// The names of its associated types, as `Class` of iced's
     /// `container::Catalog`.
     pub associated: Box<[Box<str>]>,
+    /// Each trait rustc elaborates as its supertrait, by its path, as
+    /// `core::fmt::Debug` of iced_core's `Window`.
+    pub supertraits: Box<[Box<str>]>,
 }
 
 /// One impl of a trait, as `impl<W, M, T, R> Widget<M, T, R> for Column<W>
@@ -499,7 +502,12 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
 
     pub fn trait_header(&self, path: &str, trait_identity: &[u8; 32]) -> Option<TraitHeader> {
         let definition = self.model(trait_identity)?;
-        let model::Kind::Trait { generics, .. } = definition.kind() else {
+        let model::Kind::Trait {
+            generics,
+            elaborated,
+            ..
+        } = definition.kind()
+        else {
             return None;
         };
         let mut parameters = Vec::new();
@@ -549,6 +557,7 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
             defaults: defaults.into_boxed_slice(),
             call,
             associated: self.associated_names(definition.kind()),
+            supertraits: elaborated.clone(),
         })
     }
 
