@@ -224,6 +224,17 @@ impl Definition {
         owner_span: Span,
     ) -> Self {
         let mut generics = impl_generics.to_vec();
+        // `where T: AsRef<str>` on a method of `impl<T>` bounds the impl's
+        // `T` inside the method, as rustc reads it. The lifted parameter
+        // stays, so a call checks the bound where it checks the method's.
+        for own in &self.generics {
+            if let Some(bounded) = generics
+                .iter_mut()
+                .find(|generic| own.fixed.as_ref().is_some_and(|ty| names(ty, generic)))
+            {
+                bound_further(bounded, own);
+            }
+        }
         generics.extend(self.generics.iter().cloned());
         self.generics = generics.into_boxed_slice();
         self.impl_generics = impl_generics.len();
@@ -516,4 +527,33 @@ pub(crate) fn symbol(key: &item::Key) -> ImmutableString {
         Some(block) => format!("{PRIVATE_METHOD}{block}\0{key}").into(),
         None => format!("{PRIVATE_METHOD}{key}").into(),
     }
+}
+
+/// Whether `ty` is the parameter `generic` written bare: `T` of `where T:
+/// AsRef<str>`.
+fn names(ty: &type_ref::Type, generic: &resolve::item::Generic) -> bool {
+    matches!(
+        ty,
+        type_ref::Type::Path(path)
+            if path.target == type_ref::Target::Parameter
+                && path.arguments.is_empty()
+                && path.name == generic.name.text
+    )
+}
+
+/// `generic` with the bounds of `lifted` too, a method's `where` clause on
+/// it.
+fn bound_further(generic: &mut resolve::item::Generic, lifted: &resolve::item::Generic) {
+    fn joined<T: Clone>(own: &[T], more: &[T]) -> Box<[T]> {
+        own.iter().chain(more).cloned().collect()
+    }
+    generic.bounds =
+        crate::capability::Set::from_explicit(generic.bounds.iter().chain(lifted.bounds.iter()));
+    generic.written = joined(&generic.written, &lifted.written);
+    generic.traits = joined(&generic.traits, &lifted.traits);
+    generic.written_traits = joined(&generic.written_traits, &lifted.written_traits);
+    generic.projections = joined(&generic.projections, &lifted.projections);
+    generic.trait_arguments = joined(&generic.trait_arguments, &lifted.trait_arguments);
+    generic.crate_bounds = joined(&generic.crate_bounds, &lifted.crate_bounds);
+    generic.native_traits = joined(&generic.native_traits, &lifted.native_traits);
 }

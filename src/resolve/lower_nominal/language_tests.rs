@@ -16177,3 +16177,26 @@ println!(\"{owned:?} {}\", owned.content.len());
         "Preedit { content: \"hi\", size: None } 2\n"
     );
 }
+
+/// A method's `where` bound on its impl's parameter bounds that parameter
+/// inside the method, as rustc reads it: `T::as_ref` resolves in a method of
+/// `impl<T> Preedit<T>` that says `where T: AsRef<str>`.
+#[test]
+fn a_methods_where_bound_on_its_impls_parameter_bounds_it_in_the_body() {
+    let source = "#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Preedit<T = String> { pub content: T, pub size: Option<u32> }
+impl<T> Preedit<T> {
+    pub fn new() -> Self where T: Default { Self { content: T::default(), size: None } }
+    pub fn to_owned(&self) -> Preedit where T: AsRef<str> {
+        Preedit { content: self.content.as_ref().to_owned(), size: self.size }
+    }
+}
+let owned = Preedit { content: \"hi\", size: None }.to_owned();
+let empty: Preedit<String> = Preedit::new();
+println!(\"{owned:?} {} {:?}\", owned.content.len(), empty.content);
+";
+    assert_eq!(
+        printed(source),
+        "Preedit { content: \"hi\", size: None } 2 \"\"\n"
+    );
+}
