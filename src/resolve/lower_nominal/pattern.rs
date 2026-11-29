@@ -3414,6 +3414,39 @@ impl<'a> Parser<'a> {
                 rest,
                 span,
             } => self.parameter_struct_syntax(path, fields, *rest, *span)?,
+            crate::item::ParameterPattern::Rest { binding, span } => Syntax::Rest {
+                binding: binding.as_ref().map(|name| (name.text.clone(), name.span)),
+                span: *span,
+            },
+            // `[x, y]`, split at its `..` as the body's slice pattern is.
+            crate::item::ParameterPattern::Slice { members, span } => {
+                let mut before = Vec::new();
+                let mut rest = None::<Box<Syntax>>;
+                let mut after = Vec::new();
+                for member in members {
+                    let syntax = self.parameter_pattern_syntax(member)?;
+                    if let Syntax::Rest { span, .. } = &syntax {
+                        if let Some(previous) = &rest {
+                            return Err(Error::RepeatedRest {
+                                slice: true,
+                                previous: previous.span(),
+                                rest: *span,
+                            });
+                        }
+                        rest = Some(Box::new(syntax));
+                    } else if rest.is_some() {
+                        after.push(syntax);
+                    } else {
+                        before.push(syntax);
+                    }
+                }
+                Syntax::Slice {
+                    before: before.into_boxed_slice(),
+                    rest,
+                    after: after.into_boxed_slice(),
+                    span: *span,
+                }
+            }
             crate::item::ParameterPattern::Tuple { members, span } => Syntax::Tuple {
                 members: members
                     .iter()

@@ -3702,7 +3702,7 @@ fn parse_function_rest(
                 (Token::SelfValue, _) => {
                     return malformed_receiver(input);
                 }
-                (Token::LeftParen | Token::Underscore | Token::And, _) => {
+                (Token::LeftParen | Token::LeftBracket | Token::Underscore | Token::And, _) => {
                     let pattern = parse_parameter_pattern(input)?;
                     parameters.push(parse_pattern_parameter(input, pattern, parameters.len())?);
                 }
@@ -4707,6 +4707,27 @@ fn parse_parameter_pattern(input: &mut TokenStream) -> ParseResult<crate::item::
                 span,
             })
         }
+        // `[x, y]` of an array, as iced's `fn from([x, y]: [T; 2])`.
+        Token::LeftBracket => {
+            input.next();
+            let mut members = Vec::new();
+            while !matches!(input.peek(), Some((Token::RightBracket, _))) {
+                members.push(parse_parameter_pattern(input)?);
+                consume_comma_or_end(input, Token::RightBracket, "between slice pattern members")?;
+            }
+            let close = expect(input, Token::RightBracket, "to close a slice pattern")?;
+            Ok(crate::item::ParameterPattern::Slice {
+                members: members.into_boxed_slice(),
+                span: Span::new(start, after(close, 1)),
+            })
+        }
+        Token::ExclusiveRange => {
+            input.next();
+            Ok(crate::item::ParameterPattern::Rest {
+                binding: None,
+                span: token_span(start, ".."),
+            })
+        }
         Token::IntegerConstant(_)
         | Token::Minus
         | Token::UnaryMinus
@@ -4727,6 +4748,19 @@ fn parse_parameter_pattern(input: &mut TokenStream) -> ParseResult<crate::item::
         }
         _ => {
             let name = parse_name(input, "in a parameter pattern")?;
+            // `rest @ ..` of a slice or tuple pattern.
+            if matches!(input.peek(), Some((Token::Reserved(at), _)) if at.as_str() == "@") {
+                input.next();
+                let position = expect(
+                    input,
+                    Token::ExclusiveRange,
+                    "after `@` in a parameter pattern",
+                )?;
+                return Ok(crate::item::ParameterPattern::Rest {
+                    span: Span::new(start, after(position, 2)),
+                    binding: Some(name),
+                });
+            }
             parse_tuple_struct_parameter(input, name)
         }
     }

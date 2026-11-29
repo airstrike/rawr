@@ -1448,6 +1448,22 @@ pub enum ParameterPattern {
         /// The literal's span, its `-` included.
         span: Span,
     },
+    /// `[a, b, rest @ .., z]` of an array, as iced's `fn from([x, y]:
+    /// [T; 2])` takes one.
+    Slice {
+        /// Element patterns in order, a [`ParameterPattern::Rest`] among
+        /// them where written.
+        members: Box<[ParameterPattern]>,
+        /// Complete pattern span.
+        span: Span,
+    },
+    /// `..` or `name @ ..`, an element of a slice or tuple pattern.
+    Rest {
+        /// The name bound to the rest, `name` of `name @ ..`.
+        binding: Option<Name>,
+        /// Complete pattern span.
+        span: Span,
+    },
 }
 
 /// A literal in a parameter pattern.
@@ -1480,7 +1496,9 @@ impl ParameterPattern {
             | Self::Reference { span, .. }
             | Self::TupleStruct { span, .. }
             | Self::Struct { span, .. }
-            | Self::Literal { span, .. } => *span,
+            | Self::Literal { span, .. }
+            | Self::Slice { span, .. }
+            | Self::Rest { span, .. } => *span,
         }
     }
 }

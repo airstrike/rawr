@@ -32,7 +32,7 @@ use crate::{parse, source, ImmutableString, Position, Span};
 const MAGIC: &[u8; 4] = b"RPCL";
 
 /// Bumped when the encoding below changes.
-const FORMAT: u32 = 22;
+const FORMAT: u32 = 23;
 
 /// What a cell must have been written by to be read: the format, the crate
 /// version, a digest of the parser's sources (see `build.rs`), whether it
@@ -767,6 +767,16 @@ impl Codec for item::ParameterPattern {
                 }
                 span.put(writer);
             }
+            Self::Slice { members, span } => {
+                writer.byte(7);
+                members.put(writer);
+                span.put(writer);
+            }
+            Self::Rest { binding, span } => {
+                writer.byte(8);
+                binding.put(writer);
+                span.put(writer);
+            }
         }
     }
     fn get(reader: &mut Reader) -> Option<Self> {
@@ -820,6 +830,14 @@ impl Codec for item::ParameterPattern {
                     span: Codec::get(reader)?,
                 }
             }
+            7 => Self::Slice {
+                members: Codec::get(reader)?,
+                span: Codec::get(reader)?,
+            },
+            8 => Self::Rest {
+                binding: Codec::get(reader)?,
+                span: Codec::get(reader)?,
+            },
             _ => return None,
         })
     }

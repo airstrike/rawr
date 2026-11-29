@@ -8900,6 +8900,30 @@ main();
 }
 
 #[test]
+fn a_parameter_takes_an_array_by_a_slice_pattern() {
+    // `fn from([x, y]: [T; 2])`, as iced_core's `Point` writes it.
+    let output = printed(
+        r#"
+struct Point<T> { x: T, y: T }
+impl<T> From<[T; 2]> for Point<T> {
+    fn from([x, y]: [T; 2]) -> Self {
+        Point { x, y }
+    }
+}
+fn ends([first, .., last]: [i32; 4], [head, rest @ ..]: [i32; 3]) -> i32 {
+    first + last + head + rest.len() as i32
+}
+fn main() {
+    let p = Point::from([3, 4]);
+    println!("{} {} {}", p.x, p.y, ends([1, 2, 3, 4], [10, 20, 30]));
+}
+main();
+"#,
+    );
+    assert_eq!(output, "3 4 17\n");
+}
+
+#[test]
 fn a_slice_patterns_rest_binding_holds_its_borrow() {
     // `rest @ ..` borrows the subslice it binds, apart from the elements
     // the pattern names on either side (#116).

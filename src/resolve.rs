@@ -5679,10 +5679,15 @@ fn trait_impl_functions(
     span: Span,
 ) -> Result<Vec<(item::Function, bool)>, Error> {
     // `Self` is the owner, and each trait parameter its argument.
+    // The trait's parameters first, then `Self`: the owner may name a
+    // parameter of the impl's that shares a trait parameter's name, as
+    // `impl<T> From<[T; 2]> for Point<T>` does `From<T>`'s.
     let substitute = |ty: &type_ref::Type| {
-        substitute_parameters(
-            &substitute_self(ty, owner, associated, &declared.name.text),
-            parameters,
+        substitute_self(
+            &substitute_parameters(ty, parameters),
+            owner,
+            associated,
+            &declared.name.text,
         )
     };
     // Each associated type the trait declares, and no other; a
