@@ -987,6 +987,129 @@ impl<'a> Parser<'a> {
         Ok(value)
     }
 
+    /// The crate trait a path names through a `use`, by its path in the
+    /// facades: `natives::looks::Base` for `looks::Base` after `use
+    /// natives::looks;`, or for `Base` after `use natives::looks::Base;`.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn crate_trait_path(&self, written: &[ImmutableString]) -> Option<String> {
+        let (first, rest) = written.split_first()?;
+        let binding = self.models.import(first)?;
+        let root = binding.qualified.split("::").next().unwrap_or_default();
+        if !matches!(binding.target, item::Import::Module)
+            || crate::std_table::is_root(root)
+            || root == crate::std_facade::ROOT
+        {
+            return None;
+        }
+        let path = std::iter::once(binding.qualified.as_str())
+            .chain(rest.iter().map(ImmutableString::as_str))
+            .collect::<Vec<_>>()
+            .join("::");
+        let parsed = crate::host::path::Path::parse(&path).ok()?;
+        self.models.host.trait_header(&parsed)?;
+        Some(path)
+    }
+
+    /// The member the next tokens call, as `default` of `::default(..)`
+    /// or of `default(..)`, when a `(` follows it.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn member_call_ahead(&self) -> Option<ImmutableString> {
+        let mut ahead = self.input.clone();
+        let mut next = ahead.next();
+        if matches!(next, Some((Token::DoubleColon, _))) {
+            next = ahead.next();
+        }
+        let Some((Token::Identifier(member), _)) = next else {
+            return None;
+        };
+        matches!(ahead.next(), Some((Token::LeftParen | Token::Unit, _)))
+            .then(|| ImmutableString::from(member.as_str()))
+    }
+
+    /// The function `<T as Trait>::f(..)` or `Trait::f(..)` calls, of the
+    /// crate trait at `trait_path` whose `f` takes no `self`: the function
+    /// of `Self`'s impl, as rustc selects it. `Self` is the written
+    /// `self_ty`, else the type the call is expected to be. A crate type's
+    /// is the function the facades hold at the type, and a program type's
+    /// is its impl's. `None` when `Self` isn't known or its `f` takes
+    /// `self`.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn crate_trait_function(
+        &mut self,
+        self_ty: Option<&Ty>,
+        trait_path: &str,
+        member: &ImmutableString,
+    ) -> Option<CrateTraitFunction> {
+        let self_ty = match self_ty {
+            Some(self_ty) => self.inference.resolve(self_ty),
+            None => self.coercion_target()?,
+        };
+        match &self_ty {
+            Ty::Host { proof, .. } => {
+                let path = format!("{}::{member}", proof.definition.path());
+                let items: Box<[_]> = self.models.host_items(&path)?.into();
+                items
+                    .iter()
+                    .all(|item| matches!(item.kind(), crate::host::item::Kind::AssociatedFunction))
+                    .then(|| CrateTraitFunction::Host {
+                        dependency: self.models.item_owner(&path).cloned(),
+                        items,
+                    })
+            }
+            Ty::Script(id, _) => {
+                // The program's impl of this trait for the type, whose
+                // function of the trait's name is the one its methods give.
+                if !self.models.script_impls.iter().any(|implementation| {
+                    implementation.path.as_str() == trait_path
+                        && owner_id(&Ty::from_resolved(&implementation.owner)) == Some(*id)
+                }) {
+                    return None;
+                }
+                let trait_name = trait_path.rsplit("::").next().unwrap_or(trait_path);
+                let definition = self
+                    .models
+                    .trait_methods
+                    .get(&(*id, member.clone()))?
+                    .iter()
+                    .find(|method| {
+                        method.receiver().is_none()
+                            && method
+                                .trait_name()
+                                .is_some_and(|name| name.rsplit("::").next() == Some(trait_name))
+                    })?
+                    .clone();
+                Some(CrateTraitFunction::Script {
+                    self_ty: self_ty.clone(),
+                    definition: Box::new(definition),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// The call of `function` (`crate_trait_function`), read from its
+    /// `(`.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn call_crate_trait_function(
+        &mut self,
+        function: CrateTraitFunction,
+        member: ImmutableString,
+        owner_span: Span,
+        member_span: Span,
+    ) -> Result<ParsedExpr, Error> {
+        match function {
+            CrateTraitFunction::Host { items, dependency } => self.parse_host_function_or_item(
+                items,
+                dependency,
+                span(owner_span.start(), member_span.end()),
+            ),
+            CrateTraitFunction::Script {
+                self_ty,
+                definition,
+            } => self.parse_owner_function(self_ty, *definition, owner_span, member, member_span),
+        }
+    }
+
     /// `Trait::f(receiver, ..)` and `<T as Trait>::f(..)` once `::` is
     /// read: the trait's function `f`, for `self_ty` when written, else for
     /// the receiver argument's type, as Rust resolves a fully qualified
@@ -2333,4 +2456,20 @@ fn method_call_tokens(
 struct PathReceiver {
     tokens: Vec<(Token, Position)>,
     written: Span,
+}
+
+/// The function of `Self`'s impl a call of a crate trait's function
+/// without `self` calls (`Parser::crate_trait_function`).
+#[cfg(feature = "rust-import")]
+pub(super) enum CrateTraitFunction {
+    /// A crate type's, as the facades hold it at the type.
+    Host {
+        items: Box<[crate::host::item::Definition]>,
+        dependency: Option<crate::host::facade::Dependency>,
+    },
+    /// A program type's, of its impl of the trait.
+    Script {
+        self_ty: Ty,
+        definition: Box<method::Definition>,
+    },
 }

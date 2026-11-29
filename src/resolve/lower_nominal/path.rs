@@ -131,6 +131,24 @@ impl<'a> Parser<'a> {
     ) -> Result<ParsedExpr, Error> {
         let mut segments = vec![(first, first_span)];
         while matches!(self.peek(), Token::DoubleColon) {
+            // `theme::Base::default(mode)`, or `Base::default(mode)` after
+            // `use theme::Base;`: a crate trait's function without `self`,
+            // of the impl for the type the call is expected to be.
+            #[cfg(feature = "rust-import")]
+            if let Some(member) = self.member_call_ahead()
+                && let Some(trait_path) = self.crate_trait_path(
+                    &segments
+                        .iter()
+                        .map(|(name, _)| name.clone())
+                        .collect::<Vec<_>>(),
+                )
+                && let Some(function) = self.crate_trait_function(None, &trait_path, &member)
+            {
+                let trait_span = segments.last().map_or(first_span, |(_, span)| *span);
+                self.next();
+                let (_, member_span) = self.expect_member_name()?;
+                return self.call_crate_trait_function(function, member, trait_span, member_span);
+            }
             // `home::Shape::size(&x)`, `home::Shape::<i64>::convert(&x)`: a
             // crate trait's function through the trait's module path.
             if let [_, .., (last, last_span)] = &segments[..]

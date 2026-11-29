@@ -804,9 +804,12 @@ impl<'a> Parser<'a> {
         {
             return self.host_function_value(item.clone(), expression);
         }
+        // `Default::default` takes nothing: a crate trait's `default(mode)`,
+        // as iced's `theme::Base`'s, is no claim the type is `Default`.
         let default = items.iter().all(|item| {
             item.kind() == crate::host::item::Kind::AssociatedFunction
                 && item.path_ref().name() == "default"
+                && item.signature().parameters().is_empty()
         });
         let value = self.parse_host_function(items, owner, expression)?;
         // `Seed::default()` exists only where the facade's type is `Default`,

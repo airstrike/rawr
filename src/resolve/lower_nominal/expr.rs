@@ -968,6 +968,24 @@ impl<'a> Parser<'a> {
                     Ty::UnsizedStr => Ty::Str,
                     self_ty => self_ty,
                 };
+                // `<Theme as theme::Base>::default(mode)`: a crate trait's
+                // function without `self`, of the written type's impl.
+                #[cfg(feature = "rust-import")]
+                if explicit.is_none()
+                    && !self.ufcs_trait(&trait_name)
+                    && let Some(member) = self.member_call_ahead()
+                    && let Some(trait_path) = self.crate_trait_path(&written)
+                    && let Some(function) =
+                        self.crate_trait_function(Some(&self_ty), &trait_path, &member)
+                {
+                    let (_, member_span) = self.expect_member_name()?;
+                    return self.call_crate_trait_function(
+                        function,
+                        member,
+                        trait_span,
+                        member_span,
+                    );
+                }
                 // `<B as io::Write>`: the std trait the path names, by the
                 // name the program knows it by.
                 if !through_crate

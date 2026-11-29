@@ -120,6 +120,16 @@ fn a_crate_types_methods_are_function_values() {
     );
 }
 
+/// A crate trait's function without `self`, as iced's
+/// `theme::Base::default`, called by the trait's path through a module
+/// binding takes `Self` from the expected type, and `<T as Trait>::f`
+/// takes the written type: a crate type and a program type that
+/// implements the crate's trait, as rustc selects the impl (#1033, #2067).
+#[test]
+fn a_crate_traits_function_without_self_is_for_the_expected_type() {
+    runs_as_cargo_does("based", "Dark Light Light true false\nDark Some(Dark)\n");
+}
+
 /// A crate's `pub use Alignment::Center;` re-exports the variant, as
 /// `iced::Center` is, and `use Enum::Variant;` imports one: each name is
 /// the variant in expressions and patterns.
