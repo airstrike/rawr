@@ -67,6 +67,11 @@ pub(crate) fn named_array_name(length: &str) -> String {
 /// type lifts (`I::Item: Display`). Rust spells no identifier with it.
 const PROJECTION_PARAMETER_PREFIX: &str = "__rawr_projection__";
 
+/// The trait of an associated type that a `where` bound writes without
+/// one (`T::Err: Debug`), which the resolver replaces with the bound that
+/// declares it (`resolve::Unwritten`). Rust spells no trait with it.
+pub(crate) const UNWRITTEN_TRAIT: &str = "?";
+
 /// The name of the parameter that stands for `<base as trait_name>::name`
 /// in a function whose `where` clause bounds it.
 pub(crate) fn projection_parameter(base: &str, trait_name: &str, name: &str) -> String {

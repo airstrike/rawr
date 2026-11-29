@@ -16481,3 +16481,243 @@ println!(\"{:?} {:?}\", v, w);
         "Vector { x: 4, y: 6 } Vector { x: 1.5, y: 2.5 }\n"
     );
 }
+
+/// iced's `fn run(self) where Self: 'static`.
+#[test]
+fn a_where_clause_bounds_self() {
+    let source = "struct A<P>(P);
+impl<P: Copy> A<P> { fn f(self) -> u8 where Self: 'static, P: Clone { 1 } }
+trait T { fn g(&self) -> u8 where Self: 'static { 2 } }
+impl<P> T for A<P> {}
+println!(\"{} {}\", A(1).f(), A(1).g());
+";
+    assert_eq!(printed(source), "1 2\n");
+}
+
+/// futures' `where K::Owned: 'static` and a `where` bound on a type that
+/// is no parameter.
+#[test]
+fn a_where_clause_bounds_a_projection() {
+    let source = "fn f<K: ToOwned + ?Sized>(k: &K) -> usize where K::Owned: 'static { let _ = k.to_owned(); 1 }
+fn g<I: Iterator>(i: I) -> usize where I::Item: Copy + 'static { i.count() }
+println!(\"{} {}\", f(\"a\"), g([1u8, 2].into_iter()));
+";
+    assert_eq!(printed(source), "1 2\n");
+}
+
+/// A `where` bound on an associated type that names no trait
+/// (`T::Output: Debug`) bounds the associated type of the one bound that
+/// declares it, as std's declarations in the std table say (D711):
+/// `SliceIndex`'s `Output` beside `Clone`, `IntoFuture`'s `IntoFuture`
+/// and `ToOwned`'s `Owned`. Neither `Clone` nor `Copy` declares `Item`.
+#[test]
+fn a_where_clause_finds_its_associated_types_trait_in_the_std_table() {
+    let source = "use std::future::IntoFuture;
+fn f<T: Clone + std::slice::SliceIndex<[u8]>>(_: T) -> usize where T::Output: std::fmt::Debug { 1 }
+fn g<F: IntoFuture + Clone>(_: F) -> usize where F::IntoFuture: Clone { 2 }
+fn h<K: ToOwned + ?Sized>(_: &K) -> usize where K::Owned: Clone + 'static { 3 }
+println!(\"{} {}\", f(0usize), h(\"a\"));
+";
+    assert_eq!(printed(source), "1 3\n");
+    let error = rejected("fn f<T: Clone + Copy>(_: T) -> usize where T::Item: Copy { 1 } f(1)");
+    assert!(error.contains("Unknown member 'T::Item'"), "{error}");
+}
+
+/// futures-util's `delegate_async_write!();` in an impl body.
+#[test]
+fn a_macro_call_expands_in_an_impl_body() {
+    let source = "macro_rules! getter { ($name:ident) => { fn $name(&self) -> u8 { self.0 } } }
+struct S(u8);
+impl S { getter!(get); getter! { other } }
+println!(\"{} {}\", S(5).get(), S(5).other());
+";
+    assert_eq!(printed(source), "5 5\n");
+}
+
+/// lru's `#![allow(..)]` at the head of an impl body.
+#[test]
+fn an_inner_attribute_opens_an_impl_body() {
+    let source = "struct S;
+impl S {
+    #![allow(unused)]
+    fn f(&self) -> u8 { 1 }
+}
+trait T {
+    #![allow(unused)]
+    fn g(&self) -> u8 { 2 }
+}
+impl T for S { #![allow(unused)] }
+println!(\"{} {}\", S.f(), S.g());
+";
+    assert_eq!(printed(source), "1 2\n");
+}
+
+/// wgpu's `async fn` in a trait: it parses as an inherent one does.
+#[test]
+fn an_async_function_in_a_trait_parses() {
+    assert_eq!(
+        run("trait T { async fn go(&self) -> i64; } pub fn run() -> i64 { 0 } run()"),
+        0
+    );
+    assert_eq!(
+        run("trait T { async fn go(&self) -> i64 { 1 } } pub fn run() -> i64 { 0 } run()"),
+        0
+    );
+    // An impl's body is a future, which a program without the core's
+    // future has none of, as an inherent `async fn`'s is.
+    let error = rejected(
+        "trait T { async fn go(&self) -> i64; } struct S; \
+         impl T for S { async fn go(&self) -> i64 { 1 } } pub fn run() -> i64 { 0 } run()",
+    );
+    assert!(error.contains("`async` is not supported"), "{error}");
+}
+
+/// softbuffer's `type Item<'a> where Self: 'a;`, a generic associated
+/// type's `where` clause, in a trait and in an impl.
+#[test]
+fn an_associated_type_takes_a_where_clause() {
+    let source = "trait Lend { type Item<'a> where Self: 'a; fn first(&self) -> Option<Self::Item<'_>>; }
+struct V(Vec<u8>);
+impl Lend for V { type Item<'a> = &'a u8 where Self: 'a; fn first(&self) -> Option<&u8> { self.0.first() } }
+println!(\"{:?}\", V(vec![1]).first());
+";
+    assert_eq!(printed(source), "Some(1)\n");
+}
+
+/// slotmap's `union SlotUnion<T> { .. }`: a `union` item parses, and
+/// Rawr refuses it by name, not as a syntax error.
+#[test]
+fn a_union_item_parses_and_is_refused_by_name() {
+    for source in [
+        "union U { a: u32, b: f32 } pub fn run() -> i64 { 0 } run()",
+        "union U<T: Copy> where T: Clone { a: T, b: u32 } pub fn run() -> i64 { 0 } run()",
+        "#[repr(C)] pub union U { a: u32 } pub fn run() -> i64 { 0 } run()",
+    ] {
+        let error = rejected(source);
+        assert!(error.contains("a `union` is not supported"), "{error}");
+    }
+    // `union` names a variable or a function, as in Rust.
+    assert_eq!(
+        run("fn union(n: i64) -> i64 { n } pub fn run() -> i64 { union(2) } run()"),
+        2
+    );
+    assert_eq!(run("pub fn run() -> i64 { let union = 3; union } run()"), 3);
+}
+
+/// `self: Self`, `self: &'a Self` and `self: &mut Self` are the receivers
+/// `self`, `&'a self` and `&mut self`, as rustc reads them.
+#[test]
+fn a_typed_self_receiver_of_self_or_a_reference_is_its_plain_receiver() {
+    let source = "struct S(u8);
+impl S {
+    fn owned(self: Self) -> u8 { self.0 }
+    fn moved(mut self: Self) -> u8 { self.0 += 1; self.0 }
+    fn shared<'a>(self: &'a Self) -> &'a u8 { &self.0 }
+    fn bump(self: &mut Self) { self.0 += 2; }
+}
+let mut s = S(3);
+s.bump();
+println!(\"{} {} {} {}\", s.shared(), S(1).owned(), S(1).moved(), s.0);
+";
+    assert_eq!(printed(source), "5 1 2 5\n");
+}
+
+/// futures' `self: Pin<&mut Self>` and `self: Box<Self>`, `self: Rc<Self>`
+/// or `self: Arc<Self>`: a receiver of a pointer parses and is refused by
+/// its pointer's name, not as a syntax error.
+#[test]
+fn a_pointer_self_receiver_is_refused_by_name() {
+    for (pointer, ty) in [
+        ("Box", "Box<Self>"),
+        ("Rc", "std::rc::Rc<Self>"),
+        ("Arc", "std::sync::Arc<Self>"),
+        ("Pin", "std::pin::Pin<&mut Self>"),
+    ] {
+        let error = rejected(&format!(
+            "struct S; impl S {{ fn get(self: {ty}) -> i64 {{ 1 }} }} pub fn run() -> i64 {{ 0 }} run()"
+        ));
+        assert!(
+            error.contains(&format!(
+                "a `self: {pointer}<..>` receiver is not supported"
+            )),
+            "{error}"
+        );
+    }
+}
+
+/// harfrust's `<() as Pick<8>>::T`: a qualified path's self type is `()`
+/// or a tuple. It parses, and its projection is refused as one on a type
+/// that is no parameter or script type, not as a syntax error.
+#[test]
+fn a_qualified_path_takes_the_unit_type() {
+    for source in [
+        "trait Pick<const N: usize> { type T; } impl Pick<8> for () { type T = u8; }
+         fn small() -> <() as Pick<8>>::T { 3 } pub fn run() -> i64 { 0 } run()",
+        "trait Pick { type T; } impl Pick for (u8, i64) { type T = i64; }
+         fn wide(x: <(u8, i64) as Pick>::T) -> i64 { x } pub fn run() -> i64 { wide(4) } run()",
+    ] {
+        let error = rejected(source);
+        assert!(
+            error.contains("an associated type of a type other than a generic parameter"),
+            "{error}"
+        );
+    }
+}
+
+/// futures-util's `Result<<T as Tr>::A, ..>`: `<<` opens a qualified path
+/// in an item's generic arguments (#2066).
+#[test]
+fn a_double_angle_opens_a_qualified_path_in_generic_arguments() {
+    let source = "trait Tr { type A; }
+struct S;
+impl Tr for S { type A = u16; }
+fn f<T: Tr>(r: Option<<T as Tr>::A>) -> bool { r.is_some() }
+fn g(r: Result<<S as Tr>::A, ()>) -> Result<<S as Tr>::A, ()> { r }
+println!(\"{:?} {} {}\", g(Ok(3)), f::<S>(Some(2)), 1 << 2);
+";
+    assert_eq!(printed(source), "Ok(3) true 4\n");
+    // `<<T as Tr>::A as Tr>::A` parses, and its nested projection is refused
+    // by name.
+    let error = rejected(
+        "trait Tr { type A: Tr; } fn h<T: Tr>(x: <<T as Tr>::A as Tr>::A) {} \
+         pub fn run() -> i64 { 0 } run()",
+    );
+    assert!(error.contains("a qualified path other than"), "{error}");
+}
+
+/// naga's `impl Iterator<Item = u8> + Clone`: a second non-auto trait in
+/// an `impl` type.
+#[test]
+fn an_impl_type_takes_a_second_trait() {
+    let source =
+        "fn pairs(x: impl Iterator<Item = u8> + Clone) -> usize { x.clone().count() + x.count() }
+fn evens() -> impl Iterator<Item = u8> + Clone { [2u8, 4].into_iter() }
+println!(\"{} {}\", pairs([1u8, 2].into_iter()), evens().count());
+";
+    assert_eq!(printed(source), "4 2\n");
+    // A trait object adds only auto traits, as in Rust (E0225).
+    let error = rejected(
+        "fn f(_: Box<dyn Iterator<Item = i64> + Clone>) {} pub fn run() -> i64 { 0 } run()",
+    );
+    assert!(error.contains("E0225"), "{error}");
+}
+
+/// iced's `f: impl AsyncFnOnce(Sender<T>)`: an async function trait is
+/// the function type whose output is `impl Future<Output = T>`, as rustc
+/// reads it, which a program without the core's future has none of.
+#[test]
+fn an_async_function_trait_parses() {
+    for ty in [
+        "impl AsyncFnOnce(i64) -> i64",
+        "impl AsyncFn()",
+        "&dyn AsyncFnMut(i64)",
+    ] {
+        let error = rejected(&format!(
+            "fn go(f: {ty}) -> i64 {{ 0 }} pub fn run() -> i64 {{ 0 }} run()"
+        ));
+        assert!(
+            error.contains("cannot find trait `Future` in this scope"),
+            "{error}"
+        );
+    }
+}

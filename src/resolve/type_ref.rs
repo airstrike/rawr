@@ -867,7 +867,7 @@ fn resolve_path(
         // bounds' traits may end alike (`text::Catalog` and
         // `container::Catalog`); a program's trait by its name.
         let trait_name = match &segments[index].arguments[..] {
-            [item::type_ref::Argument::Type(item::type_ref::Type::Path(path))] => {
+            [item::type_ref::Argument::Type(item::type_ref::Type::Path(path)), ..] => {
                 let written = path
                     .segments
                     .iter()
@@ -891,20 +891,31 @@ fn resolve_path(
                 source: span,
             });
         };
-        let base = resolve_path(
-            item::type_ref::Path {
-                segments: segments[..index].to_vec().into_boxed_slice(),
-                span: Span::new(span.start(), segments[index].span.start()),
-                global: parsed.global,
-            },
-            types,
-            host,
-            #[cfg(feature = "rust-import")]
-            native,
-        )?;
+        // `<() as Pick<8>>::T`: a self type that is no path is the `as`
+        // segment's second argument, and no segment comes before it.
+        let base = match &segments[index].arguments[..] {
+            [_, item::type_ref::Argument::Type(base)] if index == 0 => resolve(
+                base.clone(),
+                types,
+                host,
+                #[cfg(feature = "rust-import")]
+                native,
+            )?,
+            _ => Type::Path(resolve_path(
+                item::type_ref::Path {
+                    segments: segments[..index].to_vec().into_boxed_slice(),
+                    span: Span::new(span.start(), segments[index].span.start()),
+                    global: parsed.global,
+                },
+                types,
+                host,
+                #[cfg(feature = "rust-import")]
+                native,
+            )?),
+        };
         return Ok(Path {
             name: last.name.text.clone(),
-            target: Target::Projection(Box::new(Type::Path(base)), Some(trait_name)),
+            target: Target::Projection(Box::new(base), Some(trait_name)),
             arguments: Box::default(),
             span,
         });

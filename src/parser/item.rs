@@ -525,6 +525,14 @@ fn parse_items_in(
                 if depth == 0
                     && boundary
                     && let Some((Token::Identifier(name), position)) = &token
+                    && name.as_str() == "union"
+                    && matches!(input.peek(), Some((Token::Identifier(_), _)))
+                {
+                    return Err(union_unsupported(*position));
+                }
+                if depth == 0
+                    && boundary
+                    && let Some((Token::Identifier(name), position)) = &token
                     && matches!(input.peek(), Some((Token::Bang | Token::DoubleColon, _)))
                 {
                     let start = (Token::Identifier(name.clone()), *position);
@@ -721,51 +729,10 @@ fn expand_items(
     path: Vec<(Token, Position)>,
 ) -> ParseResult<(Option<ParsedItems>, Span)> {
     let at = path[0].1;
-    // The expansion reads the name, `!` and the delimited tokens.
-    let mut call = vec![path.last().cloned().expect("a path has a name")];
-    call.push(input.next().expect("peeked `!`"));
-    let (open, position) = input.next().expect("token streams always end with EOF");
-    let braced = matches!(open, Token::LeftBrace | Token::MapStart);
-    if !matches!(
-        open,
-        Token::LeftBrace | Token::MapStart | Token::LeftParen | Token::LeftBracket | Token::Unit
-    ) {
-        return Err(unexpected(
-            format!("expected one of `(`, `[`, or `{{`, found {}", found(&open)),
-            "expected one of `(`, `[`, or `{`",
-            None,
-            &open,
-            position,
-        ));
-    }
-    // The lexer reads `()` as one token, a group already closed, which
-    // ends the call `lay_out` reads.
-    let mut depth = usize::from(open != Token::Unit);
-    let mut end = if open == Token::Unit {
-        after(position, 1)
-    } else {
-        position
-    };
-    call.push((open, position));
-    while depth > 0 {
-        let (token, position) = input.next().expect("token streams always end with EOF");
-        match &token {
-            Token::LeftBrace | Token::LeftParen | Token::LeftBracket | Token::MapStart => {
-                depth += 1;
-            }
-            Token::RightBrace | Token::RightParen | Token::RightBracket => depth -= 1,
-            Token::EOF => {
-                return Err(PERR::MissingToken(
-                    Token::RightBrace.into(),
-                    "to close a macro call".into(),
-                )
-                .into_err(position));
-            }
-            Token::LexError(error) => return Err(error.clone().into_err(position)),
-            _ => {}
-        }
-        end = position;
-        call.push((token, position));
+    let (call, braced) = read_call(input, path)?;
+    let mut end = call.last().expect("a call has its delimiters").1;
+    if matches!(call.last(), Some((Token::Unit, _))) {
+        end = after(end, 1);
     }
     if !braced {
         match input.peek() {
@@ -793,6 +760,56 @@ fn expand_items(
         return Ok((None, span));
     }
     Ok((Some((items, masked)), span))
+}
+
+/// The tokens of the macro call at `path`, read from its `!` through its
+/// closing delimiter: the call's last name, `!` and the delimited tokens,
+/// and whether its delimiters are braces.
+fn read_call(
+    input: &mut TokenStream,
+    path: Vec<(Token, Position)>,
+) -> ParseResult<(Vec<(Token, Position)>, bool)> {
+    // The expansion reads the name, `!` and the delimited tokens.
+    let mut call = vec![path.last().cloned().expect("a path has a name")];
+    call.push(input.next().expect("peeked `!`"));
+    let (open, position) = input.next().expect("token streams always end with EOF");
+    let braced = matches!(open, Token::LeftBrace | Token::MapStart);
+    if !matches!(
+        open,
+        Token::LeftBrace | Token::MapStart | Token::LeftParen | Token::LeftBracket | Token::Unit
+    ) {
+        return Err(unexpected(
+            format!("expected one of `(`, `[`, or `{{`, found {}", found(&open)),
+            "expected one of `(`, `[`, or `{`",
+            None,
+            &open,
+            position,
+        ));
+    }
+    // The lexer reads `()` as one token, a group already closed, which
+    // ends the call `lay_out` reads.
+    let mut depth = usize::from(open != Token::Unit);
+    call.push((open, position));
+    while depth > 0 {
+        let (token, position) = input.next().expect("token streams always end with EOF");
+        match &token {
+            Token::LeftBrace | Token::LeftParen | Token::LeftBracket | Token::MapStart => {
+                depth += 1;
+            }
+            Token::RightBrace | Token::RightParen | Token::RightBracket => depth -= 1,
+            Token::EOF => {
+                return Err(PERR::MissingToken(
+                    Token::RightBrace.into(),
+                    "to close a macro call".into(),
+                )
+                .into_err(position));
+            }
+            Token::LexError(error) => return Err(error.clone().into_err(position)),
+            _ => {}
+        }
+        call.push((token, position));
+    }
+    Ok((call, braced))
 }
 
 /// `[T; N]` naming a crate `const N: usize = 3;` reads as `[T; 3]`, as rustc
@@ -1457,10 +1474,15 @@ fn parse_enabled_item(
             false,
         )
         .map(crate::item::Parsed::Function),
-        (Token::Reserved(text), _) if text.as_str() == "async" => {
-            parse_async_function(input, tokenizer_control, attributes, visibility, start)
-                .map(crate::item::Parsed::Function)
-        }
+        (Token::Reserved(text), _) if text.as_str() == "async" => parse_async_function(
+            input,
+            tokenizer_control,
+            attributes,
+            visibility,
+            start,
+            false,
+        )
+        .map(crate::item::Parsed::Function),
         (Token::Const, _) => {
             input.next();
             parse_const_item(input, tokenizer_control, attributes, visibility, start)
@@ -1468,12 +1490,25 @@ fn parse_enabled_item(
         (Token::Reserved(text), _) if text.as_str() == "static" => {
             parse_static(input, attributes, visibility, start)
         }
+        (Token::Identifier(name), position) if name.as_str() == "union" => {
+            Err(union_unsupported(*position))
+        }
         (_, position) => Err(PERR::MissingToken(
             "item".into(),
             "after item attributes or visibility".into(),
         )
         .into_err(*position)),
     }
+}
+
+/// A `union` item, whose fields share one place that Rawr's values have
+/// no layout for: it is refused by name where it is declared.
+fn union_unsupported(position: Position) -> crate::ParseError {
+    PERR::BadInput(crate::LexError::ImproperSymbol(
+        "union".into(),
+        "a `union` is not supported in Rawr yet".into(),
+    ))
+    .into_err(position)
 }
 
 /// `macro_rules! name { .. }`, or with `(..);` or `[..];`, checked as
@@ -2827,7 +2862,7 @@ fn parse_struct(
     if matches!(input.peek(), Some((Token::SemiColon, _))) {
         let semicolon = expect(input, Token::SemiColon, "to terminate a unit struct")?;
         let end = after(semicolon, 1);
-        let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others)?;
+        let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others);
         return Ok(crate::item::Struct {
             header: crate::item::Header {
                 attributes,
@@ -2886,7 +2921,7 @@ fn parse_struct(
         )?;
         let semicolon = expect(input, Token::SemiColon, "to terminate a tuple struct")?;
         let end = after(semicolon, 1);
-        let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others)?;
+        let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others);
         return Ok(crate::item::Struct {
             header: crate::item::Header {
                 attributes,
@@ -2930,7 +2965,7 @@ fn parse_struct(
 
     let close = expect(input, Token::RightBrace, "to close a struct")?;
     let end = after(close, 1);
-    let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others)?;
+    let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others);
 
     Ok(crate::item::Struct {
         header: crate::item::Header {
@@ -2995,7 +3030,7 @@ fn parse_enum(
         &mut lifetimes,
         Some(&mut others),
     )?;
-    let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others)?;
+    let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others);
     let open = expect(input, Token::LeftBrace, "after an enum name")?;
     let header_end = after(open, 1);
     let mut variants = Vec::new();
@@ -3163,75 +3198,13 @@ fn parse_impl(
         &mut lifetimes,
         Some(&mut others),
     )?;
-    lift_where_bounds(&mut generics, &mut lifetimes, others)?;
+    lift_where_bounds(&mut generics, &mut lifetimes, others);
     let open = expect(input, Token::LeftBrace, "after an impl owner")?;
     let header_end = after(open, 1);
     let mut functions = Vec::new();
     let mut associated = Vec::new();
-
-    while !matches!(input.peek(), Some((Token::RightBrace, _))) {
-        {
-            let (attributes, visibility, function_start) = parse_leading(input)?;
-            if cfg_disabled(&attributes) {
-                skip_item(input)?;
-                continue;
-            }
-
-            // `type Output = i64;`
-            if is_associated_type(input) {
-                input.next();
-                let name = parse_name(input, "after 'type'")?;
-                // `type Class<'a> = StyleFn<'a, Self>;`: a generic associated
-                // type's lifetimes, which Rawr erases as every lifetime.
-                skip_associated_lifetimes(input)?;
-                expect(input, Token::Equals, "after an associated type name")?;
-                let ty = parse_type(input)?;
-                expect(input, Token::SemiColon, "after an associated type")?;
-                associated.push((name, ty));
-                continue;
-            }
-            if matches!(input.peek(), Some((Token::Fn, _))) {
-                functions.push(parse_function(
-                    input,
-                    tokenizer_control,
-                    attributes,
-                    visibility,
-                    function_start,
-                    false,
-                )?);
-                continue;
-            }
-            if matches!(input.peek(), Some((Token::Reserved(text), _)) if text.as_str() == "async")
-            {
-                functions.push(parse_async_function(
-                    input,
-                    tokenizer_control,
-                    attributes,
-                    visibility,
-                    function_start,
-                )?);
-                continue;
-            }
-            if matches!(input.peek(), Some((Token::Const, _))) {
-                functions.push(parse_associated_const(
-                    input,
-                    tokenizer_control,
-                    attributes,
-                    visibility,
-                    function_start,
-                    false,
-                )?);
-                continue;
-            }
-        }
-
-        let position = input.peek().expect("token streams always end with EOF").1;
-        return Err(PERR::MissingToken(
-            "fn".into(),
-            "for an associated function inside an impl block".into(),
-        )
-        .into_err(position));
-    }
+    skip_body_inner_attributes(input)?;
+    parse_impl_items(input, tokenizer_control, &mut functions, &mut associated)?;
 
     let close = expect(input, Token::RightBrace, "to close an impl block")?;
     let end = after(close, 1);
@@ -3278,6 +3251,178 @@ fn parse_impl(
         associated: associated.into_boxed_slice(),
         span: Span::new(start, end),
     })
+}
+
+/// The associated items of an impl body, through its `}` or the end of
+/// a macro's expansion laid out in it.
+fn parse_impl_items(
+    input: &mut TokenStream,
+    tokenizer_control: &TokenizerControl,
+    functions: &mut Vec<crate::item::Function>,
+    associated: &mut Vec<(crate::item::Name, type_ref::Type)>,
+) -> ParseResult<()> {
+    while !matches!(input.peek(), Some((Token::RightBrace | Token::EOF, _))) {
+        {
+            let (attributes, visibility, function_start) = parse_leading(input)?;
+            if cfg_disabled(&attributes) {
+                skip_item(input)?;
+                continue;
+            }
+
+            // `type Output = i64;`
+            if is_associated_type(input) {
+                input.next();
+                let name = parse_name(input, "after 'type'")?;
+                // `type Class<'a> = StyleFn<'a, Self>;`: a generic associated
+                // type's lifetimes, which Rawr erases as every lifetime.
+                skip_associated_lifetimes(input)?;
+                skip_associated_where(input)?;
+                expect(input, Token::Equals, "after an associated type name")?;
+                let ty = parse_type(input)?;
+                skip_associated_where(input)?;
+                expect(input, Token::SemiColon, "after an associated type")?;
+                associated.push((name, ty));
+                continue;
+            }
+            if matches!(input.peek(), Some((Token::Fn, _))) {
+                functions.push(parse_function(
+                    input,
+                    tokenizer_control,
+                    attributes,
+                    visibility,
+                    function_start,
+                    false,
+                )?);
+                continue;
+            }
+            if matches!(input.peek(), Some((Token::Reserved(text), _)) if text.as_str() == "async")
+            {
+                functions.push(parse_async_function(
+                    input,
+                    tokenizer_control,
+                    attributes,
+                    visibility,
+                    function_start,
+                    false,
+                )?);
+                continue;
+            }
+            // `delegate_x!();`: a call of the program's own macro, whose
+            // expansion's items are the impl's.
+            if attributes.is_empty()
+                && visibility.is_none()
+                && let Some((Token::Identifier(_), _)) = input.peek()
+            {
+                let first = input.next().expect("peeked a name");
+                let Some(path) = call_path(input, first) else {
+                    return Err(PERR::MissingToken(
+                        "fn".into(),
+                        "for an associated function inside an impl block".into(),
+                    )
+                    .into_err(function_start));
+                };
+                expand_impl_items(input, path, functions, associated)?;
+                continue;
+            }
+            if matches!(input.peek(), Some((Token::Const, _))) {
+                functions.push(parse_associated_const(
+                    input,
+                    tokenizer_control,
+                    attributes,
+                    visibility,
+                    function_start,
+                    false,
+                )?);
+                continue;
+            }
+        }
+
+        let position = input.peek().expect("token streams always end with EOF").1;
+        return Err(PERR::MissingToken(
+            "fn".into(),
+            "for an associated function inside an impl block".into(),
+        )
+        .into_err(position));
+    }
+    Ok(())
+}
+
+/// The call at `path` of a macro where an impl's item goes, read through
+/// its closing delimiter and the `;` after a call in parentheses or
+/// brackets: the program's own macro's expansion is read as the impl's
+/// items, as rustc expands it there.
+fn expand_impl_items(
+    input: &mut TokenStream,
+    path: Vec<(Token, Position)>,
+    functions: &mut Vec<crate::item::Function>,
+    associated: &mut Vec<(crate::item::Name, type_ref::Type)>,
+) -> ParseResult<()> {
+    let at = path[0].1;
+    let own = match path.as_slice() {
+        [(Token::Identifier(name), _)] => super::item_macro::lookup(name.as_str()),
+        [(Token::Identifier(first), _), _, (Token::Identifier(name), _)]
+            if first.as_str() == "crate" =>
+        {
+            super::item_macro::lookup(name.as_str())
+        }
+        _ => None,
+    };
+    let Some(rules) = own else {
+        return Err(PERR::BadInput(crate::LexError::ImproperSymbol(
+            "!".into(),
+            "a call of a crate's macro inside an impl block is not supported in Rawr yet".into(),
+        ))
+        .into_err(at));
+    };
+    let (call, braced) = read_call(input, path)?;
+    if !braced {
+        expect(
+            input,
+            Token::SemiColon,
+            "after a macro call inside an impl block",
+        )?;
+    }
+    let Some((text, _)) = super::item_macro::lay_out(&rules, &call, "crate", false, false) else {
+        return Err(PERR::BadInput(crate::LexError::ImproperSymbol(
+            "!".into(),
+            format!(
+                "no rules of the macro `{}` expected these tokens",
+                rules.name()
+            ),
+        ))
+        .into_err(at));
+    };
+    // An error in the expansion is the call's, as rustc reports it there.
+    let at_call = |mut error: crate::ParseError| {
+        error.1 = at;
+        error
+    };
+    let engine = Engine::new_raw();
+    let inputs = [text.as_str()];
+    let (stream, control) = engine.lex(&inputs);
+    control.borrow_mut().rust = true;
+    let expansion = &mut stream.peekable();
+    super::item_macro::nested(|| {
+        parse_impl_items(expansion, &control, functions, associated)?;
+        expect(
+            expansion,
+            Token::EOF,
+            "after the items of a macro's expansion",
+        )
+    })
+    .map(|_| ())
+    .map_err(at_call)
+}
+
+/// Each inner attribute (`#![allow(..)]`) at the head of an impl's or a
+/// trait's body: a lint or documentation attribute, which Rawr ignores.
+fn skip_body_inner_attributes(input: &mut TokenStream) -> ParseResult<()> {
+    while matches!(input.peek(), Some((Token::Reserved(text), _)) if text.as_str() == "#!") {
+        input.next();
+        expect(input, Token::LeftBracket, "after '#!' in an attribute")?;
+        skip_to_attribute_end(input)?;
+    }
+    Ok(())
 }
 
 /// `type` starting an associated type item.
@@ -3416,6 +3561,7 @@ fn parse_trait(
     let mut associated = Vec::new();
     let mut associated_bounds = Vec::new();
     let mut associated_projections = Vec::new();
+    skip_body_inner_attributes(input)?;
 
     while !matches!(input.peek(), Some((Token::RightBrace, _))) {
         {
@@ -3440,6 +3586,7 @@ fn parse_trait(
                     Vec::new()
                 };
                 associated_projections.push(projections.into_boxed_slice());
+                skip_associated_where(input)?;
                 expect(
                     input,
                     Token::SemiColon,
@@ -3459,6 +3606,22 @@ fn parse_trait(
                     true,
                 )?;
                 // A required function's body span is its `;`.
+                provided.push(function.body_span.end() != after(function.body_span.start(), 1));
+                functions.push(function);
+                continue;
+            }
+            // `async fn connect(&self) -> T;`: a function whose output is
+            // `impl Future<Output = T>`, as an inherent one is.
+            if matches!(input.peek(), Some((Token::Reserved(text), _)) if text.as_str() == "async")
+            {
+                let function = parse_async_function(
+                    input,
+                    tokenizer_control,
+                    attributes,
+                    visibility,
+                    function_start,
+                    true,
+                )?;
                 provided.push(function.body_span.end() != after(function.body_span.start(), 1));
                 functions.push(function);
                 continue;
@@ -3549,6 +3712,7 @@ fn parse_async_function(
     attributes: Box<[crate::item::Attribute]>,
     visibility: Option<crate::item::Visibility>,
     start: Position,
+    declaration: bool,
 ) -> ParseResult<crate::item::Function> {
     let (_, at) = input.next().expect("the caller peeked `async`");
     let mut function = parse_function(
@@ -3557,7 +3721,7 @@ fn parse_async_function(
         attributes,
         visibility,
         start,
-        false,
+        declaration,
     )?;
     let keyword = token_span(at, "async");
     let output = function
@@ -3682,6 +3846,12 @@ fn parse_function_rest(
                     let span = token_span(*position, "self");
                     input.next();
                     receiver = Some(crate::item::Receiver::Owned(span));
+                    if matches!(input.peek(), Some((Token::Colon, _))) {
+                        input.next();
+                        let typed = typed_receiver(parse_type(input)?, span.start(), false)?;
+                        receiver = Some(typed.0);
+                        receiver_lifetime = typed.1;
+                    }
                 }
                 (Token::Mut, position) => {
                     // `mut self`, or a `mut name` parameter.
@@ -3694,6 +3864,12 @@ fn parse_function_rest(
                         let span = Span::new(start, after(*position, 4));
                         input.next();
                         receiver = Some(crate::item::Receiver::OwnedMutable(span));
+                        if matches!(input.peek(), Some((Token::Colon, _))) {
+                            input.next();
+                            let typed = typed_receiver(parse_type(input)?, start, true)?;
+                            receiver = Some(typed.0);
+                            receiver_lifetime = typed.1;
+                        }
                     } else {
                         let name = parse_name(input, "as a function parameter")?;
                         let pattern = crate::item::ParameterPattern::Binding {
@@ -3772,7 +3948,7 @@ fn parse_function_rest(
         Subject::SizedSelf(span) => Some(span),
         _ => None,
     });
-    lift_where_bounds(&mut generics, &mut lifetimes, others)?;
+    lift_where_bounds(&mut generics, &mut lifetimes, others);
     lift_impl_parameters(&mut generics, &mut parameters);
     erase_fn_bounds(
         &mut generics,
@@ -3856,6 +4032,18 @@ fn skip_associated_lifetimes(input: &mut TokenStream) -> ParseResult<()> {
         .into_err(position)),
         _ => Ok(()),
     }
+}
+
+/// A generic associated type's `where Self: 'a`: outlives bounds on the
+/// lifetimes Rawr erases, and on `Self`, which Rawr reads none of.
+fn skip_associated_where(input: &mut TokenStream) -> ParseResult<()> {
+    parse_where_with(
+        input,
+        &mut [],
+        None,
+        &mut crate::item::Lifetimes::default(),
+        None,
+    )
 }
 
 fn parse_generics(
@@ -4193,6 +4381,14 @@ fn parse_where_with(
             _ => {
                 if let Some(others) = others.as_deref_mut() {
                     let subject = match associated_of(&predicate, generics) {
+                        // `K::Owned: 'static`: an outlives bound on an
+                        // associated type, whose lifetimes Rawr erases.
+                        Some(_) if bounds.is_empty() && projections.is_empty() => {
+                            if matches!(input.peek(), Some((Token::Comma, _))) {
+                                input.next();
+                            }
+                            continue;
+                        }
                         Some((base, trait_name, name)) => Some(Subject::Associated {
                             base,
                             trait_name,
@@ -4264,6 +4460,19 @@ fn parse_where_with(
                 projections,
                 lifetimes: bounded,
             });
+            if matches!(input.peek(), Some((Token::Comma, _))) {
+                input.next();
+            }
+            continue;
+        }
+        // A method's `where Self: 'static` (iced's `Application::run`): an
+        // outlives bound on the impl's own type, which names no lifetime
+        // parameter of the method's to bound.
+        if name.text == "Self"
+            && self_bounds.is_none()
+            && projections.is_empty()
+            && bounds.iter().all(is_auto_trait)
+        {
             if matches!(input.peek(), Some((Token::Comma, _))) {
                 input.next();
             }
@@ -4430,46 +4639,6 @@ fn associated_of(
         .then(|| (base.name.clone(), trait_name, name.name.clone()))
 }
 
-/// The associated types std's trait `name` declares, or None for a trait
-/// that isn't std's: `Item` of `Iterator`.
-fn std_associated_types(name: &str) -> Option<&'static [&'static str]> {
-    Some(match name {
-        "Iterator" | "DoubleEndedIterator" | "ExactSizeIterator" => &["Item"],
-        "IntoIterator" => &["Item", "IntoIter"],
-        "Deref" => &["Target"],
-        "Add" | "Sub" | "Mul" | "Div" | "Rem" | "Neg" | "Not" | "BitAnd" | "BitOr" | "BitXor"
-        | "Shl" | "Shr" | "Index" | "Future" | "IntoFuture" => &["Output"],
-        "FromStr" => &["Err"],
-        "TryFrom" | "TryInto" => &["Error"],
-        "Clone" | "Copy" | "Debug" | "Display" | "PartialEq" | "Eq" | "PartialOrd" | "Ord"
-        | "Hash" | "Default" | "Sized" | "Send" | "Sync" | "Unpin" | "AsRef" | "AsMut" | "From"
-        | "Into" | "Borrow" | "BorrowMut" | "ToString" | "ToOwned" | "Error" => &[],
-        _ => return None,
-    })
-}
-
-/// The trait among `generic`'s bounds that declares its associated type
-/// `name`, as rustc finds `I::Item`: a std trait that declares it, else
-/// the one other trait, which may.
-fn associated_owner(
-    generic: &crate::item::GenericParam,
-    name: &crate::item::Name,
-) -> Option<crate::item::Name> {
-    let mut maybe = Vec::new();
-    for bound in &generic.bounds {
-        let last = &bound.segments.last()?.name;
-        match std_associated_types(&last.text) {
-            Some(declared) if declared.contains(&name.text.as_str()) => return Some(last.clone()),
-            Some(_) => {}
-            None => maybe.push(last),
-        }
-    }
-    match maybe[..] {
-        [owner] => Some(owner.clone()),
-        _ => None,
-    }
-}
-
 /// Each of a function's `where` bounds on a type other than its parameters,
 /// as a parameter of its own, lifted as an argument-position `impl Trait`
 /// is, which the bounds bound.
@@ -4477,14 +4646,17 @@ fn associated_owner(
 /// An associated type of a parameter (`I::Item: Display`) is the parameter
 /// that the equality `I: IntoIterator<Item = ..>` fixes
 /// (`type_ref::projection_parameter`), or the parameter an equality already
-/// names (`I: Iterator<Item = T>`). Any other type (`Vec<T>: Debug`) is a
-/// parameter fixed to it (`fixed`), which each call checks the bounds of and
-/// the body assumes, as rustc reads the clause.
+/// names (`I: Iterator<Item = T>`). Its trait is the one the path writes,
+/// else an iterator bound's for `Item`, which rawr's iterator type stands
+/// for, else [`type_ref::UNWRITTEN_TRAIT`], which the resolver replaces.
+/// Any other type (`Vec<T>: Debug`) is a parameter fixed to it (`fixed`),
+/// which each call checks the bounds of and the body assumes, as rustc
+/// reads the clause.
 fn lift_where_bounds(
     generics: &mut Vec<crate::item::GenericParam>,
     lifetimes: &mut crate::item::Lifetimes,
     bounded: Vec<WhereBound>,
-) -> ParseResult<()> {
+) {
     let mut outlives = lifetimes.bounds.to_vec();
     for bound in bounded {
         let parameter = match bound.subject {
@@ -4492,7 +4664,18 @@ fn lift_where_bounds(
                 base,
                 trait_name,
                 name,
-            } => associated_parameter(generics, &base, trait_name, &name)?,
+            } => {
+                // `T::Err: Debug` of `T: FromStr`: which of `T`'s bounds
+                // declares `Err` is the resolver's to find, as rustc
+                // resolves the bounds' paths (`resolve::Unwritten`).
+                let trait_name = trait_name
+                    .or_else(|| iterator_item(generics, &base, &name))
+                    .unwrap_or_else(|| crate::item::Name {
+                        text: type_ref::UNWRITTEN_TRAIT.into(),
+                        span: name.span,
+                    });
+                associated_parameter(generics, &base, trait_name, &name)
+            }
             Subject::Type(ty) => fixed_parameter(generics, ty),
             // `Self` is no parameter of the function's.
             Subject::SizedSelf(_) => continue,
@@ -4512,7 +4695,6 @@ fn lift_where_bounds(
         );
     }
     lifetimes.bounds = outlives.into_boxed_slice();
-    Ok(())
 }
 
 /// A type's `where` bounds on types other than its parameters (`struct
@@ -4523,10 +4705,41 @@ fn split_where_bounds(
     generics: &mut Vec<crate::item::GenericParam>,
     lifetimes: &mut crate::item::Lifetimes,
     bounded: Vec<WhereBound>,
-) -> ParseResult<Box<[crate::item::GenericParam]>> {
+) -> Box<[crate::item::GenericParam]> {
     let declared = generics.len();
-    lift_where_bounds(generics, lifetimes, bounded)?;
-    Ok(generics.split_off(declared).into_boxed_slice())
+    lift_where_bounds(generics, lifetimes, bounded);
+    generics.split_off(declared).into_boxed_slice()
+}
+
+/// The iterator trait among `generics`' bounds whose `Item` the parameter
+/// `base`'s `name` is, when `name` is `Item`: `Iterator` of `I: Iterator +
+/// Clone`. rawr's iterator type stands for that bound (`erase_fn_bounds`),
+/// and its item is the parameter it lifts.
+fn iterator_item(
+    generics: &[crate::item::GenericParam],
+    base: &crate::item::Name,
+    name: &crate::item::Name,
+) -> Option<crate::item::Name> {
+    if name.text != "Item" {
+        return None;
+    }
+    let generic = generics
+        .iter()
+        .find(|generic| generic.name.text == base.text)?;
+    Some(iterator_bound(generic)?.segments.last()?.name.clone())
+}
+
+/// `generic`'s bound by an iterator trait, bare or by its std path, which
+/// rawr's iterator type stands for: `Iterator` of `I: Iterator + Clone`.
+fn iterator_bound(generic: &crate::item::GenericParam) -> Option<&type_ref::Path> {
+    generic.bounds.iter().find(|bound| {
+        bound.segments.split_last().is_some_and(|(last, prefix)| {
+            iterator_trait(&last.name.text).is_some()
+                && prefix
+                    .iter()
+                    .all(|module| matches!(module.name.text.as_str(), "std" | "core" | "iter"))
+        })
+    })
 }
 
 /// The index in `generics` of the parameter that stands for the associated
@@ -4535,20 +4748,13 @@ fn split_where_bounds(
 fn associated_parameter(
     generics: &mut Vec<crate::item::GenericParam>,
     base: &crate::item::Name,
-    trait_name: Option<crate::item::Name>,
+    trait_name: crate::item::Name,
     name: &crate::item::Name,
-) -> ParseResult<usize> {
+) -> usize {
     let owner = generics
         .iter()
         .position(|generic| generic.name.text == base.text)
         .expect("`associated_of` finds a declared parameter");
-    let Some(trait_name) = trait_name.or_else(|| associated_owner(&generics[owner], name)) else {
-        return Err(PERR::MissingToken(
-            "a declared generic parameter".into(),
-            "for a `where` clause bound other than `Sized` or an auto trait".into(),
-        )
-        .into_err(name.span.start()));
-    };
     let named = generics[owner]
         .projections
         .iter()
@@ -4564,11 +4770,11 @@ fn associated_parameter(
                     .iter()
                     .position(|generic| generic.name.text == segment.name.text) =>
         {
-            Ok(index)
+            index
         }
         // `I: Iterator<Item = Vec<T>>, I::Item: Debug`: a bound on the type
         // the equality names.
-        Some(ty) => Ok(fixed_parameter(generics, ty)),
+        Some(ty) => fixed_parameter(generics, ty),
         None => {
             let text = type_ref::projection_parameter(&base.text, &trait_name.text, &name.text);
             let parameter = crate::item::Name {
@@ -4596,7 +4802,7 @@ fn associated_parameter(
                 constant: None,
                 fixed: None,
             });
-            Ok(generics.len() - 1)
+            generics.len() - 1
         }
     }
 }
@@ -5195,6 +5401,59 @@ fn missing_const_type(name: &crate::item::Name) -> crate::ParseError {
     .into_err(name.span.start())
 }
 
+/// The receiver `self: ty` (or `mut self: ty`, `mutable`) written from
+/// `start` stands for, with its lifetime: `self: Self` takes the value,
+/// and `self: &'a Self` and `self: &'a mut Self` borrow it, as `self`,
+/// `&'a self` and `&'a mut self` do. A receiver of any other type (`self:
+/// Box<Self>`, `self: Pin<&mut Self>`) is refused by its type's name.
+fn typed_receiver(
+    ty: type_ref::Type,
+    start: Position,
+    mutable: bool,
+) -> ParseResult<(crate::item::Receiver, Option<crate::item::Name>)> {
+    let span = Span::new(start, ty.span().end());
+    let is_self = |ty: &type_ref::Type| {
+        matches!(ty, type_ref::Type::Path(path)
+            if !path.global
+                && path.segments.len() == 1
+                && path.segments[0].name.text == "Self"
+                && path.segments[0].arguments.is_empty())
+    };
+    match ty {
+        ty if is_self(&ty) && mutable => Ok((crate::item::Receiver::OwnedMutable(span), None)),
+        ty if is_self(&ty) => Ok((crate::item::Receiver::Owned(span), None)),
+        type_ref::Type::Reference {
+            mutable: borrowed_mutably,
+            lifetime,
+            target,
+            ..
+        } if !mutable && is_self(&target) => Ok((
+            if borrowed_mutably {
+                crate::item::Receiver::Mutable(span)
+            } else {
+                crate::item::Receiver::Shared(span)
+            },
+            lifetime.map(|lifetime| lifetime.name),
+        )),
+        ty => {
+            let name = match &ty {
+                type_ref::Type::Path(path) => path
+                    .segments
+                    .last()
+                    .map_or_else(String::new, |last| format!("{}<..>", last.name.text)),
+                type_ref::Type::Reference { mutable: true, .. } => "&mut _".into(),
+                type_ref::Type::Reference { .. } => "&_".into(),
+                type_ref::Type::Tuple { .. } | type_ref::Type::Unit(_) => "(..)".into(),
+            };
+            Err(PERR::BadInput(crate::LexError::ImproperSymbol(
+                "self".into(),
+                format!("a `self: {name}` receiver is not supported in Rawr yet"),
+            ))
+            .into_err(ty.span().start()))
+        }
+    }
+}
+
 fn malformed_receiver<T>(input: &mut TokenStream) -> ParseResult<T> {
     match input.next().expect("token streams always end with EOF") {
         (Token::LexError(error), position) => Err(error.into_err(position)),
@@ -5561,7 +5820,7 @@ fn parse_type_split(
             && let Some(name) = iterator_trait(name)
         {
             input.next();
-            return parse_iterator_type(input, split, name, start);
+            return parse_iterator_type(input, split, (name, None), start);
         }
         // `dyn Shape<Output = i64>`: each binding is the argument
         // `=Output<i64>` of the trait's segment.
@@ -5636,52 +5895,17 @@ fn parse_type_split(
     if let Some((Token::LessThan, position)) = input.peek() {
         let start = *position;
         input.next();
-        // A `>>` that ends the type or the trait closes this path too, as
-        // `<bf16 as Add<bf16>>::Output` does.
+        return parse_qualified(input, split, start, None);
+    }
+    // `<<T as Trait>::Name as Other>::Name`: the lexer reads the two `<`
+    // as one token, and the inner path is the outer one's self type.
+    if let Some((Token::LeftShift, position)) = input.peek() {
+        let start = *position;
+        input.next();
         let mut closed = None;
-        let base = parse_type_split(input, &mut closed)?;
-        let qualified = if closed.is_none()
-            && let Some((Token::As, position)) = input.peek()
-        {
-            let position = *position;
-            input.next();
-            let trait_path = parse_path_split(input, &mut closed)?;
-            let span = Span::new(position, trait_path.span.end());
-            Some(type_ref::Segment {
-                name: crate::item::Name {
-                    text: type_ref::QUALIFIED_SEGMENT.into(),
-                    span: token_span(position, "as"),
-                },
-                arguments: Box::new([type_ref::Argument::Type(type_ref::Type::Path(trait_path))]),
-                span,
-            })
-        } else {
-            None
-        };
-        if closed.is_none() {
-            expect(input, Token::GreaterThan, "to close a qualified type path")?;
-        }
-        expect(input, Token::DoubleColon, "after a qualified type path")?;
-        let rest = parse_path_split(input, split)?;
-        let type_ref::Type::Path(base) = base else {
-            return Err(PERR::MissingToken(
-                "a type path".into(),
-                "in a qualified type path".into(),
-            )
-            .into_err(start));
-        };
-        let end = rest.span.end();
-        return Ok(type_ref::Type::Path(type_ref::Path {
-            segments: base
-                .segments
-                .into_vec()
-                .into_iter()
-                .chain(qualified)
-                .chain(rest.segments.into_vec())
-                .collect(),
-            span: Span::new(start, end),
-            global: false,
-        }));
+        let base = parse_qualified(input, &mut closed, after(start, 1), None)?;
+        reject_split(closed)?;
+        return parse_qualified(input, split, start, Some(base));
     }
 
     // `fn(A) -> B`, `impl Fn(A) -> B` and `dyn Fn(A) -> B`: Rawr's one
@@ -5692,8 +5916,8 @@ fn parse_type_split(
             erase_path_lifetimes(&mut path, &binder);
             return skip_fn_bounds(input, split, path, !pointer).map(type_ref::Type::Path);
         }
-        Some(ImplStart::Iterator(name, start)) => {
-            return parse_iterator_type(input, split, name, start)
+        Some(ImplStart::Iterator(name, written, start)) => {
+            return parse_iterator_type(input, split, (name, Some(written)), start)
         }
         Some(ImplStart::Bounds(start, binder)) => {
             let mut ty = parse_impl_bounds(input, split, start)?;
@@ -5705,6 +5929,74 @@ fn parse_type_split(
 
     expect_type_path(input)?;
     parse_path_split(input, split).map(type_ref::Type::Path)
+}
+
+/// A qualified path after its `<` at `start`: `T as Trait>::Name`, whose
+/// self type `base` is already read when a `<<` opened it.
+fn parse_qualified(
+    input: &mut TokenStream,
+    split: &mut Option<Position>,
+    start: Position,
+    base: Option<type_ref::Type>,
+) -> ParseResult<type_ref::Type> {
+    // A `>>` that ends the type or the trait closes this path too, as
+    // `<bf16 as Add<bf16>>::Output` does.
+    let mut closed = None;
+    let base = match base {
+        Some(base) => base,
+        None => parse_type_split(input, &mut closed)?,
+    };
+    let qualified = if closed.is_none()
+        && let Some((Token::As, position)) = input.peek()
+    {
+        let position = *position;
+        input.next();
+        let trait_path = parse_path_split(input, &mut closed)?;
+        let span = Span::new(position, trait_path.span.end());
+        Some(type_ref::Segment {
+            name: crate::item::Name {
+                text: type_ref::QUALIFIED_SEGMENT.into(),
+                span: token_span(position, "as"),
+            },
+            arguments: Box::new([type_ref::Argument::Type(type_ref::Type::Path(trait_path))]),
+            span,
+        })
+    } else {
+        None
+    };
+    if closed.is_none() {
+        expect(input, Token::GreaterThan, "to close a qualified type path")?;
+    }
+    expect(input, Token::DoubleColon, "after a qualified type path")?;
+    let rest = parse_path_split(input, split)?;
+    let (base, qualified) = match (base, qualified) {
+        (type_ref::Type::Path(base), qualified) => (base.segments.into_vec(), qualified),
+        // `<() as Pick<8>>::T`: a self type that is no path is the
+        // second argument of the `as` segment, which then leads.
+        (base, Some(mut qualified)) => {
+            let mut arguments = qualified.arguments.into_vec();
+            arguments.push(type_ref::Argument::Type(base));
+            qualified.arguments = arguments.into_boxed_slice();
+            (Vec::new(), Some(qualified))
+        }
+        (_, None) => {
+            return Err(PERR::MissingToken(
+                "a type path".into(),
+                "in a qualified type path".into(),
+            )
+            .into_err(start));
+        }
+    };
+    let end = rest.span.end();
+    Ok(type_ref::Type::Path(type_ref::Path {
+        segments: base
+            .into_iter()
+            .chain(qualified)
+            .chain(rest.segments.into_vec())
+            .collect(),
+        span: Span::new(start, end),
+        global: false,
+    }))
 }
 
 /// rustc's syntax error where a type's path should start and none does:
@@ -5772,6 +6064,33 @@ fn skip_fn_bounds(
     Ok(path)
 }
 
+/// `impl First + Other + ..` written from `start`: the path `impl<First,
+/// Other, ..>` that [`parse_impl_bounds`] reads such bounds as.
+fn impl_type(
+    start: Position,
+    first: type_ref::Path,
+    others: Vec<type_ref::Path>,
+) -> type_ref::Type {
+    let bounds = std::iter::once(first).chain(others).collect::<Vec<_>>();
+    let end = bounds.last().map_or(start, |bound| bound.span.end());
+    let span = Span::new(start, end);
+    type_ref::Type::Path(type_ref::Path {
+        segments: Box::new([type_ref::Segment {
+            name: crate::item::Name {
+                text: type_ref::IMPL_TYPE.into(),
+                span: token_span(start, "impl"),
+            },
+            arguments: bounds
+                .into_iter()
+                .map(|bound| type_ref::Argument::Type(type_ref::Type::Path(bound)))
+                .collect(),
+            span,
+        }]),
+        span,
+        global: false,
+    })
+}
+
 /// The function type `path` is bounded by `lifetime`: what its value
 /// captures outlives it.
 fn bound_fn_type(path: &mut type_ref::Path, lifetime: type_ref::Lifetime) {
@@ -5784,12 +6103,13 @@ fn bound_fn_type(path: &mut type_ref::Path, lifetime: type_ref::Lifetime) {
 
 /// What a type starting with `fn` or `impl` is.
 enum ImplStart {
-    /// `fn(..)` or `impl Fn*(..)`, its head consumed, its builtin name
+    /// `fn(..)` or `impl Fn*(..)`, its head consumed, its function type
     /// ([`fn_trait_type`]), the lifetimes a `for<'a>` after `impl` binds,
     /// and whether it is a `fn` pointer.
-    Fn(Position, &'static str, Vec<crate::item::Name>, bool),
-    /// `impl Iterator` (or another iterator trait), its builtin name.
-    Iterator(&'static str, Position),
+    Fn(Position, FnKind, Vec<crate::item::Name>, bool),
+    /// `impl Iterator` (or another iterator trait), its builtin name and
+    /// the trait's name as written.
+    Iterator(&'static str, crate::item::Name, Position),
     /// `impl Bound + Bound` of other traits, after `impl`, and the
     /// lifetimes a `for<'a>` after `impl` binds.
     Bounds(Position, Vec<crate::item::Name>),
@@ -5804,7 +6124,10 @@ fn fn_type_start(input: &mut TokenStream) -> ParseResult<Option<ImplStart>> {
             input.next();
             return Ok(Some(ImplStart::Fn(
                 position,
-                type_ref::FN_POINTER_TYPE,
+                FnKind {
+                    name: type_ref::FN_POINTER_TYPE,
+                    asynchronous: false,
+                },
                 Vec::new(),
                 true,
             )));
@@ -5821,13 +6144,21 @@ fn fn_type_start(input: &mut TokenStream) -> ParseResult<Option<ImplStart>> {
             input.next();
             return Ok(Some(ImplStart::Fn(start, kind, binder, false)));
         }
-        Some((Token::Identifier(name), _)) if binder.is_empty() => iterator_trait(name),
+        Some((Token::Identifier(name), position)) if binder.is_empty() => {
+            iterator_trait(name).map(|builtin| {
+                let written = crate::item::Name {
+                    text: name.as_str().into(),
+                    span: token_span(*position, name.as_str()),
+                };
+                (builtin, written)
+            })
+        }
         _ => None,
     };
     Ok(Some(match iterator {
-        Some(name) => {
+        Some((name, written)) => {
             input.next();
-            ImplStart::Iterator(name, start)
+            ImplStart::Iterator(name, written, start)
         }
         None => ImplStart::Bounds(start, binder),
     }))
@@ -6009,11 +6340,14 @@ fn iterator_trait(name: &str) -> Option<&'static str> {
 }
 
 /// `<Item = T>` after `impl Iterator`, then any `+ 'a` or auto traits: the
-/// builtin iterator type of `T`.
+/// builtin iterator type of `T`. The trait `written` after `impl` with a
+/// further trait (naga's `impl Iterator<Item = T> + Clone`) is the type
+/// `impl Iterator<Item = T> + Clone`, an anonymous type with those bounds,
+/// as rustc reads it.
 fn parse_iterator_type(
     input: &mut TokenStream,
     split: &mut Option<Position>,
-    name: &'static str,
+    (name, written): (&'static str, Option<crate::item::Name>),
     start: Position,
 ) -> ParseResult<type_ref::Type> {
     expect(
@@ -6057,6 +6391,7 @@ fn parse_iterator_type(
         }
     };
     let mut span = Span::new(start, end);
+    let mut others = Vec::new();
     while split.is_none() && matches!(input.peek(), Some((Token::Plus | Token::UnaryPlus, _))) {
         input.next();
         if matches!(input.peek(), Some((Token::Apostrophe, _))) {
@@ -6069,16 +6404,53 @@ fn parse_iterator_type(
             continue;
         }
         let extra = parse_path_split(input, split)?;
-        if !is_auto_trait(&extra) && !(name == type_ref::ITER_TYPE && is_iterator_kin(&extra)) {
+        let kin = is_auto_trait(&extra) || name == type_ref::ITER_TYPE && is_iterator_kin(&extra);
+        if written.is_some() && (!others.is_empty() || !kin) {
+            others.push(extra);
+            continue;
+        }
+        if !kin {
             return Err(PERR::BadInput(crate::LexError::ImproperSymbol(
                 "+".into(),
-                "only lifetimes and auto traits can be added to `impl Iterator`".into(),
+                "only auto traits (`Send`, `Sync`, `Unpin`) can be used as additional traits \
+                 in a trait object, as in Rust (E0225); declare a trait for the combination \
+                 instead"
+                    .into(),
             ))
             .into_err(extra.span.start()));
         }
         span = Span::new(start, extra.span.end());
     }
-    Ok(iterator_type(name, item, span))
+    match written {
+        Some(written) if !others.is_empty() => {
+            let at = written.span;
+            let trait_path = type_ref::Path {
+                segments: Box::new([type_ref::Segment {
+                    name: written.clone(),
+                    arguments: Box::default(),
+                    span: at,
+                }]),
+                span: at,
+                global: false,
+            };
+            let item_span = Span::new(at.start(), item.span().end());
+            let binding = type_ref::Path {
+                segments: Box::new([type_ref::Segment {
+                    name: crate::item::Name {
+                        text: format!("{}{}=Item", type_ref::BINDING_PREFIX, written.text).into(),
+                        span: at,
+                    },
+                    arguments: Box::new([type_ref::Argument::Type(item)]),
+                    span: item_span,
+                }]),
+                span: item_span,
+                global: false,
+            };
+            others.push(binding);
+            Ok(impl_type(start, trait_path, others))
+        }
+        _ => Ok(iterator_type(name, item, span)),
+    }
 }
 
 /// The builtin iterator type `name` of `item`.
@@ -6117,17 +6489,35 @@ fn iterator_type(name: &str, item: type_ref::Type, span: Span) -> type_ref::Type
 
 /// `Fn`, `FnMut` or `FnOnce`: Rawr's function values implement all three.
 fn is_fn_trait(name: &str) -> bool {
-    matches!(name, "Fn" | "FnMut" | "FnOnce")
+    matches!(
+        name,
+        "Fn" | "FnMut" | "FnOnce" | "AsyncFn" | "AsyncFnMut" | "AsyncFnOnce"
+    )
 }
 
-/// The builtin path name of the function type an `Fn`, `FnMut` or `FnOnce`
-/// bound is.
-fn fn_trait_type(name: &str) -> &'static str {
-    match name {
+/// Which function type a function trait's `(A) -> B` is.
+#[derive(Clone, Copy)]
+struct FnKind {
+    /// The builtin path name of the function type.
+    name: &'static str,
+    /// Whether the trait is an async one (`AsyncFnOnce(A) -> B`), whose
+    /// call returns `impl Future<Output = B>`, as rustc reads it.
+    asynchronous: bool,
+}
+
+/// The function type an `Fn`, `FnMut` or `FnOnce` bound is, or one of
+/// their async kin.
+fn fn_trait_type(name: &str) -> FnKind {
+    let (asynchronous, plain) = match name.strip_prefix("Async") {
+        Some(plain) => (true, plain),
+        None => (false, name),
+    };
+    let name = match plain {
         "Fn" => type_ref::FN_TYPE,
         "FnMut" => type_ref::FN_MUT_TYPE,
         _ => type_ref::FN_ONCE_TYPE,
-    }
+    };
+    FnKind { name, asynchronous }
 }
 
 /// `(A, B) -> C` after a function type's head: the builtin path `fn` whose
@@ -6141,7 +6531,7 @@ fn parse_fn_signature(
     input: &mut TokenStream,
     split: &mut Option<Position>,
     start: Position,
-    kind: &'static str,
+    kind: FnKind,
     pointer: bool,
 ) -> ParseResult<type_ref::Path> {
     let mut arguments = Vec::new();
@@ -6172,12 +6562,17 @@ fn parse_fn_signature(
     } else {
         type_ref::Type::Unit(Span::new(start, end))
     };
+    let output = if kind.asynchronous {
+        future_type(output, token_span(start, "async"))
+    } else {
+        output
+    };
     arguments.push(type_ref::Argument::Type(output));
     let span = Span::new(start, end);
     Ok(type_ref::Path {
         segments: Box::new([type_ref::Segment {
             name: crate::item::Name {
-                text: kind.into(),
+                text: kind.name.into(),
                 span: token_span(start, "fn"),
             },
             arguments: arguments.into_boxed_slice(),
@@ -6201,14 +6596,7 @@ fn erase_fn_bounds(
     // `I: Iterator` with no `Item = T`: `I::Item` is a parameter of its
     // own, as a `where I::Item: ..` clause lifts it.
     for index in 0..generics.len() {
-        let Some(bound) = generics[index].bounds.iter().find(|bound| {
-            bound.segments.split_last().is_some_and(|(last, prefix)| {
-                iterator_trait(&last.name.text).is_some()
-                    && prefix
-                        .iter()
-                        .all(|module| matches!(module.name.text.as_str(), "std" | "core" | "iter"))
-            })
-        }) else {
+        let Some(bound) = iterator_bound(&generics[index]) else {
             continue;
         };
         let trait_name = bound.segments[bound.segments.len() - 1].name.clone();
@@ -6224,8 +6612,7 @@ fn erase_fn_bounds(
                 span: bound.span,
             };
             let base = generics[index].name.clone();
-            associated_parameter(generics, &base, Some(trait_name), &item)
-                .expect("`associated_parameter` fails only for a bound naming no trait");
+            associated_parameter(generics, &base, trait_name, &item);
         }
     }
     for generic in generics.iter_mut() {
@@ -6450,16 +6837,24 @@ fn parse_path_bindings(
         let mut end = name.span.end();
         let mut arguments = Vec::new();
 
-        if matches!(input.peek(), Some((Token::LessThan, _))) {
-            input.next();
+        if matches!(input.peek(), Some((Token::LessThan | Token::LeftShift, _))) {
+            // `Result<<T as Trait>::Name, E>`: the lexer reads the list's
+            // `<` and the qualified path's as one token.
+            let (open, position) = input.next().expect("peeked `<`");
+            let mut qualified = (open == Token::LeftShift).then(|| after(position, 1));
 
             // The second `>` of a `>>` closing a nested list closes this one.
             let mut nested = None;
-            while !matches!(
-                input.peek(),
-                Some((Token::GreaterThan | Token::RightShift, _))
-            ) {
-                if matches!(input.peek(), Some((Token::Apostrophe, _))) {
+            while qualified.is_some()
+                || !matches!(
+                    input.peek(),
+                    Some((Token::GreaterThan | Token::RightShift, _))
+                )
+            {
+                if let Some(start) = qualified.take() {
+                    let argument = parse_qualified(input, &mut nested, start, None)?;
+                    arguments.push(type_ref::Argument::Type(argument));
+                } else if matches!(input.peek(), Some((Token::Apostrophe, _))) {
                     arguments.push(type_ref::Argument::Lifetime(parse_lifetime(input)?));
                 } else if starts_const_argument(input) {
                     arguments.push(type_ref::Argument::Type(parse_const_argument(input)?));
