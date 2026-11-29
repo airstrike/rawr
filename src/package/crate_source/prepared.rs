@@ -40,8 +40,10 @@ use crate::ImmutableString;
 /// gives, as js-sys's `JsFuture::from`, failed the runner build, and
 /// format 26 joins it again, since such a future fails alone (D1133).
 /// Format 27 is kept only once every linked crate's cell of calls is
-/// there, after the authoritative build that writes them (D1132.1).
-const FORMAT: u32 = 27;
+/// there, after the authoritative build that writes them (D1132.1), and
+/// format 28 the same, since a set of 27 was kept before any cell was
+/// written.
+const FORMAT: u32 = 28;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

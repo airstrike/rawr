@@ -78,6 +78,12 @@ pub(in crate::cargo) fn relocate(
                     crate::uses::Uses::beside(Path::new(path)),
                     crate::uses::Uses::beside(&destination),
                 ),
+                // A linked crate's calls, which its cell is copied from
+                // (D1132.2).
+                (
+                    crate::record::calls_beside(Path::new(path)),
+                    crate::record::calls_beside(&destination),
+                ),
             ];
             for (record, beside) in records {
                 if record.is_file() {
@@ -139,6 +145,59 @@ pub(in crate::cargo) fn relocate(
         }
     }
     Ok(relocated.into_boxed_slice())
+}
+
+/// Remove the fingerprint of each unit of a crate `called` names whose
+/// `.rmeta` in the shared directory has no calls beside it, as this build's
+/// messages name them, and say how many were removed. Such a unit was
+/// checked before its entry was tracked, so Cargo keeps it fresh and its
+/// check never writes them; the next build checks it (D1135.2). The caller
+/// holds the shared directory's lock.
+pub(in crate::cargo) fn invalidate_without_calls(
+    messages: &[u8],
+    called: &[PathBuf],
+) -> Result<usize> {
+    let called = called
+        .iter()
+        .map(|root| fs::canonicalize(root).unwrap_or_else(|_| root.clone()))
+        .collect::<Vec<_>>();
+    let mut invalidated = 0;
+    for line in messages.split(|byte| *byte == b'\n') {
+        let Ok(message) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        if message.get("reason").and_then(Value::as_str) != Some("compiler-artifact") {
+            continue;
+        }
+        let named = message
+            .get("package_id")
+            .and_then(Value::as_str)
+            .and_then(crate::record::package_directory)
+            .is_some_and(|directory| called.contains(&directory));
+        if !named {
+            continue;
+        }
+        let files = message.get("filenames").and_then(Value::as_array);
+        for rmeta in files
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|file| file.ends_with(".rmeta"))
+            .map(Path::new)
+        {
+            if crate::record::calls_beside(rmeta).is_file() {
+                continue;
+            }
+            if crate::record::invalidate(rmeta).map_err(|source| Error::Io {
+                operation: "invalidate a unit without calls",
+                path: rmeta.to_path_buf(),
+                source,
+            })? {
+                invalidated += 1;
+            }
+        }
+    }
+    Ok(invalidated)
 }
 
 /// Give each file in the bundle's Cargo target directory its own inode.

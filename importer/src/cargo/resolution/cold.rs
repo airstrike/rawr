@@ -723,6 +723,17 @@ pub(in crate::cargo) fn shared_build(
     let named = native
         .run(&command, limits.process)?
         .checked(Program::Cargo)?;
+    // A build that stops for calls checks again, at the next one, each
+    // named unit that wrote none (D1135.2).
+    if request.stops_for_calls() {
+        let invalidated = super::relocate::invalidate_without_calls(&named, &request.called)?;
+        if crate::progress::verbose() {
+            eprintln!(
+                "rawr-import: {invalidated} units of crates named for their calls had none, \
+                 and the next build checks them"
+            );
+        }
+    }
     let copying = std::time::Instant::now();
     super::relocate::unshare(target)?;
     let bytes = super::relocate::relocate(&named, &shared, build)?;

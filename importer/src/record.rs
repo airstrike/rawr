@@ -47,6 +47,71 @@ pub fn calls_beside(artifact: &Path) -> PathBuf {
     artifact.with_extension("rawr-calls")
 }
 
+/// Removes Cargo's fingerprint of the unit whose artifact is `artifact`,
+/// `<profile>/deps/lib<name>-<hash>.rmeta`, so the next build checks it
+/// again: a unit checked before its entry was tracked is kept fresh and
+/// writes no calls (D1135.2). Says whether a fingerprint was removed.
+///
+/// # Errors
+///
+/// The fingerprint's directory can't be read or removed.
+pub fn invalidate(artifact: &Path) -> io::Result<bool> {
+    let Some(hash) = artifact
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .and_then(|stem| stem.rsplit_once('-'))
+        .map(|(_, hash)| hash)
+    else {
+        return Ok(false);
+    };
+    let Some(profile) = artifact.parent().and_then(Path::parent) else {
+        return Ok(false);
+    };
+    let suffix = format!("-{hash}");
+    let mut removed = false;
+    let entries = match fs::read_dir(profile.join(".fingerprint")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.ends_with(&suffix))
+        {
+            fs::remove_dir_all(entry.path())?;
+            removed = true;
+        }
+    }
+    Ok(removed)
+}
+
+/// The directory of a path package by its Cargo package id,
+/// `path+file:///dir#name@version`, as the file system names it.
+#[must_use]
+pub fn package_directory(package: &str) -> Option<PathBuf> {
+    let url = package.strip_prefix("path+file://")?;
+    let path = url.split('#').next()?;
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut rest = path.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        if byte == b'%'
+            && let Some(hex) = tail.get(..2)
+            && let Ok(decoded) = u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16)
+        {
+            bytes.push(decoded);
+            rest = &tail[2..];
+            continue;
+        }
+        bytes.push(byte);
+        rest = tail;
+    }
+    let path = PathBuf::from(String::from_utf8(bytes).ok()?);
+    Some(fs::canonicalize(&path).unwrap_or(path))
+}
+
 /// The extension of a record beside its unit's `.rmeta`.
 const EXTENSION: &str = "rawr-instances";
 
@@ -134,5 +199,22 @@ mod tests {
         assert_ne!(iced, super::calls_entry(Path::new("/w/iced/widget")));
         assert!(iced.starts_with("RAWR_IMPORT_CALLS_"), "{iced}");
         assert_eq!(iced.len(), "RAWR_IMPORT_CALLS_".len() + 16);
+    }
+
+    #[test]
+    fn a_unit_without_calls_loses_only_its_own_fingerprint() {
+        let profile = std::env::temp_dir().join(format!("rawr-invalidate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&profile);
+        let core = profile.join(".fingerprint/iced_core-0a1b");
+        let widget = profile.join(".fingerprint/iced_widget-2c3d");
+        for directory in [&core, &widget, &profile.join("deps")] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let artifact = profile.join("deps/libiced_core-0a1b.rmeta");
+        assert!(super::invalidate(&artifact).unwrap());
+        assert!(!core.exists());
+        assert!(widget.exists());
+        assert!(!super::invalidate(&artifact).unwrap());
+        std::fs::remove_dir_all(&profile).unwrap();
     }
 }

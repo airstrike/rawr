@@ -262,8 +262,8 @@ pub struct Request {
     /// marked generics, by their manifest directories (D866).
     recorded: Box<[PathBuf]>,
     /// The crates whose check records each call of their generic bodies
-    /// beside their artifacts, by their manifest directories: those whose
-    /// cell is missing (D1131.1, D1132.2).
+    /// beside their artifacts, by their manifest directories: every linked
+    /// copy, whenever a start has linked crates (D1131.1, D1135.1).
     called: Box<[PathBuf]>,
     /// The record the generated crates' table was written from, when a
     /// new one is to stop the build before its probe (D869). It is no

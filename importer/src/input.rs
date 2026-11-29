@@ -324,6 +324,12 @@ impl Evidence {
                 }
             }
         }
+        if crate::progress::verbose() {
+            eprintln!(
+                "rawr-import: the build that stopped for calls read the rows of {} units",
+                calls.len()
+            );
+        }
         Ok(calls)
     }
 
