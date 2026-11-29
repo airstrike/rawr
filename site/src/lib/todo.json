@@ -6631,6 +6631,8 @@
     {"issue":2702,"title":"?play: open crate modules from source in the wasm playground","state":"open","category":"No glue (D593)"},
     {"issue":2703,"title":"Literals and stringify in crate macro expansions read text from the wrong source","state":"open","category":"No glue (D593)"},
     {"issue":2704,"title":"Rename \"facade\": a crate's facade is its API, and each record in it an interface","state":"open","category":"Health"},
+    {"issue":2705,"title":"A retained build output the node store can't open fails the start instead of rebuilding the unit","state":"open","category":"Shared dependency cache (D607)"},
+    {"issue":2706,"title":"`rawr run` prints a blank line while the dependency build finishes","state":"open","category":"Health"},
     {"issue":2707,"title":"The commit hook lints the whole workspace and audits on every commit","state":"closed","category":"Health"},
     {"issue":2708,"title":"Every edit to rawr's sources recompiles rawr-import","state":"closed","category":"Health"},
     {"issue":2709,"title":"Split rawr's 480k-line library into layered crates","state":"closed","category":"Health"},
