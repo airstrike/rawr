@@ -8874,6 +8874,32 @@ fn main() { let a = 1; let p = P { x: &a, y: &a }; println!(\"{}\", longer(&p));
 }
 
 #[test]
+fn a_methods_where_clause_bounds_its_impls_parameter_by_a_lifetime() {
+    // `where T: 'a` in a method's own clause on its impl's `T`, as
+    // iced_core's `overlay::Element::map` writes it.
+    let output = printed(
+        r#"
+struct Holder<'a, T> { value: &'a T }
+impl<'a, T> Holder<'a, T> {
+    fn get(&self) -> &'a T
+    where
+        T: 'a,
+    {
+        self.value
+    }
+}
+fn main() {
+    let n = 7;
+    let h = Holder { value: &n };
+    println!("{}", h.get());
+}
+main();
+"#,
+    );
+    assert_eq!(output, "7\n");
+}
+
+#[test]
 fn a_slice_patterns_rest_binding_holds_its_borrow() {
     // `rest @ ..` borrows the subslice it binds, apart from the elements
     // the pattern names on either side (#116).

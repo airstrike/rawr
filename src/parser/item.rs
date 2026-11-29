@@ -4208,6 +4208,22 @@ fn parse_where_with(
                         }
                         continue;
                     }
+                    // A method's `where Message: 'a` on its impl's
+                    // parameter: an outlives bound, as rustc reads it.
+                    if let type_ref::Type::Path(path) = &predicate
+                        && !path.global
+                        && path.segments.len() == 1
+                        && path.segments[0].arguments.is_empty()
+                        && !bounded.is_empty()
+                    {
+                        let name = path.segments[0].name.clone();
+                        outlives
+                            .extend(bounded.into_iter().map(|lifetime| (name.clone(), lifetime)));
+                        if matches!(input.peek(), Some((Token::Comma, _))) {
+                            input.next();
+                        }
+                        continue;
+                    }
                 }
                 where_other_type(&predicate, unsized_start, &bounds, &projections, &bounded)?;
                 if matches!(input.peek(), Some((Token::Comma, _))) {
