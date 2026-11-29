@@ -16456,6 +16456,28 @@ println!(\"{:?}\", Size { width: 1.0, height: 2.0 }.expand(3.0));
     assert_eq!(printed(source), "Size { width: 4.0, height: 5.0 }\n");
 }
 
+/// `-> impl Widget<u8>` of `trait Widget<M, T = Theme, R = Renderer>`:
+/// a return-position `impl Trait` written without the trait's defaulted
+/// arguments is bounded by them, as a parameter's `W: Widget<u8>` is, so
+/// an impl at the defaults proves it, as iced's `-> impl Widget<Message>`
+/// is `Widget<Message, Theme, Renderer>`.
+#[test]
+fn a_return_position_impl_trait_takes_the_traits_defaulted_arguments() {
+    let source = "struct Theme;
+struct Renderer;
+trait Widget<M, T = Theme, R = Renderer> { fn label(&self) -> String; }
+struct Button<M, T> { message: Option<M>, theme: std::marker::PhantomData<T> }
+impl<M, T, R> Widget<M, T, R> for Button<M, T> {
+    fn label(&self) -> String { String::from(\"button\") }
+}
+fn view() -> impl Widget<u8> {
+    Button::<u8, Theme> { message: None, theme: std::marker::PhantomData }
+}
+println!(\"{}\", view().label());
+";
+    assert_eq!(printed(source), "button\n");
+}
+
 /// iced's `impl<T: AddAssign> AddAssign for Vector<T>`, whose
 /// `add_assign(&mut self, b: Self)` writes `self.x += b.x`: a compound
 /// assignment at a generic parameter's bound changes the field in place,

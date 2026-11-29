@@ -4700,15 +4700,23 @@ fn fill_trait_defaults(
             generic.trait_arguments = arguments.into_boxed_slice();
         }
     };
+    // A function's `-> impl Widget<Message>` is bounded as a parameter's
+    // `W: Widget<Message>` is, its defaults filled in.
+    let fill_function = |function: &mut item::Function| {
+        fill(&mut function.generics);
+        for (_, output) in function.opaque_outputs.iter_mut() {
+            fill(std::slice::from_mut(&mut output.bounds));
+        }
+    };
     for shell in items.iter_mut() {
         match &mut shell.kind {
             item::Kind::Struct(item) => fill(&mut item.generics),
             item::Kind::Enum(item) => fill(&mut item.generics),
-            item::Kind::Function(item) => fill(&mut item.generics),
+            item::Kind::Function(item) => fill_function(item),
             item::Kind::Impl(item) => {
                 fill(&mut item.generics);
                 for function in item.functions.iter_mut() {
-                    fill(&mut function.generics);
+                    fill_function(function);
                 }
                 if let Some(item::TraitImpl::User { name, arguments }) = &mut item.trait_
                     && let Some((_, declared)) = traits.get(&name.text)
@@ -4719,7 +4727,7 @@ fn fill_trait_defaults(
             }
             item::Kind::Trait(declared) => {
                 for function in declared.functions.iter_mut() {
-                    fill(&mut function.generics);
+                    fill_function(function);
                 }
             }
             item::Kind::Use(_) => {}
