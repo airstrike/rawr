@@ -16645,3 +16645,24 @@ fn a_qualified_path_takes_the_unit_type() {
         );
     }
 }
+
+/// futures-util's `Result<<T as Tr>::A, ..>`: `<<` opens a qualified path
+/// in an item's generic arguments (#2066).
+#[test]
+fn a_double_angle_opens_a_qualified_path_in_generic_arguments() {
+    let source = "trait Tr { type A; }
+struct S;
+impl Tr for S { type A = u16; }
+fn f<T: Tr>(r: Option<<T as Tr>::A>) -> bool { r.is_some() }
+fn g(r: Result<<S as Tr>::A, ()>) -> Result<<S as Tr>::A, ()> { r }
+println!(\"{:?} {} {}\", g(Ok(3)), f::<S>(Some(2)), 1 << 2);
+";
+    assert_eq!(printed(source), "Ok(3) true 4\n");
+    // `<<T as Tr>::A as Tr>::A` parses, and its nested projection is refused
+    // by name.
+    let error = rejected(
+        "trait Tr { type A: Tr; } fn h<T: Tr>(x: <<T as Tr>::A as Tr>::A) {} \
+         pub fn run() -> i64 { 0 } run()",
+    );
+    assert!(error.contains("a qualified path other than"), "{error}");
+}

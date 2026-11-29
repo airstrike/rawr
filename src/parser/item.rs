@@ -5899,62 +5899,17 @@ fn parse_type_split(
     if let Some((Token::LessThan, position)) = input.peek() {
         let start = *position;
         input.next();
-        // A `>>` that ends the type or the trait closes this path too, as
-        // `<bf16 as Add<bf16>>::Output` does.
+        return parse_qualified(input, split, start, None);
+    }
+    // `<<T as Trait>::Name as Other>::Name`: the lexer reads the two `<`
+    // as one token, and the inner path is the outer one's self type.
+    if let Some((Token::LeftShift, position)) = input.peek() {
+        let start = *position;
+        input.next();
         let mut closed = None;
-        let base = parse_type_split(input, &mut closed)?;
-        let qualified = if closed.is_none()
-            && let Some((Token::As, position)) = input.peek()
-        {
-            let position = *position;
-            input.next();
-            let trait_path = parse_path_split(input, &mut closed)?;
-            let span = Span::new(position, trait_path.span.end());
-            Some(type_ref::Segment {
-                name: crate::item::Name {
-                    text: type_ref::QUALIFIED_SEGMENT.into(),
-                    span: token_span(position, "as"),
-                },
-                arguments: Box::new([type_ref::Argument::Type(type_ref::Type::Path(trait_path))]),
-                span,
-            })
-        } else {
-            None
-        };
-        if closed.is_none() {
-            expect(input, Token::GreaterThan, "to close a qualified type path")?;
-        }
-        expect(input, Token::DoubleColon, "after a qualified type path")?;
-        let rest = parse_path_split(input, split)?;
-        let base = match (base, qualified) {
-            (type_ref::Type::Path(base), qualified) => (base.segments.into_vec(), qualified),
-            // `<() as Pick<8>>::T`: a self type that is no path is the
-            // second argument of the `as` segment, which then leads.
-            (base, Some(mut qualified)) => {
-                let mut arguments = qualified.arguments.into_vec();
-                arguments.push(type_ref::Argument::Type(base));
-                qualified.arguments = arguments.into_boxed_slice();
-                (Vec::new(), Some(qualified))
-            }
-            (_, None) => {
-                return Err(PERR::MissingToken(
-                    "a type path".into(),
-                    "in a qualified type path".into(),
-                )
-                .into_err(start));
-            }
-        };
-        let (base, qualified) = base;
-        let end = rest.span.end();
-        return Ok(type_ref::Type::Path(type_ref::Path {
-            segments: base
-                .into_iter()
-                .chain(qualified)
-                .chain(rest.segments.into_vec())
-                .collect(),
-            span: Span::new(start, end),
-            global: false,
-        }));
+        let base = parse_qualified(input, &mut closed, after(start, 1), None)?;
+        reject_split(closed)?;
+        return parse_qualified(input, split, start, Some(base));
     }
 
     // `fn(A) -> B`, `impl Fn(A) -> B` and `dyn Fn(A) -> B`: Rawr's one
@@ -5978,6 +5933,74 @@ fn parse_type_split(
 
     expect_type_path(input)?;
     parse_path_split(input, split).map(type_ref::Type::Path)
+}
+
+/// A qualified path after its `<` at `start`: `T as Trait>::Name`, whose
+/// self type `base` is already read when a `<<` opened it.
+fn parse_qualified(
+    input: &mut TokenStream,
+    split: &mut Option<Position>,
+    start: Position,
+    base: Option<type_ref::Type>,
+) -> ParseResult<type_ref::Type> {
+    // A `>>` that ends the type or the trait closes this path too, as
+    // `<bf16 as Add<bf16>>::Output` does.
+    let mut closed = None;
+    let base = match base {
+        Some(base) => base,
+        None => parse_type_split(input, &mut closed)?,
+    };
+    let qualified = if closed.is_none()
+        && let Some((Token::As, position)) = input.peek()
+    {
+        let position = *position;
+        input.next();
+        let trait_path = parse_path_split(input, &mut closed)?;
+        let span = Span::new(position, trait_path.span.end());
+        Some(type_ref::Segment {
+            name: crate::item::Name {
+                text: type_ref::QUALIFIED_SEGMENT.into(),
+                span: token_span(position, "as"),
+            },
+            arguments: Box::new([type_ref::Argument::Type(type_ref::Type::Path(trait_path))]),
+            span,
+        })
+    } else {
+        None
+    };
+    if closed.is_none() {
+        expect(input, Token::GreaterThan, "to close a qualified type path")?;
+    }
+    expect(input, Token::DoubleColon, "after a qualified type path")?;
+    let rest = parse_path_split(input, split)?;
+    let (base, qualified) = match (base, qualified) {
+        (type_ref::Type::Path(base), qualified) => (base.segments.into_vec(), qualified),
+        // `<() as Pick<8>>::T`: a self type that is no path is the
+        // second argument of the `as` segment, which then leads.
+        (base, Some(mut qualified)) => {
+            let mut arguments = qualified.arguments.into_vec();
+            arguments.push(type_ref::Argument::Type(base));
+            qualified.arguments = arguments.into_boxed_slice();
+            (Vec::new(), Some(qualified))
+        }
+        (_, None) => {
+            return Err(PERR::MissingToken(
+                "a type path".into(),
+                "in a qualified type path".into(),
+            )
+            .into_err(start));
+        }
+    };
+    let end = rest.span.end();
+    Ok(type_ref::Type::Path(type_ref::Path {
+        segments: base
+            .into_iter()
+            .chain(qualified)
+            .chain(rest.segments.into_vec())
+            .collect(),
+        span: Span::new(start, end),
+        global: false,
+    }))
 }
 
 /// rustc's syntax error where a type's path should start and none does:
@@ -6723,16 +6746,24 @@ fn parse_path_bindings(
         let mut end = name.span.end();
         let mut arguments = Vec::new();
 
-        if matches!(input.peek(), Some((Token::LessThan, _))) {
-            input.next();
+        if matches!(input.peek(), Some((Token::LessThan | Token::LeftShift, _))) {
+            // `Result<<T as Trait>::Name, E>`: the lexer reads the list's
+            // `<` and the qualified path's as one token.
+            let (open, position) = input.next().expect("peeked `<`");
+            let mut qualified = (open == Token::LeftShift).then(|| after(position, 1));
 
             // The second `>` of a `>>` closing a nested list closes this one.
             let mut nested = None;
-            while !matches!(
-                input.peek(),
-                Some((Token::GreaterThan | Token::RightShift, _))
-            ) {
-                if matches!(input.peek(), Some((Token::Apostrophe, _))) {
+            while qualified.is_some()
+                || !matches!(
+                    input.peek(),
+                    Some((Token::GreaterThan | Token::RightShift, _))
+                )
+            {
+                if let Some(start) = qualified.take() {
+                    let argument = parse_qualified(input, &mut nested, start, None)?;
+                    arguments.push(type_ref::Argument::Type(argument));
+                } else if matches!(input.peek(), Some((Token::Apostrophe, _))) {
                     arguments.push(type_ref::Argument::Lifetime(parse_lifetime(input)?));
                 } else if starts_const_argument(input) {
                     arguments.push(type_ref::Argument::Type(parse_const_argument(input)?));
