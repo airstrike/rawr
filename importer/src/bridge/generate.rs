@@ -27985,14 +27985,15 @@ fn mirror_path(path: &str) -> Option<String> {
     TYPE_PATHS.with_borrow(|paths| paths.get(&identity).cloned())
 }
 
-/// The proxies of the script types the adapters named (D594), each at its
-/// script path from the crate root, so `type_name` and `TypeId` are its
-/// own. A proxy holds the script value by a shared handle; its `Clone`,
-/// `Debug` and `Default` are the script type's own.
+/// The runner's class (D1125.1), which every program type the adapters
+/// named is, and each such type's alias of it at its script path from the
+/// crate root, so the runner's code reads as the program names its types.
+/// A mirror is its own type (#1249).
 fn render_proxies(output: &mut Vec<u8>) -> Result<(), request::Error> {
     let proxies = PROXIES.with_borrow(Clone::clone);
     let krate = PROXY_CRATE.with_borrow(Clone::clone);
     output.extend_from_slice(HELD_SOURCE.as_bytes());
+    output.extend_from_slice(CLASS_SOURCE.as_bytes());
     // Each module path's proxies, nested as the script nests them.
     let mut tree = std::collections::BTreeMap::<
         Vec<String>,
@@ -28024,84 +28025,24 @@ fn render_proxies(output: &mut Vec<u8>) -> Result<(), request::Error> {
                 render_mirror(&path, &name, krate, output)?;
                 continue;
             }
-            if let convert::Holder::Variant { variants, traits } = &holder {
-                render_variant(&path, &name, variants, *traits, output)?;
-                continue;
-            }
-            let parameters = (0..arity)
-                .map(|index| format!("T{index}"))
-                .collect::<Vec<_>>();
-            let (generics, marker, made) = if parameters.is_empty() {
-                (String::new(), String::new(), "Self(proxy)".to_owned())
+            // An alias names each of its parameters, which the class
+            // ignores, through a projection that is the class at any.
+            let aliased = if arity == 0 {
+                format!("pub type {name} = {CLASS};")
             } else {
-                let list = parameters.join(", ");
-                (
-                    format!("<{list}>"),
-                    format!(", ::core::marker::PhantomData<fn() -> ({list},)>"),
-                    "Self(proxy, ::core::marker::PhantomData)".to_owned(),
+                let parameters = (0..arity)
+                    .map(|index| format!("T{index}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "pub type {name}<{parameters}> = <({parameters},) as crate::__RawrClassOf>::Class;"
                 )
-            };
-            let bounds = if parameters.is_empty() {
-                String::new()
-            } else {
-                format!("<{}>", parameters.join(", "))
             };
             writeln!(
                 output,
-                "/// The script type `{path}` where native generic code takes a Rust type (D594).
-pub struct {name}{generics}(pub __rawr_internal::crossing::Proxy{marker});
-
+                "/// The script type `{path}`, which the runner holds as its class (D1125.1).
 #[allow(dead_code)]
-impl{bounds} {name}{generics} {{
-    pub fn from_proxy(proxy: __rawr_internal::crossing::Proxy) -> Self {{
-        {made}
-    }}
-}}
-
-impl{bounds} ::core::clone::Clone for {name}{generics} {{
-    fn clone(&self) -> Self {{
-        Self::from_proxy(self.0.clone())
-    }}
-}}
-
-impl{bounds} ::core::fmt::Debug for {name}{generics} {{
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {{
-        ::core::fmt::Debug::fmt(&self.0, f)
-    }}
-}}
-
-impl{bounds} ::core::default::Default for {name}{generics} {{
-    fn default() -> Self {{
-        Self::from_proxy(__rawr_internal::crossing::Proxy::default_of({path:?}))
-    }}
-}}
-
-impl{bounds} ::core::cmp::PartialEq for {name}{generics} {{
-    fn eq(&self, other: &Self) -> ::core::primitive::bool {{
-        self.0 == other.0
-    }}
-}}
-
-impl{bounds} ::core::fmt::Display for {name}{generics} {{
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {{
-        self.0.display(f)
-    }}
-}}
-
-impl{bounds} crate::__RawrHeld for {name}{generics} {{
-    fn from_proxy(proxy: __rawr_internal::crossing::Proxy) -> Self {{
-        {name}::from_proxy(proxy)
-    }}
-
-    fn into_proxy(self) -> __rawr_internal::crossing::Proxy {{
-        self.0
-    }}
-
-    fn lent<R>(&self, body: impl FnOnce(__rawr_internal::Dynamic) -> R) -> R {{
-        body(self.0.lend())
-    }}
-}}
-"
+{aliased}"
             )
             .map_err(request::unwritable)?;
         }
@@ -28113,11 +28054,11 @@ impl{bounds} crate::__RawrHeld for {name}{generics} {{
 }
 
 /// What the runner holds a script type's values as where native generic
-/// code takes a Rust type (D594), at the runner's crate root.
+/// code takes a Rust type, at the runner's crate root.
 const HELD_SOURCE: &str =
     "/// What the runner holds a script type's values as where native generic code
-/// takes a Rust type: its proxy (D594), or its mirror in rawr's copy of a native
-/// root's crate (#1249).
+/// takes a Rust type: its class (D1125.1), or its mirror in rawr's copy of a
+/// native root's crate (#1249).
 #[allow(dead_code)]
 pub trait __RawrHeld: Sized {
     fn from_proxy(proxy: __rawr_internal::crossing::Proxy) -> Self;
@@ -28128,137 +28069,79 @@ pub trait __RawrHeld: Sized {
 }
 ";
 
-/// The script type `path`, an enum whose `variants` carry nothing and which
-/// is `Copy`, held as which variant a value is, so the holder is `Copy` and
-/// has the std `traits` the script type has (#1940). A derived comparison
-/// or hash reads the variant's position, which follows the discriminants;
-/// a `PartialEq` the program writes is the program's.
-fn render_variant(
-    path: &str,
-    name: &str,
-    variants: &[Box<str>],
-    traits: convert::Traits,
-    output: &mut Vec<u8>,
-) -> Result<(), request::Error> {
-    use convert::Trait;
-    let names = variants
-        .iter()
-        .map(|variant| format!("{variant:?}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut impls = String::new();
-    if traits.derives(Trait::PartialEq) {
-        impls.push_str(&format!(
-            "impl ::core::cmp::PartialEq for {name} {{
-    fn eq(&self, other: &Self) -> ::core::primitive::bool {{
-        self.0.index() == other.0.index()
-    }}
-}}
-"
-        ));
-    } else if traits.has(Trait::PartialEq) {
-        impls.push_str(&format!(
-            "impl ::core::cmp::PartialEq for {name} {{
-    fn eq(&self, other: &Self) -> ::core::primitive::bool {{
-        self.0.equal(&other.0)
-    }}
-}}
-"
-        ));
-    }
-    if traits.has(Trait::Eq) {
-        impls.push_str(&format!("impl ::core::cmp::Eq for {name} {{}}\n"));
-    }
-    if traits.derives(Trait::PartialOrd) {
-        impls.push_str(&format!(
-            "impl ::core::cmp::PartialOrd for {name} {{
-    fn partial_cmp(&self, other: &Self) -> ::core::option::Option<::core::cmp::Ordering> {{
-        ::core::option::Option::Some(self.0.index().cmp(&other.0.index()))
-    }}
-}}
-"
-        ));
-    }
-    if traits.derives(Trait::Ord) {
-        impls.push_str(&format!(
-            "impl ::core::cmp::Ord for {name} {{
-    fn cmp(&self, other: &Self) -> ::core::cmp::Ordering {{
-        self.0.index().cmp(&other.0.index())
-    }}
-}}
-"
-        ));
-    }
-    if traits.derives(Trait::Hash) {
-        impls.push_str(&format!(
-            "impl ::core::hash::Hash for {name} {{
-    fn hash<H: ::core::hash::Hasher>(&self, state: &mut H) {{
-        ::core::hash::Hash::hash(&self.0.index(), state)
-    }}
-}}
-"
-        ));
-    }
-    if traits.has(Trait::Debug) {
-        impls.push_str(&format!(
-            "impl ::core::fmt::Debug for {name} {{
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {{
-        ::core::fmt::Debug::fmt(&self.0, f)
-    }}
-}}
-"
-        ));
-    }
-    if traits.has(Trait::Default) {
-        impls.push_str(&format!(
-            "impl ::core::default::Default for {name} {{
-    fn default() -> Self {{
-        Self::from_proxy(__rawr_internal::crossing::Proxy::default_of({path:?}))
-    }}
-}}
-"
-        ));
-    }
-    writeln!(
-        output,
-        "/// The script type `{path}` where native generic code takes a Rust type:
-/// which of its variants a value is (#1940).
-#[derive(Clone, Copy)]
-pub struct {name}(pub __rawr_internal::crossing::Variant);
+/// How the runner's code names its class (D1125.1).
+const CLASS: &str = "crate::__RawrClass";
+
+/// The runner's class (D1125.1), at its crate root: a program value of any
+/// type, which a value's own type tags. Its `Clone`, `Debug`, `Display` and
+/// `PartialEq` are the value's type's. It has no `Default` and no `Copy`, so
+/// a use that needs one runs from source (D1125.2(a), D1124.3).
+const CLASS_SOURCE: &str =
+    "/// A program value of any type where native generic code takes a Rust type
+/// (D1125.1). The value's own type is its tag.
+pub struct __RawrClass(pub __rawr_internal::crossing::Proxy);
+
+/// The class at any type, as an alias of a generic program type names its
+/// parameters by.
+#[allow(dead_code)]
+pub trait __RawrClassOf {
+    type Class;
+}
+
+impl<T: ?Sized> __RawrClassOf for T {
+    type Class = __RawrClass;
+}
 
 #[allow(dead_code)]
-impl {name} {{
-    const VARIANTS: &'static __rawr_internal::crossing::Variants =
-        &__rawr_internal::crossing::Variants::new({path:?}, &[{names}]);
-
-    pub fn from_proxy(proxy: __rawr_internal::crossing::Proxy) -> Self {{
-        Self(__rawr_internal::crossing::Variant::from_proxy(Self::VARIANTS, proxy))
-    }}
-}}
-
-impl ::core::fmt::Display for {name} {{
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {{
-        self.0.display(f)
-    }}
-}}
-
-impl crate::__RawrHeld for {name} {{
-    fn from_proxy(proxy: __rawr_internal::crossing::Proxy) -> Self {{
-        {name}::from_proxy(proxy)
-    }}
-
-    fn into_proxy(self) -> __rawr_internal::crossing::Proxy {{
-        self.0.into_proxy()
-    }}
-
-    fn lent<R>(&self, body: impl FnOnce(__rawr_internal::Dynamic) -> R) -> R {{
-        body(self.0.lend())
-    }}
-}}
-{impls}"
-    )
-    .map_err(request::unwritable)
+impl __RawrClass {
+    pub fn from_proxy(proxy: __rawr_internal::crossing::Proxy) -> Self {
+        Self(proxy)
+    }
 }
+
+impl ::core::clone::Clone for __RawrClass {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl ::core::fmt::Debug for __RawrClass {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        ::core::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl ::core::fmt::Display for __RawrClass {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        self.0.display(f)
+    }
+}
+
+impl ::core::cmp::PartialEq for __RawrClass {
+    /// Two values of two program types are never compared (D1125.5).
+    fn eq(&self, other: &Self) -> ::core::primitive::bool {
+        assert!(
+            self.0.same_type(&other.0),
+            \"rawr: two values of two program types are compared\"
+        );
+        self.0 == other.0
+    }
+}
+
+impl crate::__RawrHeld for __RawrClass {
+    fn from_proxy(proxy: __rawr_internal::crossing::Proxy) -> Self {
+        Self(proxy)
+    }
+
+    fn into_proxy(self) -> __rawr_internal::crossing::Proxy {
+        self.0
+    }
+
+    fn lent<R>(&self, body: impl FnOnce(__rawr_internal::Dynamic) -> R) -> R {
+        body(self.0.lend())
+    }
+}
+";
 
 /// The script type `path` held as its mirror in rawr's copy of `krate`,
 /// a native root's crate, as native code names the marked module's type
@@ -28356,8 +28239,13 @@ fn impl_type(ty: &convert::Type, generics: &[Box<str>]) -> Option<String> {
                 arguments: arguments.iter().map(|_| convert::Type::Unit).collect(),
                 holder: holder.clone(),
             })?;
-            let (_, path) = path.split_once("::")?;
-            format!("crate::{path}<{}>", all(arguments)?.join(", "))
+            match holder {
+                convert::Holder::Proxy => CLASS.to_owned(),
+                convert::Holder::Mirror => {
+                    let (_, path) = path.split_once("::")?;
+                    format!("crate::{path}<{}>", all(arguments)?.join(", "))
+                }
+            }
         }
         convert::Type::Nominal { arguments, .. } => {
             let bare = concrete_type(&convert::Type::Nominal {
@@ -28434,8 +28322,22 @@ fn render_impls(
         profile,
         facade,
     };
+    // Every program type is the runner's class (D1125.1), so two program
+    // types' impls of one trait at one set of arguments are one impl of the
+    // class, whose functions call the impl of the type the value is.
+    let mut classes = std::collections::BTreeMap::<String, Vec<_>>::new();
     for script in impls {
-        render_impl(script, &cohort, output)?;
+        let header = Header::of(script, cohort.facade)?;
+        classes
+            .entry(format!(
+                "{}{} for {}",
+                header.parameters, header.trait_, header.owner
+            ))
+            .or_default()
+            .push(script);
+    }
+    for group in classes.into_values() {
+        render_impl(&group, &cohort, output)?;
     }
     Ok(())
 }
@@ -28448,52 +28350,94 @@ struct Cohort<'a> {
     facade: Option<&'a crate::surface::facade::Plan>,
 }
 
+/// A script impl's header as Rust writes it, each script type as the
+/// runner's class (D1125.1): its parameters, its trait at its arguments and
+/// its owner.
+struct Header<'a> {
+    parameters: String,
+    trait_: String,
+    owner: String,
+    /// The trait's arguments, which its opaque outputs are read at.
+    arguments: Box<[String]>,
+    outputs: Option<&'a crate::classify::representability::signature::Outputs>,
+}
+
+impl<'a> Header<'a> {
+    fn of(
+        script: &crate::surface::instance::ScriptImpl,
+        facade: Option<&'a crate::surface::facade::Plan>,
+    ) -> Result<Self, request::Error> {
+        let drift = request::drift;
+        let generics = script.generics();
+        let owner =
+            impl_type(script.owner(), generics).ok_or_else(|| drift("a script impl's owner"))?;
+        let arguments = script
+            .arguments()
+            .iter()
+            .map(|argument| impl_type(argument, generics))
+            .collect::<Option<Box<[_]>>>()
+            .ok_or_else(|| drift("a script impl's trait arguments"))?;
+        // Each lifetime argument is the impl's own, as `'_` writes it, or
+        // by its name where a generic function's bound names it (#593).
+        let named = frame::named_lifetimes(script);
+        let written = (0..script.lifetimes() as usize)
+            .map(|index| {
+                named
+                    .and_then(|names| names.get(index))
+                    .map_or_else(|| "'_".to_owned(), ToString::to_string)
+            })
+            .chain(arguments.iter().cloned())
+            .collect::<Vec<_>>();
+        let trait_ = if written.is_empty() {
+            script.trait_path().to_owned()
+        } else {
+            format!("{}<{}>", script.trait_path(), written.join(", "))
+        };
+        let all = named
+            .unwrap_or_default()
+            .iter()
+            .chain(generics)
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>();
+        let parameters = if all.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", all.join(", "))
+        };
+        Ok(Self {
+            parameters,
+            trait_,
+            owner,
+            arguments,
+            outputs: trait_outputs(script.trait_path(), facade),
+        })
+    }
+}
+
+/// The program impls `group` of one trait for the runner's class, each of
+/// another program type, as one impl (`render_impls`): each function calls
+/// the impl of the type of the value that tells them apart (`Tagged`).
 fn render_impl(
-    script: &crate::surface::instance::ScriptImpl,
+    group: &[&crate::surface::instance::ScriptImpl],
     cohort: &Cohort<'_>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
     let drift = request::drift;
+    let [script, ..] = group else {
+        return Ok(());
+    };
     let generics = script.generics();
-    let owner =
-        impl_type(script.owner(), generics).ok_or_else(|| drift("a script impl's owner"))?;
-    let arguments = script
-        .arguments()
-        .iter()
-        .map(|argument| impl_type(argument, generics))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| drift("a script impl's trait arguments"))?;
-    let revealed = trait_outputs(script.trait_path(), cohort.facade).map(|outputs| Revealed {
+    let Header {
+        parameters,
+        trait_,
+        owner,
+        arguments,
+        outputs,
+    } = Header::of(script, cohort.facade)?;
+    let revealed = outputs.map(|outputs| Revealed {
         outputs,
         arguments: &arguments,
     });
-    // Each lifetime argument is the impl's own, as `'_` writes it, or by
-    // its name where a generic function's bound names it (#593).
-    let named = frame::named_lifetimes(script);
-    let arguments = (0..script.lifetimes() as usize)
-        .map(|index| {
-            named
-                .and_then(|names| names.get(index))
-                .map_or_else(|| "'_".to_owned(), ToString::to_string)
-        })
-        .chain(arguments.iter().cloned())
-        .collect::<Vec<_>>();
-    let trait_ = if arguments.is_empty() {
-        script.trait_path().to_owned()
-    } else {
-        format!("{}<{}>", script.trait_path(), arguments.join(", "))
-    };
-    let all = named
-        .unwrap_or_default()
-        .iter()
-        .chain(generics)
-        .map(AsRef::as_ref)
-        .collect::<Vec<_>>();
-    let parameters = if all.is_empty() {
-        String::new()
-    } else {
-        format!("<{}>", all.join(", "))
-    };
     let mut body = String::new();
     for (name, ty) in script.associated() {
         let ty = impl_type(ty, generics).ok_or_else(|| drift("a script impl's associated type"))?;
@@ -28527,9 +28471,14 @@ fn render_impl(
             items.push_str(&frame.render(script, cohort)?);
             Some(frame)
         };
+        let tagged = Tagged::of(group, function)?;
+        let callee = match &tagged {
+            Some(tagged) => Callee::Tagged(tagged),
+            None => Callee::Member(function.member()),
+        };
         body.push_str(&render_impl_function(
             function,
-            Callee::Member(function.member()),
+            callee,
             generics,
             frame.as_ref(),
             revealed.as_ref(),
@@ -28538,12 +28487,117 @@ fn render_impl(
     writeln!(
         output,
         "/// The script's `impl {trait_} for {owner}` (D594).
-#[allow(unused_mut, unused_variables, refining_impl_trait, clippy::all)]
+#[allow(unused_mut, unused_variables, unreachable_code, refining_impl_trait, clippy::all)]
 impl{parameters} {trait_} for {owner} {{
 {body}}}
 {items}"
     )
     .map_err(request::unwritable)
+}
+
+/// What one function of the class's impl (`render_impl`) calls when two or
+/// more program types write the impl: each type's member, by the path of
+/// the type, and the value whose type tells them apart. `value` is `None`
+/// when the function takes no program value, which D1125.2(a) leaves to
+/// run from source.
+struct Tagged {
+    members: Box<[(Box<str>, Box<str>)]>,
+    value: Option<String>,
+}
+
+impl Tagged {
+    /// `function`'s members across `group`. `None` for a group of one impl,
+    /// whose function calls its member alone.
+    fn of(
+        group: &[&crate::surface::instance::ScriptImpl],
+        function: &crate::surface::instance::ScriptImplFunction,
+    ) -> Result<Option<Self>, request::Error> {
+        use crate::surface::instance::ImplReceiver;
+        if group.len() < 2 {
+            return Ok(None);
+        }
+        let functions = group
+            .iter()
+            .map(|script| {
+                script
+                    .functions()
+                    .iter()
+                    .find(|other| other.name() == function.name())
+                    .ok_or_else(|| request::drift("a function of one program impl of a trait"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // The script type at a value position, by its path in the runner.
+        let tag = |ty: &convert::Type| -> Option<Box<str>> {
+            let ty = match ty {
+                convert::Type::Borrowed { ty, .. } => ty,
+                ty => ty,
+            };
+            match ty {
+                convert::Type::Script {
+                    path,
+                    holder: convert::Holder::Proxy,
+                    ..
+                } => Some(path.split_once("::")?.1.into()),
+                _ => None,
+            }
+        };
+        let receiver = (!matches!(function.receiver(), ImplReceiver::None))
+            .then(|| {
+                group
+                    .iter()
+                    .map(|script| tag(script.owner()))
+                    .collect::<Option<Vec<_>>>()
+                    .map(|tags| ("self.0".to_owned(), tags))
+            })
+            .flatten();
+        let input = || {
+            (0..function.inputs().len()).find_map(|position| {
+                functions
+                    .iter()
+                    .map(|function| function.inputs().get(position).and_then(tag))
+                    .collect::<Option<Vec<_>>>()
+                    .map(|tags| (format!("input_{position}.0"), tags))
+            })
+        };
+        let (value, tags) = match receiver.or_else(input) {
+            Some((value, tags)) => (Some(value), tags),
+            None => (None, group.iter().map(|_| Box::from("")).collect()),
+        };
+        Ok(Some(Self {
+            members: tags
+                .into_iter()
+                .zip(&functions)
+                .map(|(tag, function)| (tag, Box::from(function.member())))
+                .collect(),
+            value,
+        }))
+    }
+
+    /// The statement that enters the member of the value's type as
+    /// `member`.
+    fn entered(&self, name: &str) -> String {
+        let Some(value) = &self.value else {
+            return format!(
+                "let member: __rawr_internal::crossing::Call = panic!(\"rawr: two program types write `{name}`, which takes no value of either to tell them apart (D1125.2)\");"
+            );
+        };
+        let count = self.members.len();
+        let members = self
+            .members
+            .iter()
+            .map(|(tag, member)| {
+                format!("({tag:?}, __rawr_internal::crossing::Member::new({member:?}))")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "static MEMBERS: [(&str, __rawr_internal::crossing::Member); {count}] = [{members}];
+        let member = match MEMBERS.iter().find(|(tag, _)| {value}.is_of(tag)) {{
+            Some((_, member)) => member.enter(),
+            None => panic!(\"rawr: no program impl writes `{name}` for this value's type\"),
+        }};"
+        )
+    }
 }
 
 /// The opaque outputs of the methods of the crate trait at `path`, as
@@ -28616,6 +28670,9 @@ enum Callee<'a> {
     /// The member the program's trait object `self.0` names by this key,
     /// of the trait's stand-in (`crossing::Object`, #2698).
     Object(&'a str),
+    /// The member of the impl of the type a value is, of the class's impl
+    /// two program types write (D1125.1).
+    Tagged(&'a Tagged),
 }
 
 /// One function of a script impl, as `render_impls` writes it, or of a
@@ -28919,6 +28976,7 @@ fn render_impl_function(
         let member = MEMBER.enter();"
         ),
         Callee::Object(key) => format!("let member = self.0.enter({key:?});"),
+        Callee::Tagged(tagged) => tagged.entered(function.name()),
     };
     let mutable = mutable.join(", ");
     // An output that borrows, as a `view(&self) -> impl Widget<..> + 'a`'s
@@ -30152,7 +30210,11 @@ fn concrete_type(ty: &convert::Type) -> Option<String> {
             PROXY_CRATE.with_borrow_mut(|named| {
                 named.get_or_insert_with(|| krate.to_owned());
             });
-            let named = mirror.unwrap_or_else(|| format!("crate::{path}"));
+            // Every program type the runner holds by its proxy is the one
+            // class (D1125.1), whatever its arguments.
+            let Some(named) = mirror else {
+                return Some(CLASS.to_owned());
+            };
             if arguments.is_empty() {
                 named
             } else {
@@ -31045,64 +31107,46 @@ mod tests {
         );
     }
 
-    /// A fieldless `Copy` script enum is held as its variant, so native
-    /// code's `V: Copy + Eq`, as iced's `radio` asks, holds of its holder.
-    /// A derived comparison reads the variant; a written `PartialEq` is
-    /// the program's; a trait the type lacks, the holder lacks (#1940).
+    /// Every program type is the runner's one class, which each type's
+    /// script path aliases (D1125.1): two script types, one of them
+    /// generic, render one class and two aliases, and the runner's code
+    /// spells both as the class.
     #[test]
-    fn a_fieldless_copy_enum_is_held_as_its_variant_with_its_traits() {
-        use crate::classify::representability::convert::{Trait, Traits};
-        let render = |traits: Traits| {
-            let mut output = Vec::new();
-            super::render_variant(
-                "app::Direction",
-                "Direction",
-                &["Vertical".into(), "Horizontal".into()],
-                traits,
-                &mut output,
-            )
-            .expect("rendered");
-            String::from_utf8(output).expect("utf-8")
+    fn two_script_types_render_one_class_and_two_aliases() {
+        use crate::classify::representability::convert::{Holder, Type};
+        super::PROXIES.with_borrow_mut(std::collections::BTreeMap::clear);
+        let script = |path: &str, arguments: Vec<Type>| Type::Script {
+            path: path.into(),
+            arguments: arguments.into(),
+            holder: Holder::Proxy,
         };
-        let derived = render(
-            [
-                Trait::Clone,
-                Trait::Copy,
-                Trait::Debug,
-                Trait::PartialEq,
-                Trait::Eq,
-            ]
-            .into_iter()
-            .fold(Traits::default(), Traits::with_derived),
+        assert_eq!(
+            super::concrete_type(&script("app::Message", Vec::new())).as_deref(),
+            Some(super::CLASS)
         );
-        assert!(derived.contains("#[derive(Clone, Copy)]\npub struct Direction(pub __rawr_internal::crossing::Variant);"), "{derived}");
-        assert!(
-            derived.contains("Variants::new(\"app::Direction\", &[\"Vertical\", \"Horizontal\"])"),
-            "{derived}"
+        assert_eq!(
+            super::concrete_type(&script("app::state::Page", vec![Type::Unit])).as_deref(),
+            Some(super::CLASS)
         );
-        assert!(
-            derived.contains("self.0.index() == other.0.index()"),
-            "{derived}"
+        let mut output = Vec::new();
+        super::render_proxies(&mut output).expect("rendered");
+        let rendered = String::from_utf8(output).expect("utf-8");
+        assert_eq!(
+            rendered.matches("pub struct __RawrClass(").count(),
+            1,
+            "{rendered}"
         );
         assert!(
-            derived.contains("impl ::core::cmp::Eq for Direction {}"),
-            "{derived}"
+            rendered.contains("pub type Message = crate::__RawrClass;"),
+            "{rendered}"
         );
         assert!(
-            derived.contains("impl ::core::fmt::Debug for Direction"),
-            "{derived}"
+            rendered.contains("pub type Page<T0> = <(T0,) as crate::__RawrClassOf>::Class;"),
+            "{rendered}"
         );
-        assert!(!derived.contains("Ord for Direction"), "{derived}");
-        assert!(!derived.contains("Hash for Direction"), "{derived}");
-        assert!(!derived.contains("Default for Direction"), "{derived}");
-        let written = render(
-            Traits::default()
-                .with_derived(Trait::Copy)
-                .with_written(Trait::PartialEq),
-        );
-        assert!(written.contains("self.0.equal(&other.0)"), "{written}");
-        assert!(!written.contains("Eq for Direction {}"), "{written}");
-        assert!(!written.contains("Debug for Direction"), "{written}");
+        assert!(!rendered.contains("Default for"), "{rendered}");
+        assert!(!rendered.contains("Copy"), "{rendered}");
+        super::PROXIES.with_borrow_mut(std::collections::BTreeMap::clear);
     }
 
     /// Writing the runner's source in memory can't fail; if it did, that

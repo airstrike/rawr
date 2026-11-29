@@ -968,12 +968,11 @@ pub trait Remote: crate::func::SendSync {
         None
     }
 
-    /// The unit variant `variant` of the script enum at `path`, which a
-    /// runner holds a fieldless `Copy` enum's values as (#1940). `None`
-    /// when the program has no such type.
-    fn variant_of(&self, path: &str, variant: &str) -> Option<RawrResultOf<Dynamic>> {
-        let _ = (path, variant);
-        None
+    /// Whether `value` is of the script type the runner names by `path`
+    /// (`State`, `app::State`): the tag a class stand-in reads (D1125.1).
+    fn is_of(&self, value: &Dynamic, path: &str) -> bool {
+        let _ = (value, path);
+        false
     }
 
     /// The function the program holds at `path`, its owner's path and the
@@ -1634,6 +1633,12 @@ pub(crate) fn debug(value: &Dynamic) -> Option<String> {
 /// they belong to.
 pub(crate) fn equal(lhs: &Dynamic, rhs: &Dynamic) -> Option<RawrResultOf<bool>> {
     published()?.equal(lhs, rhs)
+}
+
+/// Whether `value` is of the script type the runner names by `path`,
+/// through the program it belongs to.
+pub(crate) fn is_of(value: &Dynamic, path: &str) -> bool {
+    published().is_some_and(|program| program.is_of(value, path))
 }
 
 /// `value`'s text by its script type's own `Display`, through the program

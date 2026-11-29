@@ -153,6 +153,7 @@ impl<'a> Parser<'a> {
             selector,
             types: Box::default(),
             open: false,
+            beyond_class: false,
             constants: Box::default(),
             functions: Box::default(),
             mappers: Box::default(),
@@ -687,6 +688,9 @@ impl<'a> Parser<'a> {
                     .iter()
                     .any(|input| input.mentions_parameter(name))
         });
+        let beyond_class = ordered
+            .iter()
+            .any(|(name, ty, requirements)| self.beyond_class(item, name, ty, *requirements));
         for (name, ty, _) in ordered {
             if reaches_param(&self.inference.resolve(ty)) {
                 self.reaches_host = true;
@@ -886,6 +890,7 @@ impl<'a> Parser<'a> {
             selector,
             types,
             open,
+            beyond_class,
             constants,
             functions: functions.into_boxed_slice(),
             mappers: mappers.into_boxed_slice(),
@@ -899,6 +904,49 @@ impl<'a> Parser<'a> {
             self.bind_exact_instances(item, requirements, span);
         }
         Ok(())
+    }
+
+    /// Whether rule C's test (a) fails the use of `item` whose parameter
+    /// `name` is `ty`, with `requirements` (D1125.2(a), D1136): `ty` is a
+    /// program type the runner holds as its class, and a bound asks of it
+    /// what no value of it gives, as `Default` or `FromStr` make a value
+    /// from none, or what the class doesn't forward, as `Copy` (D1124.3) or
+    /// `Hash`. A structural bound, which a tuple or a crate type has of its
+    /// parts, fails at any type that holds a program type.
+    #[cfg(feature = "rust-import")]
+    fn beyond_class(
+        &self,
+        item: &crate::host::item::Definition,
+        name: &ImmutableString,
+        ty: &Ty,
+        requirements: capability::Set,
+    ) -> bool {
+        use capability::Kind;
+        let ty = self.inference.resolve(ty);
+        let classed = |ty: &Ty| {
+            matches!(ty, Ty::Script(definition, _)
+                if self.models.holder(*definition).is_proxy())
+        };
+        let made = [Kind::Default, Kind::Iterator, Kind::Error];
+        let structural = [Kind::Copy, Kind::PartialOrd, Kind::Ord, Kind::Hash];
+        // The std traits whose members make `Self` from no value of it, or
+        // observe its identity.
+        const MADE: [&str; 6] = ["From", "FromStr", "FromIterator", "Sum", "Product", "Any"];
+        let made_by_relation = || {
+            item.signature().relations().iter().any(|relation| {
+                relation.parameter() == name.as_str()
+                    && relation
+                        .std_trait()
+                        .and_then(|path| path.rsplit("::").next())
+                        .is_some_and(|trait_| MADE.contains(&trait_))
+            })
+        };
+        if classed(&ty)
+            && (made.iter().any(|kind| requirements.contains(*kind)) || made_by_relation())
+        {
+            return true;
+        }
+        structural.iter().any(|kind| requirements.contains(*kind)) && contains(&ty, &classed)
     }
 
     /// The script functions that fill `item`'s callable parameters as

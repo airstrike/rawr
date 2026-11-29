@@ -1414,19 +1414,6 @@ fn clone_holder(source: &convert::Holder) -> Result<convert::Holder, Error> {
     Ok(match source {
         convert::Holder::Proxy => convert::Holder::Proxy,
         convert::Holder::Mirror => convert::Holder::Mirror,
-        convert::Holder::Variant { variants, traits } => {
-            let mut retained = Vec::new();
-            retained
-                .try_reserve_exact(variants.len())
-                .map_err(|_| Error::Allocation)?;
-            for variant in variants {
-                retained.push(clone_str(variant)?);
-            }
-            convert::Holder::Variant {
-                variants: retained.into_boxed_slice(),
-                traits: *traits,
-            }
-        }
     })
 }
 

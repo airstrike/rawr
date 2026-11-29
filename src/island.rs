@@ -1639,7 +1639,7 @@ fn share(
 }
 
 /// The script type of `value`, a script struct or enum.
-fn script_identity(value: &Dynamic) -> Option<&type_def::Identity> {
+pub(crate) fn script_identity(value: &Dynamic) -> Option<&type_def::Identity> {
     match &value.0 {
         crate::types::dynamic::Union::Struct(value, ..) => Some(value.identity()),
         crate::types::dynamic::Union::Enum(value, ..) => Some(value.identity()),
@@ -2257,15 +2257,9 @@ impl crate::future::Remote for Shared {
         })
     }
 
-    fn variant_of(&self, path: &str, variant: &str) -> Option<crate::RawrResultOf<Dynamic>> {
-        self.authority
-            .model()
-            .variant_by_path(path, variant)
-            .map(|made| {
-                made.map_err(|error| {
-                    crate::future::error(format!("rawr: `{path}::{variant}`: {error}"))
-                })
-            })
+    fn is_of(&self, value: &Dynamic, path: &str) -> bool {
+        script_identity(value)
+            .is_some_and(|identity| self.authority.model().script_at(path) == Some(identity))
     }
 
     fn member(&self, path: &str) -> Option<item::Value> {

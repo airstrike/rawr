@@ -134,7 +134,9 @@ impl Program {
 /// the program's `From<Mood> for Tint`: the impl is the crate type's, and
 /// no stand-in proves its selection, so the use is interpreted, as is a
 /// use whose type the check left to rustc to infer where no input of the
-/// item names it (`ImportedUse::open`). Any other use is
+/// item names it (`ImportedUse::open`), or a use whose bound asks of a
+/// program type what the runner's class can't answer, as `iced::run`'s
+/// `State: Default` (`ImportedUse::beyond_class`, D1136). Any other use is
 /// native where `covered` says the runner
 /// holds it. A start with no runner builds one from the program's own
 /// demand, so its `covered` holds every use.
@@ -164,6 +166,8 @@ pub(crate) fn of_uses(
             Some("crosses a program impl no stand-in carries")
         } else if using.open {
             Some("open to rustc")
+        } else if using.beyond_class {
+            Some("asks of a program type what the runner's class can't answer")
         } else if !covered(using) {
             Some("not in the runner")
         } else {

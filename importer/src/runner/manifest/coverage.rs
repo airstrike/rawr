@@ -13,7 +13,7 @@ use sha2::{Digest as _, Sha256};
 use crate::classify::representability::convert;
 use crate::surface::{adapter, identity};
 
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 /// Borrowed compiler facts for one use, without diagnostic source locations.
 /// A selector that names its item is the use's identity: the path, which
@@ -169,11 +169,125 @@ impl<P: Serialize> Serialize for Use<'_, P> {
         fields.serialize_field("path", &unnamed(self.selector).then_some(&self.path))?;
         fields.serialize_field("selector", self.selector)?;
         fields.serialize_field("endpoint", &self.endpoint)?;
-        fields.serialize_field("types", self.types)?;
+        fields.serialize_field("types", &Classed(self.types))?;
         fields.serialize_field("constants", self.constants)?;
         fields.serialize_field("slots", self.slots)?;
         fields.serialize_field("impls", self.impls)?;
         fields.end()
+    }
+}
+
+/// Types as coverage keys them: each program type the runner holds by its
+/// proxy as the runner's one class (D1125.1), so an entry built at one
+/// program type answers a use at another.
+struct Classed<'a>(&'a [convert::Type]);
+
+impl Serialize for Classed<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if !self.0.iter().any(names_class) {
+            return self.0.serialize(serializer);
+        }
+        self.0
+            .iter()
+            .map(classed)
+            .collect::<Vec<_>>()
+            .serialize(serializer)
+    }
+}
+
+/// Whether `ty` names a program type the runner holds as its class.
+fn names_class(ty: &convert::Type) -> bool {
+    match ty {
+        convert::Type::Script {
+            holder, arguments, ..
+        } => holder.is_proxy() || arguments.iter().any(names_class),
+        convert::Type::Nominal { arguments, .. } | convert::Type::Tuple(arguments) => {
+            arguments.iter().any(names_class)
+        }
+        convert::Type::Option(element)
+        | convert::Type::Range(element)
+        | convert::Type::Borrowed { ty: element, .. }
+        | convert::Type::Sequence { element, .. }
+        | convert::Type::ConstArray { element, .. }
+        | convert::Type::ProfileMessage {
+            payload: element, ..
+        } => names_class(element),
+        convert::Type::Result(ok, err)
+        | convert::Type::FunctionItem {
+            input: ok,
+            output: err,
+        } => names_class(ok) || names_class(err),
+        // A trait object's types are its own key (`crossing::Object`).
+        convert::Type::Object(_)
+        | convert::Type::Unit
+        | convert::Type::Never
+        | convert::Type::Builtin(_)
+        | convert::Type::Parameter(_)
+        | convert::Type::Constant(_)
+        | convert::Type::Inferred => false,
+    }
+}
+
+/// `ty` with each program type the runner holds as its class written as
+/// the class: a script type of no path and no arguments.
+fn classed(ty: &convert::Type) -> convert::Type {
+    let all = |types: &[convert::Type]| types.iter().map(classed).collect();
+    let boxed = |ty: &convert::Type| Box::new(classed(ty));
+    match ty {
+        convert::Type::Script {
+            holder: convert::Holder::Proxy,
+            ..
+        } => convert::Type::Script {
+            path: Box::default(),
+            arguments: Box::default(),
+            holder: convert::Holder::Proxy,
+        },
+        convert::Type::Script {
+            path,
+            arguments,
+            holder,
+        } => convert::Type::Script {
+            path: path.clone(),
+            arguments: all(arguments),
+            holder: holder.clone(),
+        },
+        convert::Type::Nominal {
+            definition,
+            arguments,
+        } => convert::Type::Nominal {
+            definition: *definition,
+            arguments: all(arguments),
+        },
+        convert::Type::Tuple(members) => convert::Type::Tuple(all(members)),
+        convert::Type::Option(element) => convert::Type::Option(boxed(element)),
+        convert::Type::Range(element) => convert::Type::Range(boxed(element)),
+        convert::Type::Borrowed { mutable, ty } => convert::Type::Borrowed {
+            mutable: *mutable,
+            ty: boxed(ty),
+        },
+        convert::Type::Sequence {
+            element,
+            owned,
+            length,
+        } => convert::Type::Sequence {
+            element: boxed(element),
+            owned: *owned,
+            length: *length,
+        },
+        convert::Type::ConstArray { element, parameter } => convert::Type::ConstArray {
+            element: boxed(element),
+            parameter: *parameter,
+        },
+        convert::Type::ProfileMessage { mapper, payload } => convert::Type::ProfileMessage {
+            mapper: *mapper,
+            payload: boxed(payload),
+        },
+        convert::Type::Result(ok, err) => convert::Type::Result(boxed(ok), boxed(err)),
+        convert::Type::FunctionItem { input, output } => convert::Type::FunctionItem {
+            input: boxed(input),
+            output: boxed(output),
+        },
+        ty => ty.clone(),
     }
 }
 

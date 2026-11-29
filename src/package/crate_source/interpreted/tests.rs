@@ -18,6 +18,7 @@ fn called(path: &str, types: &[Type]) -> ImportedUse {
         },
         types: types.into(),
         open: false,
+        beyond_class: false,
         constants: Box::default(),
         functions: Box::default(),
         mappers: Box::default(),
@@ -118,6 +119,14 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
     };
     let inferred = of_uses(&program, &[open], || None, |_| false, |_| true);
     assert_eq!(names(&inferred), ["tallied"]);
+    // A use whose bound asks of a program type what the runner's class
+    // can't answer runs from source though covered (D1136).
+    let defaulted = ImportedUse {
+        beyond_class: true,
+        ..given.clone()
+    };
+    let beyond = of_uses(&program, &[defaulted], || None, |_| false, |_| true);
+    assert_eq!(names(&beyond), ["tallied"]);
     assert!(of_uses(&program, &[given], || None, |_| false, |_| true).is_empty());
     // A module `events` re-exports from `parts` is read as `parts`' own,
     // in `parts`' scope, never as a module of `events`.

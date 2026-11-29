@@ -617,24 +617,11 @@ impl Model {
         Some(self.materialize_default(identity, &definition.schema))
     }
 
-    /// The unit variant `variant` of the script enum the runner names by
-    /// `path`, as a runner's holder of a fieldless `Copy` enum makes the
-    /// value it holds (#1940). `None` when the program has no such type.
+    /// The script type the runner names by `path`, as a class stand-in's
+    /// tag names it (D1125.1). `None` when the program has no such type.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn variant_by_path(
-        &self,
-        path: &str,
-        variant: &str,
-    ) -> Option<Result<Dynamic, construction::Error>> {
-        let (identity, definition) = self.script_by_path(path)?;
-        let variant = nominal::variant::Id::from_text(variant);
-        Some(
-            self.prove_enum(identity, &definition.schema, &variant, Box::default())
-                .and_then(|proof| {
-                    nominal::Enum::construct(self, identity, &definition.schema, &variant, proof)
-                })
-                .map(Into::into),
-        )
+    pub(crate) fn script_at(&self, path: &str) -> Option<&type_def::Identity> {
+        self.script_by_path(path).map(|(identity, _)| identity)
     }
 
     /// The script type the runner names by `path` (D594): the crate's own

@@ -135,6 +135,12 @@ pub(crate) struct ImportedUse {
     /// (D1120.2).
     #[cfg_attr(feature = "rust-import", serde(default))]
     pub(crate) open: bool,
+    /// One of `types` is a program type the runner holds as its class, and
+    /// a bound of the item asks of it what the class can't answer, as
+    /// `iced::run`'s `State: Default` does (D1125.2(a), D1136), so the use
+    /// runs from source at its frame.
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    pub(crate) beyond_class: bool,
     /// Its const parameters' values, in declared order, as an array's
     /// length gives `N` (#1330).
     pub(crate) constants: Box<[rawr_import::classify::representability::convert::Constant]>,
