@@ -178,6 +178,7 @@ impl<'a> Parser<'a> {
         // `State` and `Message` of `impl<T: Fn(&mut State, Message) -> C>
         // UpdateFn<State, Message> for T` from the function `T` is.
         if identity == *rawr_import::surface::identity::Definition::callable().as_bytes() {
+            let ty = self.known_by_written_output(ty);
             return match arguments {
                 [call] if !matches!(ty, Ty::Infer(_)) && !self.unify_type(call, &ty) => {
                     Err(Selection::None(ty.name(&self.models).to_string()))
@@ -254,6 +255,21 @@ impl<'a> Parser<'a> {
         // write, fixes nothing more and leaves the impl chosen.
         for _ in 0..2 {
             for (bounded, trait_identity, bound_arguments) in &bounds.traits {
+                // A value known by the `impl Trait` its function's output
+                // writes is known by that bound alone, as rustc proves the
+                // opaque type's bounds: `W: Widget<Message, Theme,
+                // Renderer>` of a view written `-> impl Widget<Message>`
+                // takes the trait's defaults.
+                let resolved = self.inference.resolve(bounded);
+                if matches!(resolved, Ty::Infer(_))
+                    && self
+                        .opaque_values
+                        .iter()
+                        .any(|value| self.inference.resolve(&value.value) == resolved)
+                {
+                    self.take_opaque_arguments(&resolved, *trait_identity, bound_arguments, &[]);
+                    continue;
+                }
                 let checkpoint = self.inference.checkpoint();
                 match self.select_impl(bounded, *trait_identity, bound_arguments, owner, depth + 1)
                 {
@@ -270,6 +286,46 @@ impl<'a> Parser<'a> {
         // One whose type a later use fixes waits for it.
         self.inference.projections.extend(bounds.projections);
         Ok(())
+    }
+
+    /// `ty`, a program function's value whose output its signature writes
+    /// `impl Trait`, as `Counter::view` passed where a crate's `T:
+    /// Fn(&State) -> W` is asked: its output, whatever its body reveals,
+    /// is a fresh type known by that bound alone (`opaque_values`), as
+    /// rustc knows the opaque type, so the bound's arguments fix what the
+    /// impl's where-clause leaves open.
+    #[cfg(feature = "rust-import")]
+    fn known_by_written_output(&mut self, ty: Ty) -> Ty {
+        let Ty::FnItem {
+            key,
+            inputs,
+            output,
+        } = ty
+        else {
+            return ty;
+        };
+        let written = self
+            .path_outputs
+            .get(&*key)
+            .filter(|written| written.opaque_trait().is_some())
+            .cloned();
+        let output = match written {
+            Some(written) => {
+                let fresh = self.inference.fresh();
+                self.opaque_values.push(super::host_signature::OpaqueValue {
+                    value: fresh.clone(),
+                    written,
+                    substitution: BTreeMap::new(),
+                });
+                Box::new(fresh)
+            }
+            None => output,
+        };
+        Ty::FnItem {
+            key,
+            inputs,
+            output,
+        }
     }
 
     /// The one script impl of the crate trait `identity` that fits the
