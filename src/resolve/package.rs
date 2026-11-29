@@ -3338,9 +3338,12 @@ impl<'a> Resolver<'a> {
         if self.tables.declaration(&context.address(first)).is_some() {
             return None;
         }
+        // The program's own name for the crate spells the path as written,
+        // so it is resolved as the extern path it is.
         let alias = self
             .tables
-            .crate_source_extern(context.package, module, first)?;
+            .crate_source_extern(context.package, module, first)
+            .filter(|alias| alias != first)?;
         Some(std::iter::once(alias).chain(rest.iter().cloned()).collect())
     }
 

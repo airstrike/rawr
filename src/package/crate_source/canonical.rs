@@ -36,6 +36,8 @@ const DEPENDENCIES: [&str; 3] = ["dependencies", "build-dependencies", "dev-depe
 /// `crate_directory`, each with its text: every file of the crate but
 /// its `target`, its manifest's path dependencies absolute and its
 /// library's modules instrumented. A file that is no text is left out.
+/// A path dependency on a crate of `opened`, by its canonical directory,
+/// names that crate's copy instead.
 ///
 /// # Errors
 ///
@@ -43,6 +45,7 @@ const DEPENDENCIES: [&str; 3] = ["dependencies", "build-dependencies", "dev-depe
 pub(crate) fn files(
     crate_directory: &Path,
     directory: &Path,
+    opened: &[(PathBuf, PathBuf)],
 ) -> std::io::Result<Vec<(PathBuf, String)>> {
     let mut instrumented = instrumented(crate_directory);
     let mut files = Vec::new();
@@ -66,7 +69,7 @@ pub(crate) fn files(
                         continue;
                     };
                     if relative == Path::new("Cargo.toml") {
-                        documented(&manifest(&text, crate_directory))
+                        documented(&manifest(&text, crate_directory, opened))
                     } else {
                         text
                     }
@@ -528,7 +531,7 @@ fn documented(text: &str) -> String {
     }
 }
 
-fn manifest(text: &str, crate_directory: &Path) -> String {
+fn manifest(text: &str, crate_directory: &Path, opened: &[(PathBuf, PathBuf)]) -> String {
     let Ok(mut document) = text.parse::<DocumentMut>() else {
         return text.to_owned();
     };
@@ -544,11 +547,14 @@ fn manifest(text: &str, crate_directory: &Path) -> String {
                 let Some(path) = dependency.get("path").and_then(Item::as_str) else {
                     continue;
                 };
-                if Path::new(path).is_absolute() {
-                    continue;
-                }
-                let joined = crate_directory.join(path).display().to_string();
-                dependency.insert("path", toml_edit::value(joined));
+                let joined = crate_directory.join(path);
+                let original = std::fs::canonicalize(&joined).unwrap_or_else(|_| joined.clone());
+                let written = match opened.iter().find(|(linked, _)| *linked == original) {
+                    Some((_, copy)) => copy.clone(),
+                    None if Path::new(path).is_absolute() => continue,
+                    None => joined,
+                };
+                dependency.insert("path", toml_edit::value(written.display().to_string()));
             }
         }
     };

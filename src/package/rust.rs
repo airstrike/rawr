@@ -790,6 +790,20 @@ fn opened_crates(
         return Ok((config, patches));
     }
     let mut dependencies = config.dependencies.into_vec();
+    // Each linked path crate's directory and its copy's: a copy's own path
+    // dependency on another linked crate names that crate's copy, so Cargo
+    // sees one package where the program and the copy both use it.
+    let opened = dependencies
+        .iter()
+        .filter(|dependency| crates.contains(&dependency.alias))
+        .filter_map(|dependency| match &dependency.source {
+            Source::Path(crate_directory) => Some((
+                std::fs::canonicalize(crate_directory).unwrap_or_else(|_| crate_directory.clone()),
+                rawr.join(format!("opened-{}", dependency.alias)),
+            )),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     for dependency in &mut dependencies {
         let Source::Path(crate_directory) = &dependency.source else {
             continue;
@@ -798,13 +812,12 @@ fn opened_crates(
             continue;
         }
         let directory = rawr.join(format!("opened-{}", dependency.alias));
-        let files = super::crate_source::canonical::files(crate_directory, &directory).map_err(
-            |source| rawr_import::Error::Io {
+        let files = super::crate_source::canonical::files(crate_directory, &directory, &opened)
+            .map_err(|source| rawr_import::Error::Io {
                 operation: "read crate",
                 path: crate_directory.clone(),
                 source,
-            },
-        )?;
+            })?;
         write_changed(files, &mut copies.written)?;
         if let Some(file) = called_for(crate_directory) {
             copies.called.push((directory.clone(), file));

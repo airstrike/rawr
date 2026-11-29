@@ -158,11 +158,26 @@ fn a_child_files_own_cfg_holds_for_the_module_that_names_it() {
 #[test]
 fn a_copys_manifest_lints_warn_where_they_forbid() {
     let text = "[package]\nname = \"held\"\n\n[workspace.lints.rust]\nunsafe_op_in_unsafe_fn = \"forbid\"\n\n[lints.rust]\nunsafe_code = \"forbid\"\nmissing_docs = { level = \"deny\", priority = -1 }\nunused = \"allow\"\n";
-    let copied = super::manifest(text, std::path::Path::new("/held"));
+    let copied = super::manifest(text, std::path::Path::new("/held"), &[]);
     assert!(copied.contains("unsafe_code = \"warn\""), "{copied}");
     assert!(copied.contains("level = \"warn\""), "{copied}");
     assert!(copied.contains("unused = \"allow\""), "{copied}");
     assert!(!copied.contains("forbid"), "{copied}");
+}
+
+/// A copy's path dependency on another linked crate names that crate's
+/// copy, so the program and the copy use one package; any other path
+/// dependency names its original, absolute.
+#[test]
+fn a_copys_path_dependency_on_a_linked_crate_names_its_copy() {
+    let text = "[package]\nname = \"natives\"\n\n[dependencies]\nparts = { path = \"/held/../parts\" }\nwidgets = { path = \"../widgets\" }\n";
+    let opened = [(
+        std::path::PathBuf::from("/held/../parts"),
+        std::path::PathBuf::from("/rawr/opened-parts"),
+    )];
+    let copied = super::manifest(text, std::path::Path::new("/held"), &opened);
+    assert!(copied.contains("path = \"/rawr/opened-parts\""), "{copied}");
+    assert!(copied.contains("path = \"/held/../widgets\""), "{copied}");
 }
 
 /// A copied member of a tree's workspace names its root, so Cargo reads
