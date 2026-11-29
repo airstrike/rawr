@@ -1018,7 +1018,8 @@ struct Bound<'t> {
     consumed: std::collections::BTreeMap<String, Vec<String>>,
     /// The lifetime parameters of the impl whose methods are being bound,
     /// when it declares only lifetimes (`impl<'a> Layout<'a>`): each
-    /// binding declares them before its own.
+    /// binding declares them before its own. Such an impl binds only its
+    /// opaque plans' calls.
     impl_lifetimes: Option<String>,
 }
 
@@ -1537,7 +1538,10 @@ impl Bound<'_> {
                 && let Some(name) = method.name.filter(|name| wanted(name))
             {
                 self.key = format!("{key}{name}");
-                if method.generic {
+                // A type at its lifetimes binds only its opaque plans: an
+                // adapter of its methods' borrows at the type's lifetime
+                // doesn't build yet (log's `Record<'a>::metadata`).
+                if method.generic || self.impl_lifetimes.is_some() {
                     self.consumers(body, &method, Some(&owner), unnamed);
                 } else {
                     self.function(body, &method, Some(&owner), unnamed);

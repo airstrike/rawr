@@ -94,7 +94,8 @@ fn producer_of(
 /// paths pass through in another module (`Crates::imports_on`), and
 /// format 32 plans each opaque type a recorded call makes a member call
 /// on (D1131.3), and format 33 only in a module the set binds already.
-const FORMAT: u32 = 33;
+/// Format 34 binds no method of a lifetime-only impl but its plans'.
+const FORMAT: u32 = 34;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
