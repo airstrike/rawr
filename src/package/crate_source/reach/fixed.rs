@@ -386,13 +386,21 @@ impl Walk<'_> {
         let module = &package.modules[impl_.module.module];
         let block = &module.impls[impl_.impl_];
         let header = self.crates.header(impl_)?;
-        // A trait impl joins when its trait is the graph's and reached: a
-        // std trait's impl at an instance, as `From<(T, T)>`, stays the
-        // program's uses' (`Drop`'s among them).
-        match (block.trait_path.is_some(), header.trait_item) {
-            (false, _) => {}
-            (true, Some(trait_item)) if self.traits.contains(&trait_item) => {}
-            (true, _) => return None,
+        // A trait impl joins when its trait is the graph's and reached, or
+        // a std trait's, as `From<(T, T)>`; a destructor is never called
+        // (E0040).
+        if let Some(trait_item) = header.trait_item
+            && !self.traits.contains(&trait_item)
+        {
+            return None;
+        }
+        if block
+            .trait_path
+            .as_ref()
+            .and_then(|path| path.last())
+            .is_some_and(|last| last == "Drop")
+        {
+            return None;
         }
         let text = self.crates.text(impl_.module.package, &module.file)?;
         let written = text.get(block.header.clone())?;

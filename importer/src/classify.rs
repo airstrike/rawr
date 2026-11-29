@@ -37,7 +37,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 340;
+const CLASSIFIER_VERSION: u32 = 341;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -8319,11 +8319,51 @@ impl<'graph> Context<'graph> {
                 self.trait_self.set(outer);
                 evidence
             }
+            None if implementation.generics().parameters().next().is_none()
+                && fixes_arguments(implementation.self_type())
+                && matches!(definition.kind(), model::Kind::Function { signature, .. }
+                    if matches!(signature.receiver(), model::Receiver::None)) =>
+            {
+                self.fixed_associated(implementation, definition, definitions)
+            }
             None if lifetime_only(implementation.generics()) => {
                 plan_evidence(definitions, definition)
             }
             None => self.classify_inherent_invocation(implementation, definition),
         }
+    }
+
+    /// An associated function of an impl that fixes its type's arguments,
+    /// as `from` of `impl From<(u32, u32)> for Extent`, whose type is
+    /// `Extent<f32>` at its default: reached at that instance,
+    /// `<Extent<f32>>::from`, as a method of such an impl is at its
+    /// receiver's. The type's path alone in an expression is `Extent<_>`,
+    /// which `impl<T> From<(T, T)> for Extent<T>` satisfies too (E0283).
+    fn fixed_associated(
+        &self,
+        implementation: &model::Implementation,
+        definition: &model::Definition,
+        definitions: &[DefinitionPlan],
+    ) -> Result<OutcomeEvidence, Error> {
+        use representability::{function, Representability};
+        let evidence = plan_evidence(definitions, definition)?;
+        let OutcomeEvidence::Plan { index, .. } = &evidence else {
+            return Ok(evidence);
+        };
+        let Ok(instance) = self.convert(implementation.self_type()) else {
+            return Ok(evidence);
+        };
+        let at_instance = match definitions[*index as usize].representability() {
+            Representability::Function(plan) => Representability::Function(function::Plan::new(
+                plan.signature().clone().with_instance(Some(instance)),
+            )),
+            Representability::FunctionItem(item) => {
+                Representability::FunctionItem(item.clone().with_instance(instance))
+            }
+            _ => return Ok(evidence),
+        };
+        self.retain_inline_representability()?;
+        Ok(OutcomeEvidence::Inline(Box::new(at_instance)))
     }
 
     /// The method of a trait's impl for a number that takes another type,
@@ -11877,10 +11917,7 @@ impl<'graph> Context<'graph> {
         // `impl<'a> Reader<&'a [u8]>`: the instance the bridge reaches.
         let signature_plan = match signature.receiver() {
             model::Receiver::Value { ty } | model::Receiver::Reference { ty, .. }
-                if matches!(ty, model::Type::Definition { arguments, .. }
-                    if arguments.iter().any(|argument| matches!(argument,
-                        model::Argument::Type(argument)
-                            if !matches!(argument, model::Type::Parameter { .. })))) =>
+                if fixes_arguments(ty) =>
             {
                 signature_plan.with_instance(self.convert(ty).ok())
             }
@@ -17884,6 +17921,15 @@ fn instance_constants(
         })
         .collect();
     model::Generics::new(parameters, generics.predicates().cloned().collect())
+}
+
+/// Whether `ty` is a type at an argument other than a parameter, as
+/// `Extent<f32>` of `impl From<(u32, u32)> for Extent` is, or
+/// `Reader<&'a [u8]>` of `impl<'a> Reader<&'a [u8]>`.
+fn fixes_arguments(ty: &model::Type) -> bool {
+    matches!(ty, model::Type::Definition { arguments, .. }
+        if arguments.iter().any(|argument| matches!(argument,
+            model::Argument::Type(argument) if !matches!(argument, model::Type::Parameter { .. }))))
 }
 
 fn lifetime_only(generics: &model::Generics) -> bool {

@@ -22064,12 +22064,16 @@ fn render_take_input(
     let generic = matches!(ty, convert::Type::Parameter(_));
     // An array of a type parameter's values, as `impl IntoIterator<Item =
     // impl Into<..>>` takes, or an `Option` of one, as iced's `pick_list(
-    // selected: Option<V>, ..)` takes a script value's, at the type the
-    // call's instance gives them.
+    // selected: Option<V>, ..)` takes a script value's, or a tuple of them,
+    // as `from((width, height): (T, T))` of `impl<T> From<(T, T)> for
+    // Extent<T>` takes, at the type the call's instance gives them.
     let deep;
     let ty = if matches!(
         ty,
-        convert::Type::Sequence { .. } | convert::Type::Option(_) | convert::Type::Nominal { .. }
+        convert::Type::Sequence { .. }
+            | convert::Type::Option(_)
+            | convert::Type::Nominal { .. }
+            | convert::Type::Tuple(_)
     ) || range_inclusive_element(ty).is_some()
         || boxed_element(ty).is_some()
         || counted_element(ty).is_some()
@@ -31261,6 +31265,36 @@ mod tests {
             ),
             "a tuple inside a Result is attested"
         );
+    }
+
+    /// `from((width, height): (T, T))` of `impl<T> From<(T, T)> for
+    /// Extent<T>`, called at `T = f32`, takes a tuple of `f32`s: each
+    /// element at the instance's type, never a handle rustc infers as `!`
+    /// (E0277).
+    #[test]
+    fn a_tuple_of_a_parameter_is_taken_at_the_instance() {
+        let signature = Signature::new(
+            Box::from([Parameter::new(0, "T".into(), Kind::Type)]),
+            Box::from([Type::Tuple(Box::from([
+                Type::Parameter(0),
+                Type::Parameter(0),
+            ]))]),
+            Type::Unit,
+        );
+        let mut take = Vec::new();
+        super::render_take_input(
+            0,
+            0,
+            &signature.inputs()[0],
+            &signature,
+            &[Type::Builtin(Builtin::F32)],
+            None,
+            &mut take,
+        )
+        .unwrap();
+        let take = String::from_utf8(take).unwrap();
+        assert!(!take.contains("NativeHandle"), "{take}");
+        assert!(take.contains("f32"), "{take}");
     }
 
     #[test]
