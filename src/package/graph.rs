@@ -504,6 +504,25 @@ impl Package {
         )
     }
 
+    /// Whether the program module `module` stands for a descendant of the
+    /// crate module `ancestor`'s program module stands for, or for that
+    /// module itself: the two are one crate's, and the first's path from
+    /// the crate's root starts with the second's, as rustc lets a module
+    /// see its ancestors' private items.
+    pub(crate) fn crate_source_descends(&self, module: &str, ancestor: &str) -> bool {
+        let found = |name: &str| {
+            self.crate_source_roots
+                .iter()
+                .find(|root| root.module.as_str() == name)
+        };
+        match (found(module), found(ancestor)) {
+            (Some(module), Some(ancestor)) => {
+                module.root == ancestor.root && module.path.starts_with(&ancestor.path)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the program module `module` stands for the module its crate
     /// module is globbed into, whose other items stay native.
     pub(crate) fn crate_source_mounted(&self, module: &str) -> bool {

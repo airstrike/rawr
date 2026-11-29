@@ -6,6 +6,7 @@ use std::marker::PhantomData;
 pub use crate::layered::Layer;
 
 use crate::gauge;
+use crate::layered::Vector;
 
 /// A layer at the message `M`, as iced's `overlay::Element`.
 pub struct Element<L, M> {
@@ -52,6 +53,7 @@ impl<L: Layer<M>, M> Layer<M> for Map<L> {
         // enum, as iced_core's `Shell::new` writes
         // `window::RedrawRequest::Wait`.
         let level = gauge::Level::Under;
+        let _shift = Vector::new(0.0_f32, 0.0);
         operation.note(&format!("{level:?}"));
         gauge::deeper(&self.content, operation, self.label);
         gauge::operation::twice(&self.content, operation, "twice");

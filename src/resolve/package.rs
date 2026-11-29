@@ -2233,7 +2233,7 @@ impl<'a> Resolver<'a> {
         let declared = self
             .tables
             .declared_in(package, modules)
-            .filter(|(_, declaration)| declaration.reach.reaches(&context.namespace))
+            .filter(|(_, declaration)| self.reaches(&declaration.reach, context))
             .map(|(address, _)| address);
         let exported = self
             .tables
@@ -3448,6 +3448,21 @@ impl<'a> Resolver<'a> {
         }) || self.crate_source_path(context, path).is_some()
     }
 
+    /// Whether code in `context` sees an item of `reach` (`Reach::reaches`).
+    /// A program module of a crate module sees the private items of the
+    /// program module of an ancestor of its crate module, as rustc lets
+    /// iced's `layout::flex` import `layout`'s private `use crate::Vector;`.
+    fn reaches(&self, reach: &super::Reach, context: &Context) -> bool {
+        reach.reaches(&context.namespace)
+            || matches!(reach, super::Reach::Within(module)
+            if module.package == context.namespace.package
+                && matches!(
+                    (module.modules.as_ref(), context.namespace.modules.as_ref()),
+                    ([ancestor], [here, ..])
+                        if self.tables.crate_source_descends(context.package, here, ancestor)
+                ))
+    }
+
     /// Whether `context` is a program module that holds a crate module's
     /// prepared bindings alone (`Package::crate_source_prepared`).
     fn prepared_module(&self, context: &Context) -> bool {
@@ -4275,7 +4290,7 @@ impl<'a> Resolver<'a> {
                 .alias(&address)
                 .or_else(|| self.tables.export(&address))
                 .or_else(|| self.tables.glob(&address))
-                .filter(|import| import.reach.reaches(&context.namespace))?;
+                .filter(|import| self.reaches(&import.reach, context))?;
             if !active.insert(address) {
                 return None;
             }
@@ -4414,7 +4429,7 @@ impl<'a> Resolver<'a> {
         }
         if let Some(export) = self.tables.export(&address) {
             self.validate_module_hops(context, &address, reference)?;
-            if !export.reach.reaches(&context.namespace) {
+            if !self.reaches(&export.reach, context) {
                 return Err(self.private_import(context, &address, export, reference, active));
             }
             if !active.insert(address.clone()) {
@@ -4440,7 +4455,7 @@ impl<'a> Resolver<'a> {
         // `use preset::Preset;`.
         if let Some(alias) = self.tables.alias(&address) {
             self.validate_module_hops(context, &address, reference)?;
-            if !alias.reach.reaches(&context.namespace) {
+            if !self.reaches(&alias.reach, context) {
                 return Err(self.private_import(context, &address, alias, reference, active));
             }
             if !active.insert(address.clone()) {
@@ -4562,7 +4577,7 @@ impl<'a> Resolver<'a> {
                 .through_alias(&module)
                 .or_else(|| self.tables.export(&module))
                 .or_else(|| self.tables.glob(&module))
-                .filter(|import| import.reach.reaches(&context.namespace))?;
+                .filter(|import| self.reaches(&import.reach, context))?;
             if !active.insert(module.clone()) {
                 return None;
             }
@@ -4588,7 +4603,7 @@ impl<'a> Resolver<'a> {
         reference: Span,
     ) -> Result<(), Failure> {
         self.validate_module_hops(context, address, reference)?;
-        if !declaration.reach.reaches(&context.namespace) {
+        if !self.reaches(&declaration.reach, context) {
             return Err(self.private(context, address, declaration, reference));
         }
         Ok(())
@@ -4609,7 +4624,7 @@ impl<'a> Resolver<'a> {
             let Some(module) = self.tables.declaration(&module_address) else {
                 return Err(self.unknown_import(context, &[], reference));
             };
-            if !module.reach.reaches(&context.namespace) {
+            if !self.reaches(&module.reach, context) {
                 return Err(self.private(context, &module_address, module, reference));
             }
         }
@@ -4711,7 +4726,7 @@ impl<'a> Resolver<'a> {
             item: self.private_kind(&declaration.target),
             name: address.name.clone(),
             declaration: declaration.span,
-            visible: declaration.reach.reaches(&context.namespace),
+            visible: self.reaches(&declaration.reach, context),
             instead,
             written,
         })
@@ -4720,7 +4735,7 @@ impl<'a> Resolver<'a> {
     /// Whether `context` sees the item at `address`, which is visible
     /// where `reach` says: each module on its path, and the item itself.
     fn sees(&self, context: &Context, address: &Address, reach: &super::Reach) -> bool {
-        reach.reaches(&context.namespace)
+        self.reaches(reach, context)
             && self
                 .validate_module_hops(context, address, Span::NONE)
                 .is_ok()

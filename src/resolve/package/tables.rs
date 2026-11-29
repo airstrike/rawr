@@ -439,6 +439,18 @@ impl Tables {
         self.packages[package.index()].crate_source_prepared(module)
     }
 
+    /// Whether the program module `module` of `package` stands for a
+    /// descendant of `ancestor`'s crate module, or for it
+    /// (`Package::crate_source_descends`).
+    pub(super) fn crate_source_descends(
+        &self,
+        package: graph::Id,
+        module: &str,
+        ancestor: &str,
+    ) -> bool {
+        self.packages[package.index()].crate_source_descends(module, ancestor)
+    }
+
     /// Whether the program module `module` of `package` stands for the
     /// module its crate module is globbed into
     /// (`Package::crate_source_mounted`).
