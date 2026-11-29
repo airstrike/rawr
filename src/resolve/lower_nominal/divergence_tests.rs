@@ -14503,3 +14503,45 @@ main();
     );
     assert_eq!(output, "3 root leaf\n");
 }
+
+#[test]
+fn a_type_parameters_default_resolves_where_its_item_is_declared() {
+    // A parameter's default in a type alias, a struct, an enum or a trait
+    // is a header type, resolved in the declaring module, as rustc reads
+    // `type Element<Theme = crate::look::Theme>` in a child module.
+    let output = printed(
+        r#"
+mod look {
+    #[derive(Debug, Default)]
+    pub struct Theme;
+}
+mod widgets {
+    #[derive(Debug)]
+    pub struct Boxed<T>(pub T);
+    pub type Element<Theme = crate::look::Theme> = Boxed<Theme>;
+    #[derive(Debug)]
+    pub struct Framed<Theme = crate::look::Theme>(pub Theme);
+    #[derive(Debug)]
+    pub enum Shown<Theme = crate::look::Theme> { One(Theme) }
+    pub trait Styled<Theme = crate::look::Theme> {
+        fn styled(&self, theme: Theme) -> String;
+    }
+    impl Styled for Boxed<u8> {
+        fn styled(&self, theme: crate::look::Theme) -> String {
+            format!("{theme:?} {}", self.0)
+        }
+    }
+    pub fn made() -> Element {
+        Boxed(crate::look::Theme)
+    }
+}
+fn main() {
+    let framed: widgets::Framed = widgets::Framed(look::Theme);
+    let shown: widgets::Shown = widgets::Shown::One(look::Theme);
+    println!("{:?} {framed:?} {shown:?} {}", widgets::made(), widgets::Styled::styled(&widgets::Boxed(3u8), look::Theme::default()));
+}
+main();
+"#,
+    );
+    assert_eq!(output, "Boxed(Theme) Framed(Theme) One(Theme) Theme 3\n");
+}

@@ -1325,6 +1325,16 @@ fn refused_instances(
         .filter(|(_, outcome)| refusal(*outcome, paths).is_some())
         .map(|(path, outcome)| match outcome.representability() {
             Representability::Struct(_) | Representability::Enum(_) => (path, Namespace::Type),
+            // A trait is in the type namespace, as `canvas::Program` of a
+            // program's impl is.
+            Representability::Rejected(reason)
+                if matches!(
+                    reason.kind(),
+                    representability::reject::Kind::Trait | representability::reject::Kind::Union
+                ) =>
+            {
+                (path, Namespace::Type)
+            }
             _ => (path, Namespace::Value),
         })
         .collect::<Vec<_>>();

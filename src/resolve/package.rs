@@ -3076,7 +3076,28 @@ impl<'a> Resolver<'a> {
             || path.len() > 1
                 && path
                     .first()
-                    .is_some_and(|first| self.module_alias(context, first).is_some())
+                    .and_then(|first| self.module_alias(context, first))
+                    .is_some_and(|alias| {
+                        // A binding of a crate module the program module
+                        // stands for, as `canvas` after `use
+                        // events::canvas::{self, ..};`: a path through it
+                        // is the program's only where the crate path it
+                        // spells is, as a native trait of the module is
+                        // the crate's.
+                        if self
+                            .crate_source_path(&alias.context, &alias.path)
+                            .is_none()
+                        {
+                            return true;
+                        }
+                        let expanded = alias
+                            .path
+                            .iter()
+                            .chain(&path[1..])
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        self.crate_source_path(&alias.context, &expanded).is_some()
+                    })
     }
 
     /// `path` in a program module of a crate module's generic items
@@ -6242,6 +6263,7 @@ pub(super) fn collect_item_type_paths<'a>(
                     .iter()
                     .flat_map(|generic| generic.bounds.iter()),
             );
+            collect_default_type_paths(&item.generics, output);
             for field in &item.fields {
                 collect_type_paths(&field.ty, output);
             }
@@ -6252,6 +6274,7 @@ pub(super) fn collect_item_type_paths<'a>(
                     .iter()
                     .flat_map(|generic| generic.bounds.iter()),
             );
+            collect_default_type_paths(&item.generics, output);
             for variant in &item.variants {
                 for ty in &variant.payload {
                     collect_type_paths(ty, output);
@@ -6273,13 +6296,32 @@ pub(super) fn collect_item_type_paths<'a>(
             }
         }
         crate::item::Parsed::Trait(item) => {
+            collect_default_type_paths(&item.generics, output);
             for function in &item.functions {
                 collect_function_type_paths(function, output);
             }
         }
         crate::item::Parsed::Function(item) => collect_function_type_paths(item, output),
-        crate::item::Parsed::TypeAlias(item) => collect_type_paths(&item.target, output),
+        crate::item::Parsed::TypeAlias(item) => {
+            collect_default_type_paths(&item.generics, output);
+            collect_type_paths(&item.target, output);
+        }
         crate::item::Parsed::Module(_) | crate::item::Parsed::Use(_) => {}
+    }
+}
+
+/// The types the defaults of `generics` name, as `crate::Theme` of
+/// `type Element<'a, Message, Theme = crate::Theme> = ..`: a header's
+/// types, resolved where the item is declared, as rustc resolves them.
+fn collect_default_type_paths<'a>(
+    generics: &'a [crate::item::GenericParam],
+    output: &mut Vec<&'a crate::item::type_ref::Path>,
+) {
+    for ty in generics
+        .iter()
+        .filter_map(|generic| generic.default.as_ref())
+    {
+        collect_type_paths(ty, output);
     }
 }
 
