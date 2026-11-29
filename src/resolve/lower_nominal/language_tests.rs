@@ -16585,3 +16585,44 @@ fn a_union_item_parses_and_is_refused_by_name() {
     );
     assert_eq!(run("pub fn run() -> i64 { let union = 3; union } run()"), 3);
 }
+
+/// `self: Self`, `self: &'a Self` and `self: &mut Self` are the receivers
+/// `self`, `&'a self` and `&mut self`, as rustc reads them.
+#[test]
+fn a_typed_self_receiver_of_self_or_a_reference_is_its_plain_receiver() {
+    let source = "struct S(u8);
+impl S {
+    fn owned(self: Self) -> u8 { self.0 }
+    fn moved(mut self: Self) -> u8 { self.0 += 1; self.0 }
+    fn shared<'a>(self: &'a Self) -> &'a u8 { &self.0 }
+    fn bump(self: &mut Self) { self.0 += 2; }
+}
+let mut s = S(3);
+s.bump();
+println!(\"{} {} {} {}\", s.shared(), S(1).owned(), S(1).moved(), s.0);
+";
+    assert_eq!(printed(source), "5 1 2 5\n");
+}
+
+/// futures' `self: Pin<&mut Self>` and `self: Box<Self>`, `self: Rc<Self>`
+/// or `self: Arc<Self>`: a receiver of a pointer parses and is refused by
+/// its pointer's name, not as a syntax error.
+#[test]
+fn a_pointer_self_receiver_is_refused_by_name() {
+    for (pointer, ty) in [
+        ("Box", "Box<Self>"),
+        ("Rc", "std::rc::Rc<Self>"),
+        ("Arc", "std::sync::Arc<Self>"),
+        ("Pin", "std::pin::Pin<&mut Self>"),
+    ] {
+        let error = rejected(&format!(
+            "struct S; impl S {{ fn get(self: {ty}) -> i64 {{ 1 }} }} pub fn run() -> i64 {{ 0 }} run()"
+        ));
+        assert!(
+            error.contains(&format!(
+                "a `self: {pointer}<..>` receiver is not supported"
+            )),
+            "{error}"
+        );
+    }
+}

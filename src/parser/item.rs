@@ -3846,6 +3846,12 @@ fn parse_function_rest(
                     let span = token_span(*position, "self");
                     input.next();
                     receiver = Some(crate::item::Receiver::Owned(span));
+                    if matches!(input.peek(), Some((Token::Colon, _))) {
+                        input.next();
+                        let typed = typed_receiver(parse_type(input)?, span.start(), false)?;
+                        receiver = Some(typed.0);
+                        receiver_lifetime = typed.1;
+                    }
                 }
                 (Token::Mut, position) => {
                     // `mut self`, or a `mut name` parameter.
@@ -3858,6 +3864,12 @@ fn parse_function_rest(
                         let span = Span::new(start, after(*position, 4));
                         input.next();
                         receiver = Some(crate::item::Receiver::OwnedMutable(span));
+                        if matches!(input.peek(), Some((Token::Colon, _))) {
+                            input.next();
+                            let typed = typed_receiver(parse_type(input)?, start, true)?;
+                            receiver = Some(typed.0);
+                            receiver_lifetime = typed.1;
+                        }
                     } else {
                         let name = parse_name(input, "as a function parameter")?;
                         let pattern = crate::item::ParameterPattern::Binding {
@@ -5391,6 +5403,59 @@ fn missing_const_type(name: &crate::item::Name) -> crate::ParseError {
         span: name.span,
     }
     .into_err(name.span.start())
+}
+
+/// The receiver `self: ty` (or `mut self: ty`, `mutable`) written from
+/// `start` stands for, with its lifetime: `self: Self` takes the value,
+/// and `self: &'a Self` and `self: &'a mut Self` borrow it, as `self`,
+/// `&'a self` and `&'a mut self` do. A receiver of any other type (`self:
+/// Box<Self>`, `self: Pin<&mut Self>`) is refused by its type's name.
+fn typed_receiver(
+    ty: type_ref::Type,
+    start: Position,
+    mutable: bool,
+) -> ParseResult<(crate::item::Receiver, Option<crate::item::Name>)> {
+    let span = Span::new(start, ty.span().end());
+    let is_self = |ty: &type_ref::Type| {
+        matches!(ty, type_ref::Type::Path(path)
+            if !path.global
+                && path.segments.len() == 1
+                && path.segments[0].name.text == "Self"
+                && path.segments[0].arguments.is_empty())
+    };
+    match ty {
+        ty if is_self(&ty) && mutable => Ok((crate::item::Receiver::OwnedMutable(span), None)),
+        ty if is_self(&ty) => Ok((crate::item::Receiver::Owned(span), None)),
+        type_ref::Type::Reference {
+            mutable: borrowed_mutably,
+            lifetime,
+            target,
+            ..
+        } if !mutable && is_self(&target) => Ok((
+            if borrowed_mutably {
+                crate::item::Receiver::Mutable(span)
+            } else {
+                crate::item::Receiver::Shared(span)
+            },
+            lifetime.map(|lifetime| lifetime.name),
+        )),
+        ty => {
+            let name = match &ty {
+                type_ref::Type::Path(path) => path
+                    .segments
+                    .last()
+                    .map_or_else(String::new, |last| format!("{}<..>", last.name.text)),
+                type_ref::Type::Reference { mutable: true, .. } => "&mut _".into(),
+                type_ref::Type::Reference { .. } => "&_".into(),
+                type_ref::Type::Tuple { .. } | type_ref::Type::Unit(_) => "(..)".into(),
+            };
+            Err(PERR::BadInput(crate::LexError::ImproperSymbol(
+                "self".into(),
+                format!("a `self: {name}` receiver is not supported in Rawr yet"),
+            ))
+            .into_err(ty.span().start()))
+        }
+    }
 }
 
 fn malformed_receiver<T>(input: &mut TokenStream) -> ParseResult<T> {
