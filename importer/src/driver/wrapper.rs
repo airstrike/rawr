@@ -41,43 +41,64 @@ pub(crate) fn run(arguments: &[String]) -> Result<ExitCode, String> {
     if let Some(out) = measured(compiler) {
         return measure(compiler, out);
     }
-    if let Some(out) = called(compiler) {
-        return call(compiler, out);
+    let Some(unit) = unit(compiler) else {
+        return pass(compiler);
+    };
+    let recorded = named(record::ROOTS, &unit.manifest);
+    let called = calls::named(&unit.manifest);
+    if !recorded && called.is_none() {
+        return pass(compiler);
     }
-    match recorded(compiler) {
-        Some(artifact) => record(compiler, artifact),
-        None => pass(compiler),
-    }
+    check(
+        compiler,
+        Checked {
+            artifact: unit.artifact,
+            recorded,
+            called,
+            driver: env::current_exe().ok(),
+            result: None,
+        },
+    )
 }
 
-/// The artifact of the unit `compiler` checks when it is a generated crate
-/// the wrapper records: the `.rmeta` its record goes beside.
-fn recorded(compiler: &[String]) -> Option<PathBuf> {
-    let roots = env::var(record::ROOTS).ok()?;
-    let manifest = env::var("CARGO_MANIFEST_DIR").ok()?;
-    let manifest = fs::canonicalize(&manifest).unwrap_or_else(|_| PathBuf::from(manifest));
-    if !roots.lines().any(|root| Path::new(root) == manifest) {
-        return None;
-    }
-    let value = |flag: &str| {
-        compiler
-            .iter()
-            .position(|argument| argument == flag)
-            .and_then(|index| compiler.get(index + 1))
-    };
+/// A unit Cargo asks rustc to compile: its manifest directory and the
+/// `.rmeta` its records go beside.
+struct Unit {
+    manifest: PathBuf,
+    artifact: PathBuf,
+}
+
+/// The unit `compiler` compiles, or none for a query Cargo makes of rustc.
+fn unit(compiler: &[String]) -> Option<Unit> {
     if compiler
         .iter()
         .any(|argument| argument.starts_with("--print"))
     {
         return None;
     }
+    let manifest = env::var("CARGO_MANIFEST_DIR").ok()?;
+    let manifest = fs::canonicalize(&manifest).unwrap_or_else(|_| PathBuf::from(manifest));
+    let value = |flag: &str| {
+        compiler
+            .iter()
+            .position(|argument| argument == flag)
+            .and_then(|index| compiler.get(index + 1))
+    };
     let name = value("--crate-name")?;
     let directory = value("--out-dir")?;
     let extra = compiler
         .iter()
         .find_map(|argument| argument.strip_prefix("extra-filename="))
         .unwrap_or("");
-    Some(Path::new(directory).join(format!("lib{name}{extra}.rmeta")))
+    Some(Unit {
+        manifest,
+        artifact: Path::new(directory).join(format!("lib{name}{extra}.rmeta")),
+    })
+}
+
+/// Whether the variable `roots` names `manifest` among its lines.
+fn named(roots: &str, manifest: &Path) -> bool {
+    env::var(roots).is_ok_and(|roots| roots.lines().any(|root| Path::new(root) == manifest))
 }
 
 /// The file D1125.8's measurement of rule C goes to (`rule_c`), when
@@ -129,83 +150,6 @@ impl rustc_driver::Callbacks for Measuring {
     }
 }
 
-/// The file D1131.1's record of the unit `compiler` compiles goes to
-/// ([`calls`]), when [`calls::ROOTS`] names its manifest directory.
-fn called(compiler: &[String]) -> Option<PathBuf> {
-    let roots = env::var(calls::ROOTS).ok()?;
-    let manifest = env::var("CARGO_MANIFEST_DIR").ok()?;
-    let manifest = fs::canonicalize(&manifest).unwrap_or_else(|_| PathBuf::from(manifest));
-    if compiler
-        .iter()
-        .any(|argument| argument.starts_with("--print"))
-        || !compiler.iter().any(|argument| argument == "--crate-name")
-    {
-        return None;
-    }
-    calls::file(&roots, &manifest)
-}
-
-/// Compile the unit in this process and write its record of calls to
-/// `out`.
-fn call(compiler: &[String], out: PathBuf) -> Result<ExitCode, String> {
-    let mut callbacks = Calling {
-        out,
-        driver: env::current_exe().ok(),
-        result: None,
-    };
-    let exit = rustc_driver::catch_with_exit_code(|| {
-        crate::compat::compiler_entrypoint(compiler, &mut callbacks);
-    });
-    match callbacks.result {
-        Some(Err(error)) => Err(error),
-        Some(Ok(())) | None => Ok(exit),
-    }
-}
-
-/// The compiler callbacks of a unit whose calls are recorded.
-struct Calling {
-    out: PathBuf,
-    /// This driver, which the record depends on, as [`Recording`]'s does.
-    driver: Option<PathBuf>,
-    result: Option<Result<(), String>>,
-}
-
-impl rustc_driver::Callbacks for Calling {
-    fn after_crate_root_parsing(
-        &mut self,
-        compiler: &rustc_interface::interface::Compiler,
-        _krate: &mut rustc_ast::Crate,
-    ) -> rustc_driver::Compilation {
-        // Cargo checks the unit again when the recorded roots change.
-        let roots = env::var(calls::ROOTS).unwrap_or_default();
-        compiler
-            .sess
-            .env_depinfo
-            .lock()
-            .insert((Symbol::intern(calls::ROOTS), Some(Symbol::intern(&roots))));
-        if let Some(driver) = self.driver.as_deref().and_then(Path::to_str) {
-            compiler
-                .sess
-                .file_depinfo
-                .lock()
-                .insert(Symbol::intern(driver));
-        }
-        rustc_driver::Compilation::Continue
-    }
-
-    fn after_analysis<'tcx>(
-        &mut self,
-        _compiler: &rustc_interface::interface::Compiler,
-        tcx: TyCtxt<'tcx>,
-    ) -> rustc_driver::Compilation {
-        self.result = Some(
-            fs::write(&self.out, calls::recorded(tcx))
-                .map_err(|error| format!("writing {}: {error}", self.out.display())),
-        );
-        rustc_driver::Compilation::Continue
-    }
-}
-
 /// Run rustc itself, as Cargo would have.
 fn pass(compiler: &[String]) -> Result<ExitCode, String> {
     let mut command = std::process::Command::new(&compiler[0]);
@@ -225,45 +169,51 @@ fn pass(compiler: &[String]) -> Result<ExitCode, String> {
     }
 }
 
-/// Check the unit in this process and write its record beside `artifact`.
-fn record(compiler: &[String], artifact: PathBuf) -> Result<ExitCode, String> {
-    let mut callbacks = Recording {
-        artifact,
-        driver: env::current_exe().ok(),
-        result: None,
-    };
+/// Check the unit in this process, and write what `checked` asks of it
+/// beside its artifact.
+fn check(compiler: &[String], mut checked: Checked) -> Result<ExitCode, String> {
     let exit = rustc_driver::catch_with_exit_code(|| {
-        crate::compat::compiler_entrypoint(compiler, &mut callbacks);
+        crate::compat::compiler_entrypoint(compiler, &mut checked);
     });
-    match callbacks.result {
+    match checked.result {
         Some(Err(error)) => Err(error),
         Some(Ok(())) | None => Ok(exit),
     }
 }
 
-/// The compiler callbacks of a recorded unit.
-struct Recording {
+/// The compiler callbacks of a unit checked in this process: a generated
+/// crate whose native instances are recorded (D866), a crate whose calls
+/// are recorded (D1131.1), or both, in one check (D1132.3).
+struct Checked {
     artifact: PathBuf,
+    recorded: bool,
+    /// The variable that names this unit's calls, when they are recorded.
+    called: Option<String>,
     /// This driver, a file the unit's fingerprint depends on, so a new
     /// driver checks the unit again.
     driver: Option<PathBuf>,
     result: Option<Result<(), String>>,
 }
 
-impl rustc_driver::Callbacks for Recording {
+impl rustc_driver::Callbacks for Checked {
     fn after_crate_root_parsing(
         &mut self,
         compiler: &rustc_interface::interface::Compiler,
         _krate: &mut rustc_ast::Crate,
     ) -> rustc_driver::Compilation {
         // Cargo checks the unit again when the record's roots or this
-        // driver change, as it does for clippy's arguments.
-        let roots = env::var(record::ROOTS).unwrap_or_default();
-        compiler
-            .sess
-            .env_depinfo
-            .lock()
-            .insert((Symbol::intern(record::ROOTS), Some(Symbol::intern(&roots))));
+        // driver change, as it does for clippy's arguments. A recorded
+        // unit's calls are tracked by its own entry only, so naming
+        // another crate checks no other unit again.
+        let mut tracked = compiler.sess.env_depinfo.lock();
+        if self.recorded {
+            let roots = env::var(record::ROOTS).unwrap_or_default();
+            tracked.insert((Symbol::intern(record::ROOTS), Some(Symbol::intern(&roots))));
+        }
+        if let Some(called) = &self.called {
+            tracked.insert((Symbol::intern(called), Some(Symbol::intern("1"))));
+        }
+        drop(tracked);
         if let Some(driver) = self.driver.as_deref().and_then(Path::to_str) {
             compiler
                 .sess
@@ -279,7 +229,16 @@ impl rustc_driver::Callbacks for Recording {
         _compiler: &rustc_interface::interface::Compiler,
         tcx: TyCtxt<'tcx>,
     ) -> rustc_driver::Compilation {
-        self.result = Some(write(tcx, &self.artifact));
+        let mut result = Ok(());
+        if self.recorded {
+            result = write(tcx, &self.artifact);
+        }
+        if result.is_ok() && self.called.is_some() {
+            let calls = calls::beside(&self.artifact);
+            result = fs::write(&calls, calls::recorded(tcx))
+                .map_err(|error| format!("writing {}: {error}", calls.display()));
+        }
+        self.result = Some(result);
         rustc_driver::Compilation::Continue
     }
 }

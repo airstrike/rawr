@@ -21,6 +21,25 @@ pub const SCHEMA: u32 = 1;
 /// part of each recorded unit's fingerprint.
 pub const ROOTS: &str = "RAWR_IMPORT_RECORD";
 
+/// The environment variable that names, one per line, the manifest
+/// directory of each crate whose calls the wrapper records (D1131.1).
+pub const CALLS: &str = "RAWR_IMPORT_CALLS";
+
+/// The variable a unit of the crate at `manifest` tracks in its env
+/// dep-info when [`CALLS`] names it, which the caller sets to `1` beside
+/// [`CALLS`]: the unit's own entry, so naming another crate checks no
+/// other unit again (D1132.3).
+#[must_use]
+pub fn calls_entry(manifest: &Path) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(manifest.as_os_str().as_encoded_bytes());
+    let mut entry = format!("{CALLS}_");
+    for byte in &digest[..8] {
+        entry.push_str(&format!("{byte:02x}"));
+    }
+    entry
+}
+
 /// The extension of a record beside its unit's `.rmeta`.
 const EXTENSION: &str = "rawr-instances";
 
@@ -94,5 +113,19 @@ impl Record {
     pub fn write(&self, artifact: &Path) -> io::Result<()> {
         let bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
         fs::write(Self::beside(artifact), bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    #[test]
+    fn each_crate_has_its_own_calls_entry() {
+        let iced = super::calls_entry(Path::new("/w/iced/core"));
+        assert_eq!(iced, super::calls_entry(Path::new("/w/iced/core")));
+        assert_ne!(iced, super::calls_entry(Path::new("/w/iced/widget")));
+        assert!(iced.starts_with("RAWR_IMPORT_CALLS_"), "{iced}");
+        assert_eq!(iced.len(), "RAWR_IMPORT_CALLS_".len() + 16);
     }
 }

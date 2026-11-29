@@ -2,16 +2,18 @@
 //! rustc's type check before monomorphization: per call, the callee's
 //! identity, the generic arguments it takes written in the body's own
 //! parameters, and the receiver as adjusted. A crate whose manifest
-//! directory [`ROOTS`] names is checked in this process and its record is
-//! written to the file named beside it, which the caller keys by the
-//! crate's Merkle key (D1126.2).
+//! directory [`crate::record::CALLS`] names is checked in this process and its record is
+//! written beside its `.rmeta` ([`beside`]), as D866's record is, so a
+//! replayed check keeps it; the caller copies it into the crate's cell,
+//! keyed by its Merkle key (D1126.2, D1132.2).
 //!
 //! A row is one line of tab-separated fields:
 //! `caller callee arguments receiver opaques`, where `caller` and `callee`
-//! are each a definition's path and its span's start, `arguments` the
-//! callee's generic arguments, comma-separated, `receiver` the method
-//! call's adjusted receiver, empty for a path call, and `opaques` the
-//! identity of each opaque type the arguments or the receiver name.
+//! are each a definition's path and its span's start in its crate's own
+//! files, `arguments` the callee's generic arguments, comma-separated,
+//! `receiver` the method call's adjusted receiver, empty for a path call,
+//! and `opaques` the identity of each opaque type the arguments or the
+//! receiver name.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -22,18 +24,19 @@ use rustc_middle::hir::nested_filter;
 use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::def_id::DefId;
 
-/// The variable that names, one per line, the manifest directory of each
-/// crate whose calls are recorded and the file its record goes to,
-/// separated by a tab.
-pub(super) const ROOTS: &str = "RAWR_IMPORT_CALLS";
+/// The variable a unit of the crate at `manifest` tracks in its env
+/// dep-info, when [`record::CALLS`] names the crate.
+pub(super) fn named(manifest: &std::path::Path) -> Option<String> {
+    let roots = std::env::var(crate::record::CALLS).ok()?;
+    roots
+        .lines()
+        .any(|root| std::path::Path::new(root) == manifest)
+        .then(|| crate::record::calls_entry(manifest))
+}
 
-/// The file the record of the crate at `manifest` goes to, when `roots`
-/// names one.
-pub(super) fn file(roots: &str, manifest: &std::path::Path) -> Option<std::path::PathBuf> {
-    roots.lines().find_map(|line| {
-        let (root, file) = line.split_once('\t')?;
-        (std::path::Path::new(root) == manifest).then(|| std::path::PathBuf::from(file))
-    })
+/// The file the record of the unit whose artifact is `artifact` goes to.
+pub(super) fn beside(artifact: &std::path::Path) -> std::path::PathBuf {
+    artifact.with_extension("calls")
 }
 
 /// The record of the crate `tcx` checks, as its file holds it.
@@ -66,16 +69,34 @@ pub(super) fn recorded(tcx: TyCtxt<'_>) -> String {
 /// through a re-export, and its span's start, which tells an impl's
 /// members apart from another impl's of the same path.
 fn identity(tcx: TyCtxt<'_>, def_id: DefId) -> String {
-    let span = tcx.def_span(def_id);
-    let at = tcx.sess.source_map().lookup_char_pos(span.lo());
+    let at = start(tcx, tcx.def_span(def_id));
+    // The file from the crate's own directory, where its root module's
+    // file is, so a copy of the crate elsewhere names its calls alike
+    // (D1132.3).
+    let root = start(tcx, tcx.def_span(def_id.krate.as_def_id()));
+    let file = at.file.name.prefer_remapped_unconditionally().to_string();
+    let root = root.file.name.prefer_remapped_unconditionally().to_string();
+    let base = std::path::Path::new(&root)
+        .parent()
+        .map(|directory| match directory.file_name() {
+            Some(name) if name == "src" => directory.parent().unwrap_or(directory),
+            _ => directory,
+        })
+        .unwrap_or(std::path::Path::new(""));
+    let file = std::path::Path::new(&file)
+        .strip_prefix(base)
+        .map_or_else(|_| file.clone(), |relative| relative.display().to_string());
     format!(
-        "{}{}@{}:{}:{}",
+        "{}{}@{file}:{}:{}",
         tcx.crate_name(def_id.krate),
         tcx.def_path(def_id).to_string_no_crate_verbose(),
-        at.file.name.prefer_remapped_unconditionally(),
         at.line,
         at.col_display + 1
     )
+}
+
+fn start(tcx: TyCtxt<'_>, span: rustc_span::Span) -> rustc_span::Loc {
+    tcx.sess.source_map().lookup_char_pos(span.lo())
 }
 
 fn written<T: std::fmt::Display>(value: T) -> String {
