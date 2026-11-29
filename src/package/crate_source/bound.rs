@@ -721,18 +721,39 @@ pub(crate) fn forwarder_names(text: &str) -> Vec<String> {
 pub(crate) fn impl_members<'a>(text: &str, prepared: impl Iterator<Item = &'a str>) -> Vec<String> {
     let tokens = polyglot::placed(text);
     let items = polyglot::module_items(text, &tokens);
-    let owners = items
+    let impls = items
         .iter()
         .filter(|item| item.keyword == "impl")
+        .collect::<Vec<_>>();
+    let owners = impls
+        .iter()
         .map(|item| owner_path(&tokens[item.header.clone()]))
         .collect::<Vec<_>>();
+    // An inherent method that isn't `pub` has no path another crate can
+    // read: its forwarder is demanded by its own name
+    // (`forwarder_names`), as `Receipt__new` of iced_core's private `fn
+    // new` in `impl Receipt`.
+    let private = |at: usize, name: &str| {
+        let item = impls[at];
+        if tokens[item.header.clone()]
+            .iter()
+            .any(|(token, _)| matches!(token, Token::Ident("for", _)))
+        {
+            return false;
+        }
+        let body = &tokens[item.header.end + 1..item.end];
+        polyglot::module_items(text, body)
+            .iter()
+            .any(|method| method.name == Some(name) && !public(body, method))
+    };
     let prepared = prepared.collect::<Vec<_>>();
     let mut members = prepared
         .iter()
         .filter_map(|member| {
             let (at, name) = member.strip_prefix("impl#")?.split_once("::")?;
-            let owner = owners.get(at.parse::<usize>().ok()?)?.as_deref()?;
-            Some(format!("{owner}::{name}"))
+            let at = at.parse::<usize>().ok()?;
+            let owner = owners.get(at)?.as_deref()?;
+            (!private(at, name)).then(|| format!("{owner}::{name}"))
         })
         .collect::<Vec<_>>();
     // A prepared type's derived members, which its bindings call through
@@ -2325,7 +2346,9 @@ mod tests {
     }
 
     /// A prepared impl member is demanded through its type, and one of a
-    /// type that is no path through none (D1127.2).
+    /// type that is no path through none (D1127.2). A private inherent
+    /// method has no path another crate reads, so it is demanded by its
+    /// forwarder alone.
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     #[test]
     fn a_prepared_impl_member_is_its_types_path() {
@@ -2334,7 +2357,8 @@ mod tests {
                     impl Default for Clipboard { fn default() -> Self { Clipboard } }\n\
                     impl<'a> view::Set<'a> where Self: Sized { pub fn text(&self) {} }\n\
                     impl dyn Any { pub fn is(&self) -> bool { true } }\n\
-                    impl Deref for &[u8] { fn deref(&self) -> &[u8] { self } }\n";
+                    impl Deref for &[u8] { fn deref(&self) -> &[u8] { self } }\n\
+                    impl Clipboard { fn hidden() -> Self { Clipboard } }\n";
         let members = super::impl_members(
             text,
             [
@@ -2344,6 +2368,7 @@ mod tests {
                 "impl#2::text",
                 "impl#3::is",
                 "impl#4::deref",
+                "impl#5::hidden",
                 "impl#9::gone",
             ]
             .into_iter(),
