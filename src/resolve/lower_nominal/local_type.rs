@@ -474,7 +474,7 @@ impl<'a> Parser<'a> {
             // generic arguments its path gives.
             if let Some(model) = self.models.qualified_owner(name_span).cloned() {
                 if !matches!(self.peek(), Token::LessThan) {
-                    return Ok(model.ty());
+                    return Ok(self.defaulted_script_type(model.ty()));
                 }
                 let arguments = self.parse_local_arguments()?;
                 return Self::applied_script_type(&model, last, arguments);
@@ -840,7 +840,10 @@ impl<'a> Parser<'a> {
                     arguments: Box::default(),
                 })
             }
-            _ => self.resolve_type(&name, named),
+            _ => {
+                let ty = self.resolve_type(&name, named)?;
+                Ok(self.defaulted_script_type(ty))
+            }
         }
     }
 
@@ -876,6 +879,7 @@ impl<'a> Parser<'a> {
     /// which must be as many: else rustc's E0107 at `name`, the type's
     /// name where the path ends.
     fn applied_script_type(model: &Nominal, name: Span, arguments: Vec<Ty>) -> Result<Ty, Error> {
+        let arguments = Self::defaulted_script_arguments(model, arguments);
         let expected = model.generics().len();
         if arguments.len() != expected {
             let plural = |count: usize| match count {
@@ -904,6 +908,55 @@ impl<'a> Parser<'a> {
             model.definition().id(),
             arguments.into_boxed_slice(),
         ))
+    }
+
+    /// `arguments` written for the script type `model`, with the defaults
+    /// of the parameters they leave out, as rustc fills them: `Preedit` of
+    /// `struct Preedit<T = String>` is `Preedit<String>`. A default may name
+    /// an earlier parameter. Nothing is filled unless each parameter left
+    /// out has a default.
+    fn defaulted_script_arguments(model: &Nominal, mut arguments: Vec<Ty>) -> Vec<Ty> {
+        let generics = model.generics();
+        if arguments.len() >= generics.len()
+            || generics[arguments.len()..]
+                .iter()
+                .any(|generic| generic.default.is_none())
+        {
+            return arguments;
+        }
+        for index in arguments.len()..generics.len() {
+            let substitution = generics
+                .iter()
+                .map(|generic| generic.name.text.clone())
+                .zip(arguments.iter().cloned())
+                .collect::<BTreeMap<_, _>>();
+            let default = generics[index]
+                .default
+                .as_ref()
+                .expect("each parameter left out has a default");
+            arguments.push(instantiate(&Ty::from_resolved(default), &substitution));
+        }
+        arguments
+    }
+
+    /// The script type `ty` names, a bare name of a generic type, with its
+    /// parameters' defaults: `let p: Preedit` is a `Preedit<String>`.
+    fn defaulted_script_type(&self, ty: Ty) -> Ty {
+        let Ty::Script(id, arguments) = &ty else {
+            return ty;
+        };
+        if !arguments.is_empty() {
+            return ty;
+        }
+        let model = self.models.definition(*id);
+        if model.generics().is_empty() {
+            return ty;
+        }
+        let filled = Self::defaulted_script_arguments(model, Vec::new());
+        if filled.len() != model.generics().len() {
+            return ty;
+        }
+        Ty::Script(*id, filled.into_boxed_slice())
     }
 
     /// `(A, ..) -> B` after `fn` or `dyn Fn` in a local type.

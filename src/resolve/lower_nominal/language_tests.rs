@@ -16291,3 +16291,20 @@ println!(\"{:?} {:?}\", view(&owned), shown);
         "Preedit { content: \"ab\", size: 3 } Preedit { content: \"ab\", size: 1 }\n"
     );
 }
+
+/// iced's `struct Preedit<T = String>`, written `Preedit` in a body: the
+/// type at its parameter's default, as rustc fills it.
+#[test]
+fn a_local_type_written_without_its_defaulted_arguments_takes_them() {
+    let source = "#[derive(Debug)]
+struct Pair<A = u8, B = Vec<A>> { a: A, b: B }
+impl<A, B> Pair<A, B> { fn new(a: A, b: B) -> Self { Pair { a, b } } }
+let bare: Pair = Pair::new(3, vec![4]);
+let half: Pair<char> = Pair::new('x', vec!['y']);
+println!(\"{:?} {:?}\", bare, half);
+";
+    assert_eq!(
+        printed(source),
+        "Pair { a: 3, b: [4] } Pair { a: 'x', b: ['y'] }\n"
+    );
+}
