@@ -5824,7 +5824,7 @@ fn parse_type_split(
             && let Some(name) = iterator_trait(name)
         {
             input.next();
-            return parse_iterator_type(input, split, name, start);
+            return parse_iterator_type(input, split, (name, None), start);
         }
         // `dyn Shape<Output = i64>`: each binding is the argument
         // `=Output<i64>` of the trait's segment.
@@ -5920,8 +5920,8 @@ fn parse_type_split(
             erase_path_lifetimes(&mut path, &binder);
             return skip_fn_bounds(input, split, path, !pointer).map(type_ref::Type::Path);
         }
-        Some(ImplStart::Iterator(name, start)) => {
-            return parse_iterator_type(input, split, name, start)
+        Some(ImplStart::Iterator(name, written, start)) => {
+            return parse_iterator_type(input, split, (name, Some(written)), start)
         }
         Some(ImplStart::Bounds(start, binder)) => {
             let mut ty = parse_impl_bounds(input, split, start)?;
@@ -6068,6 +6068,33 @@ fn skip_fn_bounds(
     Ok(path)
 }
 
+/// `impl First + Other + ..` written from `start`: the path `impl<First,
+/// Other, ..>` that [`parse_impl_bounds`] reads such bounds as.
+fn impl_type(
+    start: Position,
+    first: type_ref::Path,
+    others: Vec<type_ref::Path>,
+) -> type_ref::Type {
+    let bounds = std::iter::once(first).chain(others).collect::<Vec<_>>();
+    let end = bounds.last().map_or(start, |bound| bound.span.end());
+    let span = Span::new(start, end);
+    type_ref::Type::Path(type_ref::Path {
+        segments: Box::new([type_ref::Segment {
+            name: crate::item::Name {
+                text: type_ref::IMPL_TYPE.into(),
+                span: token_span(start, "impl"),
+            },
+            arguments: bounds
+                .into_iter()
+                .map(|bound| type_ref::Argument::Type(type_ref::Type::Path(bound)))
+                .collect(),
+            span,
+        }]),
+        span,
+        global: false,
+    })
+}
+
 /// The function type `path` is bounded by `lifetime`: what its value
 /// captures outlives it.
 fn bound_fn_type(path: &mut type_ref::Path, lifetime: type_ref::Lifetime) {
@@ -6084,8 +6111,9 @@ enum ImplStart {
     /// ([`fn_trait_type`]), the lifetimes a `for<'a>` after `impl` binds,
     /// and whether it is a `fn` pointer.
     Fn(Position, &'static str, Vec<crate::item::Name>, bool),
-    /// `impl Iterator` (or another iterator trait), its builtin name.
-    Iterator(&'static str, Position),
+    /// `impl Iterator` (or another iterator trait), its builtin name and
+    /// the trait's name as written.
+    Iterator(&'static str, crate::item::Name, Position),
     /// `impl Bound + Bound` of other traits, after `impl`, and the
     /// lifetimes a `for<'a>` after `impl` binds.
     Bounds(Position, Vec<crate::item::Name>),
@@ -6117,13 +6145,21 @@ fn fn_type_start(input: &mut TokenStream) -> ParseResult<Option<ImplStart>> {
             input.next();
             return Ok(Some(ImplStart::Fn(start, kind, binder, false)));
         }
-        Some((Token::Identifier(name), _)) if binder.is_empty() => iterator_trait(name),
+        Some((Token::Identifier(name), position)) if binder.is_empty() => {
+            iterator_trait(name).map(|builtin| {
+                let written = crate::item::Name {
+                    text: name.as_str().into(),
+                    span: token_span(*position, name.as_str()),
+                };
+                (builtin, written)
+            })
+        }
         _ => None,
     };
     Ok(Some(match iterator {
-        Some(name) => {
+        Some((name, written)) => {
             input.next();
-            ImplStart::Iterator(name, start)
+            ImplStart::Iterator(name, written, start)
         }
         None => ImplStart::Bounds(start, binder),
     }))
@@ -6305,11 +6341,14 @@ fn iterator_trait(name: &str) -> Option<&'static str> {
 }
 
 /// `<Item = T>` after `impl Iterator`, then any `+ 'a` or auto traits: the
-/// builtin iterator type of `T`.
+/// builtin iterator type of `T`. The trait `written` after `impl` with a
+/// further trait (naga's `impl Iterator<Item = T> + Clone`) is the type
+/// `impl Iterator<Item = T> + Clone`, an anonymous type with those bounds,
+/// as rustc reads it.
 fn parse_iterator_type(
     input: &mut TokenStream,
     split: &mut Option<Position>,
-    name: &'static str,
+    (name, written): (&'static str, Option<crate::item::Name>),
     start: Position,
 ) -> ParseResult<type_ref::Type> {
     expect(
@@ -6353,6 +6392,7 @@ fn parse_iterator_type(
         }
     };
     let mut span = Span::new(start, end);
+    let mut others = Vec::new();
     while split.is_none() && matches!(input.peek(), Some((Token::Plus | Token::UnaryPlus, _))) {
         input.next();
         if matches!(input.peek(), Some((Token::Apostrophe, _))) {
@@ -6365,16 +6405,53 @@ fn parse_iterator_type(
             continue;
         }
         let extra = parse_path_split(input, split)?;
-        if !is_auto_trait(&extra) && !(name == type_ref::ITER_TYPE && is_iterator_kin(&extra)) {
+        let kin = is_auto_trait(&extra) || name == type_ref::ITER_TYPE && is_iterator_kin(&extra);
+        if written.is_some() && (!others.is_empty() || !kin) {
+            others.push(extra);
+            continue;
+        }
+        if !kin {
             return Err(PERR::BadInput(crate::LexError::ImproperSymbol(
                 "+".into(),
-                "only lifetimes and auto traits can be added to `impl Iterator`".into(),
+                "only auto traits (`Send`, `Sync`, `Unpin`) can be used as additional traits \
+                 in a trait object, as in Rust (E0225); declare a trait for the combination \
+                 instead"
+                    .into(),
             ))
             .into_err(extra.span.start()));
         }
         span = Span::new(start, extra.span.end());
     }
-    Ok(iterator_type(name, item, span))
+    match written {
+        Some(written) if !others.is_empty() => {
+            let at = written.span;
+            let trait_path = type_ref::Path {
+                segments: Box::new([type_ref::Segment {
+                    name: written.clone(),
+                    arguments: Box::default(),
+                    span: at,
+                }]),
+                span: at,
+                global: false,
+            };
+            let item_span = Span::new(at.start(), item.span().end());
+            let binding = type_ref::Path {
+                segments: Box::new([type_ref::Segment {
+                    name: crate::item::Name {
+                        text: format!("{}{}=Item", type_ref::BINDING_PREFIX, written.text).into(),
+                        span: at,
+                    },
+                    arguments: Box::new([type_ref::Argument::Type(item)]),
+                    span: item_span,
+                }]),
+                span: item_span,
+                global: false,
+            };
+            others.push(binding);
+            Ok(impl_type(start, trait_path, others))
+        }
+        _ => Ok(iterator_type(name, item, span)),
+    }
 }
 
 /// The builtin iterator type `name` of `item`.

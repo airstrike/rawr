@@ -16666,3 +16666,20 @@ println!(\"{:?} {} {}\", g(Ok(3)), f::<S>(Some(2)), 1 << 2);
     );
     assert!(error.contains("a qualified path other than"), "{error}");
 }
+
+/// naga's `impl Iterator<Item = u8> + Clone`: a second non-auto trait in
+/// an `impl` type.
+#[test]
+fn an_impl_type_takes_a_second_trait() {
+    let source =
+        "fn pairs(x: impl Iterator<Item = u8> + Clone) -> usize { x.clone().count() + x.count() }
+fn evens() -> impl Iterator<Item = u8> + Clone { [2u8, 4].into_iter() }
+println!(\"{} {}\", pairs([1u8, 2].into_iter()), evens().count());
+";
+    assert_eq!(printed(source), "4 2\n");
+    // A trait object adds only auto traits, as in Rust (E0225).
+    let error = rejected(
+        "fn f(_: Box<dyn Iterator<Item = i64> + Clone>) {} pub fn run() -> i64 { 0 } run()",
+    );
+    assert!(error.contains("E0225"), "{error}");
+}
