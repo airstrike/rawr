@@ -36,9 +36,10 @@ use crate::ImmutableString;
 /// str>` output as the trait does, format 22 none, and format 23 each
 /// again, since a call whose text output borrows the object opens no
 /// frame. Format 24 joined a std trait's impl at a fixed instance, as
-/// `From<(T, T)>`, and format 25 no longer does, since a non-`Send`
-/// future it gives, as js-sys's `JsFuture::from`, fails the runner build.
-const FORMAT: u32 = 25;
+/// `From<(T, T)>`, format 25 no longer did, since a non-`Send` future it
+/// gives, as js-sys's `JsFuture::from`, failed the runner build, and
+/// format 26 joins it again, since such a future fails alone (D1133).
+const FORMAT: u32 = 26;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
