@@ -97,8 +97,9 @@ fn producer_of(
 /// Format 34 binds no method of a lifetime-only impl but its plans'.
 /// Format 35 reads a function that only returns `impl Trait` as concrete,
 /// and format 36 names a generic item of a module no other crate can name
-/// by its canonical copy's registry.
-const FORMAT: u32 = 36;
+/// by its canonical copy's registry. Format 41 keeps a crate root as a
+/// shell an instance fills, as any other module with a from-source body.
+const FORMAT: u32 = 41;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -226,10 +227,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
         let mut inclusion = super::Inclusion::default();
         for (package, module, name) in &included.names {
             if let Some(key) = module_key(*package, module) {
-                // A crate root is no kept module (`crate_source::modules_in`).
-                if key.len() >= 2 {
-                    prepared.kept.insert(key.clone());
-                }
+                prepared.kept.insert(key.clone());
                 inclusion.names.insert((key, name.clone()));
             }
         }

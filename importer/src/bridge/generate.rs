@@ -23684,7 +23684,16 @@ fn render_take(
             )
             .map_err(request::unwritable);
         }
-        convert::Type::Unit | convert::Type::Never | convert::Type::Builtin(_) => "take_primitive",
+        // `Task::from(())` beside core's reflexive `From<Task>` is
+        // `From<()>` only when the argument's type is written too.
+        convert::Type::Unit => {
+            return writeln!(
+                output,
+                "    let argument_{local} = take_primitive::<()>(arguments, {index})?;"
+            )
+            .map_err(request::unwritable);
+        }
+        convert::Type::Never | convert::Type::Builtin(_) => "take_primitive",
     };
     writeln!(
         output,

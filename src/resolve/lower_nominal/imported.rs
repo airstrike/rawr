@@ -476,10 +476,22 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
         })
         .map(|(index, _)| Pending::Function(index))
         .chain(
+            // A program's methods, and those of its impls for builtin
+            // types, as a crate's `impl<T: Fn(&S) -> W> ViewFn<S> for T`
+            // run from source is for every callable (`FN_OWNER`).
             program
                 .methods
                 .iter()
                 .enumerate()
+                .chain(
+                    program
+                        .builtin_methods
+                        .iter()
+                        .enumerate()
+                        .map(|(index, definition)| {
+                            (crate::resolve::BUILTIN_METHOD_IDS + index, definition)
+                        }),
+                )
                 .filter(|(_, definition)| {
                     opaque(Some(definition.output()))
                         && !program.instances.templates.contains_key(definition.key())
@@ -510,9 +522,7 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
                     }
                 }
                 Added::Method(index) => {
-                    if index < crate::resolve::BUILTIN_METHOD_IDS
-                        && opaque(Some(program.methods[index].output()))
-                    {
+                    if opaque(Some(method_at(program, index).output())) {
                         pending.insert(0, Pending::Method(index));
                     }
                 }
@@ -601,7 +611,7 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
                     (shell.source, result)
                 }
                 Pending::Method(index) => {
-                    let definition = &program.methods[index];
+                    let definition = method_at(program, index);
                     let body_source = source_span(
                         definition
                             .body_text()
@@ -703,7 +713,12 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
                         definition.lifetimes.written_output = Some(Box::new(written));
                     }
                 }
-                Pending::Method(index) => program.methods[index].reveal_output(output),
+                Pending::Method(index) => {
+                    match index.checked_sub(crate::resolve::BUILTIN_METHOD_IDS) {
+                        Some(builtin) => program.builtin_methods[builtin].reveal_output(output),
+                        None => program.methods[index].reveal_output(output),
+                    }
+                }
             }
         }
         pending = waiting;
@@ -729,6 +744,17 @@ pub(super) fn named_output(
         type_ref::Type::Path(path) => path.span,
     };
     if let Some(trait_name) = written.opaque_trait() {
+        // The item's own type parameter names itself, as `W` does where
+        // `impl<T: Fn(&S) -> W, W: Widget> ViewFn<S> for T`'s `fn view(&self,
+        // state: &S) -> impl Widget { self(state) }` returns it.
+        if let Ty::Param(name, super::ty::Parameter::Declared) = hidden {
+            return Ok(type_ref::Type::Path(type_ref::Path {
+                name: name.clone(),
+                target: type_ref::Target::Parameter,
+                arguments: Box::new([]),
+                span,
+            }));
+        }
         return named_type(hidden, models, span).ok_or_else(|| Error::UnsupportedNominalSyntax {
             construct: format!(
                 "`impl {trait_name}` whose body returns `{}`, a type that can't be named in a \
@@ -1015,7 +1041,14 @@ pub(super) fn instanced_method(definition: &method::Definition) -> bool {
             .iter()
             .any(|generic| generic.constant.is_none());
     }
-    definition.builtin_owner().is_none()
+    // A method of an impl for every callable of a signature, as a crate's
+    // `impl<T: Fn(&S) -> W, W: Widget> ViewFn<S> for T`, is the program's
+    // at each callable, as a script type's is.
+    let callable = definition.builtin_owner().is_some_and(|owner| {
+        crate::resolve::builtin_owner(owner)
+            .is_some_and(|(code, _)| code == crate::resolve::FN_OWNER)
+    });
+    (definition.builtin_owner().is_none() || callable)
         && definition
             .generics()
             .iter()

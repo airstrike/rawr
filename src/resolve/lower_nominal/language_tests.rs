@@ -8242,7 +8242,13 @@ fn language_fn_traits_with_lifetimes_and_auto_traits() {
         .unwrap_or_else(|error| panic!("{error}"));
     // The same program built by rustc prints `2 18 3 15 12`.
     assert_eq!(value, "2 18 3 15 12");
-    rejected("fn f(g: impl Fn(i64) -> i64 + Clone) -> i64 { g(1) } pub fn run() -> i64 { f(|x| x) } run()");
+    // An `impl` function type takes any trait after it, as rustc's does:
+    // a closure that captures nothing is `Clone`, so rustc prints `1`.
+    assert_eq!(
+        run_string("fn f(g: impl Fn(i64) -> i64 + Clone) -> i64 { g(1) } pub fn run() -> String { f(|x| x).to_string() } run()"),
+        "1"
+    );
+    rejected("fn f(g: Box<dyn Fn(i64) -> i64 + Clone>) -> i64 { g(1) } pub fn run() -> i64 { f(Box::new(|x| x)) } run()");
 }
 
 #[test]
@@ -12489,6 +12495,22 @@ fn a_bound_on_a_callable_parameter_fixes_what_its_blanket_impl_leaves_open() {
     "#,
     );
     assert_eq!(value, "n5n0");
+}
+
+#[test]
+fn a_unit_pattern_parameter_and_a_trait_after_an_impl_fn_type_parse() {
+    let value = run_string(
+        r#"
+        trait Marker {}
+        impl<T> Marker for T {}
+        struct Task(i64);
+        impl From<()> for Task { fn from((): ()) -> Self { Task(7) } }
+        fn twice(f: impl Fn(i64) -> i64 + Marker) -> i64 { f(f(1)) }
+        pub fn run() -> String { format!("{} {}", Task::from(()).0, twice(|n| n * 3)) }
+        run()
+    "#,
+    );
+    assert_eq!(value, "7 9");
 }
 
 #[test]

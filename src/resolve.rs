@@ -4220,15 +4220,37 @@ fn resolve_methods(
         // opens: a crate trait's generic impl for a crate type, which the
         // program runs from source at its own arguments (#2698). Its
         // functions number with the impls for builtin types, as members
-        // `Diffed<M>::label` of the crate type.
+        // `Diffed<M>::label` of the crate type. A crate trait's impl for
+        // every callable of a signature, `impl<T: Fn(&S) -> W> ViewFn<S>
+        // for T` (erased to the impl for `fn(&S) -> W`), runs from source
+        // the same way at the program's functions and closures, as
+        // members of the callable owner.
         #[cfg(feature = "rust-import")]
         if let Some(item::TraitImpl::Native {
             name, arguments, ..
         }) = &item.trait_
-            && let Some((defined, path)) = foreign_owner(&item.owner)
+            && let Some((owner, path)) = foreign_owner(&item.owner)
+                .map(|(defined, path)| {
+                    let owner = type_def::Definition::foreign(
+                        &defined,
+                        &path,
+                        shell.id,
+                        type_span(&item.owner),
+                    );
+                    (owner, path)
+                })
+                .or_else(|| {
+                    let (code, path) =
+                        builtin_owner(&item.owner).filter(|(code, _)| *code == FN_OWNER)?;
+                    let owner = type_def::Definition::builtin(
+                        code,
+                        &path,
+                        shell.id,
+                        type_span(&item.owner),
+                    );
+                    Some((owner, path))
+                })
         {
-            let owner =
-                type_def::Definition::foreign(&defined, &path, shell.id, type_span(&item.owner));
             let instance = trait_instance(&name.text, arguments);
             for function in &mut item.functions {
                 validate_method_signature(Some(owner.name()), function, true)

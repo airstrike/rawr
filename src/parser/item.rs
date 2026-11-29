@@ -3709,7 +3709,14 @@ fn parse_function_rest(
                 (Token::SelfValue, _) => {
                     return malformed_receiver(input);
                 }
-                (Token::LeftParen | Token::LeftBracket | Token::Underscore | Token::And, _) => {
+                (
+                    Token::LeftParen
+                    | Token::Unit
+                    | Token::LeftBracket
+                    | Token::Underscore
+                    | Token::And,
+                    _,
+                ) => {
                     let pattern = parse_parameter_pattern(input)?;
                     parameters.push(parse_pattern_parameter(input, pattern, parameters.len())?);
                 }
@@ -4715,6 +4722,14 @@ fn parse_parameter_pattern(input: &mut TokenStream) -> ParseResult<crate::item::
                 span,
             })
         }
+        // `()` of the unit type, as `fn from((): ()) -> Self`: irrefutable
+        // and binding nothing, as `_` is.
+        Token::Unit => {
+            input.next();
+            Ok(crate::item::ParameterPattern::Discard(token_span(
+                start, "()",
+            )))
+        }
         // `[x, y]` of an array, as iced's `fn from([x, y]: [T; 2])`.
         Token::LeftBracket => {
             input.next();
@@ -5536,7 +5551,7 @@ fn parse_type_split(
             input.next();
             let mut path = parse_fn_signature(input, split, start, kind, false)?;
             erase_path_lifetimes(&mut path, &binder);
-            return skip_fn_bounds(input, split, path).map(type_ref::Type::Path);
+            return skip_fn_bounds(input, split, path, false).map(type_ref::Type::Path);
         }
         // `dyn Iterator<Item = T>` is Rawr's iterator of `T`, as `impl
         // Iterator<Item = T>` is: a chain or the array of its items.
@@ -5675,7 +5690,7 @@ fn parse_type_split(
         Some(ImplStart::Fn(start, kind, binder, pointer)) => {
             let mut path = parse_fn_signature(input, split, start, kind, pointer)?;
             erase_path_lifetimes(&mut path, &binder);
-            return skip_fn_bounds(input, split, path).map(type_ref::Type::Path);
+            return skip_fn_bounds(input, split, path, !pointer).map(type_ref::Type::Path);
         }
         Some(ImplStart::Iterator(name, start)) => {
             return parse_iterator_type(input, split, name, start)
@@ -5720,11 +5735,14 @@ fn expect_type_path(input: &mut TokenStream) -> ParseResult<()> {
 
 /// `impl Fn(A) -> B + 'a + Send`: the lifetimes and auto traits after a
 /// function type. Rawr's one function type keeps the lifetimes, which bound
-/// what the function value captures, for the borrow checker (D572.4).
+/// what the function value captures, for the borrow checker (D572.4). An
+/// `impl` type (`opaque`) takes any trait after it, as iced's `impl
+/// FnOnce(A) -> T + MaybeSend` does; a `dyn` one only auto traits (E0225).
 fn skip_fn_bounds(
     input: &mut TokenStream,
     split: &mut Option<Position>,
     mut path: type_ref::Path,
+    opaque: bool,
 ) -> ParseResult<type_ref::Path> {
     let start = path.span.start();
     while split.is_none() && matches!(input.peek(), Some((Token::Plus | Token::UnaryPlus, _))) {
@@ -5740,7 +5758,7 @@ fn skip_fn_bounds(
             continue;
         }
         let extra = parse_path_split(input, split)?;
-        if !is_auto_trait(&extra) {
+        if !opaque && !is_auto_trait(&extra) {
             return Err(PERR::BadInput(crate::LexError::ImproperSymbol(
                 "+".into(),
                 "only lifetimes and auto traits (`Send`, `Sync`, `Unpin`) can be added to a \

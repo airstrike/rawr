@@ -614,15 +614,17 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Gener
             // `impl<T> Meta for Option<T>`, is no such impl, and one for a
             // type the program reaches by no name stays native, as iced's
             // `impl Widget for Void`.
-            "impl" => impl_owner(header).is_some_and(|owner| {
-                generic_types.contains(&owner)
-                    || item.generic
-                        && is_trait_impl(header)
-                        && named_owner(header)
-                        && !owner_generic(text, header)
-                        && !declared_generic.contains(&owner)
-                        && reached(owner)
-            }),
+            "impl" => {
+                impl_owner(header).is_some_and(|owner| {
+                    generic_types.contains(&owner)
+                        || item.generic
+                            && is_trait_impl(header)
+                            && named_owner(header)
+                            && !owner_generic(text, header)
+                            && !declared_generic.contains(&owner)
+                            && reached(owner)
+                }) || callable_blanket(text, header).is_some_and(reached)
+            }
             _ => false,
         };
         if whole {
@@ -794,6 +796,65 @@ fn owner_generic(text: &str, header: &[(Token<'_>, usize)]) -> bool {
         .any(|(token, at)| {
             matches!(token, Token::Ident(name, _) if parameters.contains(name) && !lifetime(*at))
         })
+}
+
+/// The trait a blanket impl for every callable of a signature implements,
+/// as `impl<'a, T, S, W> ViewFn<'a, S> for T where T: Fn(&'a S) -> W`:
+/// its Self is one of its own parameters, bounded by `Fn`, `FnMut` or
+/// `FnOnce`. A program's function or closure is its own type, so rustc
+/// compiles the impl in the program's crate at it, and the program runs
+/// it from source once the trait is reached (`Reach::included`).
+fn callable_blanket<'t>(text: &str, header: &[(Token<'t>, usize)]) -> Option<&'t str> {
+    let (Token::Punct(b'<'), _) = header.first()? else {
+        return None;
+    };
+    // The top-level `for`, past the impl's parameters.
+    let mut depth = 0_usize;
+    let mut for_at = None;
+    for (index, (token, _)) in header.iter().enumerate() {
+        match token {
+            Token::Punct(b'<' | b'(' | b'[') => depth += 1,
+            Token::Punct(b'>') if index > 0 && header[index - 1].0 == Token::Punct(b'-') => {}
+            Token::Punct(b'>' | b')' | b']') => depth = depth.saturating_sub(1),
+            Token::Ident("for", _) if depth == 0 => {
+                for_at = Some(index);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let for_at = for_at?;
+    let Some((Token::Ident(self_name, _), _)) = header.get(for_at + 1) else {
+        return None;
+    };
+    // Self is a bare parameter: `for T` then the header's end or `where`.
+    if !matches!(
+        header.get(for_at + 2),
+        None | Some((Token::Ident("where", _), _))
+    ) || !owner_generic(text, header)
+    {
+        return None;
+    }
+    let callable = header.windows(3).any(|window| {
+        matches!(window, [(Token::Ident(name, _), _), (Token::Punct(b':'), _), (Token::Ident(bound, _), _)]
+            if name == self_name && matches!(*bound, "Fn" | "FnMut" | "FnOnce"))
+    });
+    if !callable {
+        return None;
+    }
+    // The trait's name: the last word of its path before its arguments.
+    let mut depth = 0_usize;
+    let mut name = None;
+    for (index, (token, _)) in header[..for_at].iter().enumerate() {
+        match token {
+            Token::Punct(b'<') => depth += 1,
+            Token::Punct(b'>') if index > 0 && header[index - 1].0 == Token::Punct(b'-') => {}
+            Token::Punct(b'>') => depth = depth.saturating_sub(1),
+            Token::Ident(word, _) if depth == 0 => name = Some(*word),
+            _ => {}
+        }
+    }
+    name
 }
 
 /// Whether `name` is one of Rust's primitive types.
@@ -1890,6 +1951,27 @@ mod tests {
     /// lifetime, is concrete, as rustc compiles it once in its crate. An
     /// argument-position `impl Trait` makes one generic, also inside an
     /// `impl Fn(u8) -> u8` it takes.
+    #[test]
+    fn a_blanket_impl_for_every_callable_is_kept_with_its_trait() {
+        let text = "pub trait View<S> { fn view(&self, s: &S) -> i64; }\n\
+                    impl<'a, T, S> View<S> for T where T: Fn(&S) -> i64 {\n    \
+                    fn view(&self, s: &S) -> i64 { self(s) }\n}\n\
+                    impl<T: Clone> Meta for T { fn meta(&self) {} }\n";
+        let kept = |reached: &dyn Fn(&str) -> bool| {
+            super::generic_items(text, reached)
+                .kept
+                .iter()
+                .map(|range| text[range.clone()].lines().next().unwrap_or("").to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kept(&|name| name == "View"),
+            ["impl<'a, T, S> View<S> for T where T: Fn(&S) -> i64 {"]
+        );
+        assert!(kept(&|name| name == "Meta").is_empty());
+        assert!(kept(&|_| false).is_empty());
+    }
+
     #[test]
     fn a_return_position_impl_trait_makes_no_function_generic() {
         let text = "impl<'a> Layout<'a> {\n    \
