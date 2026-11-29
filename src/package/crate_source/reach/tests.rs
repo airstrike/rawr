@@ -252,14 +252,9 @@ fn measure() {
     };
     let reached = started.elapsed();
     // D1130.2's fixed instances and D1130.3's shape closure.
-    let plans = reach
-        .instances
-        .iter()
-        .filter(|instanced| instanced.impl_.starts_with("dyn#"))
-        .count();
     eprintln!(
-        "{} impls at fixed instances and {plans} trait object plans, {} members",
-        reach.instances.len() - plans,
+        "{} impls at fixed instances, {} members",
+        reach.instances.len(),
         reach
             .instances
             .iter()
@@ -727,17 +722,12 @@ fn an_impl_joins_at_each_instance_an_alias_or_a_default_fixes() {
          impl Rect { pub fn half(&self) -> f32 { self.0 / 2.0 } }\n\
          pub fn paint<R: Draw>(renderer: &R, rect: &Rect) -> f32 {\n    \
              renderer.draw() as f32 + rect.area() + rect.half()\n}\n\
-         pub fn measure<R>(renderer: &fallback::Renderer<R, R>) -> u32 { renderer.width() }\n\
-         pub trait Visit<T = ()> {\n    \
-             fn visit(&mut self, depth: u8);\n    \
-             fn sized(self) where Self: Sized;\n}\n\
-         pub fn walk<R: Draw>(renderer: &R, visitor: &mut dyn Visit) { visitor.visit(renderer.draw() as u8) }\n",
+         pub fn measure<R>(renderer: &fallback::Renderer<R, R>) -> u32 { renderer.width() }\n",
     )
     .unwrap();
     let main = "fn main() {\n    let renderer: shapes::Renderer = \
                 shapes::fallback::Renderer(shapes::Gpu, shapes::Soft);\n    \
-                let _ = shapes::paint(&renderer, &shapes::Rect(1.0));\n    \
-                let _ = shapes::walk::<shapes::Gpu>;\n}\n";
+                let _ = shapes::paint(&renderer, &shapes::Rect(1.0));\n}\n";
     std::fs::write(root.join("src/main.rs"), main).unwrap();
     let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
     let file = root.join("src/main.rs");
@@ -769,7 +759,6 @@ fn an_impl_joins_at_each_instance_an_alias_or_a_default_fixes() {
         [
             (String::new(), 0, vec!["impl#2::area".to_owned()]),
             (String::new(), 0, vec!["impl#4::half".to_owned()]),
-            (String::new(), 1, vec!["dyn#Visit::visit".to_owned()]),
             ("fallback".to_owned(), 2, vec!["impl#0::draw".to_owned()]),
             ("fallback".to_owned(), 2, vec!["impl#1::width".to_owned()]),
         ],
