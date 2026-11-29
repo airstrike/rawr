@@ -288,12 +288,34 @@ fn bounded_streams_and_nonzero_exit_use_the_actual_output_contract() {
         ));
     })
     .unwrap();
-    for (stdout, stderr, resource) in [(33, 17, "child stdout"), (0, 17, "child stderr")] {
-        root.script(vec![step(Reply::exit(0, vec![0; stdout], vec![0; stderr], vec![File::new("not-written".into(), vec![0])]))]).run(|| {
-            assert!(matches!(launch(&command()), Err(crate::Error::Limit { resource: actual, .. }) if actual == resource));
-        }).unwrap();
-        assert!(!root.0.join("not-written").exists());
-    }
+    root.script(vec![step(Reply::exit(
+        0,
+        vec![0; 33],
+        vec![0; 17],
+        vec![File::new("not-written".into(), vec![0])],
+    ))])
+    .run(|| {
+        assert!(matches!(
+            launch(&command()),
+            Err(crate::Error::Limit {
+                resource: "child stdout",
+                ..
+            })
+        ));
+    })
+    .unwrap();
+    assert!(!root.0.join("not-written").exists());
+    // A stderr past its bound is its tail, and the child's own result.
+    let mut long = vec![b'e'; 17];
+    long[16] = b'!';
+    root.script(vec![step(Reply::exit(0, Vec::new(), long, Vec::new()))])
+        .run(|| {
+            let output = launch(&command()).unwrap();
+            assert!(output.success);
+            assert_eq!(output.stderr.len(), 16);
+            assert_eq!(output.stderr.last(), Some(&b'!'));
+        })
+        .unwrap();
 }
 
 #[test]

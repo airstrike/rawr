@@ -1217,7 +1217,7 @@ fn execute<O: Observation>(
             watch.feed(chunk);
         }
     })?;
-    let stderr_reader = Reader::spawn(stderr, stderr_limit, move |chunk| {
+    let stderr_reader = Reader::spawn_tail(stderr, stderr_limit, move |chunk| {
         if let Some(watch) = &mut stderr_watch {
             watch.feed(chunk);
         }
@@ -1229,7 +1229,10 @@ fn execute<O: Observation>(
     let stdout = stdout_reader.finish("child stdout");
     let stderr = stderr_reader.finish("child stderr");
     let stdout = bounded_bytes("child stdout", stdout_limit, stdout?)?;
-    let stderr = bounded_bytes("child stderr", stderr_limit, stderr?)?;
+    // A stderr past its bound is its tail, as Cargo's last lines say why
+    // a build failed: a build with a long log of warnings is its own
+    // result, never a limit's.
+    let stderr = stderr?.0.into_boxed_slice();
     match command.kind {
         CommandKind::Cargo(CargoAction::UnitBuild(_)) => crate::progress::plan(&stdout),
         CommandKind::Cargo(CargoAction::AuthoritativeBuild(_)) => {
@@ -1626,7 +1629,22 @@ impl Reader {
             status: "failed to open output reader".into(),
             stderr: source.to_string().into_boxed_str(),
         })?;
-        let thread = thread::spawn(move || read_bounded(pipe, &told, limit, observe));
+        let thread = thread::spawn(move || read_bounded(pipe, &told, limit, false, observe));
+        Ok(Self { thread, done })
+    }
+
+    /// [`Reader::spawn`], keeping the last `limit` bytes.
+    fn spawn_tail(
+        pipe: impl Read + AsFd + Send + 'static,
+        limit: usize,
+        observe: impl FnMut(&[u8]) + Send + 'static,
+    ) -> Result<Self> {
+        let (told, done) = io::pipe().map_err(|source| Error::Process {
+            program: "child",
+            status: "failed to open output reader".into(),
+            stderr: source.to_string().into_boxed_str(),
+        })?;
+        let thread = thread::spawn(move || read_bounded(pipe, &told, limit, true, observe));
         Ok(Self { thread, done })
     }
 
@@ -1651,11 +1669,13 @@ impl Reader {
 }
 
 /// Read `pipe` to its end of file, or to the point where `told` hangs up
-/// and the pipe holds nothing more to read.
+/// and the pipe holds nothing more to read: its first `limit` bytes, or
+/// its last ones when `tail`.
 fn read_bounded(
     mut pipe: impl Read + AsFd,
     told: &io::PipeReader,
     limit: usize,
+    tail: bool,
     mut observe: impl FnMut(&[u8]),
 ) -> io::Result<(Vec<u8>, usize)> {
     use rustix::event::{poll, PollFd, PollFlags};
@@ -1690,7 +1710,13 @@ fn read_bounded(
         }
         observed = observed.saturating_add(count);
         observe(&chunk[..count]);
-        if retained.len() < limit {
+        if tail {
+            let keep = count.min(limit);
+            let over = (retained.len() + keep).saturating_sub(limit);
+            retained.drain(..over);
+            retained.try_reserve(keep)?;
+            retained.extend_from_slice(&chunk[count - keep..count]);
+        } else if retained.len() < limit {
             let remaining = limit - retained.len();
             let keep = count.min(remaining);
             retained.try_reserve(keep)?;

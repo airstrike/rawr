@@ -295,11 +295,13 @@ pub(super) fn execute(
         let stderr_length = reply.stderr.len();
         let stdout =
             super::bounded_bytes("child stdout", limits.stdout, (reply.stdout, stdout_length));
-        let stderr =
-            super::bounded_bytes("child stderr", limits.stderr, (reply.stderr, stderr_length));
-        let (stdout, stderr) = match (stdout, stderr) {
-            (Ok(stdout), Ok(stderr)) => (stdout, stderr),
-            (Err(error), _) | (_, Err(error)) => return Ok(Err(error)),
+        // A stderr past its bound is its tail (`process::launch`).
+        let stderr = reply.stderr[stderr_length.saturating_sub(limits.stderr)..]
+            .to_vec()
+            .into_boxed_slice();
+        let stdout = match stdout {
+            Ok(stdout) => stdout,
+            Err(error) => return Ok(Err(error)),
         };
         let Script { paths, files, .. } = &mut *script;
         files.apply(paths.root(), &reply.files)?;
