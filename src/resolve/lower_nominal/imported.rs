@@ -912,8 +912,12 @@ pub(super) fn named_type(ty: &Ty, models: &Models, span: Span) -> Option<type_re
             })
         }
         // A boxed closure, as iced's `Catalog::Class<'a>` of `Theme` is:
-        // `fn(A) -> B`, as the bridge boxes it (T417).
-        Ty::Callable { inputs, output, .. } | Ty::Fn { inputs, output } => {
+        // `fn(A) -> B`, as the bridge boxes it (T417). A function item is
+        // its signature's callable stand-in (D1137.5), a function value at
+        // runtime as a `fn` pointer is.
+        Ty::Callable { inputs, output, .. }
+        | Ty::Fn { inputs, output }
+        | Ty::FnItem { inputs, output, .. } => {
             let mut types = all(inputs)?;
             types.push(named(output)?);
             builtin(crate::item::type_ref::FN_TYPE, types)
@@ -1053,9 +1057,24 @@ pub(super) fn instance_names(types: &[Ty], models: &Models) -> Option<Vec<Immuta
         .iter()
         .map(|ty| {
             named_type(ty, models, Span::NONE)?;
-            Some(ty.name(models).to_string().into())
+            Some(callable_stand_in(ty).name(models).to_string().into())
         })
         .collect()
+}
+
+/// The type an instance takes at a position `ty` holds (D1137.5): a
+/// function item or a closure crosses as the callable stand-in of its
+/// signature, so each signature at a position is one instance, as the
+/// `fn` pointer `named_type` writes for it.
+#[cfg(feature = "rust-import")]
+fn callable_stand_in(ty: &Ty) -> std::borrow::Cow<'_, Ty> {
+    match ty {
+        Ty::FnItem { inputs, output, .. } => std::borrow::Cow::Owned(Ty::Fn {
+            inputs: inputs.clone(),
+            output: output.clone(),
+        }),
+        ty => std::borrow::Cow::Borrowed(ty),
+    }
 }
 
 #[cfg(feature = "rust-import")]
