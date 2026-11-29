@@ -730,16 +730,14 @@ pub(crate) fn resolve(
                     Error::InvalidDerive {
                         owner: request.owner.clone(),
                         capability: capability.name().into(),
-                        reason: request
-                            .reason(
-                                definition,
-                                capability,
-                                Known {
-                                    types: &resolved,
-                                    objects: &objects,
-                                },
-                            )
-                            .into(),
+                        reason: request.reason(
+                            definition,
+                            capability,
+                            Known {
+                                types: &resolved,
+                                objects: &objects,
+                            },
+                        ),
                         attribute: request.spans[&capability],
                         declaration: request.owner_span,
                     },
@@ -974,41 +972,47 @@ impl Request {
             .all(|ty| type_supports(ty, capability, known))
     }
 
-    fn reason(&self, definition: type_def::Id, capability: Kind, known: Known<'_>) -> &'static str {
+    /// Rust's reason the derive of `capability` fails. A field or variant
+    /// payload that lacks it is named by its type, as rustc's E0277 names it.
+    fn reason(
+        &self,
+        definition: type_def::Id,
+        capability: Kind,
+        known: Known<'_>,
+    ) -> ImmutableString {
         if capability == Kind::Default
             && let Err(reason) = self.enum_default
         {
-            return reason;
+            return reason.into();
         }
-        if capability == Kind::Copy && !self.requested.contains(Kind::Clone) {
-            return "Copy requires Clone";
+        let proven = |kind| known.types[&definition].contains(kind);
+        let requirement = match capability {
+            Kind::Copy if !self.requested.contains(Kind::Clone) => Some("Copy requires Clone"),
+            Kind::Copy if !proven(Kind::Clone) => Some("Clone could not be proven"),
+            Kind::Eq if !self.requested.contains(Kind::PartialEq) => Some("Eq requires PartialEq"),
+            Kind::Eq if !proven(Kind::PartialEq) => Some("PartialEq could not be proven"),
+            Kind::PartialOrd if !proven(Kind::PartialEq) => Some("PartialOrd requires PartialEq"),
+            Kind::Ord if !(proven(Kind::Eq) && proven(Kind::PartialOrd)) => {
+                Some("Ord requires Eq and PartialOrd")
+            }
+            _ => None,
+        };
+        if let Some(requirement) = requirement {
+            return requirement.into();
         }
-        if capability == Kind::Copy && !known.types[&definition].contains(Kind::Clone) {
-            return "Clone could not be proven";
-        }
-        if capability == Kind::Eq && !self.requested.contains(Kind::PartialEq) {
-            return "Eq requires PartialEq";
-        }
-        if capability == Kind::Eq && !known.types[&definition].contains(Kind::PartialEq) {
-            return "PartialEq could not be proven";
-        }
-        if capability == Kind::PartialOrd && !known.types[&definition].contains(Kind::PartialEq) {
-            return "PartialOrd requires PartialEq";
-        }
-        if capability == Kind::Ord
-            && !(known.types[&definition].contains(Kind::Eq)
-                && known.types[&definition].contains(Kind::PartialOrd))
-        {
-            return "Ord requires Eq and PartialOrd";
-        }
-        if self
+        match self
             .members
             .iter()
-            .any(|ty| !type_supports(ty, capability, known))
+            .find(|ty| !type_supports(ty, capability, known))
         {
-            return "a field or variant payload doesn't implement it";
+            Some(ty) => format!(
+                "the field or variant payload `{}` doesn't implement `{}`",
+                crate::resolve::full_type_name(ty),
+                capability.name()
+            )
+            .into(),
+            None => "capability requirements are not satisfied".into(),
         }
-        "capability requirements are not satisfied"
     }
 }
 
@@ -1259,6 +1263,41 @@ mod tests {
             .parse_unit("trait Plain {} #[derive(Debug)] struct Shell<'a> { plain: &'a dyn Plain }")
             .unwrap();
         assert!(resolve::resolve(unit, &engine.host_registry).is_err());
+    }
+
+    #[test]
+    fn a_failed_derive_names_the_member_type_that_lacks_it() {
+        let engine = Engine::new();
+        let unit = engine
+            .parse_unit("struct Plain; #[derive(Debug)] struct Shell { plain: Plain }")
+            .unwrap();
+        let error = resolve::resolve(unit, &engine.host_registry)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("the field or variant payload `Plain` doesn't implement `Debug`"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_hand_debug_impl_gives_a_field_its_debug() {
+        let engine = Engine::new();
+        let unit = engine
+            .parse_unit(
+                "#[derive(Clone)] struct Waker { wake: u8 } \
+                 impl std::fmt::Debug for Waker { \
+                     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { \
+                         f.debug_struct(\"Waker\").finish() \
+                     } \
+                 } \
+                 #[derive(Debug)] struct Shell { waker: Waker }",
+            )
+            .unwrap();
+        let program = resolve::resolve(unit, &engine.host_registry).unwrap();
+
+        assert!(program.types()[1].capabilities().contains(Kind::Debug));
     }
 
     #[test]
