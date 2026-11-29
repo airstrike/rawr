@@ -93,8 +93,8 @@ fn producer_of(
 /// re-export. Format 31 includes with a from-source body each import its
 /// paths pass through in another module (`Crates::imports_on`), and
 /// format 32 plans each opaque type a recorded call makes a member call
-/// on (D1131.3).
-const FORMAT: u32 = 32;
+/// on (D1131.3), and format 33 only in a module the set binds already.
+const FORMAT: u32 = 33;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -293,14 +293,15 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
         let Some((producer, module, name)) = producer_of(&graph, &within, opaque) else {
             continue;
         };
-        let Some(key) = module_key(producer, &module) else {
+        // Only a module the set binds already: a plan never opens a
+        // module of its own, as a private inline module has no path.
+        let Some(names) = module_key(producer, &module)
+            .and_then(|key| Some((prepared.modules.get_mut(&key)?, key)))
+        else {
             continue;
         };
-        prepared
-            .modules
-            .entry(key.clone())
-            .or_default()
-            .insert(name.clone());
+        let (names, key) = names;
+        names.insert(name.clone());
         let plan = prepared
             .instances
             .entry(key)
