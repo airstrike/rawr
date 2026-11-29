@@ -66,6 +66,16 @@ pub(crate) enum Item {
     /// A shared reference to the argument at this index: `&'a T` of
     /// `slice::Iter<'a, T>`.
     Borrowed(usize),
+    /// A mutable reference to the argument at this index: `&'a mut T` of
+    /// `slice::IterMut<'a, T>`.
+    Mutable(usize),
+    /// The first two arguments as a pair, borrowed when `borrowed`:
+    /// `(&'a K, &'a V)` of `btree_map::Iter<'a, K, V>`, `(K, V)` of
+    /// `btree_map::IntoIter<K, V>`.
+    Entry { borrowed: bool },
+    /// The position and the `Item` of the iterator at this index:
+    /// `(usize, I::Item)` of `Enumerate<I>`.
+    Enumerated(usize),
     /// `char`, of `str::Chars<'a>`.
     Char,
     /// The `Item` of the iterator at this index: `I::Item` of
@@ -83,6 +93,24 @@ const ITERATORS: &[(&str, Item)] = &[
         Item::Argument(0),
     ),
     ("core::slice::iter::Iter", Item::Borrowed(0)),
+    ("core::slice::iter::IterMut", Item::Mutable(0)),
+    ("alloc::vec::drain::Drain", Item::Argument(0)),
+    (
+        "alloc::collections::btree::map::Iter",
+        Item::Entry { borrowed: true },
+    ),
+    (
+        "alloc::collections::btree::map::Range",
+        Item::Entry { borrowed: true },
+    ),
+    (
+        "alloc::collections::btree::map::IntoIter",
+        Item::Entry { borrowed: false },
+    ),
+    (
+        "core::iter::adapters::enumerate::Enumerate",
+        Item::Enumerated(0),
+    ),
     ("core::str::iter::Chars", Item::Char),
     (PEEKABLE, Item::Inner(0)),
     ("core::iter::adapters::rev::Rev", Item::Inner(0)),
@@ -106,6 +134,13 @@ pub(crate) fn iterator(resolved: Resolved) -> Option<(&'static str, Item)> {
         .iter()
         .find(|(definition, _)| *definition == path.definition)
         .copied()
+}
+
+/// The std iterator struct the std path `path` names, with its `Item`:
+/// `None` for any other path.
+pub(crate) fn iterator_at(path: &str) -> Option<(&'static str, Item)> {
+    let segments = std_segments(path)?;
+    iterator(std_table::resolve(&segments, Namespace::Type).ok()?)
 }
 
 /// The std definition rawr's builtin type `name` is, as `alloc::vec::Vec`

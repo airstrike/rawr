@@ -632,6 +632,11 @@ impl<'a> Parser<'a> {
                 return self.parse_alias_type(name, name_span, &alias);
             }
             let Some(definition) = self.models.host.source_type(&path).cloned() else {
+                // A std iterator struct through a module a `use` binds, as
+                // `btree_map::IntoIter<K, V>`.
+                if let Some((definition, item)) = crate::resolve::std_path::iterator_at(&path) {
+                    return self.parse_iterator_struct_type(definition, item);
+                }
                 // A std type Rawr doesn't represent yet.
                 if let Some(error) = crate::resolve::std_path::not_yet(
                     &path,
@@ -1959,11 +1964,30 @@ impl Parser<'_> {
                 mutable: false,
                 target: Box::new(argument(index)?),
             },
-            crate::resolve::std_path::Item::Char => Ty::Char,
-            crate::resolve::std_path::Item::Inner(index) => match argument(index)? {
-                Ty::Iter(item, _, _) => *item,
-                inner => Ty::Projection(Box::new(inner), "Iterator".into(), "Item".into()),
+            crate::resolve::std_path::Item::Mutable(index) => Ty::Reference {
+                mutable: true,
+                target: Box::new(argument(index)?),
             },
+            crate::resolve::std_path::Item::Char => Ty::Char,
+            crate::resolve::std_path::Item::Inner(index) => inner_item(argument(index)?),
+            crate::resolve::std_path::Item::Entry { borrowed } => {
+                let member = |index: usize| {
+                    let ty = argument(index)?;
+                    Ok::<_, Error>(if borrowed {
+                        Ty::Reference {
+                            mutable: false,
+                            target: Box::new(ty),
+                        }
+                    } else {
+                        ty
+                    })
+                };
+                Ty::Tuple(Box::new([member(0)?, member(1)?]))
+            }
+            crate::resolve::std_path::Item::Enumerated(index) => Ty::Tuple(Box::new([
+                Ty::Int(Int::Usize),
+                inner_item(argument(index)?),
+            ])),
         };
         let traits = if definition == crate::resolve::std_path::PEEKABLE {
             ty::Traits::PEEKABLE
@@ -1971,5 +1995,14 @@ impl Parser<'_> {
             ty::Traits::ANY
         };
         Ok(Ty::Iter(Box::new(item), None, traits))
+    }
+}
+
+/// The `Item` of the iterator type `inner` in a body: its item when it is
+/// rawr's iterator, else the projection `<inner as Iterator>::Item`.
+fn inner_item(inner: Ty) -> Ty {
+    match inner {
+        Ty::Iter(item, _, _) => *item,
+        inner => Ty::Projection(Box::new(inner), "Iterator".into(), "Item".into()),
     }
 }
