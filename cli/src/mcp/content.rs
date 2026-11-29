@@ -23,10 +23,10 @@ pub fn text(text: impl Into<String>) -> Value {
     json!({ "type": "text", "text": text.into() })
 }
 
-/// A PNG image block.
+/// A WebP image block.
 #[must_use]
-pub fn png(bytes: &[u8]) -> Value {
-    json!({ "type": "image", "data": base64(bytes), "mimeType": "image/png" })
+pub fn webp(bytes: &[u8]) -> Value {
+    json!({ "type": "image", "data": base64(bytes), "mimeType": "image/webp" })
 }
 
 /// A successful result: `structured` as data, `summary` as text, then
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn results_carry_data_text_and_images() {
-        let result = super::success(json!({ "n": 1 }), "one", vec![super::png(b"Man")]);
+        let result = super::success(json!({ "n": 1 }), "one", vec![super::webp(b"Man")]);
         assert_eq!(result["structuredContent"]["n"], 1);
         assert_eq!(result["content"][0]["text"], "one");
         assert_eq!(result["content"][1]["data"], "TWFu");

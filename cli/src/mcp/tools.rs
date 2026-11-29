@@ -207,7 +207,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": "screenshot",
-            "description": "Capture the started program's window alone and return the PNG. The program draws the capture itself, so it shows the window as it is while another window covers it, it is off screen or the session is locked, and it needs no Screen Recording permission. The PNG is the window's size in points, title bar included, at its backing scale: the input tools take positions in those points. `region` cuts it to a part of the window and `scale` sets its pixels a point, both in the program's own capture.",
+            "description": "Capture the started program's window alone and return it as a lossless WebP. The program draws the capture itself, so it shows the window as it is while another window covers it, it is off screen or the session is locked, and it needs no Screen Recording permission. The image is the window's size in points, title bar included, at one pixel a point by default: the input tools take positions in those points. `region` cuts it to a part of the window and `scale` sets its pixels a point, both in the program's own capture.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -228,7 +228,7 @@ pub fn list() -> Vec<Value> {
                         "type": "number",
                         "exclusiveMinimum": 0,
                         "maximum": 4,
-                        "description": "The PNG's pixels a point; the window's backing scale by default. The window draws at its backing scale, so a larger scale enlarges those pixels and adds no detail.",
+                        "description": "The image's pixels a point; 1 by default. 2 shows a Retina window's full detail, at four times the pixels. The window draws at its backing scale, so a scale above it enlarges those pixels and adds no detail.",
                     },
                 },
             },
@@ -1241,7 +1241,7 @@ fn ask(
 
 /// `screenshot`: an extension's own capture first, else the started
 /// program's own (#1989): it draws its window through its own renderer
-/// and writes the PNG, asked over its socket, so nothing asks the window
+/// and writes the WebP, asked over its socket, so nothing asks the window
 /// server for the window's pixels.
 fn screenshot(
     server: &Server,
@@ -1257,7 +1257,7 @@ fn screenshot(
     let title = arguments.get("title").and_then(Value::as_str);
     // The program checks `region` and `scale` and answers a refusal.
     let region = arguments.get("region").cloned().unwrap_or(Value::Null);
-    let scale = arguments.get("scale").cloned().unwrap_or(Value::Null);
+    let scale = scale(arguments);
     if let Some(offered) = extension::find(&installed, "screenshot") {
         let asked = content::Call {
             arguments: json!({ "title": title, "region": region, "scale": scale }),
@@ -1282,7 +1282,7 @@ fn screenshot(
         ));
         return Err(reasons.join("\n"));
     };
-    let file = place.directory().join("screenshot.png");
+    let file = place.directory().join("screenshot.webp");
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
@@ -1333,12 +1333,21 @@ fn screenshot(
             "windows": answer["windows"],
         }),
         summary,
-        vec![content::png(&bytes)],
+        vec![content::webp(&bytes)],
     ))
 }
 
+/// The pixels a point a capture asks for: the request's `scale`, else one
+/// a point, a quarter of a Retina window's pixels.
+fn scale(arguments: &Value) -> Value {
+    match arguments.get("scale") {
+        None | Some(Value::Null) => json!(1.0),
+        Some(scale) => scale.clone(),
+    }
+}
+
 /// How a capture's pixels map to the window's points, from the program's
-/// answer: the whole window is in points as the PNG shows it, and a region
+/// answer: the whole window is in points as the image shows it, and a region
 /// or a scale says how its pixels map to them.
 fn framed(answer: &Value) -> String {
     let region = &answer["region"];
@@ -1346,14 +1355,15 @@ fn framed(answer: &Value) -> String {
         && region["y"].as_f64() == Some(0.0)
         && region["width"] == answer["width"]
         && region["height"] == answer["height"];
-    if whole && answer["scale"] == answer["backing"] {
+    let scale = answer["scale"].as_f64();
+    if whole && (scale == Some(1.0) || scale == answer["backing"].as_f64()) {
         return format!(
             "{} × {} points: `click` and the other input tools take positions in these points, from the top-left corner, title bar included",
             answer["width"], answer["height"]
         );
     }
     format!(
-        "{} × {} points at {}, {} of the window's {} × {}, at {} pixels a point: the PNG's pixel `px`, `py` is the window's point `{} + px / {scale}`, `{} + py / {scale}`, where `click` and the other input tools take positions",
+        "{} × {} points at {}, {} of the window's {} × {}, at {} pixels a point: the image's pixel `px`, `py` is the window's point `{} + px / {scale}`, `{} + py / {scale}`, where `click` and the other input tools take positions",
         region["width"],
         region["height"],
         region["x"],
@@ -1424,19 +1434,31 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_capture_is_one_pixel_a_point_unless_asked() {
+        assert_eq!(super::scale(&json!({})), json!(1.0));
+        assert_eq!(super::scale(&json!({ "scale": null })), json!(1.0));
+        assert_eq!(super::scale(&json!({ "scale": 2 })), json!(2));
+    }
+
+    #[test]
     fn a_region_says_how_its_pixels_map_to_the_windows_points() {
         let whole = json!({
             "width": 400.0, "height": 300.0, "scale": 2.0, "backing": 2.0,
             "region": { "x": 0.0, "y": 0.0, "width": 400.0, "height": 300.0 },
         });
         assert!(super::framed(&whole).starts_with("400.0 × 300.0 points: `click`"));
+        let one = json!({
+            "width": 400.0, "height": 300.0, "scale": 1.0, "backing": 2.0,
+            "region": { "x": 0.0, "y": 0.0, "width": 400.0, "height": 300.0 },
+        });
+        assert!(super::framed(&one).starts_with("400.0 × 300.0 points: `click`"));
         let region = json!({
             "width": 400.0, "height": 300.0, "scale": 2.0, "backing": 1.0,
             "region": { "x": 10.0, "y": 20.0, "width": 50.0, "height": 40.0 },
         });
         assert_eq!(
             super::framed(&region),
-            "50.0 × 40.0 points at 10.0, 20.0 of the window's 400.0 × 300.0, at 2.0 pixels a point: the PNG's pixel `px`, `py` is the window's point `10.0 + px / 2.0`, `20.0 + py / 2.0`, where `click` and the other input tools take positions"
+            "50.0 × 40.0 points at 10.0, 20.0 of the window's 400.0 × 300.0, at 2.0 pixels a point: the image's pixel `px`, `py` is the window's point `10.0 + px / 2.0`, `20.0 + py / 2.0`, where `click` and the other input tools take positions"
         );
     }
 }

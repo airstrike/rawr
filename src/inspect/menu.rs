@@ -141,7 +141,7 @@ fn exit() -> ! {
 fn screenshot_path(directory: &Path, name: &str, millis: u128) -> PathBuf {
     directory
         .join("screenshots")
-        .join(format!("{name}-{millis}.png"))
+        .join(format!("{name}-{millis}.webp"))
 }
 
 /// Capture the window titled `title` into `screenshots` in the project's
@@ -241,7 +241,7 @@ mod tests {
     fn a_screenshot_goes_under_target_rawr_by_the_programs_name() {
         assert_eq!(
             screenshot_path(Path::new("/p/target/rawr"), "counter", 17),
-            Path::new("/p/target/rawr/screenshots/counter-17.png")
+            Path::new("/p/target/rawr/screenshots/counter-17.webp")
         );
     }
 

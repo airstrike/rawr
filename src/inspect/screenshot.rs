@@ -15,13 +15,18 @@
 //! input put it. Its size is the window's in logical points, title bar
 //! included, the space the input tools take positions in, at the window's
 //! backing scale. A request's `region` and `scale` crop it to a part of the
-//! window and resample it (#2009, see [`Framing`]).
+//! window and resample it (#2009, see [`Framing`]). `rawr mcp` asks for one
+//! pixel a point unless its caller names a scale.
 //!
-//! The answer comes once the PNG is written to `file`: `{"title": ..,
+//! The capture is a lossless WebP, tagged with the window's color space:
+//! the same pixels a PNG holds, in fewer bytes, and none of the artifacts a
+//! lossy encoding puts around small text.
+//!
+//! The answer comes once the WebP is written to `file`: `{"title": ..,
 //! "width": .., "height": .., "scale": .., "backing": .., "region": {..},
 //! "pixels": {..}, "windows": [..]}`, `width` and `height` being the
-//! window's points, `scale` the PNG's pixels a point, `backing` the
-//! window's, `region` the points the PNG shows and `windows` every
+//! window's points, `scale` the image's pixels a point, `backing` the
+//! window's, `region` the points the image shows and `windows` every
 //! window's title, front first; or `{"error": ..}`.
 
 use std::fmt;
@@ -33,7 +38,7 @@ use crate::inspect::framing::{self, Fit, Framing};
 use crate::inspect::Interrupt;
 
 /// A written capture: the window it shows, the part of it and the scale
-/// the PNG shows it at, and the program's windows.
+/// the image shows it at, and the program's windows.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Shot {
     /// The window's title.
@@ -41,7 +46,7 @@ pub(super) struct Shot {
     /// The window's size in logical points, title bar included.
     pub(super) width: f64,
     pub(super) height: f64,
-    /// The region and scale the PNG shows.
+    /// The region and scale the image shows.
     pub(super) fit: Fit,
     /// Every window's title, front first.
     pub(super) windows: Vec<String>,
@@ -66,7 +71,7 @@ pub(super) enum Error {
     Undrawn,
     /// The frame's pixels are in a format this capture doesn't read.
     Format(u64),
-    /// The PNG couldn't be made or written.
+    /// The WebP couldn't be made or written.
     Write(String),
     /// This system can't capture a window.
     #[cfg(not(target_os = "macos"))]
@@ -153,6 +158,34 @@ pub(super) fn capture(
     }
 }
 
+/// The lossless WebP of `pixels`, `width` × `height` of them, four bytes
+/// each in red, green, blue and unpremultiplied alpha, rows top first,
+/// tagged with the color space whose ICC `profile` it is, when there is
+/// one.
+#[cfg(target_os = "macos")]
+pub(super) fn webp(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    profile: Vec<u8>,
+) -> Result<Vec<u8>, Error> {
+    let size = |pixels: usize| {
+        u32::try_from(pixels).map_err(|_| Error::Write(format!("{pixels} pixels is too wide")))
+    };
+    let mut bytes = Vec::new();
+    let mut encoder = image_webp::WebPEncoder::new(&mut bytes);
+    encoder.set_icc_profile(profile);
+    encoder
+        .encode(
+            pixels,
+            size(width)?,
+            size(height)?,
+            image_webp::ColorType::Rgba8,
+        )
+        .map_err(|error| Error::Write(error.to_string()))?;
+    Ok(bytes)
+}
+
 /// Answer one capture request, or `None` once `interrupted` gave it up.
 pub(super) fn answer(request: &Value, interrupted: &Interrupt) -> Option<Value> {
     let title = request.get("title").and_then(Value::as_str);
@@ -191,9 +224,25 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_capture_is_a_lossless_webp_of_its_pixels() {
+        let pixels: Vec<u8> = (0..3 * 2)
+            .flat_map(|pixel| [pixel * 40, 255 - pixel * 40, 7, 255 - pixel * 20])
+            .collect();
+        let bytes = webp(&pixels, 3, 2, Vec::new()).unwrap();
+        assert_eq!(&bytes[..4], b"RIFF");
+        assert_eq!(&bytes[8..16], b"WEBPVP8L");
+        let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(decoder.dimensions(), (3, 2));
+        let mut read = vec![0; decoder.output_buffer_size().unwrap()];
+        decoder.read_image(&mut read).unwrap();
+        assert_eq!(read, pixels);
+    }
+
     #[test]
     fn a_refused_region_is_answered_before_any_capture() {
-        let request = json!({ "file": "/nowhere.png", "scale": 0 });
+        let request = json!({ "file": "/nowhere.webp", "scale": 0 });
         assert_eq!(
             answer(&request, &Interrupt::default()).unwrap()["error"],
             "`scale` is 0: it must be a number of pixels a point more than 0 and at most 4"

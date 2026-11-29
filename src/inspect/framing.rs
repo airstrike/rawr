@@ -5,10 +5,11 @@
 //! A region is in the window's logical points from its top-left corner,
 //! title bar included, the space the input tools take positions in. A
 //! region that runs past the window is cut to it; one that misses it is
-//! refused. The scale defaults to the window's backing scale.
+//! refused. The scale defaults to the window's backing scale, and `rawr
+//! mcp` asks for one pixel a point unless its caller names a scale.
 //!
 //! The window draws its frame at its backing scale, and the capture
-//! resamples that frame: each pixel of the PNG is the average of the
+//! resamples that frame: each pixel of the image is the average of the
 //! frame's pixels under it, weighted by how much of each it covers. A
 //! scale below the backing scale averages detail away. One above it
 //! repeats the frame's pixels, blending only at their edges, and adds no
@@ -40,7 +41,7 @@ pub(super) struct Framing {
 }
 
 /// A framing fitted to a window: the region cut to the window, the scale
-/// it is drawn at, and the PNG's size in pixels, each at least one.
+/// it is drawn at, and the image's size in pixels, each at least one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Fit {
     region: Region,
@@ -49,7 +50,7 @@ pub(super) struct Fit {
     backing: f64,
     width: usize,
     height: usize,
-    /// Whether the PNG is the frame pixel for pixel: the whole window at
+    /// Whether the image is the frame pixel for pixel: the whole window at
     /// its backing scale.
     whole: bool,
 }
@@ -204,17 +205,17 @@ impl Framing {
 }
 
 impl Fit {
-    /// The PNG's width in pixels.
+    /// The image's width in pixels.
     pub(super) fn width(&self) -> usize {
         self.width
     }
 
-    /// The PNG's height in pixels.
+    /// The image's height in pixels.
     pub(super) fn height(&self) -> usize {
         self.height
     }
 
-    /// The PNG's pixels a point.
+    /// The image's pixels a point.
     pub(super) fn scale(&self) -> f64 {
         self.scale
     }
@@ -224,17 +225,17 @@ impl Fit {
         self.backing
     }
 
-    /// The region the PNG shows, in the window's points, as JSON.
+    /// The region the image shows, in the window's points, as JSON.
     pub(super) fn region(&self) -> Value {
         self.region.to_json()
     }
 
-    /// Whether the PNG is the frame the window drew, pixel for pixel.
+    /// Whether the image is the frame the window drew, pixel for pixel.
     pub(super) fn is_whole(&self) -> bool {
         self.whole
     }
 
-    /// The PNG's pixels drawn from `source`: four bytes each, in the
+    /// The image's pixels drawn from `source`: four bytes each, in the
     /// source's order, rows top first and `width() * 4` bytes apart.
     pub(super) fn draw(&self, source: &Source<'_>) -> Vec<u8> {
         let columns = taps(
@@ -347,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scale_sizes_the_png_by_points_not_by_the_backing_scale() {
+    fn a_scale_sizes_the_image_by_points_not_by_the_backing_scale() {
         let framing = Framing::new(&json!({ "scale": 2 })).unwrap();
         let fit = framing.fit(1024.0, 800.0, 1.0).unwrap();
         assert_eq!((fit.width(), fit.height()), (2048, 1600));

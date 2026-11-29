@@ -190,7 +190,7 @@ impl App {
     /// The window for the session listening on `socket`.
     #[must_use]
     pub fn new(socket: PathBuf) -> Self {
-        let capture = socket.with_file_name(format!("gui-{}.png", std::process::id()));
+        let capture = socket.with_file_name(format!("gui-{}.webp", std::process::id()));
         Self {
             root: String::new(),
             socket,
@@ -427,7 +427,7 @@ impl App {
             .into_owned();
         let file = self
             .capture
-            .with_file_name(format!("{stem}-{}.png", self.captures));
+            .with_file_name(format!("{stem}-{}.webp", self.captures));
         self.ask(
             json!({ "op": "screenshot", "file": file.display().to_string() }),
             Asked::Screenshot { file },

@@ -1586,7 +1586,7 @@ fn draw(runtime: &Runtime, title: Option<&str>) -> Result<Drawn, screenshot::Err
     drawn
 }
 
-/// Read `drawn` back below its window's title bar, write the PNG of
+/// Read `drawn` back below its window's title bar, write the WebP of
 /// `framing`'s part of it to `file` and give the layer back its settings.
 fn compose(
     runtime: &Runtime,
@@ -1620,12 +1620,9 @@ fn compose(
                 scale(runtime, rep, bounds),
             )
             .map_err(screenshot::Error::Framing)?;
-        let png = if fit.is_whole() {
-            png(runtime, rep)?
-        } else {
-            framed(runtime, rep, &fit)?
-        };
-        std::fs::write(file, png).map_err(|error| screenshot::Error::Write(error.to_string()))?;
+        let pixels = framed(runtime, rep, &fit)?;
+        let webp = screenshot::webp(&pixels, fit.width(), fit.height(), profile(runtime, rep))?;
+        std::fs::write(file, webp).map_err(|error| screenshot::Error::Write(error.to_string()))?;
         let size = runtime.rect(window, "frame\0").size;
         Ok(screenshot::Shot {
             title: runtime.text(msg!(runtime, Id; window, "title")),
@@ -1819,8 +1816,9 @@ fn cursor_over(runtime: &Runtime, rep: Id, frame: Id, content: Id) {
     }
 }
 
-/// The PNG of `fit`'s region of `rep`, the frame view's bitmap, resampled
-/// to its scale into a bitmap of `rep`'s format and color space.
+/// The pixels of `fit`'s region of `rep`, the frame view's bitmap,
+/// resampled to its scale: four bytes each, in red, green, blue and
+/// unpremultiplied alpha, rows top first.
 fn framed(runtime: &Runtime, rep: Id, fit: &Fit) -> Result<Vec<u8>, screenshot::Error> {
     let wide = msg!(runtime, isize; rep, "pixelsWide").max(0) as usize;
     let high = msg!(runtime, isize; rep, "pixelsHigh").max(0) as usize;
@@ -1834,63 +1832,52 @@ fn framed(runtime: &Runtime, rep: Id, fit: &Fit) -> Result<Vec<u8>, screenshot::
     // SAFETY: the bitmap holds `stride * high` bytes, which nothing
     // writes while this reads them.
     let bytes = unsafe { std::slice::from_raw_parts(data, stride * high) };
-    let pixels = fit.draw(&framing::Source {
-        bytes,
-        stride,
-        width: wide,
-        height: high,
-    });
-    let (width, height) = (fit.width(), fit.height());
-    let made = msg!(runtime, Id; runtime.class(c"NSBitmapImageRep"), "alloc");
-    let made = msg!(runtime, Id; made,
-        "initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bitmapFormat:bytesPerRow:bitsPerPixel:",
-        std::ptr::null_mut::<*mut u8>() => *mut *mut u8,
-        width as isize => isize,
-        height as isize => isize,
-        8_isize => isize,
-        4_isize => isize,
-        true => bool,
-        false => bool,
-        msg!(runtime, Id; rep, "colorSpaceName") => Id,
-        msg!(runtime, usize; rep, "bitmapFormat") => usize,
-        (width * 4) as isize => isize,
-        32_isize => isize,
-    );
-    let target = msg!(runtime, *mut u8; made, "bitmapData");
-    if target.is_null() {
-        msg!(runtime, (); made, "release");
-        return Err(screenshot::Error::Write(
-            "AppKit made no bitmap for the region".to_owned(),
-        ));
+    let mut pixels = if fit.is_whole() {
+        bytes
+            .chunks(stride)
+            .flat_map(|row| &row[..wide * 4])
+            .copied()
+            .collect()
+    } else {
+        fit.draw(&framing::Source {
+            bytes,
+            stride,
+            width: wide,
+            height: high,
+        })
+    };
+    // NSBitmapFormatAlphaNonpremultiplied.
+    if msg!(runtime, usize; rep, "bitmapFormat") & 2 == 0 {
+        let (pixels, _) = pixels.as_chunks_mut::<4>();
+        for [red, green, blue, alpha] in pixels {
+            if (1..255).contains(alpha) {
+                let share = 255.0 / f64::from(*alpha);
+                for channel in [red, green, blue] {
+                    *channel = (f64::from(*channel) * share).round().min(255.0) as u8;
+                }
+            }
+        }
     }
-    let row = msg!(runtime, isize; made, "bytesPerRow").max(0) as usize;
-    // SAFETY: the bitmap AppKit allocated holds `row * height` bytes,
-    // which this function alone writes while it runs.
-    let target = unsafe { std::slice::from_raw_parts_mut(target, row * height) };
-    for (to, from) in target.chunks_mut(row).zip(pixels.chunks(width * 4)) {
-        to[..width * 4].copy_from_slice(from);
-    }
-    let space = msg!(runtime, Id; rep, "colorSpace");
-    let tagged = msg!(runtime, Id; made, "bitmapImageRepByRetaggingWithColorSpace:", space => Id);
-    let png = png(runtime, if tagged.is_null() { made } else { tagged });
-    msg!(runtime, (); made, "release");
-    png
+    Ok(pixels)
 }
 
-/// The PNG of `rep`.
-fn png(runtime: &Runtime, rep: Id) -> Result<Vec<u8>, screenshot::Error> {
-    let properties = msg!(runtime, Id; runtime.class(c"NSDictionary"), "dictionary");
-    // NSBitmapImageFileTypePNG.
-    let data = msg!(runtime, Id; rep, "representationUsingType:properties:", 4_usize => usize, properties => Id);
+/// The ICC profile of `rep`'s color space, or none when AppKit gives none.
+fn profile(runtime: &Runtime, rep: Id) -> Vec<u8> {
+    let space = msg!(runtime, Id; rep, "colorSpace");
+    if space.is_null() {
+        return Vec::new();
+    }
+    let data = msg!(runtime, Id; space, "ICCProfileData");
     if data.is_null() {
-        return Err(screenshot::Error::Write(
-            "AppKit made no PNG of the window".to_owned(),
-        ));
+        return Vec::new();
     }
     let bytes = msg!(runtime, *const u8; data, "bytes");
     let length = msg!(runtime, usize; data, "length");
+    if bytes.is_null() {
+        return Vec::new();
+    }
     // SAFETY: the data's own bytes, alive in this autorelease pool.
-    Ok(unsafe { std::slice::from_raw_parts(bytes, length) }.to_vec())
+    unsafe { std::slice::from_raw_parts(bytes, length) }.to_vec()
 }
 
 /// Give the layer back the settings `draw` changed and release what it

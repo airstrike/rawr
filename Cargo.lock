@@ -4507,6 +4507,7 @@ dependencies = [
  "document-features",
  "futures-core",
  "getrandom 0.3.4",
+ "image-webp",
  "js-sys",
  "libc",
  "num-traits",
