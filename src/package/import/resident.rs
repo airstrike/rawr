@@ -97,7 +97,10 @@ impl Engine {
                 // Under `RAWR_VERBOSE=1`, which use the running build lacks:
                 // what `rawr run` prepares again for.
                 if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
-                    eprintln!("rawr runner: not covered: {}", unbound.describe());
+                    eprintln!(
+                        "rawr runner: not covered: {}",
+                        unbound.describe(&self.host_registry)
+                    );
                 }
                 Outcome::NeedsPreparation
             }

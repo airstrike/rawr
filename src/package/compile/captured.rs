@@ -8,6 +8,7 @@ pub(crate) mod native_tests;
 
 use super::Reuse;
 use crate::{diagnostic, host, package, program, reload, resolve, Engine, Scope, Span};
+use rawr_import::classify::representability::convert;
 use rawr_import::runner::manifest::{self, coverage};
 use sha2::{Digest as _, Sha256};
 
@@ -271,7 +272,7 @@ fn covered(
             let what = if shared {
                 format!("`{path}`: its adapter already holds other script functions")
             } else {
-                format!("`{path}` at types {:?}", used.types)
+                format!("`{path}`")
             };
             return Err(Box::new(Unbound {
                 at: sources
@@ -279,6 +280,11 @@ fn covered(
                     .map(|source| (source.clone(), used.span)),
                 miss: None,
                 what: Some(what),
+                types: if shared {
+                    Box::default()
+                } else {
+                    used.types.clone()
+                },
             }));
         };
         digest.update(matched.digest());
@@ -330,6 +336,8 @@ pub(crate) struct Unbound {
     miss: Option<package::Error>,
     /// The use the carrier lacks, for `RAWR_VERBOSE`'s line.
     what: Option<String>,
+    /// The types it is used at, which that line names by path.
+    types: Box<[convert::Type]>,
 }
 
 impl Unbound {
@@ -347,12 +355,14 @@ impl Unbound {
             at,
             miss: Some(error),
             what: None,
+            types: Box::default(),
         }
     }
 
     /// Where the use is, as its file's path and the line and column it
-    /// starts at, and what missed, in one line.
-    pub(crate) fn describe(&self) -> String {
+    /// starts at, and what missed, in one line, with its types named by
+    /// the paths `registry` holds them at.
+    pub(crate) fn describe(&self, registry: &host::Registry) -> String {
         let place = self.at.as_ref().map(|(source, span)| {
             let start = span.start();
             format!(
@@ -362,11 +372,19 @@ impl Unbound {
                 start.position().unwrap_or(0)
             )
         });
-        let miss = self
-            .miss
-            .as_ref()
-            .map(ToString::to_string)
-            .or_else(|| self.what.clone());
+        let miss = self.miss.as_ref().map(ToString::to_string).or_else(|| {
+            let what = self.what.clone()?;
+            Some(if self.types.is_empty() {
+                what
+            } else {
+                let types = self
+                    .types
+                    .iter()
+                    .map(|ty| spelled(ty, registry))
+                    .collect::<Vec<_>>();
+                format!("{what} at types [{}]", types.join(", "))
+            })
+        });
         match (place, miss) {
             (Some(place), Some(miss)) => format!("{place}: {miss}"),
             (Some(place), None) => format!("{place}: a use the carrier doesn't cover"),
@@ -453,4 +471,107 @@ fn written(source: &diagnostic::Source, span: Span) -> Option<&str> {
     };
     let code = text.get(start..last + token)?.trim();
     (!code.is_empty() && !code.contains('\n')).then_some(code)
+}
+
+/// `ty` as Rust writes it, each crate type and trait by the path
+/// `registry` holds it at, for a diagnostic. A definition no facade holds
+/// is its digest's first bytes.
+fn spelled(ty: &convert::Type, registry: &host::Registry) -> String {
+    use rawr_import::surface::identity::Definition;
+    let all = |types: &[convert::Type]| {
+        types
+            .iter()
+            .map(|ty| spelled(ty, registry))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let generic = |name: String, arguments: &[convert::Type]| {
+        if arguments.is_empty() {
+            name
+        } else {
+            format!("{name}<{}>", all(arguments))
+        }
+    };
+    let unnamed = |bytes: &[u8; 32]| {
+        bytes[..4]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let named = |definition: &Definition| {
+        let bytes = definition.as_bytes();
+        Definition::std_path(bytes)
+            .map(|path| format!("std::{path}"))
+            .or_else(|| {
+                registry
+                    .imported_type_name(&host::type_def::import::Identity::new(*bytes))
+                    .map(|path| path.to_string())
+            })
+            .unwrap_or_else(|| format!("<definition {}>", unnamed(bytes)))
+    };
+    match ty {
+        convert::Type::Unit => "()".to_owned(),
+        convert::Type::Never => "!".to_owned(),
+        convert::Type::Builtin(convert::Builtin::String) => "String".to_owned(),
+        convert::Type::Builtin(convert::Builtin::Str) => "&str".to_owned(),
+        convert::Type::Builtin(convert::Builtin::StaticStr) => "&'static str".to_owned(),
+        convert::Type::Builtin(builtin) => builtin
+            .rust_name()
+            .map_or_else(|| format!("{builtin:?}"), str::to_owned),
+        convert::Type::Nominal {
+            definition,
+            arguments,
+        } => generic(named(definition), arguments),
+        convert::Type::Option(element) => format!("Option<{}>", spelled(element, registry)),
+        convert::Type::Result(ok, err) => format!(
+            "Result<{}, {}>",
+            spelled(ok, registry),
+            spelled(err, registry)
+        ),
+        convert::Type::Sequence {
+            element,
+            length: Some(length),
+            ..
+        } => format!("[{}; {length}]", spelled(element, registry)),
+        convert::Type::Sequence {
+            element,
+            owned: true,
+            ..
+        } => format!("Vec<{}>", spelled(element, registry)),
+        convert::Type::Sequence { element, .. } => format!("&[{}]", spelled(element, registry)),
+        convert::Type::ConstArray { element, parameter } => {
+            format!("[{}; #{parameter}]", spelled(element, registry))
+        }
+        convert::Type::Tuple(members) => format!("({})", all(members)),
+        convert::Type::Borrowed { mutable, ty } => format!(
+            "&{}{}",
+            if *mutable { "mut " } else { "" },
+            spelled(ty, registry)
+        ),
+        convert::Type::Range(element) => format!("Range<{}>", spelled(element, registry)),
+        convert::Type::FunctionItem { input, output } => format!(
+            "fn({}) -> {}",
+            spelled(input, registry),
+            spelled(output, registry)
+        ),
+        convert::Type::ProfileMessage { payload, .. } => spelled(payload, registry),
+        convert::Type::Parameter(index) => format!("#{index}"),
+        convert::Type::Script {
+            path, arguments, ..
+        } => generic(format!("{path} (the program's)"), arguments),
+        convert::Type::Inferred => "_".to_owned(),
+        convert::Type::Object(object) => {
+            let principal = object.principal().as_bytes();
+            let name = registry.trait_name(principal).map_or_else(
+                || format!("<trait {}>", unnamed(principal)),
+                |name| name.to_string(),
+            );
+            format!(
+                "{:?} dyn {}",
+                object.pointer(),
+                generic(name, object.arguments())
+            )
+        }
+        convert::Type::Constant(value) => value.to_string(),
+    }
 }

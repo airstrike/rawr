@@ -1747,6 +1747,34 @@ impl Registry {
             .map(ImmutableString::from)
     }
 
+    /// The path of the crate type `identity`, for a diagnostic: the first,
+    /// in order, of the paths the facades hold it at, held ones too, as
+    /// [`Self::trait_name`] names a trait.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn imported_type_name(
+        &self,
+        identity: &type_def::import::Identity,
+    ) -> Option<ImmutableString> {
+        let held = self.held.iter().flat_map(|(held, _)| {
+            held.identity_types(identity)
+                .into_iter()
+                .map(|index| held.type_path(index).to_string())
+        });
+        let start = self
+            .imported
+            .partition_point(|candidate| candidate.identity < *identity);
+        let end = self
+            .imported
+            .partition_point(|candidate| candidate.identity <= *identity);
+        self.imported[start..end]
+            .iter()
+            .flat_map(|index| &self.imported_aliases[index.aliases.clone()])
+            .map(|alias| self.types[*alias].path_ref().to_string())
+            .chain(held)
+            .min()
+            .map(ImmutableString::from)
+    }
+
     /// Every path the facades write a header of the crate trait
     /// `identity` at, held ones too: one trait a crate re-exports has
     /// members under each (`Trait::__rawr_self::m`).

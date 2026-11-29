@@ -197,3 +197,54 @@ fn type_error_keeps_the_actual_snapshot_diagnostic() {
     assert!(report.sources().iter().any(|source| source.text() == text));
     assert!(report.message().contains("type"));
 }
+
+#[test]
+fn an_uncovered_use_names_its_types_by_path() {
+    let mut builder =
+        host::facade::Builder::new("crt", host::facade::Abi::new(1).unwrap()).unwrap();
+    let mut allocation = host::TestImportAllocation::default();
+    builder
+        .imported_type(
+            "Frame",
+            host::type_def::import::Identity::new([0x61; 32]),
+            &[],
+            Box::from(["T".into()]),
+            Box::from([None]),
+            host::type_def::Shape::Opaque.into(),
+            &mut allocation,
+        )
+        .unwrap();
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(builder.finish().unwrap())
+        .unwrap();
+    let unbound = super::Unbound {
+        at: None,
+        miss: None,
+        what: Some("`crt::widget::draw`".to_owned()),
+        types: Box::from([
+            Type::Script {
+                path: "app::Message".into(),
+                arguments: Box::default(),
+                holder: Default::default(),
+            },
+            Type::Nominal {
+                definition: Definition::authenticated([0x61; 32]),
+                arguments: Box::from([Type::Builtin(Builtin::U32)]),
+            },
+            Type::Borrowed {
+                mutable: true,
+                ty: Box::new(Type::Nominal {
+                    definition: Definition::authenticated([0x7f; 32]),
+                    arguments: Box::default(),
+                }),
+            },
+        ]),
+    };
+
+    assert_eq!(
+        unbound.describe(&engine.host_registry),
+        "`crt::widget::draw` at types [app::Message (the program's), \
+         crt::Frame<u32>, &mut <definition 7f7f7f7f>]"
+    );
+}
