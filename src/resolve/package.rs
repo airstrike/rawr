@@ -3770,7 +3770,15 @@ impl<'a> Resolver<'a> {
                 .iter()
                 .map(|segment| segment.name.text.clone())
                 .collect::<Vec<_>>();
-            let spelled = match modules.get(&first.name.text) {
+            // A module binding that is a path of this crate, as `use
+            // crate::widget;` in a crate module's program module where
+            // `widget` has one too, goes on through that module's own
+            // imports, as rustc resolves `widget::Operation` through
+            // `widget`'s `pub use operation::Operation;`.
+            let host_module = modules.get(&first.name.text).filter(|module| {
+                !matches!(module.split("::").next(), Some("crate" | "self" | "super"))
+            });
+            let spelled = match host_module {
                 Some(module) => module
                     .split("::")
                     .map(ImmutableString::from)

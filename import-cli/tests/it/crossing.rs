@@ -4847,6 +4847,25 @@ fn a_native_output_that_borrows_its_receiver_and_a_lent_node_crosses_back_throug
     );
 }
 
+/// A save that maps a crate's generic layer at the program's message runs
+/// the map from source, since the runner holds no instance of it. The
+/// map's impl names a crate trait in its signature through a module's
+/// `use` and that module's re-export of its child's trait, as iced_core's
+/// `overlay::Map` writes `&mut dyn widget::Operation` after `use
+/// crate::widget;`, where `widget` says `pub use operation::Operation;`.
+/// rustc resolves the path through both modules to the crate's trait. Each
+/// output is `cargo run`'s.
+#[test]
+fn a_crate_impl_names_a_trait_through_a_modules_reexport_of_its_child() {
+    let root = lane(Some("layered.rs"));
+    let saved = printed_then_saved(&root, "layered_mapped.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        assert_eq!(rawr, "[\"note\"]\n");
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert_eq!(saved, "[\"-map\", \"twice\", \"twice\", \"note\"]\n");
+}
+
 /// A crate call whose trait argument the call leaves open and none of its
 /// item's inputs or output names fails at check, at the call: the
 /// runner's rustc couldn't infer it either, and its build once failed.
