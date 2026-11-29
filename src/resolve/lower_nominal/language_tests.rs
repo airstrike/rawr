@@ -16308,3 +16308,26 @@ println!(\"{:?} {:?}\", bare, half);
         "Pair { a: 3, b: [4] } Pair { a: 'x', b: ['y'] }\n"
     );
 }
+
+/// iced's `preedit.as_ref().map(Preedit::to_owned)` of `fn to_owned(&self)
+/// -> Preedit` in `impl<T> Preedit<T>`: a generic type's method as a value
+/// takes the type at the arguments its use settles, as a call does.
+#[test]
+fn a_generic_types_method_as_a_value_takes_its_uses_arguments() {
+    let source = "#[derive(Debug, Clone)]
+struct Preedit<T = String> { content: T }
+impl<T: Clone + Into<String>> Preedit<T> {
+    fn to_owned(&self) -> Preedit { Preedit { content: self.content.clone().into() } }
+}
+let shown: Option<Preedit<&str>> = Some(Preedit { content: \"ab\" });
+let direct: Preedit<String> = Preedit { content: \"cd\" }.to_owned();
+let pathed: Preedit<String> = Preedit::to_owned(&Preedit { content: \"ef\" });
+println!(\"{:?} {:?}\", direct, pathed);
+let owned: Option<Preedit<String>> = shown.as_ref().map(Preedit::to_owned);
+println!(\"{:?}\", owned);
+";
+    assert_eq!(
+        printed(source),
+        "Preedit { content: \"cd\" } Preedit { content: \"ef\" }\nSome(Preedit { content: \"ab\" })\n"
+    );
+}

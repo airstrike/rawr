@@ -1827,6 +1827,22 @@ impl<'a> Parser<'a> {
             && !definition.constant()
             && !matches!(self.peek(), Token::LeftParen | Token::Unit)
         {
+            // A generic type's method takes the type at the arguments its
+            // path writes, or at fresh ones its use settles, as
+            // `Preedit::to_owned` given to `map` takes a `&Preedit<&str>`.
+            let owner_ty = match &owner_ty {
+                Ty::Script(id, arguments) if arguments.is_empty() => {
+                    let model = self.models.definition(*id).clone();
+                    match written.clone() {
+                        Some(written) => written,
+                        None if !model.generics().is_empty() => {
+                            self.fresh_nominal(&model, owner_span).0
+                        }
+                        None => owner_ty.clone(),
+                    }
+                }
+                _ => owner_ty.clone(),
+            };
             let receiver = match mode {
                 receiver::Mode::Owned => owner_ty.clone(),
                 mode => Ty::Reference {
