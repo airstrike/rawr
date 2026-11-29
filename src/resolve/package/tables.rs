@@ -27,6 +27,11 @@ pub(super) struct Tables {
     /// `use Shape::*;`), which its declarations and explicit imports
     /// shadow, as in Rust.
     globs: BTreeMap<Address, Export>,
+    /// A glob's name an explicit re-export of the module binds too: the
+    /// glob's binding, which holds the name in the namespaces the
+    /// re-export doesn't, as a glob's function `text` beside `pub use
+    /// crate::m as text;` (`Resolver::with_glob_values`).
+    beside_globs: BTreeMap<Address, Export>,
     /// Each crate enum's variant names, for `use Shape::Circle;` and
     /// `use Shape::*;`.
     enum_variants: BTreeMap<type_def::Id, Box<[ImmutableString]>>,
@@ -50,6 +55,7 @@ enum Read {
     Alias(Address),
     OtherAlias(Address),
     Glob(Address),
+    BesideGlob(Address),
     /// The declarations of one module of a package.
     Declared(ImmutableString, Box<[ImmutableString]>),
     /// The names one kind of import binds in one module of a package.
@@ -121,6 +127,7 @@ impl Tables {
             aliases: BTreeMap::new(),
             other_aliases: BTreeMap::new(),
             globs: BTreeMap::new(),
+            beside_globs: BTreeMap::new(),
             enum_variants: BTreeMap::new(),
             packages,
             prelude,
@@ -216,6 +223,9 @@ impl Tables {
             (Read::Glob(address), Answer::Export(found)) => {
                 self.globs.get(address) == found.as_ref()
             }
+            (Read::BesideGlob(address), Answer::Export(found)) => {
+                self.beside_globs.get(address) == found.as_ref()
+            }
             (Read::Declared(package, modules), Answer::Declarations(found)) => {
                 let mut declared = in_module(&self.declarations, package, modules);
                 found.iter().all(|(address, found)| {
@@ -245,6 +255,7 @@ impl Tables {
             Read::Alias(address) => Answer::Export(self.aliases.get(address).cloned()),
             Read::OtherAlias(address) => Answer::Export(self.other_aliases.get(address).cloned()),
             Read::Glob(address) => Answer::Export(self.globs.get(address).cloned()),
+            Read::BesideGlob(address) => Answer::Export(self.beside_globs.get(address).cloned()),
             Read::Declared(package, modules) => Answer::Declarations(
                 in_module(&self.declarations, package, modules)
                     .map(|(address, declaration)| (address.clone(), Declared::of(declaration)))
@@ -305,6 +316,12 @@ impl Tables {
     pub(super) fn glob(&self, address: &Address) -> Option<&Export> {
         self.note(|| Read::Glob(address.clone()));
         self.globs.get(address)
+    }
+
+    /// The glob binding of a name an explicit re-export binds too.
+    pub(super) fn beside_glob(&self, address: &Address) -> Option<&Export> {
+        self.note(|| Read::BesideGlob(address.clone()));
+        self.beside_globs.get(address)
     }
 
     /// The declarations of the module `modules` of `package`, in the order
@@ -545,6 +562,12 @@ impl Tables {
             &mut self.globs
         };
         bound.insert(address, export);
+    }
+
+    /// Keep a glob's binding of `address`, which an explicit re-export
+    /// binds too (`beside_globs`).
+    pub(super) fn glob_beside(&mut self, address: Address, export: Export) {
+        self.beside_globs.insert(address, export);
     }
 
     pub(super) fn declare_variants(

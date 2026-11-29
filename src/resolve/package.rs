@@ -975,6 +975,7 @@ impl<'a> Resolver<'a> {
     fn predeclare_globs(&mut self) {
         loop {
             let mut found = BTreeMap::new();
+            let mut beside = Vec::new();
             for unit in &self.units {
                 let context = &unit.context;
                 for parsed in unit.parsed.items() {
@@ -993,6 +994,27 @@ impl<'a> Resolver<'a> {
                     let public = used.header.visibility.is_some();
                     for name in self.glob_names(context, &segments).unwrap_or_default() {
                         let address = context.address(&name);
+                        // A name an explicit re-export binds keeps the
+                        // glob's binding beside it, for the namespaces the
+                        // re-export leaves (`with_glob_values`).
+                        if public
+                            && self.tables.export(&address).is_some()
+                            && self.tables.beside_glob(&address).is_none()
+                        {
+                            let mut path = segments.to_vec();
+                            path.push(name.clone());
+                            beside.push((
+                                address.clone(),
+                                Export {
+                                    source: context.source,
+                                    context: context.clone(),
+                                    path: path.into_boxed_slice(),
+                                    span: *span,
+                                    written: *span,
+                                    reach: context.namespace.reach(used.header.visibility.as_ref()),
+                                },
+                            ));
+                        }
                         if self.tables.binds(&address) || found.contains_key(&address) {
                             continue;
                         }
@@ -1019,6 +1041,9 @@ impl<'a> Resolver<'a> {
                         found.insert(address, (export, public));
                     }
                 }
+            }
+            for (address, export) in beside {
+                self.tables.glob_beside(address, export);
             }
             if found.is_empty() {
                 return;
@@ -4372,6 +4397,7 @@ impl<'a> Resolver<'a> {
             }
             let target =
                 self.resolve_any_path(&export.context, &export.path, export.span, active)?;
+            let target = self.with_glob_values(&address, target, reference, active);
             active.remove(&address);
             return Ok(target);
         }
@@ -4426,6 +4452,57 @@ impl<'a> Resolver<'a> {
     /// rustc resolves each segment through the scope of the one before it.
     /// `None` when every module is declared, or one is no import that
     /// reaches `context`.
+    /// `target`, the macro a module's explicit `pub use` binds at
+    /// `address`, with the functions and values a glob of the module binds
+    /// at the name too: an import binds one namespace, so the glob's name
+    /// stays in the others, as rustc binds each. A kept `events::widgets`
+    /// holds `pub use crate::m as text;` beside its glob's function `text`,
+    /// and `use events::widgets::text;` takes both.
+    fn with_glob_values(
+        &self,
+        address: &Address,
+        target: Target,
+        reference: Span,
+        active: &mut BTreeSet<Address>,
+    ) -> Target {
+        let Target::HostItem {
+            definitions: macros,
+            owner,
+        } = target
+        else {
+            return target;
+        };
+        if macros.is_empty() || !macros.iter().all(|definition| definition.kind().is_macro()) {
+            return Target::HostItem {
+                definitions: macros,
+                owner,
+            };
+        }
+        let globbed = self.tables.beside_glob(address).cloned().and_then(|glob| {
+            match self.resolve_any_path(&glob.context, &glob.path, reference, active) {
+                Ok(Target::HostItem { definitions, owner }) => {
+                    let values = definitions
+                        .iter()
+                        .filter(|definition| !definition.kind().is_macro())
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    (!values.is_empty()).then_some((values, owner))
+                }
+                _ => None,
+            }
+        });
+        match globbed {
+            Some((values, glob_owner)) => Target::HostItem {
+                definitions: values.into_iter().chain(macros.into_vec()).collect(),
+                owner: glob_owner.or(owner),
+            },
+            None => Target::HostItem {
+                definitions: macros,
+                owner,
+            },
+        }
+    }
+
     fn through_imported_module(
         &self,
         context: &Context,
