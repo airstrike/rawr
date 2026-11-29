@@ -1785,6 +1785,18 @@ fn an_operator_takes_the_output_of_the_impl_its_operand_picks() {
     );
 }
 
+/// A program's generic impl of a std operator trait whose method takes a
+/// crate's type at the impl's parameter, as iced_core's `impl<T>
+/// Add<Vector<T>> for Point<T>` reads `vector.x` when `Point` runs from
+/// source and `Vector` stays native, runs once per instance its callers
+/// use (D629). The output is `cargo run`'s.
+#[test]
+fn a_programs_operator_impl_reads_a_crate_types_field_at_its_parameter() {
+    let (rawr, cargo) = both_printed("plane_held.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(rawr, "Point { x: 11.0, y: 22.0 } Point { x: 4, y: 6 }");
+}
+
 /// iced's bezier_tool and game_of_life: `.map(Message::Curve)` on a canvas
 /// whose program sends its own messages. The crate's `map` gives `Map<Self,
 /// F, Message>`, naming the closure's type, and the runner writes the

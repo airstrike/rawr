@@ -4158,8 +4158,9 @@ fn resolve_methods(
                     crate::item::Kind::AssociatedFunction
                 };
                 let key = crate::item::Key::associated(owner.key(), member, kind);
+                let generics = method_generics(&item.generics, &function, host);
                 let mut definition = method::Definition::new(id, key, owner, &function, source)
-                    .in_generic_impl(&item.generics, owner_arguments(referent), item.owner.span())
+                    .in_generic_impl(&generics, owner_arguments(referent), item.owner.span())
                     .with_trait(name.text.clone())
                     .with_trait_arguments(arguments.clone());
                 if matches!(item.owner, type_ref::Type::Reference { .. }) {
@@ -4353,20 +4354,7 @@ fn resolve_methods(
                 crate::item::Kind::AssociatedFunction
             };
             let key = crate::item::Key::associated(owner.key(), name, kind);
-            // An impl's parameter this method's signature names inside a
-            // crate's type, as `impl<C> Picker<C>`'s `fn view(&self) ->
-            // impl Widget<C>` does, touches a crate's types for this method
-            // as a function's own parameter does (D629).
-            let mut generics = item.generics.clone();
-            for generic in &mut generics {
-                generic.host = generic.host
-                    || function
-                        .parameters
-                        .iter()
-                        .map(|parameter| &parameter.ty)
-                        .chain(function.output.as_ref())
-                        .any(|ty| names_in_host_type(ty, &generic.name.text, false, host));
-            }
+            let generics = method_generics(&item.generics, function, host);
             let definition = method::Definition::new(id, key, owner, function, shell.source)
                 .in_generic_impl(&generics, owner_arguments(&item.owner), item.owner.span());
             function.body.lowering = item::Lowering::NominalMethod(id);
@@ -4388,6 +4376,29 @@ fn resolve_methods(
         checked_defaults,
         std_traits,
     )))
+}
+
+/// An impl's parameters as `function` sees them. A parameter its
+/// signature names inside a crate's type touches a crate's types for this
+/// method, as a function's own parameter does (D629): `impl<C> Picker<C>`'s
+/// `fn view(&self) -> impl Widget<C>`, or `impl<T> Add<Vector<T>> for
+/// Point<T>`'s `fn add(self, vector: Vector<T>)`.
+fn method_generics(
+    generics: &[item::Generic],
+    function: &item::Function,
+    host: &host::Registry,
+) -> Box<[item::Generic]> {
+    let mut generics = generics.to_vec();
+    for generic in &mut generics {
+        generic.host = generic.host
+            || function
+                .parameters
+                .iter()
+                .map(|parameter| &parameter.ty)
+                .chain(function.output.as_ref())
+                .any(|ty| names_in_host_type(ty, &generic.name.text, false, host));
+    }
+    generics.into_boxed_slice()
 }
 
 /// The first id of the methods of impls for builtin types.

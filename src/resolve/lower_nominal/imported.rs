@@ -992,6 +992,9 @@ pub(super) fn into_conversions(
 /// Whether rawr compiles the script method `definition` once per
 /// instantiation its callers use, as `instanced` decides for a function: a
 /// generic parameter of its impl or its own touches a crate's types (D629).
+/// That holds for a trait impl's method as for an inherent one: `impl<T>
+/// Add<Vector<T>> for Point<T>`'s `add` reads a crate's `Vector<T>` at
+/// each `T` its callers give, as rustc monomorphises it.
 /// A crate-source module's generic inherent method is an inherent method,
 /// though its trait holds it, which no bound names. It is crate code, which
 /// rustc compiles only at the types its callers give: any type parameter
@@ -999,17 +1002,16 @@ pub(super) fn into_conversions(
 /// boxes its `T` as `dyn Any`.
 #[cfg(feature = "rust-import")]
 pub(super) fn instanced_method(definition: &method::Definition) -> bool {
-    let inherent = match definition.trait_name() {
-        None => definition.builtin_owner().is_none(),
-        Some(name) if crate::package::crate_source::is_inherent(name) => {
-            return definition
-                .generics()
-                .iter()
-                .any(|generic| generic.constant.is_none());
-        }
-        Some(_) => false,
-    };
-    inherent
+    if definition
+        .trait_name()
+        .is_some_and(|name| crate::package::crate_source::is_inherent(name))
+    {
+        return definition
+            .generics()
+            .iter()
+            .any(|generic| generic.constant.is_none());
+    }
+    definition.builtin_owner().is_none()
         && definition
             .generics()
             .iter()

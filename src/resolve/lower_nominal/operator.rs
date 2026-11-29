@@ -1166,6 +1166,10 @@ impl<'a> Parser<'a> {
             ));
         };
         let substitution = self.method_substitution(&definition, Some(&lhs.ty), expression)?;
+        // An impl compiled per instantiation is its instance for the types
+        // this operation gives it (D629).
+        #[cfg(feature = "rust-import")]
+        let definition = self.bind_method_instance(definition, &substitution, expression)?;
         let mut arguments = Vec::new();
         if let (Some(rhs), Some(parameter)) = (rhs, definition.parameters().first()) {
             let expected = instantiate(&Ty::from_resolved(&parameter.ty), &substitution);
@@ -1422,6 +1426,8 @@ impl<'a> Parser<'a> {
             });
         };
         let substitution = self.method_substitution(&definition, Some(&owner_ty), expression)?;
+        #[cfg(feature = "rust-import")]
+        let definition = self.bind_method_instance(definition, &substitution, expression)?;
         if let Some(parameter) = definition.parameters().first() {
             let expected = instantiate(&Ty::from_resolved(&parameter.ty), &substitution);
             self.coerce_expr(&expected, index)?;
