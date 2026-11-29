@@ -1089,7 +1089,7 @@ fn item_end(tokens: &[(Token<'_>, usize)], index: usize) -> (usize, usize) {
 
 /// Whether the parameter list of `text` whose tokens `tokens` start past
 /// its `<` has a type or const parameter, not only lifetimes.
-fn type_parameter(text: &str, tokens: &[(Token<'_>, usize)]) -> bool {
+pub(crate) fn type_parameter(text: &str, tokens: &[(Token<'_>, usize)]) -> bool {
     let mut depth = 0_usize;
     let mut start = true;
     for (index, (token, at)) in tokens.iter().enumerate() {

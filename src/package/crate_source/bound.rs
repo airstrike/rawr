@@ -20,6 +20,11 @@ pub(super) use forwarded::{cfgs, forwarders};
 /// What starts the key of a trait object's plan (`reach::fixed::DYN`).
 const DYN: &str = "dyn#";
 
+/// What starts the key of an opaque type's plan (D1131.3), before its
+/// producer's name (`prepared::producer_of`): each of the plan's sets is
+/// one member a recorded call makes on the opaque value.
+pub(crate) const OPAQUE: &str = "opaque#";
+
 /// The prefix of each function that binds a concrete item.
 pub(super) const BINDING: &str = "__rawr_bind_";
 
@@ -595,6 +600,16 @@ pub(crate) fn functions(
     let tokens = polyglot::placed(text);
     let items = polyglot::module_items(text, &tokens);
     let mut bound = Bound::new(text, &tokens, &items);
+    for (key, sets) in instances {
+        if let Some(producer) = key.strip_prefix(OPAQUE) {
+            bound.consumed.insert(
+                producer.to_owned(),
+                sets.iter()
+                    .filter_map(|set| set.first().map(|(member, _)| member.clone()))
+                    .collect(),
+            );
+        }
+    }
     // The module's private types, which no other crate names (D1120.3):
     // nothing of theirs is bound, nor anything whose signature names one.
     let private = items
@@ -628,6 +643,12 @@ pub(crate) fn functions(
             }
         }
         if item.generic {
+            if item.keyword == "fn"
+                && let Some(name) = item.name.filter(|name| wanted(name))
+            {
+                name.clone_into(&mut bound.key);
+                bound.consumers(&tokens, item, None, &unnamed);
+            }
             // A generic impl at each instance the configuration fixes
             // binds as a concrete one does there (D1130.2).
             let at = impls.saturating_sub(1);
@@ -896,6 +917,27 @@ pub(super) fn public(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bo
         && !matches!(tokens.get(index + 1), Some((Token::Punct(b'('), _)))
 }
 
+/// Whether the function `item` of `text` is generic only by the `impl
+/// Trait` it gives: it declares no type or const parameter and takes no
+/// `impl Trait`.
+fn returns_opaque_only(text: &str, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool {
+    let header = &tokens[item.header.clone()];
+    let arrow = header
+        .windows(2)
+        .position(|pair| matches!(pair, [(Token::Punct(b'-'), _), (Token::Punct(b'>'), _)]));
+    let Some(arrow) = arrow else {
+        return false;
+    };
+    let declares = header.first().map(|(token, _)| *token) == Some(Token::Punct(b'<'))
+        && polyglot::type_parameter(text, &header[1..]);
+    let opaque = |tokens: &[(Token<'_>, usize)]| {
+        tokens
+            .iter()
+            .any(|(token, _)| matches!(token, Token::Ident("impl", _)))
+    };
+    !declares && !opaque(&header[..arrow]) && opaque(&header[arrow..])
+}
+
 /// The last segment of the type `ty` an impl is for, when it is a plain
 /// path.
 pub(super) fn ident(ty: &str) -> Option<&str> {
@@ -970,6 +1012,14 @@ struct Bound<'t> {
     key: String,
     /// The projections the module's concrete trait impls normalize.
     projections: projected::Projections,
+    /// By its producer's key, the members the crates' recorded calls make
+    /// on the opaque type a concrete function gives (D1131.3), which a
+    /// binding calls on the producer's value.
+    consumed: std::collections::BTreeMap<String, Vec<String>>,
+    /// The lifetime parameters of the impl whose methods are being bound,
+    /// when it declares only lifetimes (`impl<'a> Layout<'a>`): each
+    /// binding declares them before its own.
+    impl_lifetimes: Option<String>,
 }
 
 impl<'t> Bound<'t> {
@@ -982,6 +1032,8 @@ impl<'t> Bound<'t> {
             count: 0,
             key: String::new(),
             projections: projected::Projections::default(),
+            consumed: std::collections::BTreeMap::new(),
+            impl_lifetimes: None,
         };
         bound.projections = projected::Projections::of(&bound, tokens, items);
         bound
@@ -1134,6 +1186,60 @@ impl Bound<'_> {
         self.write(&binding);
     }
 
+    /// A call of each member a recorded call makes on the opaque type
+    /// `item` gives (D1131.3), on the value it gives: `item` has no type
+    /// parameter, and gives `impl Trait` in return position, which rawr
+    /// reads as a generic function's. Its plan's members are keyed by
+    /// the item's key.
+    fn consumers(
+        &mut self,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
+        owner: Option<&Owner>,
+        unnamed: &dyn Fn(&str) -> bool,
+    ) {
+        let Some(members) = self.consumed.get(&self.key).cloned() else {
+            return;
+        };
+        if !returns_opaque_only(self.text, tokens, item) {
+            return;
+        }
+        let Some(binding) = self.binding(tokens, item, owner) else {
+            return;
+        };
+        if unnamed(&binding.parameters.join(", "))
+            || binding
+                .parameters
+                .iter()
+                .any(|parameter| lends_for_static(parameter))
+        {
+            return;
+        }
+        for member in members {
+            self.write_consumer(&binding, &member);
+        }
+    }
+
+    /// The binding function that calls `member` on the value `binding`'s
+    /// call gives, an opaque type's, and drops what it gives: its plan's
+    /// call, which no program can write the opaque type's name for.
+    fn write_consumer(&mut self, binding: &Binding, member: &str) {
+        if raw_pointer(&binding.parameters.join(", ")) {
+            return;
+        }
+        let name = self.next_name();
+        let opening = self.opening();
+        let _ = writeln!(
+            self.written,
+            "{opening}fn {name}{}({}) {{\n    let _ = {}({}).{}();\n}}",
+            binding.lifetimes,
+            binding.parameters.join(", "),
+            binding.path,
+            binding.arguments.join(", "),
+            spelled(member),
+        );
+    }
+
     /// The binding function of `binding`, named next.
     fn write(&mut self, binding: &Binding) {
         // A raw pointer is no type a program writes, so a binding whose
@@ -1273,8 +1379,22 @@ impl Bound<'_> {
                 qualified: Some(qualified),
                 ..
             }) => format!("{qualified}::{}", spelled(name)),
+            // A type at its lifetimes is called by its path alone.
+            Some(owner) if self.impl_lifetimes.is_some() => {
+                let path = owner
+                    .ty
+                    .split_once('<')
+                    .map_or(&owner.ty[..], |(path, _)| path);
+                format!("{}::{}", path.trim(), spelled(name))
+            }
             Some(owner) => format!("{}::{}", owner.ty, spelled(name)),
             None => spelled(name),
+        };
+        // The impl's lifetimes come before the method's own.
+        let lifetimes = match (&self.impl_lifetimes, lifetimes.strip_prefix('<')) {
+            (Some(declared), Some(rest)) => format!("<{declared}, {rest}"),
+            (Some(declared), None) => format!("<{declared}>"),
+            (None, _) => lifetimes,
         };
         // A free function's elided output lifetime has no receiver to take,
         // so the receiver's is named and the output's are it.
@@ -1398,7 +1518,11 @@ impl Bound<'_> {
         wanted: &dyn Fn(&str) -> bool,
         key: &str,
     ) {
-        let Some(owner) = self.impl_owner(tokens, item) else {
+        let Some((owner, lifetimes)) = self
+            .impl_owner(tokens, item)
+            .map(|owner| (owner, None))
+            .or_else(|| self.lifetime_owner(tokens, item))
+        else {
             return;
         };
         // rustc calls a `Drop` impl's `drop` only as drop glue, never by
@@ -1406,16 +1530,63 @@ impl Bound<'_> {
         if unnamed(&owner.ty) || owner.drops() {
             return;
         }
+        self.impl_lifetimes = lifetimes;
         let body = &tokens[item.header.end + 1..item.end];
         for method in polyglot::module_items(self.text, body) {
             if method.keyword == "fn"
-                && !method.generic
                 && let Some(name) = method.name.filter(|name| wanted(name))
             {
                 self.key = format!("{key}{name}");
-                self.function(body, &method, Some(&owner), unnamed);
+                if method.generic {
+                    self.consumers(body, &method, Some(&owner), unnamed);
+                } else {
+                    self.function(body, &method, Some(&owner), unnamed);
+                }
             }
         }
+        self.impl_lifetimes = None;
+    }
+
+    /// The owner of `item`, an inherent impl that declares only lifetime
+    /// parameters and writes its type at only those (`impl<'a> Layout<'a>`),
+    /// with its lifetimes as written (`'a`).
+    fn lifetime_owner(
+        &self,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
+    ) -> Option<(Owner, Option<String>)> {
+        let header = &tokens[item.header.clone()];
+        if header.first().map(|(token, _)| *token) != Some(Token::Punct(b'<'))
+            || item.header.end >= item.end
+            || header
+                .iter()
+                .any(|(token, _)| matches!(token, Token::Ident("for", _)))
+        {
+            return None;
+        }
+        let close = closing(header, 0, b'<', b'>')?;
+        let declared = self.text[header[0].1 + 1..header[close].1].trim();
+        let written =
+            before_where(self.text[header[close].1 + 1..tokens[item.header.end].1].trim());
+        let arguments = written
+            .split_once('<')
+            .and_then(|(_, rest)| rest.strip_suffix('>'))
+            .unwrap_or("");
+        let lifetimes = |list: &str| {
+            list.split(',')
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+                .all(|entry| entry.starts_with('\'') && !entry.contains(':'))
+        };
+        if declared.is_empty() || !lifetimes(declared) || !lifetimes(arguments) {
+            return None;
+        }
+        let owner = Owner {
+            ty: written.to_owned(),
+            qualified: None,
+            associated: self.associated(&tokens[item.header.end + 1..item.end]),
+        };
+        Some((owner, Some(declared.to_owned())))
     }
 
     /// A call through the object of the trait `item`, named `name`, at
@@ -1853,6 +2024,34 @@ mod tests {
             assert!(bound.contains(expected), "{expected}\n{bound}");
         }
         assert!(!bound.contains("untouched"), "{bound}");
+    }
+
+    #[test]
+    fn an_opaque_types_planned_member_is_called_on_its_producers_value() {
+        let text = "pub struct Layout<'a>(&'a [u8]);\n\
+                    impl<'a> Layout<'a> {\n\
+                        pub fn iter(self, children: &'a [u8]) -> impl Iterator<Item = &'a u8> { children.iter() }\n\
+                    }\n\
+                    pub fn evens() -> impl Iterator<Item = u8> { (0..4).map(|n| n * 2) }\n";
+        let mut instances = super::Instances::new();
+        for (producer, member) in [
+            ("impl#0::iter", "next"),
+            ("impl#0::iter", "count"),
+            ("evens", "next"),
+        ] {
+            instances
+                .entry(format!("{}{producer}", super::OPAQUE))
+                .or_default()
+                .insert(vec![(member.to_owned(), String::new())]);
+        }
+        let bound = super::functions(text, &[], &|_| true, &instances);
+        for expected in [
+            "<'a>(__a0: Layout<'a>, __a1: &'a [u8]) {\n    let _ = Layout::iter(__a0, __a1).next();",
+            "let _ = Layout::iter(__a0, __a1).count();",
+            "() {\n    let _ = evens().next();",
+        ] {
+            assert!(bound.contains(expected), "{expected}\n{bound}");
+        }
     }
 
     #[test]

@@ -85,6 +85,44 @@ pub(crate) fn typed_calls(text: &str, package: usize, typed: &mut Typed) {
     }
 }
 
+/// By the opaque type's path (`iced_core::layout::{impl#0}::iter::{opaque#0}`),
+/// the members the recorded calls of a crate's cell of calls, `text`, make
+/// on a value of an opaque type with no other argument of their own
+/// (D1131.3): `next` of `Iterator::next` on `&mut impl Iterator<..>`.
+pub(crate) type Opaques = BTreeMap<String, BTreeSet<String>>;
+
+/// Into `opaques`, each row of `text` whose receiver is the opaque type
+/// its last field names and whose callee takes no generic argument but
+/// its `Self`.
+pub(crate) fn opaque_receivers(text: &str, opaques: &mut Opaques) {
+    for line in text.lines() {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        let [_, callee, arguments, receiver, opaque, ..] = fields[..] else {
+            continue;
+        };
+        let receiver = receiver
+            .trim_start_matches('&')
+            .trim_start_matches("mut ")
+            .trim_start();
+        let opaque = opaque.split_once('@').map_or(opaque, |(path, _)| path);
+        let callee = callee.split_once('@').map_or(callee, |(path, _)| path);
+        if !receiver.starts_with("impl ")
+            || top_level(arguments).len() != 1
+            || !opaque.ends_with("}")
+            || !opaque.contains("::{opaque#")
+        {
+            continue;
+        }
+        let Some((_, member)) = callee.rsplit_once("::") else {
+            continue;
+        };
+        opaques
+            .entry(opaque.to_owned())
+            .or_default()
+            .insert(member.to_owned());
+    }
+}
+
 /// The entries of `list`, apart at its top-level commas, each trimmed: a
 /// comma inside `<..>`, `(..)` or `[..]` is an entry's own.
 fn top_level(list: &str) -> Vec<String> {
@@ -890,5 +928,26 @@ mod tests {
                 "{other}"
             );
         }
+    }
+
+    /// A recorded call on an opaque value with no generic argument but its
+    /// `Self` plans that member for the opaque type (D1131.3); one with
+    /// arguments of its own, or on a value of a named type, plans none.
+    #[test]
+    fn a_call_on_an_opaque_receiver_plans_its_member() {
+        let opaque = "impl std::iter::Iterator<Item = (Layout, &Tree)>";
+        let at = "iced_core::layout::{impl#0}::iter::{opaque#0}@src/layout.rs:65:10";
+        let text = format!(
+            "draw@a\tcore::iter::traits::iterator::Iterator::next@b\t{opaque}\t&mut {opaque}\t{at}\n\
+             draw@a\tcore::iter::traits::iterator::Iterator::zip@b\t{opaque}, U\t{opaque}\t{at}\n\
+             draw@a\tcore::iter::traits::iterator::Iterator::next@b\tstd::vec::IntoIter<u8>\t&mut std::vec::IntoIter<u8>\t\n"
+        );
+        let mut opaques = super::Opaques::new();
+        super::opaque_receivers(&text, &mut opaques);
+        let planned = opaques
+            .get("iced_core::layout::{impl#0}::iter::{opaque#0}")
+            .unwrap_or_else(|| panic!("{opaques:?}"));
+        assert_eq!(planned.iter().collect::<Vec<_>>(), ["next"], "{opaques:?}");
+        assert_eq!(opaques.len(), 1, "{opaques:?}");
     }
 }

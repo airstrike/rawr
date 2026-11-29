@@ -19,6 +19,50 @@ use super::reach::Reach;
 use super::Prepared;
 use crate::ImmutableString;
 
+/// The function that gives the first opaque type at `opaque`, a path
+/// rustc names it by (`iced_core::layout::{impl#0}::iter::{opaque#0}`), in
+/// one of the packages `within`: its package, its module's path there and
+/// its name, `impl#0::iter` for an impl's member.
+fn producer_of(
+    graph: &super::located::Graph,
+    within: &BTreeSet<usize>,
+    opaque: &str,
+) -> Option<(usize, Vec<String>, String)> {
+    let function = opaque.strip_suffix("::{opaque#0}")?;
+    let mut segments = function.split("::").collect::<Vec<_>>();
+    let krate = segments.first().copied()?;
+    let package = within.iter().copied().find(|index| {
+        graph
+            .library(*index)
+            .is_some_and(|(library, _)| library == krate)
+    })?;
+    let name = segments.pop()?;
+    let (module, name) = match segments.last().and_then(|last| {
+        last.strip_prefix("{impl#")?
+            .strip_suffix('}')?
+            .parse::<usize>()
+            .ok()
+    }) {
+        Some(at) => (
+            &segments[1..segments.len() - 1],
+            format!("impl#{at}::{name}"),
+        ),
+        None => (&segments[1..], name.to_owned()),
+    };
+    if module
+        .iter()
+        .chain([&name.as_str()])
+        .any(|segment| segment.contains('{'))
+    {
+        return None;
+    }
+    Some((
+        package,
+        module.iter().map(|segment| (*segment).to_owned()).collect(),
+        name,
+    ))
+}
+
 /// The format of a prepared set's file, which [`key`] covers. Format 10
 /// seeds every item the direct dependencies make nameable (D1127.5),
 /// format 11 refuses a binding's miss only after its demand (D1127.3), and
@@ -47,8 +91,10 @@ use crate::ImmutableString;
 /// (D1131.2), on an instance's line keyed by its `impl#N::name`, and
 /// format 30 names a type of a private module by its crate root's
 /// re-export. Format 31 includes with a from-source body each import its
-/// paths pass through in another module (`Crates::imports_on`).
-const FORMAT: u32 = 31;
+/// paths pass through in another module (`Crates::imports_on`), and
+/// format 32 plans each opaque type a recorded call makes a member call
+/// on (D1131.3).
+const FORMAT: u32 = 32;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -118,11 +164,15 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
     // that join at a fixed instance (D1131.2).
     let store = calls_store();
     let mut typed = super::reach::fixed::Typed::new();
+    let mut opaques = super::reach::fixed::Opaques::new();
     let mut called = Vec::new();
     for &package in &within {
         let file = cells.named(&crates, package, &store, "calls");
         match std::fs::read_to_string(&file) {
-            Ok(text) => super::reach::fixed::typed_calls(&text, package, &mut typed),
+            Ok(text) => {
+                super::reach::fixed::typed_calls(&text, package, &mut typed);
+                super::reach::fixed::opaque_receivers(&text, &mut opaques);
+            }
             Err(_) => called.push((graph.package(package).directory.clone(), file)),
         }
     }
@@ -234,6 +284,31 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
                     .or_default()
                     .insert(member.clone());
             }
+        }
+    }
+    // Each opaque type a recorded call makes a member call on, planned
+    // as its producer with those members (D1131.3): the producer is bound
+    // with a call of each on the value it gives.
+    for (opaque, members) in &opaques {
+        let Some((producer, module, name)) = producer_of(&graph, &within, opaque) else {
+            continue;
+        };
+        let Some(key) = module_key(producer, &module) else {
+            continue;
+        };
+        prepared
+            .modules
+            .entry(key.clone())
+            .or_default()
+            .insert(name.clone());
+        let plan = prepared
+            .instances
+            .entry(key)
+            .or_default()
+            .entry(format!("{}{name}", super::bound::OPAQUE))
+            .or_default();
+        for member in members {
+            plan.insert(vec![(member.clone(), String::new())]);
         }
     }
     // Each generic item the walk reaches in a module another crate can
