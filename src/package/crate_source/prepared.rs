@@ -30,9 +30,9 @@ use crate::ImmutableString;
 /// with what a check includes with each such body (D1130.1), and format
 /// 17 keeps each generic impl at each instance the configuration fixes
 /// (D1130.2), format 18 each crate trait's object, and no std trait's
-/// impl at an instance, and format 19 an impl whose self type takes its
-/// own defaults (`impl Size`).
-const FORMAT: u32 = 19;
+/// impl at an instance, format 19 an impl whose self type takes its own
+/// defaults (`impl Size`), and format 20 no trait object's plan.
+const FORMAT: u32 = 20;
 
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
