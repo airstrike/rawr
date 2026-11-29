@@ -3884,6 +3884,12 @@ fn build(
                 .map(|path| ImmutableString::from(&**path))
                 .collect(),
         )?;
+        builder.associated_bounds(
+            header
+                .associated_bounds
+                .iter()
+                .map(|(name, traits)| (&**name, &**traits)),
+        );
     }
     for header in impl_headers {
         // A type naming a parameter the impl doesn't declare is left out,

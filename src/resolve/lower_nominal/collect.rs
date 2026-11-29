@@ -946,7 +946,47 @@ impl<'a> Parser<'a> {
         {
             return true;
         }
+        // The program's impl the bound selects, through a crate's impl for
+        // a borrow of it too, as `canvas(self)` of a `&self` view takes.
+        let owned = self.inference.resolve(without_references(&ty));
+        if let Ty::Script(definition, _) = &owned
+            && classed(&owned)
+            && self.associated_beyond_class(item, name, *definition)
+        {
+            return true;
+        }
         structural.iter().any(|kind| requirements.contains(*kind)) && contains(&ty, &classed)
+    }
+
+    /// Whether the bound of `item`'s parameter `name` on a crate trait is
+    /// met at the program type `definition` only by a program impl the
+    /// runner can't write (`surface::associated_beyond_class`), as
+    /// `canvas(program)`'s `P: Program` at a program whose `type State`
+    /// the trait bounds by `Default` (D1136, D1137.3).
+    #[cfg(feature = "rust-import")]
+    fn associated_beyond_class(
+        &self,
+        item: &crate::host::item::Definition,
+        name: &ImmutableString,
+        definition: crate::type_def::Id,
+    ) -> bool {
+        let host = &self.models.host;
+        item.signature()
+            .relations()
+            .iter()
+            .filter(|relation| relation.parameter() == name.as_str())
+            .filter_map(|relation| relation.trait_identity())
+            .any(|identity| {
+                self.models.script_impls.iter().any(|implementation| {
+                    matches!(&implementation.owner, type_ref::Type::Path(type_ref::Path {
+                        target: type_ref::Target::Script { definition: owner, .. },
+                        ..
+                    }) if *owner == definition)
+                        && crate::resolve::crate_trait_identity(host, &implementation.path)
+                            == Some(identity)
+                        && surface::associated_beyond_class(&self.models, implementation)
+                })
+            })
     }
 
     /// The script functions that fill `item`'s callable parameters as

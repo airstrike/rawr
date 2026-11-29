@@ -255,6 +255,8 @@ pub(super) struct ScriptTraitImpl {
     /// The crate traits each of `generics` is bounded by, as the impl's
     /// `W: Widget<Message, Theme, Renderer>` (`Generic::crate_bounds`).
     pub(super) crate_bounds: Box<[(ImmutableString, type_ref::Type)]>,
+    /// The associated types it gives, by name, as `type State = Strokes`.
+    pub(super) associated: Box<[(ImmutableString, type_ref::Type)]>,
 }
 
 impl std::ops::Deref for Models {
@@ -1297,6 +1299,11 @@ impl Models {
                                     .iter()
                                     .map(|bound| (generic.name.text.clone(), bound.clone()))
                             })
+                            .collect(),
+                        associated: implementation
+                            .associated
+                            .iter()
+                            .map(|(name, ty)| (name.text.clone(), ty.clone()))
                             .collect(),
                     })
                 })

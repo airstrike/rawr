@@ -186,6 +186,18 @@ impl Held {
                     call: header.call().and_then(|call| runner::ty(call).ok()),
                     object: host::facade::stand_in(header.outputs()),
                     associated: header.associated().map(ImmutableString::from).collect(),
+                    associated_bounds: header
+                        .associated_bounds()
+                        .map(|(name, traits)| {
+                            (
+                                ImmutableString::from(name),
+                                traits
+                                    .iter()
+                                    .map(|path| ImmutableString::from(&**path))
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
                     supertraits: header.supertraits().map(ImmutableString::from).collect(),
                 }
                 .resolve(self.root(), self)

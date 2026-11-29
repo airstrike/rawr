@@ -203,6 +203,10 @@ pub(crate) struct TraitHeader {
     pub(crate) object: Option<Supertraits>,
     /// The names of its associated types.
     pub(crate) associated: Box<[ImmutableString]>,
+    /// The std traits each associated type's declaration bounds it by, by
+    /// name and each trait's path as rustc prints it, as
+    /// `core::default::Default` of a canvas program's `type State: Default`.
+    pub(crate) associated_bounds: Box<[(ImmutableString, Box<[ImmutableString]>)]>,
     /// Each trait rustc elaborates as its supertrait, by its path, as
     /// `core::fmt::Debug` of iced_core's `Window`: what a `dyn` of it
     /// derives (`capability`).
@@ -305,6 +309,7 @@ impl TraitHeader {
                 .transpose()?,
             object: self.object.clone(),
             associated: self.associated.clone(),
+            associated_bounds: self.associated_bounds.clone(),
             supertraits: self.supertraits.clone(),
         })
     }
@@ -388,6 +393,7 @@ impl TraitHeader {
             call,
             object: self.object.clone(),
             associated: self.associated.clone(),
+            associated_bounds: self.associated_bounds.clone(),
             supertraits: self.supertraits.clone(),
         })
     }
@@ -887,9 +893,33 @@ impl Builder {
             call,
             object,
             associated,
+            associated_bounds: Box::default(),
             supertraits,
         });
         Ok(self)
+    }
+
+    /// Give the crate trait header recorded last the std traits each of
+    /// its associated types is bounded by (`TraitHeader::associated_bounds`).
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn associated_bounds<'b>(
+        &mut self,
+        bounds: impl Iterator<Item = (&'b str, &'b [Box<str>])>,
+    ) -> &mut Self {
+        if let Some(header) = self.trait_headers.last_mut() {
+            header.associated_bounds = bounds
+                .map(|(name, traits)| {
+                    (
+                        ImmutableString::from(name),
+                        traits
+                            .iter()
+                            .map(|path| ImmutableString::from(&**path))
+                            .collect(),
+                    )
+                })
+                .collect();
+        }
+        self
     }
 
     /// Record the crate's derive macro at `path`, relative, as serde's

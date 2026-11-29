@@ -20,7 +20,7 @@ pub use cached::Cached;
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-const SCHEMA: u32 = 91;
+const SCHEMA: u32 = 92;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -247,6 +247,10 @@ pub struct TraitHeader {
     /// The names of its associated types.
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     associated: Box<[Box<str>]>,
+    /// The std traits each associated type's declaration bounds it by,
+    /// by name (`headers::TraitHeader::associated_bounds`).
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    associated_bounds: crate::surface::headers::AssociatedBounds,
     /// Each trait rustc elaborates as its supertrait, by its path.
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     supertraits: Box<[Box<str>]>,
@@ -263,6 +267,13 @@ impl TraitHeader {
     /// `container::Catalog`.
     pub fn associated(&self) -> impl ExactSizeIterator<Item = &str> {
         self.associated.iter().map(AsRef::as_ref)
+    }
+    /// The std traits each associated type's declaration bounds it by, by
+    /// name, as `State` of a canvas program's `type State: Default`.
+    pub fn associated_bounds(&self) -> impl ExactSizeIterator<Item = (&str, &[Box<str>])> {
+        self.associated_bounds
+            .iter()
+            .map(|(name, traits)| (name.as_ref(), traits.as_ref()))
     }
     /// The trait's path, relative to the root.
     #[must_use]

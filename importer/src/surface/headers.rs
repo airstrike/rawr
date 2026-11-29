@@ -34,10 +34,19 @@ pub struct TraitHeader {
     /// The names of its associated types, as `Class` of iced's
     /// `container::Catalog`.
     pub associated: Box<[Box<str>]>,
+    /// The std traits each associated type's declaration bounds it by, by
+    /// their paths as rustc prints them: `core::default::Default` of the
+    /// `type State: Default + 'static` iced's `canvas::Program` declares.
+    /// An associated type no std trait bounds is left out.
+    pub associated_bounds: AssociatedBounds,
     /// Each trait rustc elaborates as its supertrait, by its path, as
     /// `core::fmt::Debug` of iced_core's `Window`.
     pub supertraits: Box<[Box<str>]>,
 }
+
+/// The std traits each associated type of a trait is bounded by, by the
+/// associated type's name ([`TraitHeader::associated_bounds`]).
+pub type AssociatedBounds = Box<[(Box<str>, Box<[Box<str>]>)]>;
 
 /// One impl of a trait, as `impl<W, M, T, R> Widget<M, T, R> for Column<W>
 /// where W: Widget<M, T, R>`: its own type parameters, the trait's identity
@@ -329,6 +338,14 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
         api::reads::paused(|| self.models.graph.definition_at(index))
     }
 
+    /// The std trait `id`, which the graph holds though no facade
+    /// declares it, as `core::default::Default`.
+    fn std_trait(&self, id: &api::identity::Definition) -> Option<&'g model::Definition> {
+        note(|| Key::Model(identity(id)));
+        let index = self.models.graph.definition_index(id)?;
+        api::reads::paused(|| self.models.graph.definition_at(index))
+    }
+
     /// Whether the facade declares the type whose identity is `identity`.
     fn declares(&self, identity: &[u8; 32]) -> bool {
         note(|| Key::Declared(*identity));
@@ -557,6 +574,7 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
             defaults: defaults.into_boxed_slice(),
             call,
             associated: self.associated_names(definition.kind()),
+            associated_bounds: self.associated_bounds(definition.kind()),
             supertraits: elaborated.clone(),
         })
     }
@@ -573,6 +591,47 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
                 matches!(definition.kind(), model::Kind::AssociatedType { .. })
                     .then(|| definition.display_path().last().map(Into::into))
                     .flatten()
+            })
+            .collect()
+    }
+
+    /// The std traits each associated type a trait of `kind` declares is
+    /// bounded by, by name ([`TraitHeader::associated_bounds`]).
+    fn associated_bounds(&self, kind: &model::Kind) -> AssociatedBounds {
+        let model::Kind::Trait { associated, .. } = kind else {
+            return Box::default();
+        };
+        associated
+            .iter()
+            .filter_map(|associated| {
+                let definition = self.model(&identity(associated))?;
+                let model::Kind::AssociatedType { bounds, .. } = definition.kind() else {
+                    return None;
+                };
+                let traits = bounds
+                    .iter()
+                    .filter_map(|predicate| {
+                        let model::Predicate::Bound {
+                            bound: model::Bound::Trait { trait_id, .. },
+                            ..
+                        } = predicate
+                        else {
+                            return None;
+                        };
+                        // A std trait, which the driver reads in full
+                        // (`Iterator`) or keeps as a leaf (`Default`), by
+                        // its path as rustc prints it.
+                        trait_id.unit().authority().sysroot()?;
+                        let path = self
+                            .std_trait(trait_id)?
+                            .display_path()
+                            .collect::<Vec<_>>()
+                            .join("::");
+                        (!path.is_empty()).then(|| path.into())
+                    })
+                    .collect::<Box<[Box<str>]>>();
+                let name = definition.display_path().last()?;
+                (!traits.is_empty()).then(|| (Box::<str>::from(&*name), traits))
             })
             .collect()
     }

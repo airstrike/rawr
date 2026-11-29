@@ -1361,6 +1361,61 @@ pub(super) fn range_type_id(element: &Ty) -> TypeId {
     }
 }
 
+/// Whether the program's impl `implementation` of a crate trait gives an
+/// associated type the runner holds as its class, which the trait's
+/// declaration bounds by what the class can't answer (D1136, D1137.3): a
+/// trait whose members make `Self` from no value of it, observe its
+/// identity, or that the class doesn't forward. `type State = Strokes` of
+/// `canvas::Program`'s `type State: Default` is one. The runner can't
+/// write such an impl, so every use the impl meets a bound of runs from
+/// source, and the impl crosses as no adapter.
+#[cfg(feature = "rust-import")]
+pub(super) fn associated_beyond_class(
+    models: &Models,
+    implementation: &super::models::ScriptTraitImpl,
+) -> bool {
+    use rawr_import::classify::representability::convert::Type;
+    const BEYOND: [&str; 13] = [
+        "Default",
+        "Iterator",
+        "Error",
+        "From",
+        "FromStr",
+        "FromIterator",
+        "Sum",
+        "Product",
+        "Any",
+        "Copy",
+        "PartialOrd",
+        "Ord",
+        "Hash",
+    ];
+    if implementation.associated.is_empty() {
+        return false;
+    }
+    let Some(header) = crate::host::path::Path::parse(&implementation.path)
+        .ok()
+        .and_then(|path| models.host.trait_header(&path))
+    else {
+        return false;
+    };
+    implementation.associated.iter().any(|(associated, value)| {
+        let bounded = header.associated_bounds.iter().any(|(bounded, traits)| {
+            bounded == associated
+                && traits.iter().any(|path| {
+                    path.rsplit("::")
+                        .next()
+                        .is_some_and(|last| BEYOND.contains(&last))
+                })
+        });
+        bounded
+            && impl_surface_type(models, &Ty::from_resolved(value), &implementation.generics)
+                .is_some_and(|converted| {
+                    matches!(converted, Type::Script { .. }) || holds_value(&converted)
+                })
+    })
+}
+
 /// Whether Rust holds some part of `ty` as a bare script value. Unlike
 /// [`is_erased`], a script type counts as its proxy, a Rust type of its own.
 #[cfg(feature = "rust-import")]

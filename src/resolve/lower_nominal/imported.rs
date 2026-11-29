@@ -2659,6 +2659,15 @@ pub(super) fn native_impls(
                 }
                 _ => continue,
             };
+        // An impl whose associated type the runner would hold as its class
+        // where the trait asks what the class can't answer crosses as no
+        // adapter: each use whose bound it meets runs from source.
+        if models.script_impls.iter().any(|implementation| {
+            implementation.index == index
+                && super::surface::associated_beyond_class(models, implementation)
+        }) {
+            continue;
+        }
         // An impl compiled for each use a crate's bound makes of it (D629)
         // is one impl of the runner's per instance, at its types; any other
         // is one, at its own parameters.
