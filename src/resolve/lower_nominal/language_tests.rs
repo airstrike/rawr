@@ -16626,3 +16626,22 @@ fn a_pointer_self_receiver_is_refused_by_name() {
         );
     }
 }
+
+/// harfrust's `<() as Pick<8>>::T`: a qualified path's self type is `()`
+/// or a tuple. It parses, and its projection is refused as one on a type
+/// that is no parameter or script type, not as a syntax error.
+#[test]
+fn a_qualified_path_takes_the_unit_type() {
+    for source in [
+        "trait Pick<const N: usize> { type T; } impl Pick<8> for () { type T = u8; }
+         fn small() -> <() as Pick<8>>::T { 3 } pub fn run() -> i64 { 0 } run()",
+        "trait Pick { type T; } impl Pick for (u8, i64) { type T = i64; }
+         fn wide(x: <(u8, i64) as Pick>::T) -> i64 { x } pub fn run() -> i64 { wide(4) } run()",
+    ] {
+        let error = rejected(source);
+        assert!(
+            error.contains("an associated type of a type other than a generic parameter"),
+            "{error}"
+        );
+    }
+}

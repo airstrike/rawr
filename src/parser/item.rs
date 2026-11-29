@@ -5926,18 +5926,28 @@ fn parse_type_split(
         }
         expect(input, Token::DoubleColon, "after a qualified type path")?;
         let rest = parse_path_split(input, split)?;
-        let type_ref::Type::Path(base) = base else {
-            return Err(PERR::MissingToken(
-                "a type path".into(),
-                "in a qualified type path".into(),
-            )
-            .into_err(start));
+        let base = match (base, qualified) {
+            (type_ref::Type::Path(base), qualified) => (base.segments.into_vec(), qualified),
+            // `<() as Pick<8>>::T`: a self type that is no path is the
+            // second argument of the `as` segment, which then leads.
+            (base, Some(mut qualified)) => {
+                let mut arguments = qualified.arguments.into_vec();
+                arguments.push(type_ref::Argument::Type(base));
+                qualified.arguments = arguments.into_boxed_slice();
+                (Vec::new(), Some(qualified))
+            }
+            (_, None) => {
+                return Err(PERR::MissingToken(
+                    "a type path".into(),
+                    "in a qualified type path".into(),
+                )
+                .into_err(start));
+            }
         };
+        let (base, qualified) = base;
         let end = rest.span.end();
         return Ok(type_ref::Type::Path(type_ref::Path {
             segments: base
-                .segments
-                .into_vec()
                 .into_iter()
                 .chain(qualified)
                 .chain(rest.segments.into_vec())
