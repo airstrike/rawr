@@ -600,7 +600,78 @@ impl Parser<'_> {
         for (ty, ..) in &mut self.pending_bounds {
             *ty = super::instantiate(ty, &substitution);
         }
+        self.enter_instance_bounds(generics, &substitution);
         self.trait_parameters.extend(substitution);
+    }
+
+    /// Keep each trait bound `generics` write on a parameter `substitution`
+    /// fixes, at its types, as the instance's param-env
+    /// (`instance_trait_bounds`).
+    pub(super) fn enter_instance_bounds(
+        &mut self,
+        generics: &[item::Generic],
+        substitution: &BTreeMap<ImmutableString, Ty>,
+    ) {
+        for generic in generics {
+            let Some(bounded) = substitution.get(&generic.name.text) else {
+                continue;
+            };
+            for (trait_name, arguments) in generic.trait_arguments.iter() {
+                let arguments = arguments
+                    .iter()
+                    .map(|argument| super::instantiate(&Ty::from_resolved(argument), substitution))
+                    .collect();
+                self.instance_trait_bounds
+                    .push((bounded.clone(), trait_name.clone(), arguments));
+            }
+        }
+    }
+
+    /// The arguments the instance's param-env gives the trait `trait_name`
+    /// at `ty` (`instance_trait_bounds`), when one bound names them.
+    pub(super) fn instance_bound(&self, ty: &Ty, trait_name: &str) -> Option<Box<[Ty]>> {
+        // A function item is the `fn` pointer of its signature a receiver
+        // of an impl for that callable type is read at.
+        let signature = |ty: &Ty| match self.inference.resolve(ty) {
+            Ty::FnItem { inputs, output, .. } => Ty::Fn { inputs, output },
+            ty => ty,
+        };
+        let ty = signature(ty);
+        // A crate-bounded template's instance (D629) keeps its bounds by
+        // its key, a program template's (D1115) in its reading.
+        #[cfg(feature = "rust-import")]
+        let kept = self
+            .callable
+            .as_ref()
+            .and_then(|key| self.models.instances.trait_bounds.get(key))
+            .into_iter()
+            .flatten()
+            .map(|(bounded, name, arguments)| {
+                (
+                    Ty::from_resolved(bounded),
+                    name.clone(),
+                    arguments
+                        .iter()
+                        .map(Ty::from_resolved)
+                        .collect::<Box<[_]>>(),
+                )
+            });
+        #[cfg(not(feature = "rust-import"))]
+        let kept = std::iter::empty();
+        let mut given = self
+            .instance_trait_bounds
+            .iter()
+            .cloned()
+            .chain(kept)
+            .filter(|(bounded, name, _)| {
+                name.rsplit("::").next() == trait_name.rsplit("::").next()
+                    && signature(bounded) == ty
+            })
+            .map(|(_, _, arguments)| arguments);
+        match (given.next(), given.next()) {
+            (Some(arguments), None) => Some(arguments),
+            _ => None,
+        }
     }
 
     /// In the instance `key` of a crate-bounded template (D629), call each

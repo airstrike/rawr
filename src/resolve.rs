@@ -221,6 +221,10 @@ pub(crate) type Selections = Box<[(crate::Position, ImmutableString)]>;
 /// The generic functions that touch a crate's types, each compiled once per
 /// instantiation its checked callers use, as Rust monomorphises it (D629).
 /// A template's own body is never lowered; each call binds to its instance.
+/// A bound of an instance's param-env (`Instances::trait_bounds`): the
+/// bounded type, the trait and its arguments.
+pub(crate) type InstanceTraitBound = (type_ref::Type, ImmutableString, Box<[type_ref::Type]>);
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Instances {
     /// Each template's instances: the name of the type each generic
@@ -237,6 +241,13 @@ pub(crate) struct Instances {
     /// fixes `Message` of the impl generic in it).
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     pub(crate) bounds: BTreeMap<crate::item::Key, Box<[(type_ref::Type, type_ref::Type)]>>,
+    /// Each instance's trait bounds its template's parameters are declared
+    /// with by a trait and its arguments, at the instance's types: `V:
+    /// ViewFn<'a, State, Message>` at `V = fn(&Sketch) -> Canvas`. A method
+    /// call on the bounded type takes an impl parameter only the trait's
+    /// arguments name from these (`Parser::instance_bound`, D1137.5).
+    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
+    pub(crate) trait_bounds: BTreeMap<crate::item::Key, Box<[InstanceTraitBound]>>,
     /// Each template's generic read: the crate trait each call on one of
     /// its parameters selects through the parameter's bound, by the
     /// method's position in the template's body. Each instance calls that

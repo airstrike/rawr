@@ -1533,7 +1533,12 @@ impl<'a> Parser<'a> {
     ) -> Result<BTreeMap<ImmutableString, Ty>, Error> {
         let substitution = self.fresh_generics(definition.generics(), call);
         // A blanket impl's owner is a parameter the receiver fixes.
-        let blanket = definition.owner().builtin_code() == Some(crate::resolve::BLANKET_OWNER);
+        // So is an impl for a callable type, whose signature's parameters
+        // the receiver's signature fixes (`resolve::FN_OWNER`).
+        let blanket = matches!(
+            definition.owner().builtin_code(),
+            Some(crate::resolve::BLANKET_OWNER | crate::resolve::FN_OWNER)
+        );
         if let Some(receiver) = receiver
             && (!definition.owner_arguments().is_empty() || blanket)
         {
@@ -1551,6 +1556,27 @@ impl<'a> Parser<'a> {
                 receiver = *target;
             }
             self.require_type(&owner, &receiver, call)?;
+            // An instance's bound on the receiver gives the trait's
+            // arguments a parameter of the impl may be named by alone.
+            if let Some(trait_name) = definition.trait_name()
+                && let Some(given) = self.instance_bound(&receiver, trait_name)
+            {
+                let arguments = definition
+                    .trait_arguments()
+                    .iter()
+                    .map(|argument| instantiate(&Ty::from_resolved(argument), &substitution))
+                    .collect::<Vec<_>>();
+                if given.len() == arguments.len()
+                    && given
+                        .iter()
+                        .zip(&arguments)
+                        .all(|(given, argument)| self.unifies(given, argument))
+                {
+                    for (given, argument) in given.iter().zip(&arguments) {
+                        let _ = self.unify_type(given, argument);
+                    }
+                }
+            }
             // A trait impl's parameter only its trait's arguments name
             // takes what the body's own bound on the receiver gives.
             #[cfg(feature = "rust-import")]

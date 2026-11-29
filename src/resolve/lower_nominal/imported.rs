@@ -1652,6 +1652,10 @@ pub(super) fn method_instance(
     if !bounds.is_empty() {
         instances.bounds.insert(key.clone(), bounds);
     }
+    let trait_bounds = instance_trait_bounds(definition.generics(), &substituted);
+    if !trait_bounds.is_empty() {
+        instances.trait_bounds.insert(key.clone(), trait_bounds);
+    }
     instances.types.insert(key, substituted);
     instance
 }
@@ -1674,6 +1678,39 @@ pub(super) fn instance_bounds(
                     .crate_bounds
                     .iter()
                     .map(move |bound| (bounded.clone(), substitute_parameters(bound, substituted))),
+            )
+        })
+        .flatten()
+        .collect()
+}
+
+/// The trait bounds `generics` declare by a trait and its arguments, at
+/// the types `substituted` gives them (`Instances::trait_bounds`).
+#[cfg(feature = "rust-import")]
+pub(super) fn instance_trait_bounds(
+    generics: &[item::Generic],
+    substituted: &[(ImmutableString, type_ref::Type)],
+) -> Box<[crate::resolve::InstanceTraitBound]> {
+    generics
+        .iter()
+        .filter_map(|generic| {
+            let (_, bounded) = substituted
+                .iter()
+                .find(|(name, _)| *name == generic.name.text)?;
+            Some(
+                generic
+                    .trait_arguments
+                    .iter()
+                    .map(move |(trait_name, arguments)| {
+                        (
+                            bounded.clone(),
+                            trait_name.clone(),
+                            arguments
+                                .iter()
+                                .map(|argument| substitute_parameters(argument, substituted))
+                                .collect(),
+                        )
+                    }),
             )
         })
         .flatten()
@@ -2304,6 +2341,13 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
             let bounds = instance_bounds(&definition.generics, &substituted);
             if !bounds.is_empty() {
                 program.instances.bounds.insert(key.clone(), bounds);
+            }
+            let trait_bounds = instance_trait_bounds(&definition.generics, &substituted);
+            if !trait_bounds.is_empty() {
+                program
+                    .instances
+                    .trait_bounds
+                    .insert(key.clone(), trait_bounds);
             }
             program.instances.types.insert(key.clone(), substituted);
             items.push(item::Shell {

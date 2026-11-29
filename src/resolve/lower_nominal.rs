@@ -892,6 +892,12 @@ struct Parser<'a> {
     /// In an impl of a generic trait, its parameters' arguments: `T` is
     /// `i64` in `impl Convert<i64> for C`'s methods and default bodies.
     trait_parameters: BTreeMap<ImmutableString, Ty>,
+    /// In an instance, each bound its template writes on a parameter, at
+    /// the instance's types: `fn(&i64) -> Text: ViewFn<i64, ()>` of `V:
+    /// ViewFn<i64, ()>` at `V = fn(&i64) -> Text`. An impl's parameter only
+    /// its trait's arguments name takes the bound's (`instance_bound`), as
+    /// rustc's param-env gives them to the monomorphised body.
+    instance_trait_bounds: Vec<(Ty, ImmutableString, Box<[Ty]>)>,
     /// Each call of a generic function compiled per instantiation (D629):
     /// its key and the type each generic parameter takes.
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
@@ -1336,6 +1342,7 @@ impl<'a> Parser<'a> {
             literal_kinds: Vec::new(),
             literal_values: Vec::new(),
             trait_parameters: BTreeMap::new(),
+            instance_trait_bounds: Vec::new(),
             instance_calls: Vec::new(),
             instance_conversions: BTreeMap::new(),
             collecting_instances: false,

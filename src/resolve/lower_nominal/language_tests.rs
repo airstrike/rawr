@@ -12466,6 +12466,32 @@ fn a_trait_impl_for_every_callable_of_a_signature_runs_on_functions_and_closures
 }
 
 #[test]
+fn a_bound_on_a_callable_parameter_fixes_what_its_blanket_impl_leaves_open() {
+    let value = run_string(
+        r#"
+        trait Widget<M> { fn label(&self) -> String; }
+        struct Text(String);
+        impl<M> Widget<M> for Text { fn label(&self) -> String { self.0.clone() } }
+        trait ViewFn<'a, S, M> { fn view(&self, state: &'a S) -> impl Widget<M> + 'a; }
+        impl<'a, T, S, M, W> ViewFn<'a, S, M> for T
+        where T: Fn(&'a S) -> W, S: 'static, M: 'static, W: Widget<M> + 'a {
+            fn view(&self, state: &'a S) -> impl Widget<M> + 'a { self(state) }
+        }
+        fn shown(n: &i64) -> Text { Text(format!("n{n}")) }
+        fn run_it<V: for<'a> ViewFn<'a, i64, ()>>(view: V) -> String { let s = 5; view.view(&s).label() }
+        fn run_lifted<S: Default + 'static, M>(view: impl for<'a> ViewFn<'a, S, M> + 'static) -> String {
+            let s = S::default();
+            let widget = view.view(&s);
+            widget.label()
+        }
+        pub fn run() -> String { run_it(shown) + &run_lifted::<i64, ()>(shown) }
+        run()
+    "#,
+    );
+    assert_eq!(value, "n5n0");
+}
+
+#[test]
 fn std_any_type_name_spells_a_known_type_as_rustc_does() {
     let value = run_string(
         r#"
