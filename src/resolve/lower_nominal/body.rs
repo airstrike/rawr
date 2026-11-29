@@ -363,7 +363,7 @@ impl<'a> Parser<'a> {
     /// This instance's param-env (`Instances::bounds`), or a demand
     /// read's (decision 3), which no program instance holds.
     #[cfg(feature = "rust-import")]
-    fn param_env(&self) -> Option<Box<[(type_ref::Type, type_ref::Type)]>> {
+    pub(super) fn param_env(&self) -> Option<Box<[(type_ref::Type, type_ref::Type)]>> {
         if let Some(bounds) = &self.demand {
             return Some(bounds.clone());
         }

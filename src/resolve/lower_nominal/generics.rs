@@ -1580,7 +1580,10 @@ impl<'a> Parser<'a> {
             // A trait impl's parameter only its trait's arguments name
             // takes what the body's own bound on the receiver gives.
             #[cfg(feature = "rust-import")]
-            if let Some(identity) = self.script_impl_trait(definition) {
+            if let Some(identity) = self
+                .script_impl_trait(definition)
+                .or_else(|| self.param_env_trait(definition))
+            {
                 let arguments = definition
                     .trait_arguments()
                     .iter()
@@ -1623,6 +1626,32 @@ impl<'a> Parser<'a> {
             })
             .filter_map(|candidate| {
                 let path = crate::host::path::Path::parse(&candidate.path).ok()?;
+                Some(self.models.host.trait_header(&path)?.identity)
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter();
+        match (identities.next(), identities.next()) {
+            (Some(identity), None) => Some(identity),
+            _ => None,
+        }
+    }
+
+    /// The identity of the crate trait of `definition`'s impl that this
+    /// instance's param-env bounds a type by, by the trait's last segment,
+    /// when one trait is: the crate's blanket `impl<T: Fn(&S) -> W> ViewFn<S,
+    /// M, Theme, Renderer> for T` at `view: impl ViewFn<S, M, Theme,
+    /// Renderer>`, whose `Renderer` only the bound names.
+    #[cfg(feature = "rust-import")]
+    fn param_env_trait(&self, definition: &method::Definition) -> Option<[u8; 32]> {
+        let written = definition.trait_name()?;
+        let last = written.rsplit("::").next().unwrap_or(written);
+        let bounds = self.param_env()?;
+        let mut identities = bounds
+            .iter()
+            .filter_map(|(_, bound)| bound.opaque_trait())
+            .filter(|path| path.rsplit("::").next() == Some(last))
+            .filter_map(|path| {
+                let path = crate::host::path::Path::parse(path).ok()?;
                 Some(self.models.host.trait_header(&path)?.identity)
             })
             .collect::<BTreeSet<_>>()
