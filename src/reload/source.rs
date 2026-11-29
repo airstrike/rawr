@@ -26,6 +26,10 @@ pub struct Package {
     crate_modules: Box<[PathBuf]>,
     /// The root `Cargo.toml` of a package app: a Rust input.
     cargo: Option<(PathBuf, String)>,
+    /// The file that keeps the prepared items the configuration's check
+    /// refused, with the text the check read (D1120.4): an input of the
+    /// check, which a snapshot names by digest.
+    refused: Option<(PathBuf, String)>,
     /// The features Cargo enables for the package's target.
     features: crate::project::cargo::features::Enabled,
 }
@@ -147,6 +151,7 @@ impl Graph {
                 cargo: package
                     .cargo_manifest()
                     .map(|(path, text)| (path.to_path_buf(), text.to_owned())),
+                refused: package.crate_source_refused().cloned(),
                 features: package.features().clone(),
             })
             .collect();
@@ -475,6 +480,17 @@ impl Snapshot {
                             sha2::Sha256::digest(text.as_bytes()).into()
                         }),
                     })
+                    // The check's refusals decide which crate items it binds
+                    // (D1120.4), so a check of other refusals is another
+                    // check: the store replays one only at the same text.
+                    .chain(package.refused.iter().map(|(path, text)| File {
+                        path: path.clone(),
+                        contents: text.as_bytes().into(),
+                        named: Some({
+                            use sha2::Digest as _;
+                            sha2::Sha256::digest(text.as_bytes()).into()
+                        }),
+                    }))
             })
             .collect::<Vec<_>>();
         // A source's file as it is on disk, without the expansions of its
@@ -968,6 +984,49 @@ mod tests {
         assert_eq!(mains.len(), 1);
         assert_eq!(mains[0].contents.as_ref(), main.as_bytes());
         snapshot.revalidate().unwrap();
+    }
+
+    /// The prepared items a configuration's check refused decide what a
+    /// check binds (D1120.4), so a snapshot of other refusals is another
+    /// snapshot: the store never replays a check made without them.
+    #[test]
+    fn a_snapshot_names_the_refusals_its_check_reads() {
+        let root = std::env::temp_dir().join(format!(
+            "rawr-refused-snapshot-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        fs::write(root.join("Cargo.toml"), "[package]\nname = \"refused\"\n").unwrap();
+        fs::write(root.join("src/main.rs"), "// rawr\npub fn main() {}\n").unwrap();
+        let mut answers = crate::project::cargo::Answers::new();
+        let target = crate::project::Target::discover(&root, &mut answers).unwrap();
+        let graph =
+            crate::package::Graph::load(&crate::Engine::new(), &target, &mut answers).unwrap();
+        let limits = rawr_import::limits::Limits::standard();
+        let mut source = super::Graph::from_package(&graph);
+        let without = Snapshot::from_graph(&source).imported(&limits).unwrap();
+        let refusals = fs::canonicalize(&root).unwrap().join("set.refused");
+        let mut digests = Vec::new();
+        for text in [
+            "neon\tfloat32x4_t\n",
+            "neon\tfloat32x4_t\nneon\tvaddq_f32\n",
+        ] {
+            fs::write(&refusals, text).unwrap();
+            source.packages[0].refused = Some((refusals.clone(), text.to_owned()));
+            let snapshot = Snapshot::from_graph(&source);
+            snapshot.revalidate().unwrap();
+            digests.push(snapshot.imported(&limits).unwrap());
+        }
+        assert_ne!(without, digests[0]);
+        assert_ne!(digests[0], digests[1]);
     }
 
     #[test]

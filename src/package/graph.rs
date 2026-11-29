@@ -86,6 +86,10 @@ pub struct Package {
     /// The file that keeps the configuration's refused prepared items
     /// (`crate_source::Prepared::refusals`, D1120.4).
     crate_source_refusals: Option<PathBuf>,
+    /// That file and the text the prepared set was made without
+    /// (`crate_source::Prepared::refused_text`), which the program's
+    /// snapshot names by digest.
+    crate_source_refused: Option<(PathBuf, String)>,
     /// Each other path the program names a prepared module by, with the
     /// path its items are bound at (`crate_source::Prepared::spellings`).
     crate_source_spellings: Vec<(Box<str>, Box<str>)>,
@@ -376,6 +380,12 @@ impl Package {
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(crate) fn crate_source_demand(&self) -> &[Box<str>] {
         &self.crate_source_demand
+    }
+
+    /// The file that keeps the configuration's refused prepared items, with
+    /// the text the prepared set was made without (D1120.4).
+    pub(crate) fn crate_source_refused(&self) -> Option<&(PathBuf, String)> {
+        self.crate_source_refused.as_ref()
     }
 
     /// The program's path that a program module of a crate module's
@@ -1553,6 +1563,7 @@ impl<'a> Builder<'a> {
             crate_source_roots: Vec::new(),
             crate_source_demand: Vec::new(),
             crate_source_refusals: None,
+            crate_source_refused: None,
             crate_source_spellings: Vec::new(),
         });
 
@@ -1765,6 +1776,12 @@ impl<'a> Builder<'a> {
         self.packages[package.0]
             .crate_source_refusals
             .clone_from(&prepared.refusals);
+        // By its canonical path, as a snapshot names a file (D1120.4).
+        self.packages[package.0].crate_source_refused = prepared
+            .refusals
+            .clone()
+            .zip(prepared.refused_text.clone())
+            .map(|(path, text)| (std::fs::canonicalize(&path).unwrap_or(path), text));
         self.packages[package.0].crate_source_spellings = prepared
             .spellings
             .iter()

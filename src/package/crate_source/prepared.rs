@@ -326,6 +326,7 @@ fn without_refused(mut prepared: Prepared, refusals: std::path::PathBuf) -> Prep
             }
         }
         prepared.refused = refused.modules;
+        prepared.refused_text = Some(text);
     }
     prepared.refusals = Some(refusals);
     prepared

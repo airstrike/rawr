@@ -101,6 +101,10 @@ pub(crate) struct Prepared {
     /// The items the configuration's check refused, by module.
     pub(crate) refused:
         std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>,
+    /// The text of `refusals` that `refused` was read from: an input of the
+    /// check, which binds none of them, so the program's snapshot names it
+    /// by its digest and a check the store replays had the same refusals.
+    pub(crate) refused_text: Option<String>,
     /// Each other path the program names a module of `modules` by, with
     /// the path its items are bound at (D1123.1): `iced::widget::container`
     /// is `__rawr_source_iced_widget::container`, so a save that names
