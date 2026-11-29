@@ -352,6 +352,20 @@ fn respelled(written: &str, spell: &dyn Fn(&str) -> Option<String>) -> Option<St
     Some(spelled)
 }
 
+/// An impl's header `written` up to its `where` clause, which may start
+/// on a line of its own, as iced's `impl<Renderer> Content<Renderer>\nwhere
+/// ..` does.
+fn before_where(written: &str) -> &str {
+    let bytes = written.as_bytes();
+    let found = written.match_indices("where").find(|(at, _)| {
+        let end = at + "where".len();
+        *at > 0
+            && bytes[at - 1].is_ascii_whitespace()
+            && bytes.get(end).is_none_or(u8::is_ascii_whitespace)
+    });
+    found.map_or(written, |(at, _)| &written[..at]).trim()
+}
+
 /// Whether `written` projects an associated item of a parameter of
 /// `arguments`, as `A::Paragraph`.
 fn projects(written: &str, arguments: &[(String, String)]) -> bool {
@@ -1406,10 +1420,7 @@ impl Bound<'_> {
             return;
         };
         let written = self.text[*start..*end].trim();
-        let written = written
-            .split_once(" where ")
-            .map_or(written, |(before, _)| before)
-            .trim();
+        let written = before_where(written);
         let written = substituted(written, arguments);
         let body = &tokens[item.header.end + 1..item.end];
         let associated = self.associated(body);
@@ -1531,10 +1542,7 @@ impl Bound<'_> {
         }
         let start = header.first().map_or(0, |(_, at)| *at);
         let written = self.text[start..tokens[item.header.end].1].trim();
-        let written = written
-            .split_once(" where ")
-            .map_or(written, |(before, _)| before)
-            .trim();
+        let written = before_where(written);
         let associated = self.associated(&tokens[item.header.end + 1..item.end]);
         Some(match written.split_once(" for ") {
             Some((trait_name, ty)) => Owner {
@@ -1906,6 +1914,19 @@ mod tests {
     /// parameters written as the instance's types, and a method with
     /// parameters of its own, a private inherent one or one that projects
     /// on a parameter binds nothing (D1130.2).
+    #[test]
+    fn an_impls_header_ends_at_its_where_clause_on_a_line_of_its_own() {
+        assert_eq!(
+            super::before_where("impl<R> Content<R>\nwhere\n    R: text::Renderer,"),
+            "impl<R> Content<R>"
+        );
+        assert_eq!(
+            super::before_where("Rectangle<T> where T: Copy"),
+            "Rectangle<T>"
+        );
+        assert_eq!(super::before_where("Somewhere<T>"), "Somewhere<T>");
+    }
+
     #[test]
     fn a_generic_impl_binds_at_each_fixed_instance() {
         let text = "pub trait Draw { fn draw(&self) -> u32; }\n\
