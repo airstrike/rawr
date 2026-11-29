@@ -7,6 +7,8 @@
 //! rustc, runs rustc itself, so dependencies build exactly as Cargo builds
 //! them and the shared cache is untouched.
 
+#[path = "wrapper/calls.rs"]
+mod calls;
 #[path = "wrapper/rule_c.rs"]
 mod rule_c;
 #[path = "wrapper/used.rs"]
@@ -38,6 +40,9 @@ pub(crate) fn run(arguments: &[String]) -> Result<ExitCode, String> {
     let compiler = &arguments[1..];
     if let Some(out) = measured(compiler) {
         return measure(compiler, out);
+    }
+    if let Some(out) = called(compiler) {
+        return call(compiler, out);
     }
     match recorded(compiler) {
         Some(artifact) => record(compiler, artifact),
@@ -121,6 +126,83 @@ impl rustc_driver::Callbacks for Measuring {
                 .map_err(|error| format!("writing {}: {error}", self.out.display())),
         );
         rustc_driver::Compilation::Stop
+    }
+}
+
+/// The file D1131.1's record of the unit `compiler` compiles goes to
+/// ([`calls`]), when [`calls::ROOTS`] names its manifest directory.
+fn called(compiler: &[String]) -> Option<PathBuf> {
+    let roots = env::var(calls::ROOTS).ok()?;
+    let manifest = env::var("CARGO_MANIFEST_DIR").ok()?;
+    let manifest = fs::canonicalize(&manifest).unwrap_or_else(|_| PathBuf::from(manifest));
+    if compiler
+        .iter()
+        .any(|argument| argument.starts_with("--print"))
+        || !compiler.iter().any(|argument| argument == "--crate-name")
+    {
+        return None;
+    }
+    calls::file(&roots, &manifest)
+}
+
+/// Compile the unit in this process and write its record of calls to
+/// `out`.
+fn call(compiler: &[String], out: PathBuf) -> Result<ExitCode, String> {
+    let mut callbacks = Calling {
+        out,
+        driver: env::current_exe().ok(),
+        result: None,
+    };
+    let exit = rustc_driver::catch_with_exit_code(|| {
+        crate::compat::compiler_entrypoint(compiler, &mut callbacks);
+    });
+    match callbacks.result {
+        Some(Err(error)) => Err(error),
+        Some(Ok(())) | None => Ok(exit),
+    }
+}
+
+/// The compiler callbacks of a unit whose calls are recorded.
+struct Calling {
+    out: PathBuf,
+    /// This driver, which the record depends on, as [`Recording`]'s does.
+    driver: Option<PathBuf>,
+    result: Option<Result<(), String>>,
+}
+
+impl rustc_driver::Callbacks for Calling {
+    fn after_crate_root_parsing(
+        &mut self,
+        compiler: &rustc_interface::interface::Compiler,
+        _krate: &mut rustc_ast::Crate,
+    ) -> rustc_driver::Compilation {
+        // Cargo checks the unit again when the recorded roots change.
+        let roots = env::var(calls::ROOTS).unwrap_or_default();
+        compiler
+            .sess
+            .env_depinfo
+            .lock()
+            .insert((Symbol::intern(calls::ROOTS), Some(Symbol::intern(&roots))));
+        if let Some(driver) = self.driver.as_deref().and_then(Path::to_str) {
+            compiler
+                .sess
+                .file_depinfo
+                .lock()
+                .insert(Symbol::intern(driver));
+        }
+        rustc_driver::Compilation::Continue
+    }
+
+    fn after_analysis<'tcx>(
+        &mut self,
+        _compiler: &rustc_interface::interface::Compiler,
+        tcx: TyCtxt<'tcx>,
+    ) -> rustc_driver::Compilation {
+        self.result = Some(
+            fs::write(&self.out, calls::recorded(tcx))
+                .map_err(|error| format!("writing {}: {error}", self.out.display())),
+        );
+        rustc_driver::Compilation::Continue
     }
 }
 
