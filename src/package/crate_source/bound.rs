@@ -380,6 +380,94 @@ fn projects(written: &str, arguments: &[(String, String)]) -> bool {
     })
 }
 
+/// `binding`, a generic method's, at the set of its own arguments `set`
+/// (D1131.2), each by its position: its explicit type and const
+/// parameters first, then each argument-position `impl Trait`, as rustc
+/// orders them. Its lifetimes stay its own, and its call names the
+/// explicit ones. `None` when the set doesn't fit its parameters, or an
+/// `impl Trait` is anywhere but a whole parameter's type.
+fn at_own(binding: &Binding, set: &[(String, String)]) -> Option<Binding> {
+    let types = set.iter().map(|(_, ty)| ty.as_str()).collect::<Vec<_>>();
+    let list = binding
+        .lifetimes
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+        .unwrap_or_default();
+    let mut lifetimes = Vec::new();
+    let mut explicit = Vec::new();
+    for entry in entries(list) {
+        if entry.starts_with('\'') {
+            lifetimes.push(entry);
+            continue;
+        }
+        let entry = entry.strip_prefix("const ").unwrap_or(entry);
+        let name = entry.split([':', '=']).next()?.trim();
+        explicit.push(name.to_owned());
+    }
+    let (named, rest) = (types.get(..explicit.len())?, &types[explicit.len()..]);
+    let named = explicit
+        .iter()
+        .cloned()
+        .zip(named.iter().map(|ty| (*ty).to_owned()))
+        .collect::<Vec<_>>();
+    let mut opaque = rest.iter();
+    let mut parameters = Vec::new();
+    for parameter in &binding.parameters {
+        let (argument, ty) = parameter.split_once(": ")?;
+        let ty = match ty.strip_prefix("impl ") {
+            Some(_) => (*opaque.next()?).to_owned(),
+            None if ty.contains("impl ") => return None,
+            None => substituted(ty, &named),
+        };
+        parameters.push(format!("{argument}: {ty}"));
+    }
+    if opaque.next().is_some() || binding.output.contains("impl ") {
+        return None;
+    }
+    let path = if explicit.is_empty() {
+        binding.path.clone()
+    } else {
+        let types = named.iter().map(|(_, ty)| ty.as_str()).collect::<Vec<_>>();
+        format!("{}::<{}>", binding.path, types.join(", "))
+    };
+    Some(Binding {
+        lifetimes: if lifetimes.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", lifetimes.join(", "))
+        },
+        parameters,
+        output: substituted(&binding.output, &named),
+        path,
+        ..binding.clone()
+    })
+}
+
+/// The entries of a generic list's text, apart at its top-level commas.
+fn entries(list: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut depth = 0_usize;
+    let mut start = 0;
+    let bytes = list.as_bytes();
+    for (at, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'<' | b'(' | b'[' => depth += 1,
+            b'>' if at > 0 && bytes[at - 1] == b'-' => {}
+            b'>' | b')' | b']' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                found.push(list[start..at].trim());
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    let last = list[start..].trim();
+    if !last.is_empty() {
+        found.push(last);
+    }
+    found
+}
+
 /// `written` with each identifier that names a parameter of `arguments`
 /// written as that parameter's type: a path's later segment, a lifetime
 /// and a field are no parameter.
@@ -549,7 +637,7 @@ pub(crate) fn functions(
                 let member = |name: &str| wanted(&format!("impl#{at}::{name}"));
                 for arguments in fixed {
                     bound.key = format!("impl#{at}");
-                    bound.instance_methods(&tokens, item, arguments, &unnamed, &member);
+                    bound.instance_methods(&tokens, item, arguments, &unnamed, &member, instances);
                 }
             }
             continue;
@@ -1396,7 +1484,9 @@ impl Bound<'_> {
     /// the instance where each of its parameters takes its type of
     /// `arguments`: its header and its methods' signatures with each
     /// parameter written as its type, as rustc instantiates them. A method
-    /// with parameters of its own, or one an inherent impl keeps private,
+    /// with parameters of its own has one call at each set of its own
+    /// arguments the module's `instances` give it by its `impl#N::name`
+    /// (D1131.2), and none without. One an inherent impl keeps private
     /// has none.
     fn instance_methods(
         &mut self,
@@ -1405,6 +1495,7 @@ impl Bound<'_> {
         arguments: &[(String, String)],
         unnamed: &dyn Fn(&str) -> bool,
         wanted: &dyn Fn(&str) -> bool,
+        instances: &Instances,
     ) {
         let key = format!("{}::", self.key);
         let header = &tokens[item.header.clone()];
@@ -1443,12 +1534,14 @@ impl Bound<'_> {
             let Some(name) = method.name.filter(|name| wanted(name)) else {
                 continue;
             };
-            if method.keyword != "fn"
-                || method.generic
-                || owner.qualified.is_none() && !public(body, &method)
-            {
+            if method.keyword != "fn" || owner.qualified.is_none() && !public(body, &method) {
                 continue;
             }
+            let sets = match (method.generic, instances.get(&format!("{key}{name}"))) {
+                (false, _) => None,
+                (true, Some(sets)) => Some(sets),
+                (true, None) => continue,
+            };
             self.key = format!("{key}{name}");
             let Some(mut binding) = self.binding(body, &method, Some(&owner)) else {
                 continue;
@@ -1467,16 +1560,25 @@ impl Bound<'_> {
                 *parameter = substituted(parameter, arguments);
             }
             binding.output = substituted(&binding.output, arguments);
-            let signature = format!("{} {}", binding.parameters.join(", "), binding.output);
-            if unnamed(&signature)
-                || binding
-                    .parameters
+            let bindings = match sets {
+                None => vec![binding],
+                Some(sets) => sets
                     .iter()
-                    .any(|parameter| lends_for_static(parameter))
-            {
-                continue;
+                    .filter_map(|set| at_own(&binding, set))
+                    .collect(),
+            };
+            for binding in bindings {
+                let signature = format!("{} {}", binding.parameters.join(", "), binding.output);
+                if unnamed(&signature)
+                    || binding
+                        .parameters
+                        .iter()
+                        .any(|parameter| lends_for_static(parameter))
+                {
+                    continue;
+                }
+                self.write(&binding);
             }
-            self.write(&binding);
         }
     }
 
@@ -1710,6 +1812,49 @@ mod tests {
     /// pointer binds nothing, since a program can't write the type, nor
     /// does one whose signature rawr's parser can't read, and its
     /// neighbour still binds.
+    /// A generic impl's generic method at a fixed instance binds once at
+    /// each set of its own arguments a recorded call fixes (D1131.2), its
+    /// `impl Trait` and explicit parameters written as their types.
+    #[test]
+    fn a_generic_member_binds_at_each_set_of_its_own_arguments() {
+        let text = "pub struct Renderer<A>(A);\n\
+                    impl<A: Draw> Paint for Renderer<A> {\n\
+                        fn fill(&mut self, quad: Quad, background: impl Into<Background>) {}\n\
+                        fn tinted<'a, T: Into<Color>>(&'a self, tint: T) -> &'a A { &self.0 }\n\
+                        fn untouched(&self, value: impl Into<u8>) {}\n\
+                    }\n";
+        let mut instances = super::Instances::new();
+        instances
+            .entry("impl#0".to_owned())
+            .or_default()
+            .insert(vec![("A".to_owned(), "crate::Wgpu".to_owned())]);
+        for (member, types) in [
+            ("impl#0::fill", ["crate::Color"].as_slice()),
+            ("impl#0::fill", ["crate::Background"].as_slice()),
+            ("impl#0::tinted", ["crate::Color"].as_slice()),
+        ] {
+            instances.entry(member.to_owned()).or_default().insert(
+                types
+                    .iter()
+                    .enumerate()
+                    .map(|(at, ty)| (at.to_string(), (*ty).to_owned()))
+                    .collect(),
+            );
+        }
+        let bound = super::functions(text, &[], &|_| true, &instances);
+
+        for expected in [
+            "(__a0: &mut Renderer<crate::Wgpu>, __a1: Quad, __a2: crate::Color) {\n    \
+             <Renderer<crate::Wgpu> as Paint>::fill(__a0, __a1, __a2)",
+            "__a2: crate::Background) {",
+            "<'a>(__a0: &'a Renderer<crate::Wgpu>, __a1: crate::Color) -> &'a crate::Wgpu {\n    \
+             <Renderer<crate::Wgpu> as Paint>::tinted::<crate::Color>(__a0, __a1)",
+        ] {
+            assert!(bound.contains(expected), "{expected}\n{bound}");
+        }
+        assert!(!bound.contains("untouched"), "{bound}");
+    }
+
     #[test]
     fn a_function_with_a_raw_pointer_binds_nothing() {
         let text = "pub fn aligned(ptr: *const (), align: usize) -> bool { true }\n\

@@ -336,7 +336,7 @@ impl Crates {
     }
 
     /// The root module of the package at `index`.
-    fn root_of(&self, index: usize) -> ModuleId {
+    pub(crate) fn root_of(&self, index: usize) -> ModuleId {
         ModuleId {
             package: index,
             module: 0,

@@ -42,8 +42,10 @@ use crate::ImmutableString;
 /// Format 27 is kept only once every linked crate's cell of calls is
 /// there, after the authoritative build that writes them (D1132.1), and
 /// format 28 the same, since a set of 27 was kept before any cell was
-/// written.
-const FORMAT: u32 = 28;
+/// written. Format 29 keeps each generic member of a trait impl at a
+/// fixed instance at the arguments its crates' recorded calls fix
+/// (D1131.2), on an instance's line keyed by its `impl#N::name`.
+const FORMAT: u32 = 29;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -109,16 +111,19 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
     // Each linked crate's cell of calls, by the same key as its cell of
     // rows (D1132.2): one missing is named to the authoritative build,
     // whose check writes it.
+    // The rows of each one there fix the generic members of the impls
+    // that join at a fixed instance (D1131.2).
     let store = calls_store();
-    let called = within
-        .iter()
-        .map(|&package| {
-            let file = cells.named(&crates, package, &store, "calls");
-            (graph.package(package).directory.clone(), file)
-        })
-        .filter(|(_, file)| !file.is_file())
-        .collect::<Vec<_>>();
-    let reach = Reach::prepared(&crates, &within, Some(cells));
+    let mut typed = super::reach::fixed::Typed::new();
+    let mut called = Vec::new();
+    for &package in &within {
+        let file = cells.named(&crates, package, &store, "calls");
+        match std::fs::read_to_string(&file) {
+            Ok(text) => super::reach::fixed::typed_calls(&text, package, &mut typed),
+            Err(_) => called.push((graph.package(package).directory.clone(), file)),
+        }
+    }
+    let reach = Reach::prepared(&crates, &within, Some(cells), Some(typed));
     let mut prepared = Prepared::default();
     // A trait impl's member is reached with its impl, as a call through
     // the trait selects it; a destructor's never is called (E0040). A
@@ -200,13 +205,33 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
             .entry(key.clone())
             .or_default()
             .extend(instanced.members.iter().cloned());
-        prepared
-            .instances
-            .entry(key)
-            .or_default()
+        let impls = prepared.instances.entry(key.clone()).or_default();
+        impls
             .entry(instanced.impl_.clone())
             .or_default()
             .insert(arguments);
+        // Each generic member at each set of its own arguments, by its
+        // `impl#N::name` and each argument's position (D1131.2).
+        for (member, sets) in &instanced.generic {
+            for set in sets {
+                let Some(spelled) = set
+                    .iter()
+                    .enumerate()
+                    .map(|(at, fixed)| {
+                        Some((at.to_string(), spelled(&graph, &roots, &direct, fixed)?))
+                    })
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                impls.entry(member.clone()).or_default().insert(spelled);
+                prepared
+                    .modules
+                    .entry(key.clone())
+                    .or_default()
+                    .insert(member.clone());
+            }
+        }
     }
     // Each generic item the walk reaches in a module another crate can
     // name, by the program's path to it, as a program module that runs a
@@ -667,7 +692,9 @@ const KEPT: char = '>';
 
 /// What starts the line of a generic impl at an instance the
 /// configuration fixes (D1130.2): its module, `impl#N` and each parameter
-/// with its type, apart by tabs.
+/// with its type, apart by tabs. A generic member's line has its
+/// `impl#N::name` and each of its own arguments by its position
+/// (D1131.2).
 const INSTANCE: char = '@';
 
 /// What starts a line of a from-source item's names, and of one item its

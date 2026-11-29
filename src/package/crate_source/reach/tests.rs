@@ -240,7 +240,7 @@ fn measure() {
             (started.elapsed() - graphed).as_secs_f64(),
             within.len()
         );
-        Reach::prepared(&crates, &within, None)
+        Reach::prepared(&crates, &within, None, None)
     } else if std::env::var_os("RAWR_REACH_NAMEABLE").is_some() {
         Reach::nameable(&crates)
     } else if std::env::var_os("RAWR_REACH_CONFIGURED").is_some() {
@@ -615,7 +615,7 @@ fn an_inclusion_follows_typed_edges_never_calls_by_name() {
     let within = (0..crates.graph().package_ids().count())
         .filter(|index| !crates.is_program(*index))
         .collect::<std::collections::BTreeSet<_>>();
-    let reach = Reach::prepared(&crates, &within, None);
+    let reach = Reach::prepared(&crates, &within, None, None);
     let _ = std::fs::remove_dir_all(&root);
     let follows = |name: &str| {
         let (_, included) = reach
@@ -666,7 +666,7 @@ fn a_prepared_walk_reads_back_the_rows_its_cells_keep() {
             .filter(|index| !crates.is_program(*index))
             .collect::<std::collections::BTreeSet<_>>();
         let cells = super::cell::Cells::new(within.clone(), &root, store.clone());
-        let mut items = Reach::prepared(&crates, &within, Some(cells))
+        let mut items = Reach::prepared(&crates, &within, Some(cells), None)
             .items
             .iter()
             .map(|item| format!("{:?}", item.canonical))
@@ -745,7 +745,7 @@ fn an_impl_joins_at_each_instance_an_alias_or_a_default_fixes() {
     let within = (0..crates.graph().package_ids().count())
         .filter(|index| !crates.is_program(*index))
         .collect::<std::collections::BTreeSet<_>>();
-    let reach = Reach::prepared(&crates, &within, None);
+    let reach = Reach::prepared(&crates, &within, None, None);
     let _ = std::fs::remove_dir_all(&root);
     let mut found = reach
         .instances
@@ -788,4 +788,82 @@ fn an_impl_joins_at_each_instance_an_alias_or_a_default_fixes() {
     assert_eq!(shape("Rect"), Some((vec![1], 4)), "{:?}", reach.shapes);
     assert_eq!(shape("Renderer"), Some((vec![2], 6)), "{:?}", reach.shapes);
     assert_eq!(shape("Gpu"), Some((vec![0], 2)), "{:?}", reach.shapes);
+}
+
+/// A trait impl that joins at a fixed instance holds its generic method
+/// at each set of its own arguments a recorded call of the trait's method
+/// fixes (D1131.2): the call's arguments after `Self`, read from the
+/// caller crate's root. A caller's parameter fixes none.
+#[test]
+fn a_recorded_call_fixes_a_generic_member_at_a_joined_instance() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-recorded", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("shapes/src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"typed\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nshapes = { path = \"shapes\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/Cargo.toml"),
+        "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/src/lib.rs"),
+        "pub struct Color;\npub struct Background;\n\
+         impl From<Color> for Background { fn from(_: Color) -> Self { Background } }\n\
+         pub trait Draw {\n    \
+             fn draw(&self) -> u32;\n    \
+             fn fill(&mut self, background: impl Into<Background>);\n}\n\
+         pub struct Gpu;\n\
+         impl Draw for Gpu { fn draw(&self) -> u32 { 1 } fn fill(&mut self, _: impl Into<Background>) {} }\n\
+         pub mod fallback {\n    \
+             pub struct Renderer<A>(pub A);\n    \
+             impl<A: crate::Draw> crate::Draw for Renderer<A> {\n        \
+                 fn draw(&self) -> u32 { self.0.draw() }\n        \
+                 fn fill(&mut self, background: impl Into<crate::Background>) { self.0.fill(background) }\n    }\n}\n\
+         pub type Renderer = fallback::Renderer<Gpu>;\n\
+         pub fn paint<R: Draw>(renderer: &mut R) -> u32 {\n    \
+             renderer.fill(Color);\n    renderer.draw()\n}\n",
+    )
+    .unwrap();
+    let main = "fn main() {\n    let mut renderer: shapes::Renderer = \
+                shapes::fallback::Renderer(shapes::Gpu);\n    \
+                let _ = shapes::paint(&mut renderer);\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let within = (0..crates.graph().package_ids().count())
+        .filter(|index| !crates.is_program(*index))
+        .collect::<std::collections::BTreeSet<_>>();
+    let shapes = *within.first().unwrap();
+    let mut typed = super::fixed::Typed::new();
+    super::fixed::typed_calls(
+        "shapes::paint@src/lib.rs:12:1\tshapes::Draw::fill@src/lib.rs:6:5\tR, crate::Color\t&mut R\t\n\
+         shapes::paint@src/lib.rs:12:1\tshapes::Draw::fill@src/lib.rs:6:5\tR, T\t&mut R\t\n",
+        shapes,
+        &mut typed,
+    );
+    let reach = Reach::prepared(&crates, &within, None, Some(typed));
+    let _ = std::fs::remove_dir_all(&root);
+    let joined = reach
+        .instances
+        .iter()
+        .find(|instanced| instanced.module == ["fallback"] && !instanced.generic.is_empty())
+        .unwrap_or_else(|| panic!("no generic member: {:?}", reach.instances));
+    let sets = joined
+        .generic
+        .iter()
+        .map(|(member, sets)| (member.clone(), format!("{sets:?}")))
+        .collect::<Vec<_>>();
+    assert_eq!(sets.len(), 1, "{sets:?}");
+    assert_eq!(sets[0].0, "impl#0::fill");
+    assert!(sets[0].1.contains("name: \"Color\""), "{sets:?}");
+    assert!(!sets[0].1.contains("name: \"T\""), "{sets:?}");
 }

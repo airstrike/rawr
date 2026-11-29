@@ -53,6 +53,62 @@ pub(crate) struct Instanced {
     pub(crate) impl_: String,
     pub(crate) arguments: Vec<(String, Fixed)>,
     pub(crate) members: BTreeSet<String>,
+    /// Each generic member of a trait impl at each set of its own
+    /// arguments a recorded call fixes (D1131.2), by its `impl#N::name`:
+    /// its explicit parameters first, then each argument-position `impl
+    /// Trait`, as rustc orders them.
+    pub(crate) generic: BTreeMap<String, BTreeSet<Vec<Fixed>>>,
+}
+
+/// The calls rustc's type check recorded in the generic bodies of the
+/// linked crates (D1131.1), by their callee's path: each call's crate,
+/// by its package's index, and the generic arguments it gives the callee,
+/// as the caller crate's visible paths write them.
+pub(crate) type Typed = BTreeMap<String, Vec<(usize, Vec<String>)>>;
+
+/// Into `typed`, each row of a crate's cell of calls, `text`, whose
+/// crate is the package at `package`: its caller, callee, arguments,
+/// receiver and opaques, apart by tabs, the callee's place after an `@`.
+pub(crate) fn typed_calls(text: &str, package: usize, typed: &mut Typed) {
+    for line in text.lines() {
+        let mut fields = line.split('\t');
+        let (Some(_), Some(callee), Some(arguments)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let callee = callee.split_once('@').map_or(callee, |(path, _)| path);
+        typed
+            .entry(callee.to_owned())
+            .or_default()
+            .push((package, top_level(arguments)));
+    }
+}
+
+/// The entries of `list`, apart at its top-level commas, each trimmed: a
+/// comma inside `<..>`, `(..)` or `[..]` is an entry's own.
+fn top_level(list: &str) -> Vec<String> {
+    let mut entries = Vec::new();
+    let mut depth = 0_usize;
+    let mut start = 0;
+    let bytes = list.as_bytes();
+    for (at, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'<' | b'(' | b'[' => depth += 1,
+            b'>' if at > 0 && bytes[at - 1] == b'-' => {}
+            b'>' | b')' | b']' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                entries.push(list[start..at].trim().to_owned());
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    let last = list[start..].trim();
+    if !last.is_empty() {
+        entries.push(last.to_owned());
+    }
+    entries
 }
 
 /// A type as written: a path with its arguments, or anything else.
@@ -256,6 +312,7 @@ impl Walk<'_> {
                 .zip(arguments.iter().map(|ty| self.canonical_type(ty)))
                 .collect(),
             members,
+            generic: BTreeMap::new(),
         })
     }
 
@@ -464,7 +521,16 @@ impl Walk<'_> {
             })
             .map(|member| self.crates.member_canonical(impl_, &member.name).name)
             .collect::<BTreeSet<_>>();
-        let impl_name = members.first()?.split_once("::")?.0.to_owned();
+        let generic = header
+            .trait_item
+            .map(|trait_item| self.generic_members(impl_, trait_item))
+            .unwrap_or_default();
+        let impl_name = members
+            .first()
+            .or_else(|| generic.keys().next())?
+            .split_once("::")?
+            .0
+            .to_owned();
         let canonical = self.crates.member_canonical(impl_, "impl");
         Some(Instanced {
             package: impl_.module.package,
@@ -475,7 +541,76 @@ impl Walk<'_> {
                 .map(|(parameter, ty)| (parameter, self.canonical_type(&ty)))
                 .collect(),
             members,
+            generic,
         })
+    }
+
+    /// Each generic method of `impl_`, an impl of `trait_item`, at each
+    /// set of its own arguments a recorded call of the trait's method
+    /// fixes (D1131.2): the call's arguments after `Self` and the trait's
+    /// own, each read from its crate's root. A call that gives one a
+    /// caller's parameter or a program's type fixes none.
+    fn generic_members(
+        &self,
+        impl_: ImplId,
+        trait_item: ItemId,
+    ) -> BTreeMap<String, BTreeSet<Vec<Fixed>>> {
+        let mut generic = BTreeMap::<String, BTreeSet<Vec<Fixed>>>::new();
+        let Some(typed) = self.typed.as_ref() else {
+            return generic;
+        };
+        let Some(trait_path) = self.def_path(trait_item) else {
+            return generic;
+        };
+        let package = self.crates.package(trait_item.module.package);
+        let own = package.modules[trait_item.module.module].items[trait_item.item]
+            .parameters
+            .len();
+        let block = &self.crates.package(impl_.module.package).modules[impl_.module.module].impls
+            [impl_.impl_];
+        for member in block
+            .members
+            .iter()
+            .filter(|member| member.kind == Kind::Fn && member.generic)
+        {
+            let Some(calls) = typed.get(&format!("{trait_path}::{}", member.name)) else {
+                continue;
+            };
+            for (caller, arguments) in calls {
+                let root = self.crates.root_of(*caller);
+                let fixed = arguments
+                    .iter()
+                    .filter(|argument| !argument.starts_with('\''))
+                    .skip(1 + own)
+                    .map(|argument| {
+                        let tokens = polyglot::placed(argument);
+                        self.resolved(root, &written(argument, &tokens), DEPTH)
+                            .map(|ty| self.canonical_type(&ty))
+                    })
+                    .collect::<Option<Vec<_>>>();
+                if let Some(fixed) = fixed.filter(|fixed| !fixed.is_empty()) {
+                    generic
+                        .entry(self.crates.member_canonical(impl_, &member.name).name)
+                        .or_default()
+                        .insert(fixed);
+                }
+            }
+        }
+        generic
+    }
+
+    /// The path rustc's `def_path_str` names `item` by: its crate's
+    /// library name, its module and its name.
+    fn def_path(&self, item: ItemId) -> Option<String> {
+        let (library, _) = self.crates.graph().library(item.module.package)?;
+        let canonical = self.crates.canonical(item);
+        Some(
+            std::iter::once(library)
+                .chain(canonical.module.iter().map(String::as_str))
+                .chain(std::iter::once(canonical.name.as_str()))
+                .collect::<Vec<_>>()
+                .join("::"),
+        )
     }
 
     fn canonical_type(&self, ty: &Type) -> Fixed {

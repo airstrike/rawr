@@ -147,10 +147,12 @@ impl Reach {
         crates: &Crates,
         within: &BTreeSet<usize>,
         cells: Option<cell::Cells>,
+        typed: Option<fixed::Typed>,
     ) -> Self {
         let mut walk = Walk::new(crates, Follow::Generic);
         walk.within = Some(within.clone());
         walk.cells = cells;
+        walk.typed = typed;
         for &package_index in within {
             walk.seed_generic(package_index);
         }
@@ -276,6 +278,7 @@ impl<'c> Walk<'c> {
             joins: BTreeMap::new(),
             flags: BTreeMap::new(),
             cells: None,
+            typed: None,
         }
     }
 }
@@ -333,6 +336,9 @@ struct Walk<'c> {
     /// The crates' cells the walk reads its rows from and keeps them in,
     /// when it keeps them.
     cells: Option<cell::Cells>,
+    /// The calls rustc's check recorded in the linked crates' generic
+    /// bodies, which fix a generic member at an instance (D1131.2).
+    typed: Option<fixed::Typed>,
 }
 
 /// What one node's text writes, resolved where it is (D1129.1): a row of
