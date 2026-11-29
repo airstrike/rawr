@@ -215,6 +215,7 @@ pub struct Builder {
     universe: Option<universe::Catalog>,
     demand: std::collections::BTreeMap<Box<[Box<str>]>, crate::crate_demand::Level>,
     recorded: Vec<PathBuf>,
+    called: Vec<PathBuf>,
     /// Packages the request's `[patch]` names a path for.
     patches: Vec<Patch>,
 }
@@ -260,6 +261,10 @@ pub struct Request {
     /// The generated crates whose check records the native instances of
     /// marked generics, by their manifest directories (D866).
     recorded: Box<[PathBuf]>,
+    /// The crates whose check records each call of their generic bodies
+    /// beside their artifacts, by their manifest directories: those whose
+    /// cell is missing (D1131.1, D1132.2).
+    called: Box<[PathBuf]>,
     /// The record the generated crates' table was written from, when a
     /// new one is to stop the build before its probe (D869). It is no
     /// input of the product: a build that records the same one goes on.
@@ -875,6 +880,7 @@ impl Request {
             universe: None,
             demand: std::collections::BTreeMap::new(),
             recorded: Vec::new(),
+            called: Vec::new(),
             patches: Vec::new(),
         })
     }
@@ -2543,6 +2549,16 @@ impl Builder {
         self
     }
 
+    /// Record each call of the generic bodies of the crate at
+    /// `manifest_directory` when the authoritative build checks it, a
+    /// crate whose cell is missing (D1132.2): rawr's own driver is the
+    /// build's rustc wrapper, and writes the rows beside the crate's
+    /// artifact.
+    pub fn call(mut self, manifest_directory: &Path) -> Self {
+        self.called.push(manifest_directory.to_path_buf());
+        self
+    }
+
     /// Patch the package `name` of `source` (`crates-io`, or a git URL)
     /// with the one at `directory`, as the workspace root's `[patch]`
     /// would, unless the project patches it itself.
@@ -2704,6 +2720,7 @@ impl Builder {
                 .map(|(path, level)| DemandPath { path, level })
                 .collect(),
             recorded: self.recorded.into_boxed_slice(),
+            called: self.called.into_boxed_slice(),
             #[cfg(feature = "rustc-driver")]
             kept: None,
             #[cfg(feature = "rustc-driver")]
@@ -4095,9 +4112,12 @@ fn cargo_authoritative_environment(
     request: &Request,
     plan: &crate::extract::plan::Plan,
 ) -> Result<Box<[(OsString, OsString)]>> {
-    request
-        .config
-        .recording_environment(plan.target_directory(), native, &request.recorded)
+    request.config.recording_environment(
+        plan.target_directory(),
+        native,
+        &request.recorded,
+        &request.called,
+    )
 }
 
 /// Run one Cargo command within the physical capture bounds.

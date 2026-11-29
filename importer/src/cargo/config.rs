@@ -1198,23 +1198,51 @@ impl Provenance {
         target_dir: &Path,
         native: &impl ToolPaths,
         recorded: &[PathBuf],
+        called: &[PathBuf],
     ) -> Result<Box<[(OsString, OsString)]>> {
         let environment = self.command_environment(target_dir, native)?;
-        if recorded.is_empty() {
+        if recorded.is_empty() && called.is_empty() {
             return Ok(environment);
         }
-        let roots = recorded
-            .iter()
-            .map(|root| fs::canonicalize(root).unwrap_or_else(|_| root.clone()))
-            .map(|root| root.to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let roots = |crates: &[PathBuf]| {
+            crates
+                .iter()
+                .map(|root| fs::canonicalize(root).unwrap_or_else(|_| root.clone()))
+                .collect::<Vec<_>>()
+        };
+        let joined = |roots: &[PathBuf]| {
+            roots
+                .iter()
+                .map(|root| root.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         let mut environment = environment.into_vec();
+        // The wrapper is on whenever a unit is recorded (D1132.3).
         environment.push((
             OsString::from("RUSTC_WRAPPER"),
             native.driver().as_os_str().to_owned(),
         ));
-        environment.push((OsString::from(crate::record::ROOTS), OsString::from(roots)));
+        if !recorded.is_empty() {
+            environment.push((
+                OsString::from(crate::record::ROOTS),
+                OsString::from(joined(&roots(recorded))),
+            ));
+        }
+        if !called.is_empty() {
+            let called = roots(called);
+            environment.push((
+                OsString::from(crate::record::CALLS),
+                OsString::from(joined(&called)),
+            ));
+            // Each unit's own entry, which its env dep-info tracks.
+            for root in &called {
+                environment.push((
+                    OsString::from(crate::record::calls_entry(root)),
+                    OsString::from("1"),
+                ));
+            }
+        }
         Ok(environment.into_boxed_slice())
     }
 
