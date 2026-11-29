@@ -1378,6 +1378,13 @@ impl<'a> Parser<'a> {
                 // The blanket impl's function is called by name, with no
                 // witness.
                 _ if blanket => origin::Fragment::plain("()"),
+                // A projection no parameter stands for: a template's
+                // instances call it at their types, and its erased body is
+                // a gap (D1138.4).
+                ty @ Ty::Projection(..) if self.type_implements(ty, &trait_name) => {
+                    self.gap(missing(self, ty))?;
+                    origin::Fragment::plain("()")
+                }
                 ty => match owner_id(ty) {
                     Some(id) => origin::Fragment::plain(owner_key(id)),
                     None => return Err(missing(self, ty)),

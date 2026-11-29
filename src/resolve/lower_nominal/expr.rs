@@ -894,9 +894,25 @@ impl<'a> Parser<'a> {
                 self.splice_tokens(path);
                 self.parse_primary()
             }
+            // `<<T as Tr>::A as Tr2>::f(..)`: the lexer's `<<` is two `<`.
+            Token::LeftShift => {
+                self.splice_tokens(vec![
+                    (Token::LessThan, position),
+                    (Token::LessThan, position),
+                ]);
+                self.parse_primary()
+            }
             // `<T as Trait>::f(..)`: a trait's function for the type `T`.
             Token::LessThan => {
                 let self_ty = self.parse_local_type()?;
+                // `<T::A>::f(..)` or `<[T]>::f(..)`: a value path whose head
+                // is the type (D1138.1).
+                if !matches!(self.peek(), Token::As) {
+                    self.expect_close_angle("'>' after a qualified path's type")?;
+                    let generic = matches!(self.inference.resolve(&self_ty), Ty::Param(..));
+                    let head = self.projected_head(self_ty, None, generic)?;
+                    return self.parse_type_member(head, token_span, position);
+                }
                 self.expect(Token::As, "'as' in a qualified path")?;
                 let (mut trait_name, mut trait_span) =
                     self.expect_name("trait in a qualified path")?;
@@ -952,6 +968,19 @@ impl<'a> Parser<'a> {
                     None
                 };
                 self.expect_close_angle("'>' after a qualified path's trait")?;
+                // `<T as Tr>::A::f(..)`: the trait's associated type is the
+                // path's head, its last segment the member (D1138.1).
+                let mut ahead = self.input.clone();
+                if explicit.is_none()
+                    && matches!(ahead.next(), Some((Token::DoubleColon, _)))
+                    && matches!(ahead.next(), Some((Token::Identifier(_), _)))
+                    && matches!(ahead.next(), Some((Token::DoubleColon, _)))
+                    && matches!(ahead.next(), Some((Token::Identifier(_), _)))
+                {
+                    let generic = matches!(self.inference.resolve(&self_ty), Ty::Param(..));
+                    let head = self.projected_head(self_ty, Some(trait_name), generic)?;
+                    return self.parse_type_member(head, token_span, position);
+                }
                 self.expect(Token::DoubleColon, "'::' after a qualified path")?;
                 // `<u64 as common::cast::NumCast>::from(n)`: the member the
                 // crate trait's impl for the scalar gives it
@@ -1313,6 +1342,11 @@ impl<'a> Parser<'a> {
             self.capture_witnesses();
             let source = origin::Fragment::plain(witness_variable(&name));
             return Ok(self.operator_expr(source, ty, name_span));
+        }
+        // `P::State::default()` or `S::default()` of an alias to a
+        // projection: a value path whose head is a type (D1138.1).
+        if let Some(head) = self.type_headed_path(&name, name_span)? {
+            return self.parse_type_member(head, name_span, name_span.start());
         }
         // `T::default()` or `T::name(&t)` of a generic parameter `T`: the
         // parameter shadows an item or a `use` of its name, as rustc's does,
@@ -1949,7 +1983,7 @@ impl<'a> Parser<'a> {
 
     /// `T::default()` for a generic `T: Default`, the default of the type
     /// its witness names, or `T::name(..)` of a trait bounding `T`.
-    fn parse_generic_parameter_path(
+    pub(super) fn parse_generic_parameter_path(
         &mut self,
         name: ImmutableString,
         name_span: Span,

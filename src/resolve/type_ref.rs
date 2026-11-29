@@ -893,11 +893,13 @@ fn resolve_path(
             span,
         });
     }
-    // `<T as Trait>::Name`, parsed as `T::as<Trait>::Name`.
+    // `<T as Trait>::Name`, parsed as `T::as<Trait>::Name`. The last `as`
+    // is the path's own, and what comes before it its base, so `<<T as
+    // Tr>::A as Tr2>::B` is `B` of the projection `<T as Tr>::A`.
     if let Some(index) = parsed
         .segments
         .iter()
-        .position(|segment| segment.name.text == item::type_ref::QUALIFIED_SEGMENT)
+        .rposition(|segment| segment.name.text == item::type_ref::QUALIFIED_SEGMENT)
     {
         let segments = &parsed.segments;
         // A crate trait is known by its path, which two of a parameter's

@@ -3891,6 +3891,7 @@ fn resolve_methods(
     if past.went {
         return Ok(None);
     }
+    imply_item_bounds(items);
     let mut traits = trait_table(items, std_traits)?;
     fill_trait_defaults(items, &traits);
     fill_type_defaults(items);
@@ -5301,6 +5302,28 @@ fn resolve_projections(
             .entry(name.clone())
             .or_insert_with(|| associated(std_trait));
     }
+    // The traits bounding each associated type (`type A: Program;`), whose
+    // own associated types a projection of it names (`<T::A as
+    // Program>::State`).
+    let item_bounds: BTreeMap<(ImmutableString, ImmutableString), Vec<ImmutableString>> = items
+        .iter()
+        .filter_map(|shell| match &shell.kind {
+            item::Kind::Trait(declared) => Some(declared),
+            _ => None,
+        })
+        .flat_map(|declared| {
+            declared
+                .associated
+                .iter()
+                .zip(declared.associated_bounds.iter())
+                .map(|(name, (_, traits))| {
+                    (
+                        (declared.name.text.clone(), name.text.clone()),
+                        traits.iter().map(|bound| bound.text.clone()).collect(),
+                    )
+                })
+        })
+        .collect();
     let mut implemented: BTreeMap<(type_def::Id, ImmutableString), Vec<ImmutableString>> =
         BTreeMap::new();
     for shell in items.iter() {
@@ -5408,6 +5431,14 @@ fn resolve_projections(
                         .get(&(*definition, path.name.clone()))
                         .cloned()
                         .unwrap_or_default(),
+                    // `<T::A as Program>::State`: a trait bounding `T::A`.
+                    type_ref::Target::Projection(_, Some(owner)) => item_bounds
+                        .get(&(owner.clone(), base_path.name.clone()))
+                        .into_iter()
+                        .flatten()
+                        .filter(|bound| declares(bound))
+                        .cloned()
+                        .collect(),
                     // A crate trait's associated type of a builtin or crate
                     // type, as `<f32 as Num>::FromStrRadixErr`: the crate's
                     // impl header gives it at lowering (D1128.2).
@@ -5593,6 +5624,229 @@ fn resolve_projections(
         past.item(located(resolved))?;
     }
     Ok(())
+}
+
+/// The declared bounds of a program trait's associated type, by the trait
+/// and the type's name, that a bound by the trait implies of the
+/// parameter's projection: `Default` of `P::State` for `P: Program` of
+/// `trait Program { type State: Default; }` (D1138.2).
+struct ItemBounds(BTreeMap<(ImmutableString, ImmutableString), ItemBound>);
+
+struct ItemBound {
+    bounds: crate::capability::Set,
+    traits: Box<[crate::item::Name]>,
+    arguments: Box<[item::TraitArgument]>,
+}
+
+impl ItemBounds {
+    /// Each of the program's traits' associated types whose bounds a body
+    /// reads its values by. An iterator's or a callable's are rawr's own
+    /// types (`erase_fn_bounds`, T379), and a type with equalities is read
+    /// through them, so neither is one.
+    fn of(items: &[item::Shell]) -> Self {
+        let mut bounds = BTreeMap::new();
+        for shell in items {
+            let item::Kind::Trait(declared) = &shell.kind else {
+                continue;
+            };
+            if declared.declaration.is_some() {
+                continue;
+            }
+            for (index, name) in declared.associated.iter().enumerate() {
+                let Some((capabilities, traits)) = declared.associated_bounds.get(index) else {
+                    continue;
+                };
+                let equalities = declared
+                    .associated_equalities
+                    .get(index)
+                    .is_some_and(|equalities| !equalities.is_empty());
+                let erased = traits.iter().any(|bound| {
+                    matches!(
+                        bound.text.rsplit("::").next().unwrap_or_default(),
+                        "Iterator"
+                            | "IntoIterator"
+                            | "DoubleEndedIterator"
+                            | "ExactSizeIterator"
+                            | "Fn"
+                            | "FnMut"
+                            | "FnOnce"
+                    )
+                }) || capabilities.contains(crate::capability::Kind::Iterator);
+                let directing = capabilities.iter().any(|kind| {
+                    !matches!(
+                        kind,
+                        crate::capability::Kind::Send | crate::capability::Kind::Static
+                    )
+                }) || !traits.is_empty();
+                if equalities || erased || !directing {
+                    continue;
+                }
+                bounds.insert(
+                    (declared.name.text.clone(), name.text.clone()),
+                    ItemBound {
+                        bounds: *capabilities,
+                        traits: traits.clone(),
+                        arguments: declared
+                            .associated_bound_arguments
+                            .get(index)
+                            .cloned()
+                            .unwrap_or_default(),
+                    },
+                );
+            }
+        }
+        Self(bounds)
+    }
+
+    /// `generics` with each projection of a parameter whose bound declares
+    /// item bounds bounded by them, as rustc implies them: the parameter a
+    /// `where P::State: Default` lifts (`lift_where_bounds`), which the
+    /// caller fills and an instance takes at its type. A projection a bound
+    /// fixes to a type (`P: Program<State = Vec<i64>>`) is that type's.
+    fn imply(&self, generics: &mut Box<[item::Generic]>) {
+        if self.0.is_empty() {
+            return;
+        }
+        let mut all = generics.to_vec();
+        for owner in 0..all.len() {
+            let base = all[owner].name.clone();
+            let traits = all[owner].traits.clone();
+            for trait_name in traits.iter() {
+                for ((declaring, associated), implied) in &self.0 {
+                    if *declaring != trait_name.text {
+                        continue;
+                    }
+                    let base_ty = type_ref::Type::Path(type_ref::Path {
+                        name: base.text.clone(),
+                        target: type_ref::Target::Parameter,
+                        arguments: Box::default(),
+                        span: base.span,
+                    });
+                    let arguments = implied
+                        .arguments
+                        .iter()
+                        .map(|(name, types)| {
+                            let types = types
+                                .iter()
+                                .map(|ty| {
+                                    substitute_parameters(ty, &[("Self".into(), base_ty.clone())])
+                                })
+                                .collect();
+                            (name.clone(), types)
+                        })
+                        .collect::<Vec<_>>();
+                    let named = all[owner]
+                        .projections
+                        .iter()
+                        .find(|(bound, name, _)| {
+                            bound.text == *declaring && name.text == *associated
+                        })
+                        .map(|(_, _, ty)| ty.clone());
+                    let lifted = match named {
+                        Some(type_ref::Type::Path(type_ref::Path {
+                            name,
+                            target: type_ref::Target::Parameter,
+                            arguments,
+                            ..
+                        })) if arguments.is_empty() => {
+                            all.iter().position(|generic| generic.name.text == name)
+                        }
+                        Some(_) => None,
+                        None => {
+                            let name = crate::item::Name {
+                                text: crate::item::type_ref::projection_parameter(
+                                    &base.text, declaring, associated,
+                                )
+                                .as_str()
+                                .into(),
+                                span: base.span,
+                            };
+                            let mut equalities = all[owner].projections.to_vec();
+                            equalities.push((
+                                crate::item::Name {
+                                    text: declaring.clone(),
+                                    span: trait_name.span,
+                                },
+                                crate::item::Name {
+                                    text: associated.clone(),
+                                    span: base.span,
+                                },
+                                type_ref::Type::Path(type_ref::Path {
+                                    name: name.text.clone(),
+                                    target: type_ref::Target::Parameter,
+                                    arguments: Box::default(),
+                                    span: base.span,
+                                }),
+                            ));
+                            all[owner].projections = equalities.into_boxed_slice();
+                            all.push(item::Generic {
+                                name,
+                                bounds: crate::capability::Set::new(),
+                                written: Box::default(),
+                                traits: Box::default(),
+                                written_traits: Box::default(),
+                                projections: Box::default(),
+                                trait_arguments: Box::default(),
+                                default: None,
+                                host: false,
+                                crate_bounds: Box::default(),
+                                native_traits: Box::default(),
+                                lifted: true,
+                                constant: None,
+                                fixed: None,
+                                position_defaults: Box::default(),
+                            });
+                            Some(all.len() - 1)
+                        }
+                    };
+                    let Some(lifted) = lifted else {
+                        continue;
+                    };
+                    let generic = &mut all[lifted];
+                    generic.bounds = crate::capability::Set::from_explicit(
+                        generic.bounds.iter().chain(implied.bounds.iter()),
+                    );
+                    let mut traits = generic.traits.to_vec();
+                    for bound in implied.traits.iter() {
+                        if !traits.iter().any(|own| own.text == bound.text) {
+                            traits.push(bound.clone());
+                        }
+                    }
+                    generic.traits = traits.into_boxed_slice();
+                    let mut own = generic.trait_arguments.to_vec();
+                    for argument in arguments {
+                        if !own.contains(&argument) {
+                            own.push(argument);
+                        }
+                    }
+                    generic.trait_arguments = own.into_boxed_slice();
+                }
+            }
+        }
+        *generics = all.into_boxed_slice();
+    }
+}
+
+/// Each function's parameters with their projections' implied item bounds
+/// ([`ItemBounds::imply`]).
+fn imply_item_bounds(items: &mut [item::Shell]) {
+    let bounds = ItemBounds::of(items);
+    for shell in items.iter_mut() {
+        match &mut shell.kind {
+            item::Kind::Function(function) => bounds.imply(&mut function.generics),
+            item::Kind::Impl(item) => {
+                for function in item.functions.iter_mut() {
+                    bounds.imply(&mut function.generics);
+                }
+            }
+            item::Kind::Trait(declared) => {
+                for function in declared.functions.iter_mut() {
+                    bounds.imply(&mut function.generics);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The type a struct or enum declaration named `name` declares, at its own

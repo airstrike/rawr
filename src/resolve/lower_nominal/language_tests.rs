@@ -16698,13 +16698,15 @@ fn g(r: Result<<S as Tr>::A, ()>) -> Result<<S as Tr>::A, ()> { r }
 println!(\"{:?} {} {}\", g(Ok(3)), f::<S>(Some(2)), 1 << 2);
 ";
     assert_eq!(printed(source), "Ok(3) true 4\n");
-    // `<<T as Tr>::A as Tr>::A` parses, and its nested projection is refused
-    // by name.
-    let error = rejected(
-        "trait Tr { type A: Tr; } fn h<T: Tr>(x: <<T as Tr>::A as Tr>::A) {} \
-         pub fn run() -> i64 { 0 } run()",
-    );
-    assert!(error.contains("a qualified path other than"), "{error}");
+    // `<<T as Tr>::A as Tr>::A` is the projection of a projection, read
+    // through `type A: Tr;` (D1138.1).
+    let nested = "trait Tr { type A: Tr; }
+struct S;
+impl Tr for S { type A = S; }
+fn h<T: Tr>(_x: <<T as Tr>::A as Tr>::A) -> u8 { 5 }
+println!(\"{}\", h::<S>(S));
+";
+    assert_eq!(printed(nested), "5\n");
 }
 
 /// naga's `impl Iterator<Item = u8> + Clone`: a second non-auto trait in
@@ -16742,4 +16744,81 @@ fn an_async_function_trait_parses() {
             "{error}"
         );
     }
+}
+
+/// An associated type's declared bounds are facts of its projection, as
+/// rustc implies them (D1138.2): `P::State: Default` of `type State:
+/// Default;` holds in `fresh`, by the type each instance gives `P::State`
+/// and by the witness an erased caller fills, and `s.len()` of a `P::State`
+/// is the bound's `Named::len`, never `Vec`'s own (D1138.3).
+#[test]
+fn an_associated_types_declared_bounds_are_facts_of_its_projection() {
+    let source = "trait Named { fn len(&self) -> usize { 99 } }
+impl Named for Vec<i64> {}
+trait Make { fn make() -> Self; }
+impl Make for Vec<i64> { fn make() -> Self { vec![7] } }
+trait Program { type State: Default + std::fmt::Debug + Named + Make; fn state(&self) -> Self::State; }
+struct Ticker;
+impl Program for Ticker { type State = Vec<i64>; fn state(&self) -> Vec<i64> { vec![1, 2] } }
+fn fresh<P: Program>(_p: &P) -> P::State { <P::State as Default>::default() }
+fn annotated<P: Program>(_p: &P) -> P::State { let s: P::State = Default::default(); s }
+fn made<P: Program>(_p: &P) -> P::State { <P::State as Make>::make() }
+fn length<P: Program>(p: &P) -> usize { let s = p.state(); s.len() }
+fn outer<Q: Program>(q: Q) -> Q::State { fresh(&q) }
+println!(\"{:?} {:?} {:?} {} {:?}\", fresh(&Ticker), annotated(&Ticker), made(&Ticker), length(&Ticker), outer(Ticker));
+";
+    assert_eq!(printed(source), "[] [] [7] 99 []\n");
+}
+
+/// A value path whose head is a type has its head read as a type and its
+/// last segment as the member (D1138.1): `P::State::default()`,
+/// `<P::State>::default()`, `<Ticker as Program>::State::default()`,
+/// `<<Dial as Program>::State as Default>::default()`, the concrete type's
+/// own `turned` through `<Dial as Program>::State`, and an alias to a
+/// projection.
+#[test]
+fn a_value_path_whose_head_is_a_type_calls_the_types_member() {
+    let source = "trait Program { type State: Default + std::fmt::Debug; }
+struct Ticker;
+impl Program for Ticker { type State = Vec<i64>; }
+#[derive(Default, Debug)]
+struct Knob { at: i32 }
+impl Knob { fn turned() -> Self { Knob { at: 3 } } }
+struct Dial;
+impl Program for Dial { type State = Knob; }
+type Held = <Dial as Program>::State;
+fn fresh<P: Program>(_p: P) -> P::State { P::State::default() }
+fn angled<P: Program>(_p: P) -> P::State { <P::State>::default() }
+let a = <Ticker as Program>::State::default();
+let b = <<Dial as Program>::State as Default>::default();
+let c = <Dial as Program>::State::turned();
+println!(\"{:?} {:?} {:?} {:?}\", a, b, c, Held::default());
+println!(\"{:?} {:?} {:?}\", fresh(Ticker), fresh(Dial), angled(Dial));
+";
+    assert_eq!(
+        printed(source),
+        "[] Knob { at: 0 } Knob { at: 3 } Knob { at: 0 }\n[] Knob { at: 0 } Knob { at: 0 }\n"
+    );
+}
+
+/// A header's projection of a projection is read through the inner
+/// associated type's bounds: `<T::A as Program>::State` of `type A:
+/// Program;`, and `<P::State as Shape>::Unit` of `type State: Shape;`.
+#[test]
+fn a_projection_of_an_associated_type_is_read_through_its_bounds() {
+    let source = "trait Shape { type Unit: Default + std::fmt::Debug; fn dims(&self) -> Self::Unit; }
+trait Program { type State: Shape + Default; fn state(&self) -> Self::State; }
+trait Deep { type A: Program; }
+#[derive(Default)]
+struct Sq;
+impl Shape for Sq { type Unit = u8; fn dims(&self) -> u8 { 4 } }
+struct App;
+impl Program for App { type State = Sq; fn state(&self) -> Sq { Sq } }
+struct D;
+impl Deep for D { type A = App; }
+fn go<P: Program>(p: &P) -> <P::State as Shape>::Unit { let s = p.state(); s.dims() }
+fn fresh<T: Deep>(_t: T) -> <<T::A as Program>::State as Shape>::Unit { let x: <T::A as Program>::State = Default::default(); x.dims() }
+println!(\"{:?} {:?}\", go(&App), fresh(D));
+";
+    assert_eq!(printed(source), "4 4\n");
 }

@@ -2179,6 +2179,19 @@ impl<'a> Parser<'a> {
                 }
                 value.rendered_source()
             }
+            // A projection its bounds give `Default` and no parameter stands
+            // for (`<T::A as Program>::State`): a template's instances read
+            // it at their types, and its erased body is a gap (D1138.4).
+            Ty::Projection(..) if self.type_provides(&ty, capability::Kind::Default) => {
+                self.gap(Error::UnsupportedNominalSyntax {
+                    construct: crate::resolve::Unsupported::said(format!(
+                        "`Default::default()` of `{}` outside an instance",
+                        ty.name(&self.models)
+                    )),
+                    source: span,
+                })?;
+                "()".into()
+            }
             _ => {
                 return Err(Error::MissingCapability {
                     owner: ty.name(&self.models),
