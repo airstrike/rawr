@@ -66,6 +66,16 @@ pub(crate) enum Item {
     /// A shared reference to the argument at this index: `&'a T` of
     /// `slice::Iter<'a, T>`.
     Borrowed(usize),
+    /// A mutable reference to the argument at this index: `&'a mut T` of
+    /// `slice::IterMut<'a, T>`.
+    Mutable(usize),
+    /// The first two arguments as a pair, borrowed when `borrowed`:
+    /// `(&'a K, &'a V)` of `btree_map::Iter<'a, K, V>`, `(K, V)` of
+    /// `btree_map::IntoIter<K, V>`.
+    Entry { borrowed: bool },
+    /// The position and the `Item` of the iterator at this index:
+    /// `(usize, I::Item)` of `Enumerate<I>`.
+    Enumerated(usize),
     /// `char`, of `str::Chars<'a>`.
     Char,
     /// The `Item` of the iterator at this index: `I::Item` of
@@ -83,6 +93,24 @@ const ITERATORS: &[(&str, Item)] = &[
         Item::Argument(0),
     ),
     ("core::slice::iter::Iter", Item::Borrowed(0)),
+    ("core::slice::iter::IterMut", Item::Mutable(0)),
+    ("alloc::vec::drain::Drain", Item::Argument(0)),
+    (
+        "alloc::collections::btree::map::Iter",
+        Item::Entry { borrowed: true },
+    ),
+    (
+        "alloc::collections::btree::map::Range",
+        Item::Entry { borrowed: true },
+    ),
+    (
+        "alloc::collections::btree::map::IntoIter",
+        Item::Entry { borrowed: false },
+    ),
+    (
+        "core::iter::adapters::enumerate::Enumerate",
+        Item::Enumerated(0),
+    ),
     ("core::str::iter::Chars", Item::Char),
     (PEEKABLE, Item::Inner(0)),
     ("core::iter::adapters::rev::Rev", Item::Inner(0)),
@@ -106,6 +134,13 @@ pub(crate) fn iterator(resolved: Resolved) -> Option<(&'static str, Item)> {
         .iter()
         .find(|(definition, _)| *definition == path.definition)
         .copied()
+}
+
+/// The std iterator struct the std path `path` names, with its `Item`:
+/// `None` for any other path.
+pub(crate) fn iterator_at(path: &str) -> Option<(&'static str, Item)> {
+    let segments = std_segments(path)?;
+    iterator(std_table::resolve(&segments, Namespace::Type).ok()?)
 }
 
 /// The std definition rawr's builtin type `name` is, as `alloc::vec::Vec`
@@ -502,6 +537,28 @@ pub(crate) fn not_yet(
     })
 }
 
+/// Whether `std`, which a `use` binds to `name`, is std's module of the
+/// primitive type `name`, as `core::isize` of `use core::isize;`. rustc
+/// reads such a name in a type as the primitive, so `Option<isize>`
+/// beside that `use` is `Option` of the primitive.
+pub(crate) fn primitive_module(name: &str, std: &str) -> bool {
+    const PRIMITIVES: [&str; 17] = [
+        "bool", "char", "str", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32",
+        "u64", "u128", "usize", "f32", "f64",
+    ];
+    PRIMITIVES.contains(&name)
+        && std.rsplit("::").next() == Some(name)
+        && std_segments(std).is_some()
+        && std_table::is_module(std)
+}
+
+/// Whether `member`, after the name `name` a `use` binds to `std`, is the
+/// primitive's own item, which rustc's legacy module repeats: `MAX` of
+/// `isize::MAX` after `use core::isize;` is `isize::MAX`.
+pub(crate) fn primitive_member(name: &str, std: &str, member: &str) -> bool {
+    primitive_module(name, std) && std_table::item(&format!("{name}::{member}")).is_some()
+}
+
 /// Whether the std path `path` names a macro, as `std::prelude::rust_2024::print`.
 pub(crate) fn is_macro(path: &str) -> bool {
     std_segments(path).is_some() && std_table::path(path, Namespace::Macro).is_some()
@@ -515,6 +572,15 @@ pub(crate) fn qualified(name: &str, binding: Option<&str>) -> Option<String> {
         Some((first, rest)) => (first, Some(rest)),
         None => (name, None),
     };
+    // A primitive's name bound to std's module of that name reads as the
+    // primitive, alone or before one of the primitive's own items:
+    // `isize` and `isize::MAX` after `use core::isize;`.
+    if let Some(binding) = binding
+        && rest.is_none_or(|rest| primitive_member(first, binding, rest))
+        && primitive_module(first, binding)
+    {
+        return None;
+    }
     let base = match binding {
         Some(binding) => binding.to_owned(),
         None if std_table::is_root(first) && rest.is_some() => first.to_owned(),

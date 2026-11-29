@@ -2108,11 +2108,15 @@ impl<'a> Parser<'a> {
         }
 
         // `String::new()`, `String::from(x)`, `i64::from(true)`, and a crate
-        // trait's functions for a builtin type (`i64::make()`).
+        // trait's functions for a builtin type (`i64::make()`). `isize::MAX`
+        // after `use core::isize;` is the primitive's, as rustc reads it.
         if matches!(self.peek(), Token::DoubleColon)
             && let Some(builtin) = builtin_path_type(&name)
             && self.models.get(&name).is_none()
-            && self.models.import(&name).is_none()
+            && self.models.import(&name).cloned().is_none_or(|binding| {
+                matches!(self.peek_second(), Token::Identifier(member)
+                    if crate::resolve::std_path::primitive_member(&name, &binding.qualified, &member))
+            })
             && !self.bindings.contains_key(name.as_str())
         {
             return self.parse_builtin_path(builtin, name, name_span);

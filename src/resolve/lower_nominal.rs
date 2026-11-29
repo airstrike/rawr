@@ -154,6 +154,8 @@ mod std_impl_tests;
 #[cfg(test)]
 mod std_method_tests;
 #[cfg(test)]
+mod std_table_tests;
+#[cfg(test)]
 mod str_tests;
 #[cfg(test)]
 mod tests;

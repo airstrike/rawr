@@ -690,24 +690,37 @@ fn iterator_path(
             target: Box::new(argument(index)?),
             span,
         },
-        super::std_path::Item::Char => Type::Path(Path {
-            name: "char".into(),
-            target: Target::Builtin,
-            arguments: Box::default(),
+        super::std_path::Item::Mutable(index) => Type::Reference {
+            mutable: true,
+            lifetime: None,
+            target: Box::new(argument(index)?),
             span,
-        }),
-        super::std_path::Item::Inner(index) => {
-            let inner = argument(index)?;
-            match inner.iterator_item() {
-                Some((item, _)) => item.clone(),
-                None => Type::Path(Path {
-                    name: "Item".into(),
-                    target: Target::Projection(Box::new(inner), Some("Iterator".into())),
-                    arguments: Box::default(),
-                    span,
-                }),
+        },
+        super::std_path::Item::Char => primitive("char", span),
+        super::std_path::Item::Inner(index) => inner_item(argument(index)?, span),
+        super::std_path::Item::Entry { borrowed } => {
+            let member = |index: usize| {
+                let ty = argument(index)?;
+                Ok::<_, Error>(if borrowed {
+                    Type::Reference {
+                        mutable: false,
+                        lifetime: None,
+                        target: Box::new(ty),
+                        span,
+                    }
+                } else {
+                    ty
+                })
+            };
+            Type::Tuple {
+                members: Box::new([member(0)?, member(1)?]),
+                span,
             }
         }
+        super::std_path::Item::Enumerated(index) => Type::Tuple {
+            members: Box::new([primitive("usize", span), inner_item(argument(index)?, span)]),
+            span,
+        },
     };
     let name = if definition == super::std_path::PEEKABLE {
         item::type_ref::PEEKABLE_TYPE
@@ -720,6 +733,30 @@ fn iterator_path(
         arguments: Box::new([Argument::Type(item)]),
         span,
     })
+}
+
+/// The builtin primitive type `name`, written at `span`.
+fn primitive(name: &str, span: Span) -> Type {
+    Type::Path(Path {
+        name: name.into(),
+        target: Target::Builtin,
+        arguments: Box::default(),
+        span,
+    })
+}
+
+/// The `Item` of the iterator type `inner`: its item when it is rawr's
+/// iterator, else the projection `<inner as Iterator>::Item`.
+fn inner_item(inner: Type, span: Span) -> Type {
+    match inner.iterator_item() {
+        Some((item, _)) => item.clone(),
+        None => Type::Path(Path {
+            name: "Item".into(),
+            target: Target::Projection(Box::new(inner), Some("Iterator".into())),
+            arguments: Box::default(),
+            span,
+        }),
+    }
 }
 
 fn resolve_path(
@@ -1566,6 +1603,15 @@ fn through_scope(
         return Ok(path);
     };
     match types.get(first.name.text.as_str()) {
+        // A primitive's name a `use` binds to std's module of that name
+        // (`use core::isize;`) is the primitive in a type, as rustc reads
+        // it.
+        Some(Target::Std(std))
+            if path.segments.len() == 1
+                && super::std_path::primitive_module(&first.name.text, std) =>
+        {
+            Ok(path)
+        }
         Some(Target::Std(std)) => {
             let mut rest = path.segments.into_vec().into_iter();
             let first = rest.next().expect("a path has a first segment");
