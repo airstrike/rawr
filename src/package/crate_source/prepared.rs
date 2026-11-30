@@ -102,8 +102,10 @@ fn producer_of(
 /// Format 42 keeps a type's impls apart from its typed edges and marks
 /// each item whose use has no native form (D1137.1). Format 43 binds what
 /// a generic body reaches in a crate the program doesn't link, by its
-/// library's name.
-const FORMAT: u32 = 43;
+/// library's name. Format 44 runs a private type only from-source code
+/// holds from source with it (D1143.1). Format 45 binds the inherent
+/// members of a reached type of a crate the walk doesn't read.
+const FORMAT: u32 = 45;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

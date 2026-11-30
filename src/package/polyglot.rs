@@ -569,10 +569,17 @@ pub(crate) fn cfg_resolved(text: &str, features: &Enabled) -> String {
 pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Generic {
     let tokens = placed(text);
     let items = module_items(text, &tokens);
+    // A concrete private type only from-source code holds runs from
+    // source with it, as a generic type does (D1143.1).
+    let interpreted = super::crate_source::private::Touches::of(&tokens, &items).interpreted();
+    let from_source = |item: &ModuleItem<'_>| {
+        item.generic
+            || item.keyword != "type" && item.name.is_some_and(|name| interpreted.contains(name))
+    };
     let generic_types = items
         .iter()
         .filter_map(|item| match item.keyword {
-            "struct" | "enum" | "union" if item.generic => item.name,
+            "struct" | "enum" | "union" if from_source(item) => item.name,
             _ => None,
         })
         .filter(|name| reached(name))
@@ -582,7 +589,7 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Gener
     let declared_generic = items
         .iter()
         .filter_map(|item| match item.keyword {
-            "struct" | "enum" | "union" | "type" if item.generic => item.name,
+            "struct" | "enum" | "union" | "type" if from_source(item) => item.name,
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -605,7 +612,7 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Gener
         let whole = match item.keyword {
             "use" | "macro_rules" => true,
             "fn" | "struct" | "enum" | "union" | "type" => {
-                item.generic && item.name.is_some_and(reached)
+                from_source(item) && item.name.is_some_and(reached)
             }
             // A crate trait's generic impl for a type that is not one of
             // this module's generic types, as `impl<M> Diffed<M> for

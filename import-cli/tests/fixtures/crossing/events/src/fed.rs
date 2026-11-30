@@ -23,11 +23,21 @@ where
     spawn: F,
 }
 
+/// The feed before a runner reads it, as iced_winit's private `Control`
+/// holds native values: only `fed`'s body, run from source, builds and
+/// reads one, so it runs from source with it (D1143).
+struct Kept {
+    feed: Written,
+}
+
 /// How many `messages` there are, plus the sum of a feed up to `end`.
 pub fn fed<M>(messages: Vec<M>, end: i64) -> i64 {
+    let kept = Kept {
+        feed: parts::tally::counting(end),
+    };
     let runner = Runner {
         data: messages,
         spawn: |messages: &Vec<M>, feed: Feed| messages.len() as i64 + parts::tally::drained(feed),
     };
-    (runner.spawn)(&runner.data, parts::tally::counting(end))
+    (runner.spawn)(&runner.data, kept.feed)
 }

@@ -4503,6 +4503,53 @@ fn a_crate_generic_type_holds_a_native_pinned_object_its_alias_names() {
     assert_eq!(saved, "11\n12\n");
 }
 
+/// A crate's private enum that only its generic code builds, sends through
+/// a native channel and reads, as iced_winit's `Control` crosses
+/// futures's `mpsc::unbounded`, runs from source with that code at the
+/// program's message, and the channel holds it as the class (D1143):
+/// what it delivers, a send its closed channel rejects and a cancelled
+/// receiver's queue, whose native notes are each dropped once. The output
+/// is `cargo run`'s.
+#[test]
+fn a_crate_private_enum_only_its_generic_code_holds_crosses_a_native_channel() {
+    let root = lane(Some("steered.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(
+        printed,
+        "ahead 0, ahead 1, held 2, Stop\ndropped 1\nfailed true, dropped 2\ncancelled, dropped 3"
+    );
+}
+
+/// A crate's private enum that a native type holds in a field keeps its
+/// wrapper, so the crate's generic code at the program's message, which
+/// sends one through a native channel, is refused at check, at that use,
+/// naming the native type that holds it (D1143.1, D1121.4).
+#[test]
+fn a_crate_private_enum_a_native_type_holds_is_refused_in_a_native_channel() {
+    let root = lane(Some("latched.rs"));
+    let mut rawr = crate::support::rawr_import();
+    let run = rawr
+        .arg("check")
+        .arg(&*root)
+        .current_dir(&*root)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("RUSTFLAGS")
+        .env_remove("RAWR_VERBOSE")
+        .env("RAWR_HOME", crate::support::runtime_home())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(!run.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(
+            "events/src/latched.rs:32:59: rawr can't run `relatched` from source: it holds the \
+             crate's private `Latch` here, and native code holds it too, in the field of `Latched`."
+        ),
+        "{stderr}"
+    );
+}
+
 /// A crate type's generic method run from the crate's source whose bound
 /// names a crate trait by the single name the module's `use` binds
 /// (`use crate::framed::Shown;` then `&impl Shown`), as iced's

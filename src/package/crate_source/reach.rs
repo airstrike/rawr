@@ -276,6 +276,7 @@ impl<'c> Walk<'c> {
             called: BTreeSet::new(),
             wanted: BTreeSet::new(),
             touched: BTreeSet::new(),
+            touched_inherent: BTreeSet::new(),
             inherent: BTreeMap::new(),
             waiting: BTreeMap::new(),
             missing: BTreeMap::new(),
@@ -318,6 +319,9 @@ struct Walk<'c> {
     wanted: BTreeSet<(ItemId, String)>,
     /// The packages a reached item is in, whose impls reach reads.
     touched: BTreeSet<usize>,
+    /// The packages whose inherent impls reach reads: the touched ones,
+    /// and each one a reached type is in.
+    touched_inherent: BTreeSet<usize>,
     /// The inherent impls of each type of a touched package.
     inherent: BTreeMap<ItemId, Vec<ImplId>>,
     /// The trait impls of touched packages not reached yet, by each type
@@ -591,12 +595,18 @@ impl Walk<'_> {
 
     fn item(&mut self, id: ItemId) {
         let reads = self.reads(id.module.package);
-        if reads {
-            self.touch(id.module.package);
-        }
         let package = self.crates.package(id.module.package);
         let module = &package.modules[id.module.module];
         let item = &module.items[id.item];
+        if reads {
+            self.touch(id.module.package);
+        } else if item.kind.is_type() {
+            // A type of a crate the walk doesn't read still has the
+            // inherent members a body calls natively, as a from-source
+            // body's `note.value()` of `parts`' `Noted`: P binds them
+            // (D1130.1), its signature alone (`member`).
+            self.touch_inherent(id.module.package);
+        }
         let program = self.crates.is_program(id.module.package);
         if item.kind.is_type() {
             self.types.insert(id);
@@ -644,18 +654,40 @@ impl Walk<'_> {
         }
         let headers = self.crates.headers(index);
         let package = self.crates.package(index);
+        let inherent = self.touched_inherent.insert(index);
         for header in headers.iter() {
             let impl_ = &package.modules[header.id.module.module].impls[header.id.impl_];
             match (impl_.trait_path.is_some(), header.self_type) {
-                (false, Some(self_type)) => {
-                    self.inherent.entry(self_type).or_default().push(header.id);
-                    if self.types.contains(&self_type) {
-                        self.reach_inherent(self_type, header.id);
-                    }
-                }
-                (false, None) => {}
+                (false, Some(self_type)) if inherent => self.inherent_impl(self_type, header.id),
+                (false, _) => {}
                 (true, _) => self.wait(header),
             }
+        }
+    }
+
+    /// Reads the inherent impls of the package at `index`, whose bodies
+    /// and trait impls the walk doesn't read, once a type of it is
+    /// reached.
+    fn touch_inherent(&mut self, index: usize) {
+        if !self.touched_inherent.insert(index) {
+            return;
+        }
+        let headers = self.crates.headers(index);
+        let package = self.crates.package(index);
+        for header in headers.iter() {
+            let impl_ = &package.modules[header.id.module.module].impls[header.id.impl_];
+            if let (false, Some(self_type)) = (impl_.trait_path.is_some(), header.self_type) {
+                self.inherent_impl(self_type, header.id);
+            }
+        }
+    }
+
+    /// The inherent impl `impl_` of `self_type`, whose members calls and
+    /// paths name once the type is reached.
+    fn inherent_impl(&mut self, self_type: ItemId, impl_: ImplId) {
+        self.inherent.entry(self_type).or_default().push(impl_);
+        if self.types.contains(&self_type) {
+            self.reach_inherent(self_type, impl_);
         }
     }
 

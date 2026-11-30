@@ -12,8 +12,9 @@ use crate::package::crate_source::located;
 /// The index's format: a change to what [`Package`] holds or how it is
 /// read takes a new one, so an index of an older format is never read.
 /// Format 2 reads a function that only returns `impl Trait` as concrete.
-/// Format 3 records whether a member is written `pub`.
-pub(crate) const FORMAT: u32 = 3;
+/// Format 3 records whether a member is written `pub`. Format 4 records
+/// whether a concrete private type is interpreted (D1143.1).
+pub(crate) const FORMAT: u32 = 4;
 
 /// The index of the package at `index` of `graph`: the one `store` keeps
 /// for its configuration, else read from its source and kept there. A

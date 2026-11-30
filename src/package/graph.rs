@@ -2269,6 +2269,18 @@ impl<'a> Builder<'a> {
         for (path, found, text, selected, (kept, bound, at, refusing, included)) in opened {
             let included = |name: &str| included.contains(name);
             let reached: &dyn Fn(&str) -> bool = if kept { &included } else { &unreached };
+            // A private type native code holds crosses as its wrapper at
+            // `T`, `&T` and `&mut T` alone: a from-source item's other use
+            // of it is refused with its reason (D1143.1).
+            if kept {
+                let tokens = super::polyglot::placed(&selected);
+                let items = super::polyglot::module_items(&selected, &tokens);
+                if let Some(refusal) =
+                    super::crate_source::private::Refusal::of(&tokens, &items, &included)
+                {
+                    return Err(self.held_private_type(&found.file, &selected, &refusal));
+                }
+            }
             let imported = found
                 .imported
                 .iter()
@@ -2637,6 +2649,36 @@ impl<'a> Builder<'a> {
             self.start_label(),
             None,
         ))
+    }
+
+    /// The refusal of a from-source item of the crate module in `file`,
+    /// whose text is `text`, that uses a private type native code holds
+    /// other than as a value its forwarders take or give (D1143.1).
+    fn held_private_type(
+        &self,
+        file: &Path,
+        text: &str,
+        refusal: &super::crate_source::private::Refusal,
+    ) -> Error {
+        let before = &text[..refusal.at];
+        let line = before.matches('\n').count() + 1;
+        let column = before.len() - before.rfind('\n').map_or(0, |at| at + 1) + 1;
+        Error::module(
+            self.evidence.clone(),
+            format!(
+                "{}:{line}:{column}: rawr can't run `{}` from source: it holds the crate's \
+                 private `{}` here, and native code holds it too, in {}. A private type \
+                 crosses between native code and code run from source only as itself or a \
+                 borrow of it.",
+                file.display(),
+                refusal.item,
+                refusal.ty,
+                refusal.holder,
+            )
+            .into(),
+            self.start_label(),
+            None,
+        )
     }
 
     /// A marked library root beside a native binary: the binary runs the

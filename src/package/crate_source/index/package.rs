@@ -43,6 +43,10 @@ pub(crate) struct Item {
     /// Whether it has a type or const parameter, as an argument-position
     /// `impl Trait` gives a function one.
     pub(crate) generic: bool,
+    /// Whether it is a concrete private type that only its module's
+    /// from-source code holds, which runs from source with that code
+    /// (D1143.1, `crate_source::private`).
+    pub(crate) interpreted: bool,
     /// The names of its own type and const parameters.
     pub(crate) parameters: Vec<String>,
     /// Its bytes in its file's text, from its first attribute through its
@@ -255,6 +259,7 @@ impl Package {
                 name: name.to_owned(),
                 visibility: Visibility::Public,
                 generic: false,
+                interpreted: false,
                 parameters: Vec::new(),
                 bytes: 0..0,
                 signature: 0,
@@ -307,7 +312,10 @@ impl Package {
         text: &dyn Fn(&Path) -> Option<std::rc::Rc<str>>,
         follow: bool,
     ) {
-        for item in polyglot::module_items(source.text, tokens) {
+        let items = polyglot::module_items(source.text, tokens);
+        let interpreted =
+            crate::package::crate_source::private::Touches::of(tokens, &items).interpreted();
+        for item in items {
             let start = first_token(tokens, item.bytes.start);
             let visibility = visibility(tokens, start, &self.modules[index].path);
             match item.keyword {
@@ -393,6 +401,7 @@ impl Package {
                         name: name.to_owned(),
                         visibility,
                         generic: false,
+                        interpreted: false,
                         parameters: Vec::new(),
                         bytes: item.bytes.clone(),
                         signature: tokens[item.header.end].1,
@@ -412,6 +421,8 @@ impl Package {
                     };
                     let Some(name) = name else { continue };
                     let header = &tokens[item.header.clone()];
+                    let held_by_source =
+                        matches!(kind, Kind::Struct | Kind::Enum) && interpreted.contains(&name);
                     let members = if kind == Kind::Trait && body(tokens, &item) {
                         members(source, &tokens[item.header.end + 1..item.end])
                     } else {
@@ -422,6 +433,7 @@ impl Package {
                         name,
                         visibility,
                         generic: item.generic,
+                        interpreted: held_by_source,
                         parameters: parameters(source.text, header),
                         bytes: item.bytes.clone(),
                         signature: tokens[item.header.end].1,
