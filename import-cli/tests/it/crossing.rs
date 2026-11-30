@@ -4521,6 +4521,25 @@ fn a_crate_private_enum_only_its_generic_code_holds_crosses_a_native_channel() {
     );
 }
 
+/// A crate's generic `run` at the program's type boxes and pins a private
+/// async fn's future as `Pin<Box<dyn Future<Output = ()>>>`, holds it in its
+/// body's own struct beside a `Context` of a native waker, and polls it by
+/// hand from a native event loop's callbacks, as iced_winit's `run` polls
+/// `run_instance` from its `Runner` (D1142.6): several polls, one that
+/// ends, and one dropped before it ends, which lets go of what it holds.
+/// The output is `cargo run`'s.
+#[test]
+fn a_crate_generic_fn_polls_its_pinned_boxed_future_from_native_callbacks() {
+    let root = lane(Some("instanced.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(
+        printed,
+        "event 1 seen 1, event 2 seen 3, event 3 seen 6, polls 3, done false, held 1\n\
+         event 1 seen 1, stop 2, polls 2, done true, held 1"
+    );
+}
+
 /// A crate's private enum that a native type holds in a field keeps its
 /// wrapper, so the crate's generic code at the program's message, which
 /// sends one through a native channel, is refused at check, at that use,

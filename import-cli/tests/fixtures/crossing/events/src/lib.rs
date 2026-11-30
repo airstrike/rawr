@@ -30,6 +30,7 @@ pub mod grid;
 pub mod handed;
 pub mod held;
 pub mod image;
+pub mod instanced;
 pub mod keyed;
 pub mod keys;
 pub mod latched;

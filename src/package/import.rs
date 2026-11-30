@@ -1001,6 +1001,7 @@ fn core_future_type(identity: &[u8; 32]) -> Option<&'static str> {
     [
         (Definition::future(), "future::Future"),
         (Definition::context(), "future::Context"),
+        (Definition::waker(), "future::Waker"),
         (Definition::poll(), "future::Poll"),
     ]
     .into_iter()

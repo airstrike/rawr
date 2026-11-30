@@ -50,6 +50,8 @@ pub(crate) enum Std {
     /// core's `task::Context<'a>`, lent `&mut`: the core future's context,
     /// whose waker native code is lent a `Context` of.
     Context,
+    /// core's `task::Waker`: the core future's waker, Rust's own value.
+    Waker,
     /// core's `task::Poll<T>`: the core future's `Poll`, an `Option` of `T`
     /// at runtime.
     Poll,
@@ -129,7 +131,7 @@ impl Unrun {
 }
 
 /// Each std definition rawr represents, by its definition path.
-pub(crate) const BINDING: [(&[&str], Std); 34] = [
+pub(crate) const BINDING: [(&[&str], Std); 35] = [
     (&["alloc", "borrow", "Cow"], Std::Cow),
     (&["alloc", "boxed", "Box"], Std::Box),
     (
@@ -205,6 +207,7 @@ pub(crate) const BINDING: [(&[&str], Std); 34] = [
     (&["core", "result", "Result"], Std::Result),
     (&["core", "task", "poll", "Poll"], Std::Poll),
     (&["core", "task", "wake", "Context"], Std::Context),
+    (&["core", "task", "wake", "Waker"], Std::Waker),
     (&["core", "time", "Duration"], Std::Duration),
     (
         &["std", "collections", "hash", "map", "HashMap"],

@@ -2224,7 +2224,7 @@ pub(crate) fn std_reexport(qualified: &str, host: &host::Registry) -> ImmutableS
     // A crate's re-export of a std item is that item: `iced::time::Duration`
     // is `std::time::Duration`.
     if let Some(std) = host.std_alias(qualified) {
-        return std;
+        return core_future_item(&std, host).unwrap_or(std);
     }
     if let Some(rest) = qualified.strip_prefix("std::") {
         let reexported = format!("{}::{rest}", crate::std_facade::ROOT);
@@ -2244,18 +2244,31 @@ pub(crate) fn std_reexport(qualified: &str, host: &host::Registry) -> ImmutableS
             }
         }
     }
-    // A std item the core future runs, by its definition, as
-    // `std::task::Poll` or `core::future::poll_fn` (`future::facade::STD`).
-    if crate::std_table::is_root(qualified.split("::").next().unwrap_or_default())
-        && let Some(std) = crate::std_table::any(qualified)
-        && let Some((_, item)) = crate::future::facade::STD
+    core_future_item(qualified, host).unwrap_or_else(|| qualified.into())
+}
+
+/// The core future's item for the std path `qualified`, by its definition:
+/// a std item it runs, as `std::task::Poll` or `core::future::poll_fn`
+/// (`future::facade::STD`), or a member of one of its types, as
+/// `std::task::Context::from_waker`.
+fn core_future_item(qualified: &str, host: &host::Registry) -> Option<ImmutableString> {
+    if !crate::std_table::is_root(qualified.split("::").next().unwrap_or_default()) {
+        return None;
+    }
+    let item = |path: &str| {
+        let std = crate::std_table::any(path)?;
+        crate::future::facade::STD
             .iter()
             .find(|(definition, _)| *definition == std.definition)
-        && host.entry(item).is_some()
-    {
-        return (*item).into();
+            .map(|(_, item)| *item)
+            .filter(|item| host.entry(item).is_some())
+    };
+    if let Some(found) = item(qualified) {
+        return Some(found.into());
     }
-    qualified.into()
+    let (owner, member) = qualified.rsplit_once("::")?;
+    let member = format!("{}::{member}", item(owner)?);
+    host.entry(&member).is_some().then(|| member.into())
 }
 
 /// A `RefCell` at runtime, as a host type whose values are cells names it.

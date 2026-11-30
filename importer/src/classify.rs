@@ -37,7 +37,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 345;
+const CLASSIFIER_VERSION: u32 = 347;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -10802,8 +10802,11 @@ impl<'graph> Context<'graph> {
         };
         let held = self.convert(target).ok()?;
         match &held {
+            // A task's `Waker`, as futures's `noop_waker_ref` gives: Rawr
+            // holds it as Rust's own value, a clone of the waker.
             representability::convert::Type::Nominal { definition, .. }
-                if crate::surface::identity::Definition::std_clone(definition.as_bytes()) =>
+                if crate::surface::identity::Definition::std_clone(definition.as_bytes())
+                    || *definition == crate::surface::identity::Definition::waker() =>
             {
                 Some(held)
             }
@@ -12671,6 +12674,12 @@ impl<'graph> Context<'graph> {
                     // the core future's, its lifetime the borrow's.
                     Some(Std::Context) => Type::Nominal {
                         definition: crate::surface::identity::Definition::context(),
+                        arguments: Box::default(),
+                    },
+                    // A task's `Waker`, as futures's `noop_waker_ref` gives:
+                    // the core future's, Rust's own value.
+                    Some(Std::Waker) => Type::Nominal {
+                        definition: crate::surface::identity::Definition::waker(),
                         arguments: Box::default(),
                     },
                     // `Poll<T>`, as tokio's `poll_budget_available` gives

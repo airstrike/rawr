@@ -1889,7 +1889,10 @@ impl Registry {
     }
 
     /// The std path `qualified` names through a crate's re-export of a std
-    /// item, as `iced::time::Duration` is `std::time::Duration`.
+    /// item, as `iced::time::Duration` is `std::time::Duration`. A re-export
+    /// of an item by its definition, whose module is private, as futures's
+    /// `task::Context` is `std::task::wake::Context`, is the item's public
+    /// path, as a program writes it (`std::task::Context`).
     pub(crate) fn std_alias(&self, qualified: &str) -> Option<ImmutableString> {
         let path = path::Path::parse(qualified).ok()?;
         let found = self
@@ -1902,7 +1905,22 @@ impl Registry {
             self.held(&path)?
                 .through_alias(&path, |kind| kind == image::Kind::Std)
         });
-        found.map(|path| path.to_string().into())
+        let found = found?.to_string();
+        let segments = found.split("::").collect::<Vec<_>>();
+        let public = [
+            crate::std_table::Namespace::Type,
+            crate::std_table::Namespace::Value,
+            crate::std_table::Namespace::Macro,
+        ]
+        .into_iter()
+        .any(|namespace| crate::std_table::resolve(&segments, namespace).is_ok());
+        if public {
+            return Some(found.into());
+        }
+        Some(
+            crate::std_table::public_path(&found)
+                .map_or_else(|| found.as_str().into(), ImmutableString::from),
+        )
     }
 
     /// The canonical spelling of a path through a facade re-export:
@@ -2257,6 +2275,32 @@ mod tests {
                 .type_("iced::widget::Column")
                 .and_then(type_def::Definition::native_identity),
             Some(std::any::TypeId::of::<Column>())
+        );
+    }
+
+    /// A crate's re-export of a std item by its definition, whose module is
+    /// private, names the item's public path, as rustc writes it; one by a
+    /// public path stays that path.
+    #[test]
+    fn a_std_reexport_by_its_definition_names_its_public_path() {
+        let mut builder =
+            super::facade::Builder::new("tasks", super::facade::Abi::new(1).unwrap()).unwrap();
+        builder.module("task").unwrap();
+        builder
+            .std_alias("task::Context", "std::task::wake::Context")
+            .unwrap();
+        builder
+            .std_alias("task::Duration", "std::time::Duration")
+            .unwrap();
+        let mut registry = Registry::new();
+        registry.install(builder.finish().unwrap()).unwrap();
+        assert_eq!(
+            registry.std_alias("tasks::task::Context").as_deref(),
+            Some("std::task::Context")
+        );
+        assert_eq!(
+            registry.std_alias("tasks::task::Duration").as_deref(),
+            Some("std::time::Duration")
         );
     }
 

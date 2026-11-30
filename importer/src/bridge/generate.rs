@@ -24997,6 +24997,9 @@ fn std_time(ty: &convert::Type) -> Option<&'static str> {
         convert::Type::Nominal { definition, .. } if *definition == Definition::instant() => {
             Some("std::time::Instant")
         }
+        convert::Type::Nominal { definition, .. } if *definition == Definition::waker() => {
+            Some("std::task::Waker")
+        }
         _ => None,
     }
 }
