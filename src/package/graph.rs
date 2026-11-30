@@ -96,6 +96,11 @@ pub struct Package {
     /// (`crate_source::Inclusions::unincluded`, D1137.2).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     crate_source_unincluded: BTreeMap<(Box<[ImmutableString]>, String), String>,
+    /// The records of what runs from source the load read, each seed with
+    /// its module (`crate_source::seeds_in`, D1140), with the program
+    /// items and Rawr directory they were read for.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    crate_source_seeds: Option<CrateSourceSeeds>,
     /// The file that keeps the configuration's refused prepared items
     /// (`crate_source::Prepared::refusals`, D1120.4).
     crate_source_refusals: Option<PathBuf>,
@@ -357,6 +362,16 @@ impl Id {
     pub(crate) const fn index(self) -> usize {
         self.0
     }
+}
+
+/// The records of what runs from source a load read (`seeds_in`), and
+/// what it read them for.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CrateSourceSeeds {
+    rawr: PathBuf,
+    items: std::collections::BTreeSet<String>,
+    seeds: Vec<(String, Box<[ImmutableString]>)>,
 }
 
 impl Package {
@@ -1179,6 +1194,18 @@ impl Graph {
         &self.sources
     }
 
+    /// Whether the records of what runs from source are those the load
+    /// read (D1140): a runner's round that grew them since leaves this
+    /// graph's crate modules behind its check's, which loads them again.
+    #[must_use]
+    pub fn crate_source_records_current(&self) -> bool {
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        if let Some(read) = &self.entry_package().crate_source_seeds {
+            return super::crate_source::seeds_in(&read.rawr, &read.items) == read.seeds;
+        }
+        true
+    }
+
     /// Return the application package.
     #[must_use]
     pub fn entry_package(&self) -> &Package {
@@ -1788,6 +1815,8 @@ impl<'a> Builder<'a> {
             crate_source_natives: Vec::new(),
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             crate_source_unincluded: BTreeMap::new(),
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            crate_source_seeds: None,
             crate_source_refusals: None,
             crate_source_refused: None,
             crate_source_spellings: Vec::new(),
@@ -2015,6 +2044,11 @@ impl<'a> Builder<'a> {
                         included.len()
                     );
                 }
+                self.packages[package.0].crate_source_seeds = Some(CrateSourceSeeds {
+                    rawr: rawr.clone(),
+                    items,
+                    seeds,
+                });
                 (modules, prepared, included)
             }
             None => (Vec::new(), Default::default(), BTreeMap::new()),
@@ -2273,6 +2307,12 @@ impl<'a> Builder<'a> {
             let registry = Some(registry.as_slice());
             #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
             let registry = None;
+            // What the module re-exports, which its prepared form leaves
+            // out but both forms demand (D1122.2), refused or not: a
+            // refusal of one changes no demand, so the runner a start
+            // built still covers a save.
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            let reexports = super::crate_source::generic::reexports(&selected);
             // An import rawr's check refused is gone from both forms: a
             // sysroot crate's from every module, as it names the same in
             // each.
@@ -2343,6 +2383,7 @@ impl<'a> Builder<'a> {
                         names.iter().chain(&forwarders).map(String::as_str),
                         &path,
                         members,
+                        &reexports,
                     )
                 }
                 super::crate_source::generic::Bindings::Left => Default::default(),
@@ -2416,21 +2457,34 @@ impl<'a> Builder<'a> {
             .unwrap_or_default();
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
         let imported = Vec::new();
+        // A crate the path dependency names by a dependency of its own is
+        // in its extern prelude too, as `events` names `parts`.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        let (mount, nameable, children, ancestors) = self.packages[package.0]
+        let (mount, nameable, children, ancestors, (externs, extern_dependencies)) = self.packages
+            [package.0]
             .cargo
             .as_ref()
-            .and_then(|cargo| super::crate_source::located::locate(&cargo.path, path))
-            .map_or((None, true, Vec::new(), Vec::new()), |located| {
-                (
-                    located.mount,
-                    located.nameable,
-                    located.children,
-                    located.ancestors,
-                )
-            });
+            .and_then(|cargo| {
+                let located = super::crate_source::located::locate(&cargo.path, path)?;
+                let externs =
+                    super::crate_source::located::externs(&cargo.path, &located.package.id);
+                Some((located, externs))
+            })
+            .map_or(
+                (None, true, Vec::new(), Vec::new(), Default::default()),
+                |(located, externs)| {
+                    (
+                        located.mount,
+                        located.nameable,
+                        located.children,
+                        located.ancestors,
+                        externs,
+                    )
+                },
+            );
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-        let (mount, nameable, children, ancestors) = (None, true, Vec::new(), Vec::new());
+        let (mount, nameable, children, ancestors, (externs, extern_dependencies)) =
+            (None, true, Vec::new(), Vec::new(), (Vec::new(), Vec::new()));
         let found = |file| CrateModule {
             file,
             root: Box::new([alias.clone()]),
@@ -2438,8 +2492,8 @@ impl<'a> Builder<'a> {
             features: None,
             dependency: None,
             imported: imported.clone(),
-            externs: Vec::new(),
-            extern_dependencies: Vec::new(),
+            externs: externs.clone(),
+            extern_dependencies: extern_dependencies.clone(),
             mount: mount.clone(),
             hidden: None,
             inline: None,

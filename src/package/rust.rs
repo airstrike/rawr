@@ -272,6 +272,24 @@ impl Graph {
                 );
             }
         }
+        // Each path a module's re-exports name, where rustc resolves it
+        // from the module: its crate's extern prelude, `crate`, `super` or
+        // a child it declares (D1122.2).
+        for (module, demand) in entry.crate_source_demands() {
+            for reexport in &demand.reexports {
+                let written = reexport.split("::").map(str::to_owned).collect::<Vec<_>>();
+                let Some(routed) = crate_source_seed(entry, module, &written) else {
+                    continue;
+                };
+                let routed = routed
+                    .iter()
+                    .map(|segment| segment.as_str())
+                    .collect::<Vec<_>>();
+                if declared(&routed) {
+                    paths.push(Demanded::new(routed.join("::"), Level::Headers));
+                }
+            }
+        }
         // Each prepared impl member through its type, where rustc
         // resolves the type from the module (D1127.2).
         for (module, demand) in entry.crate_source_demands() {
@@ -388,20 +406,34 @@ pub(crate) struct CrateModuleDemand {
     /// Each prepared impl member as its impl writes its type,
     /// `Ty::name`.
     members: Box<[String]>,
+    /// Each path the module's public `use` declarations name but a glob,
+    /// as the module writes it: the module run from source resolves them,
+    /// so its prepared form demands them too, and a save that opens it
+    /// demands nothing its start didn't.
+    reexports: Box<[String]>,
 }
 
 impl CrateModuleDemand {
     /// The demand of `text`, a crate module's prepared program text, whose
     /// prepared items are `prepared`, and whose prepared impl members
     /// are `members` (`Ty::name`, `bound::impl_members`) at the
-    /// module's path `own`. An impl's member, `impl#N::name`, names no path
-    /// of its own.
+    /// module's path `own`, and whose public `use` declarations are
+    /// `reexports` (`generic::reexports`). An impl's member, `impl#N::name`,
+    /// names no path of its own.
     pub(crate) fn of<'a, S: AsRef<str>>(
         text: &'a str,
         prepared: impl Iterator<Item = &'a str>,
         own: &[S],
         members: Vec<String>,
+        reexports: &str,
     ) -> Self {
+        let mut reexported = seed::paths(reexports)
+            .into_iter()
+            .filter(|path| path.last().is_some_and(|last| last != "*"))
+            .map(|path| path.join("::"))
+            .collect::<Vec<_>>();
+        reexported.sort_unstable();
+        reexported.dedup();
         let mut globs = Vec::new();
         let mut relative = Vec::new();
         for path in seed::paths(text) {
@@ -429,6 +461,7 @@ impl CrateModuleDemand {
             relative: relative.into_boxed_slice(),
             own: own.iter().map(AsRef::as_ref).collect::<Vec<_>>().join("::"),
             members: members.into_boxed_slice(),
+            reexports: reexported.into_boxed_slice(),
         }
     }
 }

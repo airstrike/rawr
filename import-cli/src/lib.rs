@@ -166,9 +166,18 @@ impl Kept {
     }
 
     /// The program the last save loaded through `cells`, once.
+    ///
+    /// A runner's round of the save that grew the records of what runs
+    /// from source (D1140.2) leaves the program as the save loaded it
+    /// behind them, so the preparation loads it again: its seed must be
+    /// of the modules its check opens.
     fn take_loaded(&mut self, cells: &rawr::package::Cells) -> Option<rawr::package::Graph> {
         match self.loaded.take() {
-            Some((directory, graph)) if directory == cells.directory() => Some(graph),
+            Some((directory, graph))
+                if directory == cells.directory() && graph.crate_source_records_current() =>
+            {
+                Some(graph)
+            }
             _ => None,
         }
     }

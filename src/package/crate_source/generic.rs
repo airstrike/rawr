@@ -88,6 +88,22 @@ pub(crate) fn without_reexports(text: &str) -> String {
     kept
 }
 
+/// Each of `text`'s public `use` declarations, one per line: what
+/// [`without_reexports`] blanks, which the module run from source still
+/// resolves, so both forms demand its paths (D1122.2).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn reexports(text: &str) -> String {
+    let tokens = super::super::polyglot::placed(text);
+    let mut found = String::new();
+    for item in super::super::polyglot::module_items(text, &tokens) {
+        if item.keyword == "use" && super::bound::public(&tokens, &item) {
+            found.push_str(&text[item.bytes.clone()]);
+            found.push('\n');
+        }
+    }
+    found
+}
+
 /// The line before the globs and bindings rawr appends to a module's text
 /// ([`text`]): what follows it is rawr's, never the module's.
 const APPENDED: &str = "\n// rawr: the module's own globs and bindings follow\n";
@@ -598,5 +614,19 @@ mod tests {
             &Default::default(),
         );
         assert!(!unreached.contains("for Label {"), "{unreached}");
+    }
+
+    /// A module's re-exports, which its prepared form blanks, are what
+    /// both forms demand: its `pub use` declarations alone, as
+    /// [`super::without_reexports`] reads them.
+    #[test]
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    fn a_modules_reexports_are_its_public_uses() {
+        let text = "use std::fmt;\npub use parts::tally::{LocalPinned, Pinned};\npub(crate) use super::Near;\npub struct V(u8);\n";
+        assert_eq!(
+            super::reexports(text),
+            "pub use parts::tally::{LocalPinned, Pinned};\n"
+        );
+        assert!(!super::without_reexports(text).contains("parts"));
     }
 }
