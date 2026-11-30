@@ -1570,8 +1570,8 @@ fn explicit_exclusion_is_positioned_and_does_not_import_target() {
         )
         .expect("the changed exclusion policy classifies");
     assert_ne!(
-        standard_contract.canonical_bytes(),
-        changed_contract.canonical_bytes()
+        standard_contract.fingerprint(),
+        changed_contract.fingerprint()
     );
     assert_ne!(
         standard_contract.fingerprint(),

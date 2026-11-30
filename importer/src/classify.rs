@@ -302,7 +302,13 @@ pub(crate) struct ClassifiedParts {
     definitions: std::sync::Arc<[DefinitionPlan]>,
     outcomes: std::sync::Arc<[OutcomeRecord]>,
     support: std::sync::Arc<SupportLedger>,
-    canonical: std::sync::Arc<[u8]>,
+    /// How many bytes the canonical encoding is: the parts are its decoding,
+    /// so they never hold it beside them.
+    canonical: usize,
+    /// The canonical encoding a classification just made, which its cached
+    /// product takes to store (`cached::Product::capture_from`). Parts
+    /// decoded from the store, or shared, have none.
+    encoded: Option<std::sync::Arc<[u8]>>,
     pub(crate) fingerprint: contract::fingerprint::Fingerprint,
     allocation: contract::Usage,
     /// What a facade reads of each outcome, by digest (`resolved`), when
@@ -5134,7 +5140,8 @@ impl<P: api::Phase> api::Graph<P> {
                 definitions: definitions.into(),
                 outcomes: outcomes.into(),
                 support: support.into(),
-                canonical: canonical.into(),
+                canonical: canonical.len(),
+                encoded: Some(canonical.into()),
                 fingerprint,
                 allocation,
                 resolved: Some(resolved),
@@ -5303,7 +5310,8 @@ impl ClassifiedParts {
                 definitions: definitions.into(),
                 outcomes: outcomes.into(),
                 support: support.into(),
-                canonical: std::sync::Arc::clone(bytes),
+                canonical: bytes.len(),
+                encoded: None,
                 fingerprint: contract::fingerprint::Fingerprint(Sha256::digest(bytes).into()),
                 allocation,
                 resolved: None,
@@ -18985,7 +18993,6 @@ mod tests {
         let repeated = crate::test_fixture::support_outcomes()
             .classify(&Policy::standard(), &standard)
             .expect("repeated support outcomes classify");
-        assert_eq!(contract.canonical_bytes(), repeated.canonical_bytes());
         assert_eq!(contract.fingerprint(), repeated.fingerprint());
     }
 
@@ -19568,7 +19575,6 @@ mod tests {
         assert_eq!(standard.raw_fingerprint(), raw);
         assert_eq!(prior.raw_fingerprint(), raw);
         assert_ne!(standard.fingerprint(), prior.fingerprint());
-        assert_ne!(standard.canonical_bytes(), prior.canonical_bytes());
     }
 
     #[test]

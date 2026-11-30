@@ -218,7 +218,8 @@ impl ClassifiedParts {
             definitions: std::sync::Arc::clone(&self.definitions),
             outcomes: std::sync::Arc::clone(&self.outcomes),
             support: std::sync::Arc::clone(&self.support),
-            canonical: std::sync::Arc::clone(&self.canonical),
+            canonical: self.canonical,
+            encoded: None,
             fingerprint: self.fingerprint,
             resolved: self.resolved.clone(),
             allocation: crate::contract::Usage {

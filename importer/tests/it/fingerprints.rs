@@ -24,7 +24,6 @@ fn real_extraction_and_contract_fingerprints_repeat_semantically() {
         .expect("the repeated real graph classifies");
     assert_eq!(first.raw_fingerprint(), second.raw_fingerprint());
     assert_eq!(first.fingerprint(), second.fingerprint());
-    assert_eq!(first.canonical_bytes(), second.canonical_bytes());
 
     let first_alias = p2::outcome(&first, "facade_a", &["RenamedNode"]);
     let second_alias = p2::outcome(&second, "facade_a", &["RenamedNode"]);

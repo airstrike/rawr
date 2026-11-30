@@ -129,8 +129,10 @@ impl Product {
             earlier,
         )?;
         let seed = graph.allocation();
+        let mut parts = parts;
+        let canonical = parts.encoded.take().ok_or(Error::Canonical)?;
         Ok(Self {
-            canonical: std::sync::Arc::clone(&parts.canonical),
+            canonical,
             captured: Some(Captured {
                 semantic: graph.semantic_fingerprint(),
                 seed,
@@ -197,16 +199,14 @@ impl node::Value for Product {
         )))
     }
 
+    // The store's bytes are copied once, into the shared buffer the
+    // product keeps: never into an owned one first.
     fn decode(bytes: &[u8]) -> Result<Self, node::Error> {
-        Self::decode_owned(bytes.into())
-    }
-
-    fn decode_owned(canonical: Box<[u8]>) -> Result<Self, node::Error> {
-        if canonical.is_empty() {
+        if bytes.is_empty() {
             return Err(node::Error::Codec("cached generic contract is empty"));
         }
         Ok(Self {
-            canonical: canonical.into(),
+            canonical: bytes.into(),
             captured: None,
         })
     }
@@ -277,7 +277,7 @@ mod tests {
             .with_node_chain_for_test(chain)
             .classify_with_facade(&policy, &limits)
             .unwrap();
-        assert_eq!(cold.canonical_bytes(), warm.canonical_bytes());
+        assert_eq!(cold.fingerprint(), warm.fingerprint());
         assert_eq!(cold_facade.bytes(), warm_facade.bytes());
         assert!(cold.node_chain().is_some());
         assert!(warm.node_chain().is_some());
@@ -366,7 +366,7 @@ mod tests {
         let (parts, _) = graph
             .classify_parts(&policy, Authority::production(&limits))
             .expect("the source classification completes");
-        let expected = Box::<[u8]>::from(&*parts.canonical);
+        let expected = Box::<[u8]>::from(&**parts.encoded.as_ref().expect("a fresh encoding"));
         let product = Product {
             canonical: expected.clone().into(),
             captured: None,
@@ -376,7 +376,6 @@ mod tests {
         let replayed = ClassifiedParts::decode(&decoded.canonical, &graph, &policy)
             .expect("the generic product replays");
         let contract = replayed.into_contract(graph, None);
-        assert_eq!(contract.canonical_bytes(), expected.as_ref());
         let expected_fingerprint: [u8; 32] = sha2::Sha256::digest(expected).into();
         assert_eq!(contract.fingerprint().as_bytes(), &expected_fingerprint);
 
@@ -398,10 +397,17 @@ mod tests {
             .expect("decode the product")
             .replay(&graph, &policy)
             .expect("replay the stored bytes");
-        assert!(std::sync::Arc::ptr_eq(
-            &shared.canonical,
-            &product.captured.as_ref().expect("captured").parts.canonical
-        ));
+        // The parts keep no encoding beside them: the product holds the
+        // one it stores.
+        assert!(shared.encoded.is_none() && decoded.encoded.is_none());
+        assert!(product
+            .captured
+            .as_ref()
+            .expect("captured")
+            .parts
+            .encoded
+            .is_none());
+        assert_eq!(shared.canonical, product.canonical.len());
         assert_eq!(shared.canonical, decoded.canonical);
         assert_eq!(shared.fingerprint, decoded.fingerprint);
         assert_eq!(shared.allocation, decoded.allocation);
@@ -486,14 +492,14 @@ mod tests {
             .with_node_chain_for_test(parent.clone())
             .classify(&Policy::standard(), &limits)
             .expect("the first generic node publishes");
-        let expected = first.canonical_bytes().to_vec();
+        let expected = first.fingerprint();
         assert!(first.node_chain().is_some());
         drop(first);
         let second = crate::test_fixture::support_outcomes()
             .with_node_chain_for_test(parent)
             .classify(&Policy::standard(), &limits)
             .expect("the second generic node replays");
-        assert_eq!(second.canonical_bytes(), expected.as_slice());
+        assert_eq!(second.fingerprint(), expected);
         assert!(second.node_chain().is_some());
         drop(second);
         drop(scope);

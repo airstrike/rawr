@@ -704,7 +704,7 @@ mod tests {
                 .classify_items_on(&policy, authority, 8, &[])
                 .expect("the grown graph classifies");
             assert_eq!(
-                *alone.canonical,
+                **alone.encoded.as_ref().expect("a fresh encoding"),
                 *super::super::encoded_whole(&full, &alone, &policy),
                 "a contract spliced from fragments is the contract encoded whole"
             );

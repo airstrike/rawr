@@ -37,7 +37,8 @@ pub struct Contract<P: Phase> {
     support: std::sync::Arc<crate::classify::SupportLedger>,
     definitions: std::sync::Arc<[crate::classify::DefinitionPlan]>,
     outcomes: std::sync::Arc<[crate::classify::OutcomeRecord]>,
-    canonical: std::sync::Arc<[u8]>,
+    /// How many bytes the canonical classified encoding is.
+    canonical: usize,
     fingerprint: fingerprint::Fingerprint,
     allocation: Usage,
     chain: Option<crate::node_parts::Chain>,
@@ -73,7 +74,7 @@ impl Contract<Classified> {
         definitions: std::sync::Arc<[crate::classify::DefinitionPlan]>,
         outcomes: std::sync::Arc<[crate::classify::OutcomeRecord]>,
         support: std::sync::Arc<crate::classify::SupportLedger>,
-        canonical: std::sync::Arc<[u8]>,
+        canonical: usize,
         fingerprint: fingerprint::Fingerprint,
         allocation: Usage,
         chain: Option<crate::node_parts::Chain>,
@@ -123,12 +124,6 @@ impl Contract<Classified> {
     #[must_use]
     pub const fn fingerprint(&self) -> fingerprint::Fingerprint {
         self.fingerprint
-    }
-
-    /// Borrow the byte-identical canonical classified encoding.
-    #[must_use]
-    pub fn canonical_bytes(&self) -> &[u8] {
-        &self.canonical
     }
 
     /// What a facade reads of each outcome, by digest, in outcome order.
@@ -369,7 +364,7 @@ impl Contract<Classified> {
             &self.definitions,
             &self.outcomes,
             &self.support,
-            self.canonical.len(),
+            self.canonical,
             self.allocation,
             scratch_bytes,
             stage,
