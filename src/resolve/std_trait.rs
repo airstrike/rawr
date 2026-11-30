@@ -199,6 +199,10 @@ fn resolve(
     host: &host::Registry,
 ) -> Option<item::Trait> {
     let source = std_table::trait_source(definition, provided, |name| body(definition, name))?;
+    // `poll(self: Pin<&mut Self>, ..)` of `Future` takes the pointer it
+    // pins, as a `Pin` is to rawr (D1142.6): the declaration a bound by the
+    // trait is checked against.
+    let source = source.replace("self: std::pin::Pin<&mut Self>", "&mut self");
     let mut parsed = crate::parser::parse_trait(&source)?;
     let attempt = |parsed: crate::item::Trait| {
         super::resolve_item(

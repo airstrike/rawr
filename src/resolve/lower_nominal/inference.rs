@@ -605,6 +605,16 @@ impl Inference {
             {
                 return element;
             }
+            // The core's future of `T`, whose std `Future::Output` is `T`
+            // (D511.3).
+            Ty::Host { proof, arguments }
+                if name.as_str() == "Output"
+                    && trait_name.as_str() == "Future"
+                    && proof.definition.path().as_str() == crate::future::facade::FUTURE
+                    && let [output] = &arguments[..] =>
+            {
+                return self.resolve(output);
+            }
             // `dyn Shape<Output = i64>`: its binding.
             Ty::Dyn(object, bindings, _) if object == trait_name => {
                 if let Some((_, ty)) = bindings.iter().find(|(bound, _)| bound == name) {

@@ -1726,6 +1726,16 @@ impl<'a> Parser<'a> {
         if arguments.is_empty() && self.type_implements(ty, trait_name) {
             return true;
         }
+        // The core's future is std's `Future` of its output (D511.3), and so
+        // is a box of one, as `Pin<Box<F>>` is.
+        if arguments.is_empty()
+            && self.std_trait(trait_name)
+            && crate::resolve::std_trait::anywhere(trait_name)
+                == Some("core::future::future::Future")
+            && self.polled_future(ty).is_some()
+        {
+            return true;
+        }
         if let Some(parameter) = self.assumed(ty)
             && self.type_implements_with(&parameter, trait_name, arguments)
         {

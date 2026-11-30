@@ -288,6 +288,24 @@ fn a_dyn_future_names_stds_future_as_rustc_resolves_it() {
     assert_eq!(output.into_string().unwrap(), "7");
 }
 
+/// std's `Future` bounds a generic parameter and an argument-position
+/// `impl Future`, as iced's `Task::perform` takes one: its declaration's
+/// `poll(self: std::pin::Pin<&mut Self>, ..)` takes the pointer it pins.
+#[test]
+fn a_future_bound_names_stds_future() {
+    let future = main_of(
+        r#"
+        use std::future::Future;
+        fn kept<F: Future<Output = i64>>(future: F) -> F { future }
+        fn dropped(future: impl Future<Output = i64> + 'static) -> i64 { 1 }
+        async fn seven() -> i64 { 7 }
+        #[tokio::main]
+        pub async fn main() -> i64 { kept(seven()).await * 2 + dropped(seven()) }
+        "#,
+    );
+    assert_eq!(block_on(future).unwrap().as_int().unwrap(), 15);
+}
+
 #[test]
 fn try_join_is_not_yet_in_a_program_without_iced() {
     let mut engine = Engine::new();
