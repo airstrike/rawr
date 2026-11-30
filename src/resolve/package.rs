@@ -1247,7 +1247,11 @@ impl<'a> Resolver<'a> {
         let mut statements = None;
         for body in unit_bodies(&unit.parsed, &mut statements) {
             for (path, owner) in qualified_pattern_owners(body) {
-                let scoped = self.in_blocks(&unit.context, &path, owner);
+                // A block's `use` shadows the module's names, as its child
+                // module `window` beside `use crate::runtime::window;`.
+                let scoped = self
+                    .in_blocks(&unit.context, &path, owner)
+                    .or_else(|| block_use_path(&unit.parsed, &path, owner));
                 let path = scoped.as_deref().unwrap_or(&path);
                 if !self.is_script_path(&unit.context, path) {
                     continue;

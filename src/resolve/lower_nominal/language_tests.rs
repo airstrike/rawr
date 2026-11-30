@@ -16702,6 +16702,35 @@ println!(\"{:?} {} {}\", streamed, count.0, Box::new(Count(5)).stream(1));
     assert!(error.contains("takes `self: Box<Self>`"), "{error}");
 }
 
+/// A block's `use` shadows a module the enclosing module declares by the
+/// same name, in a match arm's path as in a call's, as iced_winit's
+/// `run_action` writes `use crate::runtime::window;` beside its crate's
+/// `mod window;` and matches `window::Action::Open(..)`. `cargo run`
+/// prints `7 0 shadowed`.
+#[test]
+fn a_blocks_use_shadows_a_declared_module_of_its_name() {
+    let source = "mod window {
+    pub fn shown() -> &'static str { \"shadowed\" }
+}
+mod runtime {
+    pub mod window {
+        pub enum Action { Open(i64), Close }
+        pub fn shown() -> &'static str { \"runtime\" }
+    }
+}
+fn run(action: runtime::window::Action) -> i64 {
+    use crate::runtime::window;
+    match action {
+        window::Action::Open(id) => id,
+        window::Action::Close => 0,
+    }
+}
+println!(\"{} {} {}\", run(runtime::window::Action::Open(7)),
+    run(runtime::window::Action::Close), window::shown());
+";
+    assert_eq!(printed(source), "7 0 shadowed\n");
+}
+
 /// harfrust's `<() as Pick<8>>::T`: a qualified path's self type is `()`
 /// or a tuple. It parses, and its projection is refused as one on a type
 /// that is no parameter or script type, not as a syntax error.
