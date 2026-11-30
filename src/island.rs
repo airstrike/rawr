@@ -1051,16 +1051,18 @@ thread_local! {
 }
 
 /// Move the frame evaluating a statement at `global`'s level to the
-/// generation installed last, when it is a marked `main`'s own frame that
-/// still runs with the libraries of the one before: its next calls are
-/// entries (D553.1), so a `main` that loops in script code calls the new
-/// code from its next statement on, its locals as they were. Its own body
-/// is the same text, or the save restarted it.
+/// generation installed last, when it is a marked `main`'s own frame, or a
+/// crate module's run from source with no program frame live but `main`'s
+/// (D1141.3), that still runs with the libraries of the one before: its
+/// next calls are entries (D553.1), so a `main` that loops in script code,
+/// or a crate's loop that calls the program, calls the new code from its
+/// next statement on, its locals as they were. The frames' own bodies are
+/// the same, or the save restarted the program (D1141.2).
 pub(crate) fn follow(
     global: &mut crate::eval::GlobalRuntimeState,
     caches: &mut crate::eval::Caches,
 ) {
-    if global.level != 0 || !crate::future::outermost() {
+    if !crate::future::outermost() || !crate::future::only_crate_frames() {
         return;
     }
     MOVED.with_borrow_mut(|moved| {
@@ -1934,6 +1936,43 @@ fn suspension(
         })
 }
 
+/// Why a generation can't run on under the live frames of crate modules
+/// run from source, `frames` by their functions' names and arities, as
+/// `from`, the running generation's functions, holds them (D1141.2): the
+/// lowering of one changed in `to`, the next's, or went, as a program
+/// type's associated type an instance reads changes it. A frame runs on
+/// in the body it started in, so its lowering must be the same. Of the
+/// frames that changed, it names the outermost.
+fn crate_frame_changed(
+    frames: &[(ImmutableString, usize)],
+    from: &crate::SharedModule,
+    to: &crate::SharedModule,
+) -> Option<String> {
+    frames.iter().find_map(|(name, arity)| {
+        // No instance switches between native and interpreted within a
+        // runner (D1141.2, check 4): a crate frame's function is a crate
+        // module's in the next generation too, where it has one.
+        debug_assert!(
+            to.get_script_fn(name, *arity)
+                .is_none_or(|function| function.crate_frame),
+            "`{}` switched from interpreted to native within a runner",
+            crate::resolve::lower_nominal::function_display_name(name)
+        );
+        let body = |library: &crate::SharedModule| {
+            library
+                .get_script_fn(name, *arity)
+                .map(|function| crate::eval::machine::body_hash(function))
+        };
+        let same = body(from).is_some_and(|before| body(to) == Some(before));
+        (!same).then(|| {
+            format!(
+                "`{}`, which a live frame of a crate runs from source, changed its lowering",
+                crate::resolve::lower_nominal::function_display_name(name)
+            )
+        })
+    })
+}
+
 /// What still depends on a script type a save removed or changed the
 /// fields of (#1746).
 enum Hold {
@@ -2052,6 +2091,7 @@ pub fn admit(bootstrap: Bootstrap) -> Admission {
         replaced(&running, &next);
     }
     install(next);
+    crate::future::admitted();
     Admission::Admitted(migrated)
 }
 
@@ -2092,6 +2132,19 @@ fn admission(running: &Current, next: &Current) -> Result<Option<String>, String
         |key| authority.in_async_fn(key),
     ) {
         return Err(reason);
+    }
+    let [from, _] = running.bootstrap.catalog().authority().libraries();
+    let [to, _] = authority.libraries();
+    if let Some(reason) = crate_frame_changed(&crate::future::crate_frames(), from, to) {
+        return Err(reason);
+    }
+    // A crate frame on another thread that outlived the last save is a
+    // long-lived loop: it can't run on in its own generation (D1141.4).
+    if let Some(name) = crate::future::outliving_other() {
+        return Err(format!(
+            "`{}`, which a crate runs from source on another thread, outlived a save",
+            crate::resolve::lower_nominal::function_display_name(&name)
+        ));
     }
     if changed.is_empty() {
         return Ok(None);

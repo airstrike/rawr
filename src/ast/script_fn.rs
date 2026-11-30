@@ -43,6 +43,9 @@ pub struct ScriptFuncDef {
     /// position among the parameters the function is written with: a host
     /// call that passes the value there lends it as the receiver.
     pub(crate) this_parameter: Option<usize>,
+    /// Whether a crate module run from source writes it (D1120.2): its
+    /// frame is no program frame (D1141.1).
+    pub(crate) crate_frame: bool,
 }
 
 impl ScriptFuncDef {
@@ -62,6 +65,7 @@ impl ScriptFuncDef {
             machine: None,
             this_name: self.this_name.clone(),
             this_parameter: self.this_parameter,
+            crate_frame: self.crate_frame,
         }
     }
 }

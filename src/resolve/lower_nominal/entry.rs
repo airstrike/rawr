@@ -248,6 +248,9 @@ struct Assembly {
     /// Where each free function's `&mut` parameter, its receiver, is
     /// written among its parameters, for a host call that passes it there.
     written_receivers: BTreeMap<ImmutableString, usize>,
+    /// Each generated function or method a crate module run from source
+    /// writes: its frame is no program frame (D1141.1).
+    crate_frames: BTreeSet<ImmutableString>,
     /// Each generated function's locals a debugger prints by their type
     /// (#512).
     declared: BTreeMap<ImmutableString, Vec<Declared>>,
@@ -359,6 +362,9 @@ impl Assembly {
                     self.written_receivers
                         .insert(generated_name.as_str().into(), index);
                 }
+                if crate_frame(shell.key.as_ref()) {
+                    self.crate_frames.insert(generated_name.as_str().into());
+                }
                 let offset = write_function(
                     &mut self.generated,
                     shell.source,
@@ -404,6 +410,9 @@ impl Assembly {
                 };
                 if definition.receiver().is_some() {
                     self.receivers.insert(name.as_str().into(), "self".into());
+                }
+                if crate_frame(Some(definition.key())) {
+                    self.crate_frames.insert(name.as_str().into());
                 }
                 let offset = write_method(
                     &mut self.generated,
@@ -1156,6 +1165,7 @@ pub(super) fn lower_with_context(
         symbol_rewrites,
         receivers: BTreeMap::new(),
         written_receivers: BTreeMap::new(),
+        crate_frames: BTreeSet::new(),
         declared: BTreeMap::new(),
         hidden: Vec::new(),
         instances: Vec::new(),
@@ -1325,6 +1335,7 @@ pub(super) fn lower_with_context(
         symbol_rewrites,
         receivers,
         written_receivers,
+        crate_frames,
         declared,
         hidden: _,
         instances: _,
@@ -1442,6 +1453,7 @@ pub(super) fn lower_with_context(
             function.this_name = receivers.get(&function.name).cloned();
         }
         function.this_parameter = written_receivers.get(&function.name).copied();
+        function.crate_frame = crate_frames.contains(&function.name);
         if let Some(name) = rewrites.get(&function.name)
             && name.as_str() != NATIVE_ONLY
         {
@@ -1496,6 +1508,14 @@ pub(super) fn lower_with_context(
         projection_requirements,
         closures: closures.into_boxed_slice(),
     })
+}
+
+/// Whether the item `key` names is a crate module's run from source: its
+/// module is a program module of a crate module (D1120.2), so its frame is
+/// no program frame (D1141.1).
+fn crate_frame(key: Option<&crate::item::Key>) -> bool {
+    key.and_then(|key| key.modules().first())
+        .is_some_and(|module| crate::package::crate_source::is_name(module))
 }
 
 pub(crate) struct Output {

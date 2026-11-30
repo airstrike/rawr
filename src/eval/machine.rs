@@ -143,6 +143,27 @@ enum Term {
 #[derive(Debug)]
 pub(crate) struct Unsupported(pub &'static str, pub Position);
 
+/// The hash of a body with `params` and the statements `body`, its slots
+/// and places left out: two generations' same text hash alike.
+fn hashed(params: &[crate::ImmutableString], body: &[Stmt]) -> u64 {
+    crate::types::position::unplaced(|| {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        params.hash(&mut hasher);
+        body.hash(&mut hasher);
+        hasher.finish()
+    })
+}
+
+/// The hash of `function`'s body as it is lowered, which a live frame's
+/// generation and the next compare (D1141.2).
+#[cfg(feature = "rust-import")]
+pub(crate) fn body_hash(function: &ScriptFuncDef) -> u64 {
+    let mut body = function.body.statements().to_vec();
+    body.iter_mut().for_each(forget_indices);
+    hashed(&function.params, &body)
+}
+
 /// Lower `function` when its body awaits. Its last parameter is the resume
 /// value: `()` to start, or a [`Frame`].
 pub(crate) fn lower(function: &mut ScriptFuncDef, frames: Frames) -> Result<(), Unsupported> {
@@ -159,13 +180,7 @@ pub(crate) fn lower(function: &mut ScriptFuncDef, frames: Frames) -> Result<(), 
     };
     let mut body = function.body.statements().to_vec();
     body.iter_mut().for_each(forget_indices);
-    let hash = crate::types::position::unplaced(|| {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        function.params.hash(&mut hasher);
-        body.hash(&mut hasher);
-        hasher.finish()
-    });
+    let hash = hashed(&function.params, &body);
     let output = builder.temporary();
     builder.push(Op::Let(output.clone(), unit_stmt()));
     builder.statements_into(body, Some(&output))?;

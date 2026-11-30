@@ -39,6 +39,10 @@ impl Engine {
             return Err(ERR::ErrorStackOverflow(pos).into());
         }
 
+        // Live while the call runs, for an admission's checks (D1141).
+        #[cfg(feature = "rust-import")]
+        let _frame = crate::future::frame(fn_def, args, global.level);
+
         #[cfg(feature = "debugging")]
         if !self.is_debugger_registered() && fn_def.body.is_empty() {
             return Ok(Dynamic::UNIT);

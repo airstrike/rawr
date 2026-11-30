@@ -1159,6 +1159,10 @@ enum Point {
     Sleep,
     /// The main thread between events.
     Idle,
+    /// A call from a crate frame run from source into the program while no
+    /// program frame is live but `main`'s.
+    #[cfg(feature = "rust-import")]
+    CrateCall,
 }
 
 impl Point {
@@ -1168,6 +1172,8 @@ impl Point {
             Self::Trampoline => "a trampoline",
             Self::Sleep => "a sleep",
             Self::Idle => "an idle main thread",
+            #[cfg(feature = "rust-import")]
+            Self::CrateCall => "a call from a crate frame into the program",
         }
     }
 }
@@ -1205,6 +1211,194 @@ impl Drop for Entry {
     fn drop(&mut self) {
         DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
     }
+}
+
+/// The script frames live on a thread past `main`'s own (D1141.1): how
+/// many the program writes, each of a crate module run from source by its
+/// function's name and arity, and of each frame, innermost last, whether
+/// a crate module's writes it.
+#[cfg(feature = "rust-import")]
+struct Frames {
+    program: usize,
+    crates: Vec<(crate::ImmutableString, usize)>,
+    kinds: Vec<bool>,
+}
+
+#[cfg(feature = "rust-import")]
+thread_local! {
+    /// This thread's live script frames past `main`'s own.
+    static FRAMES: RefCell<Frames> = const {
+        RefCell::new(Frames {
+            program: 0,
+            crates: Vec::new(),
+            kinds: Vec::new(),
+        })
+    };
+}
+
+/// A live script frame past `main`'s own, which ends as it drops
+/// ([`frame`]), with the program's callables it was given as a crate
+/// frame, which count as held while it lives (D1141.2).
+#[cfg(feature = "rust-import")]
+pub(crate) struct LiveFrame {
+    crate_frame: bool,
+    _kept: Vec<Arc<Held>>,
+    _other: Option<Other>,
+}
+
+/// The frame of a call of `function` with `arguments`, made at call depth
+/// `level`: `main`'s own frame, at depth 0, is none. A crate module's run
+/// from source is no program frame, and is kept by its name for the checks
+/// of an admission (D1141.1, D1141.2). A crate frame the program calls
+/// holds the callables of the program it is given, as native code that
+/// holds them does: each counts in [`kept`] while the frame lives, and in
+/// [`held`] when `main`'s own frame gave it (D553.5).
+#[cfg(feature = "rust-import")]
+pub(crate) fn frame(
+    function: &crate::ast::ScriptFuncDef,
+    arguments: &[&mut Dynamic],
+    level: usize,
+) -> Option<LiveFrame> {
+    if level == 0 {
+        return None;
+    }
+    let owner = owns();
+    let (called_by_program, called_by_main, crate_call, outermost_crate) =
+        FRAMES.with_borrow_mut(|frames| {
+            let by_crate = frames.kinds.last() == Some(&true);
+            let called = (
+                !by_crate,
+                frames.kinds.is_empty() && owner,
+                // A call from a crate frame into the program while no
+                // program frame is live but `main`'s (D1141.1).
+                by_crate && !function.crate_frame && frames.program == 0,
+                frames.kinds.is_empty() && function.crate_frame,
+            );
+            frames.kinds.push(function.crate_frame);
+            if function.crate_frame {
+                frames
+                    .crates
+                    .push((function.name.clone(), function.params.len()));
+            } else {
+                frames.program += 1;
+            }
+            called
+        });
+    if crate_call && outermost() {
+        admit_offered(Point::CrateCall);
+    }
+    // Another thread's outermost crate frame runs in its own generation,
+    // and one that outlives a save is a long-lived loop (D1141.4).
+    let other = (outermost_crate && !owner).then(|| Other::enter(&function.name));
+    let held = arguments
+        .iter()
+        .filter(|_| function.crate_frame && called_by_program)
+        .filter(|argument| argument.is::<item::Value>())
+        .collect::<Vec<_>>();
+    let program = if held.is_empty() { None } else { here() };
+    let kept = match program {
+        Some(program) => held
+            .into_iter()
+            .map(|argument| {
+                let kept = keep(&argument.clone_cast::<item::Value>(), &program);
+                // One `main`'s own frame gave is held as `main` gives it.
+                if called_by_main {
+                    crate::reload::live::live().held.push(Arc::downgrade(&kept));
+                }
+                kept
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    Some(LiveFrame {
+        crate_frame: function.crate_frame,
+        _kept: kept,
+        _other: other,
+    })
+}
+
+/// How many generations the owner thread admitted (D1141.4).
+#[cfg(feature = "rust-import")]
+static ADMITTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The outermost crate frames live on threads that don't own the program:
+/// each by its number and its function's name, with how many generations
+/// were admitted when it started.
+#[cfg(feature = "rust-import")]
+static OTHERS: Mutex<Vec<(u64, crate::ImmutableString, u64)>> = Mutex::new(Vec::new());
+
+/// The next number [`Other`] takes.
+#[cfg(feature = "rust-import")]
+static OTHER_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// An outermost crate frame live on a thread that doesn't own the program,
+/// held in [`OTHERS`] while it lives.
+#[cfg(feature = "rust-import")]
+struct Other(u64);
+
+#[cfg(feature = "rust-import")]
+impl Other {
+    fn enter(name: &crate::ImmutableString) -> Self {
+        let id = OTHER_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let started = ADMITTED.load(std::sync::atomic::Ordering::Acquire);
+        lock(&OTHERS).push((id, name.clone(), started));
+        Self(id)
+    }
+}
+
+#[cfg(feature = "rust-import")]
+impl Drop for Other {
+    fn drop(&mut self) {
+        lock(&OTHERS).retain(|(id, ..)| *id != self.0);
+    }
+}
+
+/// Note that the owner thread admitted a generation (D1141.4).
+#[cfg(feature = "rust-import")]
+pub(crate) fn admitted() {
+    ADMITTED.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
+/// The function of a crate frame on another thread that started before the
+/// generation admitted last and still runs: a loop that outlives a save,
+/// which the program restarts for (D1141.4). One that started since
+/// finishes in its own generation.
+#[cfg(feature = "rust-import")]
+pub(crate) fn outliving_other() -> Option<crate::ImmutableString> {
+    let admitted = ADMITTED.load(std::sync::atomic::Ordering::Acquire);
+    lock(&OTHERS)
+        .iter()
+        .find(|(_, _, started)| *started < admitted)
+        .map(|(_, name, _)| name.clone())
+}
+
+#[cfg(feature = "rust-import")]
+impl Drop for LiveFrame {
+    fn drop(&mut self) {
+        FRAMES.with_borrow_mut(|frames| {
+            frames.kinds.pop();
+            if self.crate_frame {
+                frames.crates.pop();
+            } else {
+                frames.program = frames.program.saturating_sub(1);
+            }
+        });
+    }
+}
+
+/// Whether every script frame live on this thread past `main`'s own is a
+/// crate module's run from source (D1141.1): no program frame is live but
+/// `main`'s.
+#[cfg(feature = "rust-import")]
+pub(crate) fn only_crate_frames() -> bool {
+    FRAMES.with_borrow(|frames| frames.program == 0)
+}
+
+/// Each crate module's function run from source whose frame is live on
+/// this thread, by its name and arity (D1141.2).
+#[cfg(feature = "rust-import")]
+pub(crate) fn crate_frames() -> Vec<(crate::ImmutableString, usize)> {
+    FRAMES.with_borrow(|frames| frames.crates.clone())
 }
 
 /// Whether this thread is outside every call from native code into script

@@ -3149,6 +3149,8 @@ impl Engine {
         params.shrink_to_fit();
 
         Ok(ScriptFuncDef {
+            // The lowering marks a crate module's (D1141.1).
+            crate_frame: false,
             name: self.get_interned_string(name),
             access,
             this_type,
@@ -3359,6 +3361,8 @@ impl Engine {
             machine: None,
             this_name: None,
             this_parameter: None,
+            // A closure's frame counts as the program's.
+            crate_frame: false,
         });
 
         // Define the function pointer
