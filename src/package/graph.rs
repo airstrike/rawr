@@ -178,7 +178,8 @@ struct CrateSourceRoot {
     prepared: bool,
     /// The crate module's path in the prepared set
     /// (`crate_source::Prepared::modules`), when the program module binds
-    /// any of its items.
+    /// any of its items, else a kept module's own path: the module whose
+    /// refusals a failure in it keeps (D1120.4).
     bound: Option<Box<[ImmutableString]>>,
     /// What the program module demands below its globs, read from its
     /// prepared form, whether it is prepared or runs from source.
@@ -1893,6 +1894,19 @@ impl<'a> Builder<'a> {
                     &path_dependencies,
                 );
                 let prepared = super::crate_source::prepared::prepared(&program, &linked);
+                // A runner binds the program its check bound, with that
+                // check's refusals, which its snapshot holds.
+                let prepared = match self.snapshot {
+                    Some(snapshot) => {
+                        super::crate_source::prepared::refused_as_checked(prepared, |directory| {
+                            snapshot.files_in(
+                                &std::fs::canonicalize(directory)
+                                    .unwrap_or_else(|_| directory.to_path_buf()),
+                            )
+                        })
+                    }
+                    None => prepared,
+                };
                 // Those its checks found, with what the instances they
                 // found include from source (D1130.1).
                 let modules = super::crate_source::modules_in(&rawr, &key);
@@ -2095,12 +2109,19 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
+            let from_source = index < kept || !reached.is_empty();
+            // The module whose refusals a check of this one keeps
+            // (D1120.4): its prepared module's, else a kept module's own
+            // path, as futures-util's `stream` keeps `pub use
+            // futures_core::stream::{BoxStream, LocalBoxStream};` and binds
+            // no prepared item.
+            let refusing = at.clone().or_else(|| from_source.then(|| path.clone()));
             opened.push((
                 path,
                 found,
                 text,
                 selected,
-                (index < kept || !reached.is_empty(), bound, at, reached),
+                (from_source, bound, at, refusing, reached),
             ));
         }
         if !opened.is_empty()
@@ -2119,7 +2140,7 @@ impl<'a> Builder<'a> {
             (package.name.clone(), package.root.clone())
         };
         let unreached = |_: &str| false;
-        for (path, found, text, selected, (kept, bound, at, included)) in opened {
+        for (path, found, text, selected, (kept, bound, at, refusing, included)) in opened {
             let included = |name: &str| included.contains(name);
             let reached: &dyn Fn(&str) -> bool = if kept { &included } else { &unreached };
             let imported = found
@@ -2173,7 +2194,9 @@ impl<'a> Builder<'a> {
             let selected =
                 super::crate_source::generic::without_refused_imports(&selected, &|import| {
                     prepared.refused_anywhere(import)
-                        || at.as_ref().is_some_and(|at| prepared.refused(at, import))
+                        || refusing
+                            .as_ref()
+                            .is_some_and(|module| prepared.refused(module, import))
                 });
             let selected = if kept {
                 selected
@@ -2251,7 +2274,7 @@ impl<'a> Builder<'a> {
                     mounted,
                     spelled: found.spelled,
                     prepared: !kept,
-                    bound: at,
+                    bound: refusing,
                     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
                     demand,
                     externs: found.externs.into_boxed_slice(),

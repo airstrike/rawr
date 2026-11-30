@@ -123,6 +123,19 @@ impl Snapshot {
             .map(|index| self.files[index].1.as_ref())
     }
 
+    /// Each file the snapshot holds in the directory `path`, with its text.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn files_in(&self, path: &Path) -> Vec<(&Path, &str)> {
+        let Ok(path) = normalize(path.to_path_buf()) else {
+            return Vec::new();
+        };
+        self.files
+            .iter()
+            .filter(|(file, _)| file.parent() == Some(path.as_path()))
+            .map(|(file, text)| (file.as_path(), text.as_ref()))
+            .collect()
+    }
+
     pub(crate) fn contains_directory(&self, path: &Path) -> bool {
         let Ok(path) = normalize(path.to_path_buf()) else {
             return false;

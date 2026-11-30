@@ -472,8 +472,21 @@ fn refusals_of(file: &Path, build: &str) -> std::path::PathBuf {
 
 /// `prepared` without the items its configuration's check refused, kept in
 /// `refusals` ([`refuse`]).
-fn without_refused(mut prepared: Prepared, refusals: std::path::PathBuf) -> Prepared {
-    if let Ok(text) = std::fs::read_to_string(&refusals) {
+fn without_refused(prepared: Prepared, refusals: std::path::PathBuf) -> Prepared {
+    let text = std::fs::read_to_string(&refusals).ok();
+    refused_by(prepared, refusals, text)
+}
+
+/// `prepared` without the items a check refused, `text` the refusals it
+/// read from `refusals`, none when it read none.
+fn refused_by(
+    mut prepared: Prepared,
+    refusals: std::path::PathBuf,
+    text: Option<String>,
+) -> Prepared {
+    prepared.refused.clear();
+    prepared.refused_text = None;
+    if let Some(text) = text {
         let refused = read(&text);
         for (module, names) in &refused.modules {
             if let Some(kept) = prepared.modules.get_mut(module) {
@@ -485,6 +498,39 @@ fn without_refused(mut prepared: Prepared, refusals: std::path::PathBuf) -> Prep
     }
     prepared.refusals = Some(refusals);
     prepared
+}
+
+/// `prepared` with the refusals of the check that made a snapshot, which
+/// `beside` gives as each file beside `prepared`'s own refusals, in place
+/// of its own build's (D1120.4): a runner's build of rawr is another build
+/// than the check's, and it binds the program as that check bound it.
+/// The check's file is the one of the same prepared set by any build.
+pub(crate) fn refused_as_checked<'s>(
+    prepared: Prepared,
+    beside: impl FnOnce(&Path) -> Vec<(&'s Path, &'s str)>,
+) -> Prepared {
+    let Some(own) = prepared.refusals.clone() else {
+        return prepared;
+    };
+    let Some(set) = own
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.split_once('.'))
+        .map(|(set, _)| format!("{set}."))
+    else {
+        return prepared;
+    };
+    let checked = own.parent().map(beside).and_then(|files| {
+        files.into_iter().find(|(path, _)| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&set) && name.ends_with(".refused"))
+        })
+    });
+    match checked {
+        Some((path, text)) => refused_by(prepared, path.to_path_buf(), Some(text.to_owned())),
+        None => prepared,
+    }
 }
 
 /// Keep in `refusals` each of `names`, items of the prepared module at
@@ -1085,5 +1131,34 @@ mod tests {
             ["Receipt", "Shell"]
         );
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A runner's build of rawr is another build than its check's, so it
+    /// binds the program with the refusals of the check its snapshot holds,
+    /// as the check bound it: a kept module's import the check refused is
+    /// gone from the runner's text too.
+    #[test]
+    fn a_runner_binds_with_the_refusals_of_its_programs_check() {
+        let directory = std::path::Path::new("/rawr-home/prepared");
+        let module = ["events".into(), "framed".into()];
+        let set = "events::framed\tFramed\n";
+        let own = super::refusals_of(&directory.join("set"), "4567");
+        let runner = super::without_refused(super::read(set), own);
+        assert!(!runner.refused(&module, "Framed"));
+        let checked = directory.join("set.0123.refused");
+        let other = directory.join("other.0123.refused");
+        let text = "events::framed\tFramed\nevents::framed\tuse parts::tally::Pinned;@40\n";
+        let refused = super::refused_as_checked(runner, |beside| {
+            assert_eq!(beside, directory);
+            vec![
+                (other.as_path(), "events::framed\tShown\n"),
+                (checked.as_path(), text),
+            ]
+        });
+        assert!(refused.refused(&module, "use parts::tally::Pinned;@40"));
+        assert!(!refused.refused(&module, "Shown"));
+        assert!(refused.modules[&module[..]].is_empty());
+        assert_eq!(refused.refused_text.as_deref(), Some(text));
+        assert_eq!(refused.refusals.as_deref(), Some(checked.as_path()));
     }
 }

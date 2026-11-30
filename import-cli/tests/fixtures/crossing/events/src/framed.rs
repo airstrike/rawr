@@ -4,6 +4,10 @@
 //! trait has a supertrait, as `Widget` has `widget::Meta`.
 
 pub use crate::edges::edged;
+// A re-export of an item rawr refuses, which nothing here uses, as
+// futures-util's `stream` writes `pub use futures_core::stream::{BoxStream,
+// LocalBoxStream};`: rustc lets it stand, and so does rawr.
+pub use parts::tally::{LocalPinned, Pinned};
 
 /// What a cell knows of itself whatever it shows.
 pub trait Meta {

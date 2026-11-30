@@ -12,3 +12,11 @@ pub fn tallied<T: std::fmt::Display>(items: &[T]) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+
+/// A pinned boxed iterator, as futures-core's `BoxStream` is a
+/// `Pin<Box<dyn Stream + Send>>` that futures-util's `stream` re-exports.
+/// rawr refuses it in a crate's signature.
+pub type Pinned<'a, T> = core::pin::Pin<Box<dyn Iterator<Item = T> + Send + 'a>>;
+
+/// [`Pinned`] without `Send`, as futures-core's `LocalBoxStream`.
+pub type LocalPinned<'a, T> = core::pin::Pin<Box<dyn Iterator<Item = T> + 'a>>;
