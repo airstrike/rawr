@@ -262,9 +262,20 @@ struct Resolver<'a> {
 
 /// Which unit failures a pass goes on past, and where it keeps them.
 type Tolerated<'a> = (
-    &'a dyn Fn(source::Id, &Error) -> bool,
+    &'a dyn Fn(source::Id, &Error, Passing) -> bool,
     &'a RefCell<Vec<Failure>>,
 );
+
+/// What a pass that goes on past a failure ([`resolve_tolerating`]) leaves
+/// out of its unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Passing {
+    /// The unit's types or items: what reads them fails with it.
+    Unit,
+    /// One path the unit names, as a re-export or a qualified call: the
+    /// unit's types and items stay.
+    Path,
+}
 
 impl Resolver<'_> {
     /// The program's own types and traits named `name`, where it is
@@ -347,7 +358,7 @@ pub(crate) fn resolve(graph: Graph, host: &host::Registry) -> Result<Program, Fa
 pub(crate) fn resolve_tolerating(
     graph: Graph,
     host: &host::Registry,
-    tolerated: &dyn Fn(source::Id, &Error) -> bool,
+    tolerated: &dyn Fn(source::Id, &Error, Passing) -> bool,
     others: &RefCell<Vec<Failure>>,
 ) -> Result<Program, Failure> {
     let mut resolver = Resolver::new(
@@ -1080,6 +1091,8 @@ impl<'a> Resolver<'a> {
         Ok(())
     }
 
+    /// A unit whose calls fail goes on past as its items do
+    /// ([`resolve_tolerating`]), so one pass finds every such unit.
     fn resolve_qualified_calls(&self) -> Result<ResolvedQualifiedCalls, Failure> {
         let mut resolved = ResolvedQualifiedCalls::default();
         for unit in &self.units {
@@ -1088,7 +1101,14 @@ impl<'a> Resolver<'a> {
                 kept::Unit::calls,
                 |_| true,
                 || self.unit_qualified_calls(unit),
-            )?;
+            );
+            let found = match found {
+                Ok(found) => found,
+                Err(failure) => {
+                    self.go_past(failure, Passing::Path)?;
+                    continue;
+                }
+            };
             resolved.functions.extend(found.functions);
             resolved.owners.extend(found.owners);
             resolved.aliases.extend(found.aliases);
@@ -1371,15 +1391,19 @@ impl<'a> Resolver<'a> {
             if context.source != self.entry_source
                 && let Some(position) = statements
             {
-                self.go_past(Failure {
-                    primary: context.source,
-                    secondary: None,
-                    error: Error::UnsupportedNominalSyntax {
-                        construct: "top-level executable statements outside the application entry"
-                            .into(),
-                        source: Span::new(position, position),
+                self.go_past(
+                    Failure {
+                        primary: context.source,
+                        secondary: None,
+                        error: Error::UnsupportedNominalSyntax {
+                            construct:
+                                "top-level executable statements outside the application entry"
+                                    .into(),
+                            source: Span::new(position, position),
+                        },
                     },
-                })?;
+                    Passing::Unit,
+                )?;
                 continue;
             }
 
@@ -1414,7 +1438,7 @@ impl<'a> Resolver<'a> {
             let resolved = match resolved {
                 Ok(resolved) => resolved,
                 Err(failure) => {
-                    self.go_past(failure)?;
+                    self.go_past(failure, Passing::Unit)?;
                     continue;
                 }
             };
@@ -1487,6 +1511,7 @@ impl<'a> Resolver<'a> {
                 if tolerated(
                     source::Id::from_index(failure.primary.index()),
                     &failure.error,
+                    Passing::Unit,
                 ) =>
             {
                 others.borrow_mut().push(unimported(failure));
@@ -1594,9 +1619,9 @@ impl<'a> Resolver<'a> {
 
     /// Keep `failure`, a unit's, when the pass goes on past it
     /// ([`resolve_tolerating`]), else fail with it.
-    fn go_past(&self, failure: Failure) -> Result<(), Failure> {
+    fn go_past(&self, failure: Failure, passing: Passing) -> Result<(), Failure> {
         match self.tolerated {
-            Some((tolerated, others)) if tolerated(failure.primary, &failure.error) => {
+            Some((tolerated, others)) if tolerated(failure.primary, &failure.error, passing) => {
                 others.borrow_mut().push(failure);
                 Ok(())
             }
@@ -1749,7 +1774,9 @@ impl<'a> Resolver<'a> {
                         error: restated,
                     };
                     match self.tolerated {
-                        Some((tolerated, others)) if tolerated(failure.primary, &failure.error) => {
+                        Some((tolerated, others))
+                            if tolerated(failure.primary, &failure.error, Passing::Unit) =>
+                        {
                             if let Some(capture) = self.native.as_deref() {
                                 capture.restate(
                                     program::source::Id::from_index(context.source.index()),
@@ -2047,9 +2074,16 @@ impl<'a> Resolver<'a> {
         })
     }
 
+    /// A re-export that fails goes on past as a unit does
+    /// ([`resolve_tolerating`]), so one pass finds every one that fails,
+    /// as rustc's E0432 marks each.
     fn validate_exports(&self) -> Result<(), Failure> {
         for (address, export) in self.tables.exports() {
-            self.validated(address, export, || self.validate_export(address, export))?;
+            if let Err(failure) =
+                self.validated(address, export, || self.validate_export(address, export))
+            {
+                self.go_past(failure, Passing::Path)?;
+            }
         }
         Ok(())
     }
@@ -6673,8 +6707,9 @@ mod tests {
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
         let others = RefCell::new(Vec::new());
-        let tolerated =
-            |source: super::source::Id, _: &super::Error| modules.contains(&source.index());
+        let tolerated = |source: super::source::Id, _: &super::Error, _: super::Passing| {
+            modules.contains(&source.index())
+        };
         let Err(first) =
             super::resolve_tolerating(graph, &engine.host_registry, &tolerated, &others)
         else {
@@ -6718,13 +6753,122 @@ mod tests {
             .position(|source| source.path().ends_with("left.rs"))
             .unwrap();
         let others = RefCell::new(Vec::new());
-        let tolerated = |source: super::source::Id, _: &super::Error| source.index() == left;
+        let tolerated =
+            |source: super::source::Id, _: &super::Error, _: super::Passing| source.index() == left;
         let Err(first) =
             super::resolve_tolerating(graph, &engine.host_registry, &tolerated, &others)
         else {
             panic!("`left.rs` fails");
         };
         assert_eq!(first.primary.index(), left, "{:?}", first.error);
+    }
+
+    /// The graph of `/pair` with `files` beside its manifest.
+    fn pair_graph(engine: &crate::Engine, files: &[(&str, &str)]) -> crate::package::Graph {
+        let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let files = std::iter::once(("/pair/Cargo.toml".into(), manifest.into()))
+            .chain(
+                files
+                    .iter()
+                    .map(|(path, text)| ((*path).into(), (*text).into())),
+            )
+            .collect();
+        let snapshot =
+            crate::package::snapshot::Snapshot::new("/pair/src/main.rs".into(), files).unwrap();
+        crate::package::Graph::load_snapshot(
+            engine,
+            &snapshot,
+            &mut crate::project::cargo::Answers::new(),
+        )
+        .unwrap()
+    }
+
+    /// A pass that goes on past a path keeps each re-export that misses,
+    /// not the first by name alone, so one check finds them all, as iced's
+    /// `pub use Length::{..}` and `pub use Alignment::Center` beside it.
+    #[test]
+    fn a_tolerating_pass_keeps_each_re_exports_miss() {
+        let engine = crate::Engine::new();
+        let graph = pair_graph(
+            &engine,
+            &[
+                (
+                    "/pair/src/main.rs",
+                    "// rawr\nmod kinds;\nmod shapes;\n\nfn main() {}\n",
+                ),
+                (
+                    "/pair/src/kinds.rs",
+                    "// rawr\npub use crate::shapes::Gone;\npub use crate::shapes::Missing;\n",
+                ),
+                ("/pair/src/shapes.rs", "// rawr\npub struct Here;\n"),
+            ],
+        );
+        let others = RefCell::new(Vec::new());
+        let tolerated = |_: super::source::Id, _: &super::Error, passing: super::Passing| {
+            passing == super::Passing::Path
+        };
+        let Err(first) =
+            super::resolve_tolerating(graph, &engine.host_registry, &tolerated, &others)
+        else {
+            panic!("both re-exports miss");
+        };
+        let missed = std::iter::once(&first)
+            .chain(others.borrow().iter())
+            .filter_map(|failure| match &failure.error {
+                super::Error::UnknownImport { path, .. } => Some(path.to_string()),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(
+            missed.iter().any(|path| path.ends_with("Gone"))
+                && missed.iter().any(|path| path.ends_with("Missing")),
+            "{missed:?} {:?}",
+            first.error
+        );
+    }
+
+    /// A pass that goes on past a path keeps each unit's qualified call
+    /// that misses, not the first unit's alone, as iced_core's `size` and
+    /// `gradient` each name a path rawr's check refuses.
+    #[test]
+    fn a_tolerating_pass_keeps_each_units_call_miss() {
+        let engine = crate::Engine::new();
+        let graph = pair_graph(
+            &engine,
+            &[
+                (
+                    "/pair/src/main.rs",
+                    "// rawr\nmod left;\nmod right;\n\nfn main() {\n    left::left();\n    right::right();\n}\n",
+                ),
+                ("/pair/src/left.rs", "// rawr\npub fn left() {\n    crate::gone::here::left();\n}\n"),
+                ("/pair/src/right.rs", "// rawr\npub fn right() {\n    crate::gone::here::right();\n}\n"),
+            ],
+        );
+        let sources = graph
+            .sources()
+            .iter()
+            .enumerate()
+            .filter(|(_, source)| !source.modules().is_empty())
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let others = RefCell::new(Vec::new());
+        let tolerated = |_: super::source::Id, _: &super::Error, passing: super::Passing| {
+            passing == super::Passing::Path
+        };
+        let Err(first) =
+            super::resolve_tolerating(graph, &engine.host_registry, &tolerated, &others)
+        else {
+            panic!("both calls miss");
+        };
+        let failed = std::iter::once(&first)
+            .chain(others.borrow().iter())
+            .map(|failure| failure.primary.index())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(
+            sources.iter().all(|source| failed.contains(source)),
+            "{failed:?} of {sources:?}: {:?}",
+            first.error
+        );
     }
 
     /// A whole-program phase goes on past each item it tolerates, each of
@@ -6758,7 +6902,7 @@ mod tests {
         )
         .unwrap();
         let others = RefCell::new(Vec::new());
-        let tolerated = |_: super::source::Id, error: &super::Error| {
+        let tolerated = |_: super::source::Id, error: &super::Error, _: super::Passing| {
             matches!(error, super::Error::UnknownMember { .. })
         };
         let Err(first) =

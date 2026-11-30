@@ -338,16 +338,22 @@ impl crate::Engine {
         let others = std::cell::RefCell::new(Vec::new());
         #[cfg(not(target_arch = "wasm32"))]
         let resolved = expanded.and_then(|()| {
-            let tolerated = |source: super::source::Id, error: &crate::resolve::Error| {
-                !matches!(
-                    error,
-                    crate::resolve::Error::MacroExpansionRequired { .. }
-                        | crate::resolve::Error::ImportedApplicationRequired { .. }
-                ) && crate_bindings.as_ref().is_some_and(|bindings| {
-                    !bindings.unbound.contains(&source.index())
-                        && bound_items(bindings, &sources, source.index(), error).is_some()
-                })
-            };
+            // A kept module's path goes on past too: its unit's types
+            // stay (`Passing::Path`).
+            let tolerated =
+                |source: super::source::Id,
+                 error: &crate::resolve::Error,
+                 passing: crate::resolve::package::Passing| {
+                    !matches!(
+                        error,
+                        crate::resolve::Error::MacroExpansionRequired { .. }
+                            | crate::resolve::Error::ImportedApplicationRequired { .. }
+                    ) && crate_bindings.as_ref().is_some_and(|bindings| {
+                        (passing == crate::resolve::package::Passing::Path
+                            || !bindings.unbound.contains(&source.index()))
+                            && bound_items(bindings, &sources, source.index(), error).is_some()
+                    })
+                };
             crate::resolve::package::resolve_tolerating(graph, &registry, &tolerated, &others)
         });
         #[cfg(target_arch = "wasm32")]
@@ -1436,8 +1442,25 @@ fn refused_bindings<'e>(
             );
         }
         eprintln!("rawr: the first refusal's error ({phase}): {}", first.1);
+        if let Some(line) = written_line(sources, first.0, first.1) {
+            eprintln!("rawr: the first refusal's line: {line}");
+        }
     }
     Some(super::Error::import(Error::PreparedRefused { count }))
+}
+
+/// The line of the source at its index of `sources` where `error` is,
+/// trimmed: a program module's text is rawr's, so its position alone
+/// says little.
+#[cfg(not(target_arch = "wasm32"))]
+fn written_line(
+    sources: &[diagnostic::Source],
+    source: usize,
+    error: &crate::resolve::Error,
+) -> Option<String> {
+    let line = error.primary_span().start().line()?;
+    let text = sources.get(source)?.text();
+    Some(text.lines().nth(line.checked_sub(1)?)?.trim().to_owned())
 }
 
 /// The path `error` misses that a demand may give, as `rust_miss` reads it.
