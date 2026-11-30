@@ -66,6 +66,7 @@ pub mod styled;
 pub mod tint;
 pub mod tinted;
 pub mod tuned;
+pub mod updated;
 pub mod viewed;
 pub mod visits;
 pub mod walks;
@@ -74,12 +75,26 @@ pub use made::*;
 /// The crate its frames' colors come from, by std's name, as iced_widget
 /// re-exports iced_core as `core`.
 pub use parts as core;
+pub use updated::updated;
 
 /// What `view` gives: a label borrowed from the state, and the message a
 /// press sends.
 pub struct Widget<'a, M> {
     label: &'a str,
     on_press: Option<M>,
+}
+
+/// Folds `messages` into a state made by `Default`, as `iced::run` makes
+/// its state with `State::default` (D1136) and names its update trait by
+/// the path `application::UpdateFn`.
+pub fn reduce<State, Message>(
+    update: impl updated::UpdateFn<State, Message> + 'static,
+    messages: Vec<Message>,
+) -> State
+where
+    State: Default + 'static,
+{
+    updated(State::default, update, messages)
 }
 
 /// A widget showing `text`.

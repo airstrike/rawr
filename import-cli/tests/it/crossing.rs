@@ -4540,6 +4540,31 @@ fn a_crate_generic_fn_polls_its_pinned_boxed_future_from_native_callbacks() {
     );
 }
 
+/// A crate root's generic fn run from source whose argument-position
+/// `impl` names a child module's trait by its path checks, as `iced::run`
+/// takes `impl application::UpdateFn<State, Message> + 'static`. The
+/// child has a program module of its own, and the registry's glob binds a
+/// module of its forwarders by the child's name. The declared child
+/// shadows that glob, as rustc's `mod` does, so the bound is the crate's
+/// trait, where it failed E0405 `cannot find trait UpdateFn`.
+#[test]
+fn a_crate_generic_fns_impl_argument_names_a_child_modules_trait_by_its_path() {
+    let root = lane(Some("reduced.rs"));
+    let run = crate::support::rawr_import()
+        .arg("check")
+        .arg(&*root)
+        .current_dir(&*root)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("RUSTFLAGS")
+        .env_remove("RAWR_VERBOSE")
+        .env("RAWR_HOME", crate::support::runtime_home())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{stderr}");
+    assert_eq!(cargo_printed(&root).trim_end(), "total 7, seen [\"one\"]");
+}
+
 /// A crate's private enum that a native type holds in a field keeps its
 /// wrapper, so the crate's generic code at the program's message, which
 /// sends one through a native channel, is refused at check, at that use,

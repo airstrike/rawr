@@ -1032,7 +1032,10 @@ impl<'a> Resolver<'a> {
                                 },
                             ));
                         }
-                        if self.tables.binds(&address) || found.contains_key(&address) {
+                        if self.tables.binds(&address)
+                            || found.contains_key(&address)
+                            || self.crate_source_declares_child(context, &name)
+                        {
                             continue;
                         }
                         let mut path = segments.to_vec();
@@ -2757,10 +2760,11 @@ impl<'a> Resolver<'a> {
                     .as_ref()
                     .map_or_else(|| target.namespace(), item::Import::namespace);
                 if glob(&parsed_items[index])
-                    && namespace
-                        .sides()
-                        .iter()
-                        .any(|side| bound.contains_key(&(name.text.clone(), *side)))
+                    && namespace.sides().iter().any(|side| {
+                        bound.contains_key(&(name.text.clone(), *side))
+                            || *side == item::Namespace::Type
+                                && self.crate_source_declares_child(context, &name.text)
+                    })
                 {
                     continue;
                 }
@@ -3421,6 +3425,16 @@ impl<'a> Resolver<'a> {
         }
         self.tables
             .crate_source_child(context.package, module, first, rest)
+    }
+
+    /// Whether the crate module whose program module `context` is declares
+    /// a module `name` (`crate_source_child`). The program module holds no
+    /// `mod` item for it, but the child binds the type namespace there as
+    /// its `mod` does in the crate, so it shadows a glob's name, as the
+    /// module of the child's forwarders that the registry's glob binds.
+    fn crate_source_declares_child(&self, context: &Context, name: &ImmutableString) -> bool {
+        self.crate_source_child(context, std::slice::from_ref(name))
+            .is_some()
     }
 
     /// The path a program module of a crate module starts at a crate the
