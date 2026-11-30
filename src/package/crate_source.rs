@@ -262,10 +262,19 @@ impl Prepared {
                 .iter()
                 .filter(|next| !seen.contains(*next))
             {
+                // The callee's module is that of its own name, where it
+                // runs: its inclusion names other modules' items too.
+                let own = own_name(callee);
                 let Some(module) = self
                     .included
                     .get(callee)
-                    .and_then(|callee| callee.names.first())
+                    .and_then(|inclusion| {
+                        inclusion
+                            .names
+                            .iter()
+                            .find(|(_, name)| name == own)
+                            .or_else(|| inclusion.names.first())
+                    })
                     .map(|(module, _)| module.clone())
                 else {
                     continue;
@@ -555,9 +564,12 @@ const KEPT: &str = "crate-source-modules";
 
 /// The file in [`KEPT`] that holds each record a check found, one a line:
 /// what found it ([`Cause`]), then the instance's [`seed`] and the
-/// program's path to its module, tab-separated.
+/// program's path to its module, tab-separated. Its name carries the
+/// format of the rule that makes a record, so a record of another rule is
+/// read as none and goes at the next write ([`keep_in`]). Format 1 records
+/// a callee's seed at its own name's module, not its inclusion's first.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const RECORDS: &str = "records";
+const RECORDS: &str = "records.1";
 
 /// The key of the program whose own sources are `sources`, each by its
 /// path and text: the modules a check finds are a function of it.
@@ -971,6 +983,13 @@ mod included_tests {
         edge("w|layout|positioned", "w::layout", "positioned", &[], &[]);
         edge("w|layout|_measured", "w::layout", "_measured", &[], &[]);
         edge("w|other|unsafe_read", "w::other", "unsafe_read", &[], &[]);
+        // A callee's inclusion names another module's item, first in sort
+        // order: its seed's module is still its own name's.
+        if let Some(positioned) = prepared.included.get_mut("w|layout|positioned") {
+            positioned
+                .names
+                .insert((module("w::align"), "Aligned".to_owned()));
+        }
         let container = module("w::container");
         let missed = module("w::text");
         let inclusions = prepared.included_for([
@@ -992,11 +1011,21 @@ mod included_tests {
         let natives = inclusions
             .natives
             .iter()
-            .map(|native| (native.frame.to_string(), native.name()))
+            .map(|native| {
+                (
+                    native.frame.to_string(),
+                    native.name(),
+                    native.module.clone(),
+                )
+            })
             .collect::<Vec<_>>();
         assert_eq!(
             natives,
-            [(super::name(&container).to_string(), "positioned")]
+            [(
+                super::name(&container).to_string(),
+                "positioned",
+                module("w::layout")
+            )]
         );
     }
 
