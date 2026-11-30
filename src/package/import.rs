@@ -5314,6 +5314,16 @@ impl Types {
                         Self::convert_charged(output, parameters)?,
                     ));
                 }
+                // std's `Cell`, `RefCell` or `Mutex`: rawr's cell of that
+                // kind, which an owned value moves into and out of
+                // (D1139.1).
+                if let Some(kind) =
+                    rawr_import::surface::identity::Definition::std_cell(definition.as_bytes())
+                    && converted.len() == 1
+                    && let Some(element) = converted.pop()
+                {
+                    return Ok(host::type_ref::Type::cell(kind, element));
+                }
                 // std's `PathBuf`, `io::Error` and the others Rawr's std
                 // holds as their Rust values: Rawr's std's own type.
                 if let Some(path) =

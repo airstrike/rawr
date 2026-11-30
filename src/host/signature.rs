@@ -795,6 +795,10 @@ fn same_input_type(
             left_kind == right_kind
                 && same_types(left, right, left_parameters, right_parameters, mappings)?
         }
+        (Shape::Cell(left_kind, left), Shape::Cell(right_kind, right)) => {
+            left_kind == right_kind
+                && same_input_type(left, right, left_parameters, right_parameters, mappings)?
+        }
         (Shape::Counted(left_arc, left), Shape::Counted(right_arc, right)) => {
             left_arc == right_arc
                 && same_input_type(left, right, left_parameters, right_parameters, mappings)?

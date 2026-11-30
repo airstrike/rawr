@@ -392,7 +392,9 @@ impl Package {
     /// The native callees of the included from-source items whose bodies
     /// `sources[index]` holds, by `index` (D1137.2): a crate module's file,
     /// whose program module is named by the module's program path even
-    /// where it is mounted in its parent's.
+    /// where it is mounted in its parent's. A file holds a source of each
+    /// inline module in it, so the source's own program module tells them
+    /// apart.
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(crate) fn crate_source_natives(
         &self,
@@ -405,7 +407,10 @@ impl Package {
                 let at = self
                     .crate_sources
                     .iter()
-                    .position(|(file, _)| file == source.path())?;
+                    .zip(&self.crate_source_roots)
+                    .position(|((file, _), root)| {
+                        file == source.path() && source.modules().contains(&root.module)
+                    })?;
                 let root = self.crate_source_roots.get(at)?;
                 let frame = super::crate_source::name(
                     &root.root.iter().chain(&root.path).collect::<Vec<_>>(),

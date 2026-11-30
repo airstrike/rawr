@@ -219,6 +219,13 @@ pub(crate) enum Shape {
     /// as `3` of `Buf<3>`.
     #[cfg(feature = "rust-import")]
     Constant(crate::ImmutableString),
+    /// std's `Cell`, `RefCell` or `Mutex`, by its name, of its value's
+    /// type: rawr's cell of that kind, which an owned value crosses into
+    /// and out of by move (D1139.1).
+    Cell(
+        #[cfg_attr(feature = "rust-import", serde(with = "crate::stored::text"))] Collection,
+        Box<Type>,
+    ),
 }
 
 /// The crate types a facade's items name: each it declares, with its
@@ -258,6 +265,7 @@ impl Type {
             | Shape::Boxed(element)
             | Shape::Counted(_, element)
             | Shape::JoinHandle(element)
+            | Shape::Cell(_, element)
             | Shape::Range(element)
             | Shape::RangeInclusive(element) => element.retained_bytes(),
             Shape::Result(ok, err) => ok
@@ -319,6 +327,7 @@ impl Type {
             Shape::Boxed(element) => Shape::Boxed(Box::new(element.try_clone()?)),
             Shape::Counted(arc, element) => Shape::Counted(*arc, Box::new(element.try_clone()?)),
             Shape::JoinHandle(element) => Shape::JoinHandle(Box::new(element.try_clone()?)),
+            Shape::Cell(kind, element) => Shape::Cell(kind, Box::new(element.try_clone()?)),
             Shape::Keyed(kind, members) => Shape::Keyed(
                 kind,
                 members
@@ -465,6 +474,13 @@ impl Type {
     #[must_use]
     pub fn join_handle(element: Self) -> Self {
         Self(Shape::JoinHandle(Box::new(element)))
+    }
+
+    /// Construct std's cell `kind` (`Cell`, `RefCell` or `Mutex`) of
+    /// `element`: rawr's cell of that kind (D1139.1).
+    #[must_use]
+    pub fn cell(kind: &'static str, element: Self) -> Self {
+        Self(Shape::Cell(kind, Box::new(element)))
     }
 
     /// Construct std's keyed collection `kind` of `members`, its key type
@@ -672,6 +688,10 @@ impl Type {
             Shape::JoinHandle(element) => Ok(Self::join_handle(
                 element.resolve(root, declared, parameters, item)?,
             )),
+            Shape::Cell(kind, element) => Ok(Self::cell(
+                kind,
+                element.resolve(root, declared, parameters, item)?,
+            )),
             Shape::Range(element) => Ok(Self::range(
                 element.resolve(root, declared, parameters, item)?,
             )),
@@ -808,6 +828,7 @@ impl Type {
             | Shape::Boxed(element)
             | Shape::Counted(_, element)
             | Shape::JoinHandle(element)
+            | Shape::Cell(_, element)
             | Shape::Range(element)
             | Shape::RangeInclusive(element) => {
                 element.resolve_imported(root, declared, parameters, item, allocation)?;
@@ -942,6 +963,7 @@ impl Type {
             | Shape::Boxed(element)
             | Shape::Counted(_, element)
             | Shape::JoinHandle(element)
+            | Shape::Cell(_, element)
             | Shape::RangeInclusive(element) => element.mentions_parameter(name),
             Shape::Result(ok, err) => ok.mentions_parameter(name) || err.mentions_parameter(name),
             Shape::Callable { input, output } | Shape::ImportedFunctionItem { input, output } => {
@@ -995,6 +1017,7 @@ impl Type {
             | Shape::Boxed(element)
             | Shape::Counted(_, element)
             | Shape::JoinHandle(element)
+            | Shape::Cell(_, element)
             | Shape::Range(element)
             | Shape::RangeInclusive(element) => {
                 element.collect_exports(exports);
@@ -1107,6 +1130,14 @@ impl crate::digest::Write for Type {
             }
             Shape::JoinHandle(element) => {
                 writer.tag(0x231e);
+                element.write(writer)?;
+            }
+            Shape::Cell(kind, element) => {
+                writer.tag(match *kind {
+                    "Cell" => 0x231f,
+                    "RefCell" => 0x2320,
+                    _ => 0x2338,
+                });
                 element.write(writer)?;
             }
             Shape::Keyed(kind, members) => {

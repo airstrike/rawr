@@ -1476,6 +1476,11 @@ fn host_type(
             convert(std::slice::from_ref(element.as_ref()), owner)?,
         ),
         Shape::Keyed(name, types) => path(name, Target::Builtin, convert(types, owner)?),
+        Shape::Cell(name, element) => path(
+            name,
+            Target::Builtin,
+            convert(std::slice::from_ref(element.as_ref()), owner)?,
+        ),
         // A `dyn Fn(A..) -> B` a crate's alias boxes, as iced_core's
         // `text::StyleFn<'a, Theme>` is `Box<dyn Fn(&Theme) -> Style +
         // 'a>`: the function type the program writes so, its inputs then

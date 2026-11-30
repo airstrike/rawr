@@ -2578,6 +2578,20 @@ impl<'a> Parser<'a> {
                     originating,
                 )?),
             ),
+            // std's `Cell`, `RefCell` or `Mutex` a crate's signature names
+            // owned: rawr's cell, which the value moves into and out of
+            // where it crosses (D1139.1).
+            Shape::Cell(name, element) => Ty::Cell(
+                CellKind::named(name),
+                Box::new(self.instantiate_host_type(
+                    element,
+                    parameters,
+                    operation,
+                    span,
+                    owner,
+                    originating,
+                )?),
+            ),
             // A crate's `JoinHandle<T>`: rawr's, which joins the crate's
             // thread (#1266).
             Shape::JoinHandle(element) => Ty::Thread(

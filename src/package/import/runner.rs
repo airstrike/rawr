@@ -181,6 +181,13 @@ fn semantic_type(
         let future = crate::future::facade::definition()?.export_type(path)?;
         return host::type_ref::Type::external(future, arguments).map(Some);
     }
+    // std's `Cell`, `RefCell` or `Mutex`: rawr's cell (D1139.1).
+    if let Some(kind) = Definition::std_cell(identity)
+        && arguments.len() == 1
+    {
+        let element = arguments.into_vec().remove(0);
+        return Ok(Some(host::type_ref::Type::cell(kind, element)));
+    }
     if let Some(path) = Definition::std_path(identity) {
         let std = crate::std_facade::definition().export_type(path)?;
         return host::type_ref::Type::external(std, arguments).map(Some);

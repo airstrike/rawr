@@ -125,7 +125,7 @@ impl Unrun {
 }
 
 /// Each std definition rawr represents, by its definition path.
-pub(crate) const BINDING: [(&[&str], Std); 30] = [
+pub(crate) const BINDING: [(&[&str], Std); 33] = [
     (&["alloc", "borrow", "Cow"], Std::Cow),
     (&["alloc", "boxed", "Box"], Std::Box),
     (
@@ -140,6 +140,20 @@ pub(crate) const BINDING: [(&[&str], Std); 30] = [
     (&["alloc", "string", "String"], Std::String),
     (&["alloc", "sync", "Arc"], Std::Counted { arc: true }),
     (&["alloc", "vec", "Vec"], Std::Vec),
+    (
+        &["core", "cell", "Cell"],
+        Std::Held {
+            path: "cell::Cell",
+            clone: true,
+        },
+    ),
+    (
+        &["core", "cell", "RefCell"],
+        Std::Held {
+            path: "cell::RefCell",
+            clone: true,
+        },
+    ),
     (&["core", "fmt", "Arguments"], Std::Arguments),
     (
         &["core", "io", "cursor", "Cursor"],
@@ -222,6 +236,13 @@ pub(crate) const BINDING: [(&[&str], Std); 30] = [
         },
     ),
     (
+        &["std", "sync", "poison", "mutex", "Mutex"],
+        Std::Held {
+            path: "sync::Mutex",
+            clone: false,
+        },
+    ),
+    (
         &["std", "thread", "join_handle", "JoinHandle"],
         Std::JoinHandle,
     ),
@@ -298,6 +319,23 @@ pub(crate) fn held() -> impl Iterator<Item = (&'static str, bool)> {
         Std::Held { path, clone } => Some((*path, *clone)),
         _ => None,
     })
+}
+
+/// std's cells among the held types, by their paths under `std`, and the
+/// name of rawr's cell each is (D1139.1): an owned one crosses by move
+/// into and out of rawr's cell of that kind, never as std's value.
+const CELLS: [(&str, &str); 3] = [
+    ("cell::Cell", "Cell"),
+    ("cell::RefCell", "RefCell"),
+    ("sync::Mutex", "Mutex"),
+];
+
+/// The name of rawr's cell the held type at `path` under `std` is, when it
+/// is one of std's cells.
+pub(crate) fn cell(path: &str) -> Option<&'static str> {
+    CELLS
+        .iter()
+        .find_map(|(held, kind)| (*held == path).then_some(*kind))
 }
 
 /// The held type a std definition at `path` is, itself or as its borrowed

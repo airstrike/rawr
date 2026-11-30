@@ -379,6 +379,7 @@ fn mentions(ty: &crate::host::type_ref::Type, name: &str) -> bool {
         | Shape::Boxed(element)
         | Shape::Counted(_, element)
         | Shape::JoinHandle(element)
+        | Shape::Cell(_, element)
         | Shape::RangeInclusive(element)
         | Shape::Reference {
             target: element, ..

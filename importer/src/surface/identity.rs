@@ -524,6 +524,13 @@ impl Definition {
         PROJECTED.held(bytes).map(|(path, _)| path)
     }
 
+    /// The name of rawr's cell (`Cell`, `RefCell` or `Mutex`) the std type
+    /// these bytes name is, when it is one of std's cells (D1139.1).
+    #[must_use]
+    pub fn std_cell(bytes: &[u8; 32]) -> Option<&'static str> {
+        Self::std_path(bytes).and_then(crate::classify::std_binding::cell)
+    }
+
     /// Whether these bytes name one of std's held types that is `Clone`,
     /// which Rawr holds as its own value as it holds a `String`.
     #[must_use]

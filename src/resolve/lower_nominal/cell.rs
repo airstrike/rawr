@@ -1056,3 +1056,112 @@ pub(crate) fn cell_lock(value: &Dynamic) -> Option<Dynamic> {
 pub(crate) fn is_cell(value: &Dynamic) -> bool {
     value.is::<Cell>()
 }
+
+/// The value an owned cell holds, moved out where it crosses into native
+/// code as std's cell (D1139.1). Valid Rust leaves no alias of a cell it
+/// moves, so the value is the cell's whole state. `None` when `value` is
+/// no cell, or a cell of another kind than `plain` and `mutex` name.
+fn moved(value: Dynamic, plain: bool, mutex: bool) -> Option<Dynamic> {
+    let cell = value.try_cast::<Cell>()?;
+    (cell.0.plain == plain && cell.0.lockers.is_some() == mutex).then(|| cell.0.value())
+}
+
+impl<T> crate::crossing::StdOf<T> for std::cell::Cell<T> {
+    fn take<E>(
+        value: Dynamic,
+        inner: impl FnOnce(Dynamic) -> Result<T, E>,
+    ) -> Option<Result<Self, E>> {
+        Some(inner(moved(value, true, false)?).map(Self::new))
+    }
+
+    fn give<E>(self, inner: impl FnOnce(T) -> Result<Dynamic, E>) -> Result<Dynamic, E> {
+        Ok(made(inner(self.into_inner())?, true))
+    }
+}
+
+impl<T> crate::crossing::StdOf<T> for std::cell::RefCell<T> {
+    fn take<E>(
+        value: Dynamic,
+        inner: impl FnOnce(Dynamic) -> Result<T, E>,
+    ) -> Option<Result<Self, E>> {
+        Some(inner(moved(value, false, false)?).map(Self::new))
+    }
+
+    fn give<E>(self, inner: impl FnOnce(T) -> Result<Dynamic, E>) -> Result<Dynamic, E> {
+        Ok(made(inner(self.into_inner())?, false))
+    }
+}
+
+impl<T> crate::crossing::StdOf<T> for std::sync::Mutex<T> {
+    fn take<E>(
+        value: Dynamic,
+        inner: impl FnOnce(Dynamic) -> Result<T, E>,
+    ) -> Option<Result<Self, E>> {
+        Some(inner(moved(value, false, true)?).map(Self::new))
+    }
+
+    fn give<E>(self, inner: impl FnOnce(T) -> Result<Dynamic, E>) -> Result<Dynamic, E> {
+        let value = self
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(mutex(inner(value)?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{made, moved, mutex};
+    use crate::crossing::StdOf;
+    use crate::Dynamic;
+
+    /// An owned cell crosses into native code as std's own cell of its
+    /// value, and comes back as rawr's of the same kind (D1139.1). A cell
+    /// of another kind is none of std's.
+    #[test]
+    fn an_owned_cell_moves_into_and_out_of_stds_cell_of_its_kind() {
+        let int = |value: Dynamic| value.as_int().map_err(drop);
+        let cell =
+            <std::cell::Cell<i64> as StdOf<i64>>::take(made(Dynamic::from(3_i64), true), int)
+                .expect("a `Cell` is std's `Cell`")
+                .expect("its value is an integer");
+        assert_eq!(cell.get(), 3);
+        let back = cell
+            .give(|value| Ok::<_, ()>(Dynamic::from(value + 1)))
+            .unwrap();
+        assert_eq!(
+            moved(back, true, false).and_then(|v| v.as_int().ok()),
+            Some(4)
+        );
+
+        let refcell =
+            <std::cell::RefCell<i64> as StdOf<i64>>::take(made(Dynamic::from(5_i64), false), int)
+                .expect("a `RefCell` is std's `RefCell`")
+                .unwrap();
+        assert_eq!(*refcell.borrow(), 5);
+        let back = refcell
+            .give(|value| Ok::<_, ()>(Dynamic::from(value)))
+            .unwrap();
+        assert_eq!(
+            moved(back, false, false).and_then(|v| v.as_int().ok()),
+            Some(5)
+        );
+
+        let locked = <std::sync::Mutex<i64> as StdOf<i64>>::take(mutex(Dynamic::from(7_i64)), int)
+            .expect("a `Mutex` is std's `Mutex`")
+            .unwrap();
+        assert_eq!(*locked.lock().unwrap(), 7);
+        let back = locked
+            .give(|value| Ok::<_, ()>(Dynamic::from(value)))
+            .unwrap();
+        assert_eq!(
+            moved(back, false, true).and_then(|v| v.as_int().ok()),
+            Some(7)
+        );
+
+        assert!(
+            <std::cell::Cell<i64> as StdOf<i64>>::take(made(Dynamic::from(1_i64), false), int)
+                .is_none()
+        );
+        assert!(<std::sync::Mutex<i64> as StdOf<i64>>::take(Dynamic::from(1_i64), int).is_none());
+    }
+}
