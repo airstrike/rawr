@@ -399,6 +399,12 @@ impl<B> crate::runner::Manifest<crate::runner::Built, B> {
         if let Some(table) = crate::cargo::toolchain::std_table() {
             command.env("RAWR_STD_TABLE", table);
         }
+        // The crates' indexes the owner's checks keep, which the runner's
+        // own rounds read (D1140.2) under the owner's lease of the format.
+        #[cfg(feature = "rustc-driver")]
+        if let Some(indexes) = crate::bindings::format::crate_indexes_here() {
+            command.env("RAWR_CRATE_INDEXES", indexes);
+        }
         // One preview rendered alone (`rawr mcp`'s `render_preview`).
         if let (Lifecycle::SnapshotCheck | Lifecycle::SnapshotUpdate, Some(selection)) =
             (process.lifecycle, std::env::var_os("RAWR_SNAPSHOT_ONLY"))

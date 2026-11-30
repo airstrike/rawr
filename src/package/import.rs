@@ -1165,12 +1165,13 @@ impl Rounds {
         let Some(program) = &self.program else {
             return false;
         };
-        // A runner has no store of the crates' indexes, which its home's
-        // protocol keys: it reads them from the crates' sources.
+        // The store of the crates' indexes the owner's checks keep, which
+        // the owner names as it spawns the runner. With none, the runner
+        // reads them from the crates' sources.
         let interpreted = super::crate_source::interpreted::of_uses(
             program,
             uncovered,
-            || None,
+            || std::env::var_os("RAWR_CRATE_INDEXES").map(std::path::PathBuf::from),
             |_| false,
             |_| false,
         );
