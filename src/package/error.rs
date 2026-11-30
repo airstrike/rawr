@@ -622,10 +622,18 @@ impl Error {
         self.report().unwrap_or_else(|error| {
             diagnostic::Report::error(
                 diagnostic::code::ENVIRONMENT_DIAGNOSTIC,
-                format!("cannot report the package's error: {error}"),
+                self.unplaced(&error),
             )
             .finish()
         })
+    }
+
+    /// What a report says when [`Self::report`] can't place this failure
+    /// at its source: the failure itself, then why it has no position, so
+    /// no failure is hidden behind its report's own.
+    #[must_use]
+    pub fn unplaced(&self, error: &diagnostic::Error) -> String {
+        format!("{self} (its position can't be shown: {error})")
     }
 }
 
@@ -731,6 +739,25 @@ mod tests {
         assert_eq!(
             report.notes().collect::<Vec<_>>(),
             vec!["generated diagnostic has no origin proof"]
+        );
+    }
+
+    #[test]
+    fn a_failure_its_source_cannot_place_still_says_what_failed() {
+        let sources = vec![Source::new("app/src/main.rs", "fn main() {}\n")
+            .expect("entry fixture has a stable identity")];
+        let error = ParseError(
+            Box::new(ParseErrorType::UnexpectedEOF),
+            Position::new(4, 30),
+            Default::default(),
+        );
+        let failure = Error::parse(sources, 0, error);
+
+        assert!(failure.report().is_err());
+        let message = failure.reported().to_string();
+        assert!(
+            message.contains(&failure.to_string()) && message.contains("4:30"),
+            "{message}"
         );
     }
 }
