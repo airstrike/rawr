@@ -650,12 +650,57 @@ fn prepare(
     )
 }
 
-/// [`prepare`], resolving the API `resolve` says.
+/// What one round of a preparation ends with: its runner's request, or
+/// the round to prepare again from the program loaded again.
+enum Round {
+    Prepared(Box<crate::Prepared>),
+    /// Prepare again, resolving the API this says.
+    Again(Resolve),
+}
+
+/// [`prepare`], resolving the API `resolve` says, round after round.
+///
+/// Each round ends before the next starts: a round's program, API and
+/// check are dropped first, so a start's rounds hold one round's at a
+/// time, not each round's until the last returns.
 #[allow(
     clippy::too_many_arguments,
     reason = "a preparation's target, attempt and owner's loans, with what it resolves"
 )]
 fn prepare_resolving(
+    build: rawr_cli::base::Build,
+    target: &rawr::project::Target,
+    mut graph: Option<rawr::package::Graph>,
+    revision: rawr_import::supervisor::Revision,
+    scope: &rawr_import::supervisor::snapshot::attempt::Scope,
+    mut resolve: Resolve,
+    cargo: &mut rawr_import::cargo::Lane,
+    mut kept: Option<&mut crate::Kept>,
+) -> Result<crate::Prepared, crate::Error> {
+    loop {
+        let round = prepare_round(
+            build,
+            target,
+            graph.take(),
+            revision,
+            scope,
+            resolve,
+            cargo,
+            kept.as_deref_mut(),
+        )?;
+        match round {
+            Round::Prepared(prepared) => return Ok(*prepared),
+            Round::Again(next) => resolve = next,
+        }
+    }
+}
+
+/// One round of [`prepare_resolving`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a preparation's target, attempt and owner's loans, with what it resolves"
+)]
+fn prepare_round(
     build: rawr_cli::base::Build,
     target: &rawr::project::Target,
     graph: Option<rawr::package::Graph>,
@@ -664,7 +709,7 @@ fn prepare_resolving(
     resolve: Resolve,
     cargo: &mut rawr_import::cargo::Lane,
     mut kept: Option<&mut crate::Kept>,
-) -> Result<crate::Prepared, crate::Error> {
+) -> Result<Round, crate::Error> {
     use crate::Error;
     // The program's parses, read from its cells and remembered: each round's
     // check loads the program again, and a demand changes none of its
@@ -938,7 +983,7 @@ fn prepare_resolving(
                     "rawr: the authoritative build wrote the calls of {written} crates whose cells were missing"
                 ),
             );
-            return prepare(build, target, None, revision, scope, cargo, kept);
+            return Ok(Round::Again(Resolve::Last));
         }
         if new_instances || new_bodies {
             instances_retried |= new_instances;
@@ -959,7 +1004,7 @@ fn prepare_resolving(
                 keep_calls(&graph, &retired.calls, Some(basis.clone()), cargo, &limits)?;
             }
             if retired.basis {
-                return prepare(build, target, None, revision, scope, cargo, kept);
+                return Ok(Round::Again(Resolve::Last));
             }
         }
         rawr_import::progress::phase("reading API");
@@ -1143,7 +1188,7 @@ fn prepare_resolving(
                         } else if !error.refuse_missed() && !refused {
                             return Err(Error::Rawr(error));
                         }
-                        return prepare(build, target, None, revision, scope, cargo, kept);
+                        return Ok(Round::Again(Resolve::Last));
                     }
                     // A round found crate generic instances the program runs
                     // from source (D1120.2): the next loads their modules,
@@ -1151,7 +1196,7 @@ fn prepare_resolving(
                     Err(rawr_import::checked::Evaluation::Transform(Error::Rawr(error)))
                         if error.crate_sources_grew() =>
                     {
-                        return prepare(build, target, None, revision, scope, cargo, kept);
+                        return Ok(Round::Again(Resolve::Last));
                     }
                     // rustc expands a crate's derive on a program type, and
                     // the expansion is program code (D740): kept beside its
@@ -1162,7 +1207,7 @@ fn prepare_resolving(
                         if !expand(&graph, &error, basis, cargo, &limits)? {
                             return Err(Error::Rawr(error));
                         }
-                        return prepare(build, target, None, revision, scope, cargo, kept);
+                        return Ok(Round::Again(Resolve::Last));
                     }
                     // So does a crate macro's call in a body (#1125): kept
                     // at the call's text, the next load reads it there. A
@@ -1182,7 +1227,7 @@ fn prepare_resolving(
                         if !expand_calls(&graph, &error, basis, cargo, &limits)? {
                             return Err(Error::Rawr(error));
                         }
-                        return prepare(build, target, None, revision, scope, cargo, kept);
+                        return Ok(Round::Again(Resolve::Last));
                     }
                     Err(rawr_import::checked::Evaluation::Transform(Error::Rawr(error)))
                         if error.rust_application().is_some() =>
@@ -1322,16 +1367,7 @@ fn prepare_resolving(
             if !last.kept().names(&request.build_request_key())
                 && resolved != crate::runner_demand::own(&crate_demand, &seed)
             {
-                return prepare_resolving(
-                    build,
-                    target,
-                    None,
-                    revision,
-                    scope,
-                    Resolve::Own,
-                    cargo,
-                    kept,
-                );
+                return Ok(Round::Again(Resolve::Own));
             }
             request
         }
@@ -1339,12 +1375,12 @@ fn prepare_resolving(
     };
     let native = crate::owner::resident::native_inputs(&project, request.watch());
     let inputs = rawr::reload::source::Inputs::from_graph(&source).with_native(&native);
-    Ok(
+    Ok(Round::Prepared(Box::new(
         crate::Prepared::new(request, transport, project, inputs, &graph, limits)
             .with_settlement(settlement)
             .with_uses(uses)
             .with_demand(resolved.into_boxed_slice()),
-    )
+    )))
 }
 
 #[cfg(test)]
