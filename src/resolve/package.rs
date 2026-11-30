@@ -6198,8 +6198,9 @@ enum Place {
 }
 
 /// Call `path` on each path of `item`'s signatures, with the place it is
-/// written in: its types, at any depth of their arguments, its generic
-/// bounds, an `impl Trait`'s and an impl's trait.
+/// written in: its types, at any depth of their arguments, an impl's
+/// associated types, its generic bounds, an `impl Trait`'s and an impl's
+/// trait.
 fn each_signature_path(
     item: &mut crate::item::Parsed,
     path: &impl Fn(&mut crate::item::type_ref::Path, Place),
@@ -6309,6 +6310,11 @@ fn each_signature_path(
             }
             for member in item.functions.iter_mut() {
                 function(member);
+            }
+            // An associated type is a signature's type, as iced's
+            // `type Executor = iced_futures::backend::default::Executor;`.
+            for (_, associated) in item.associated.iter_mut() {
+                ty(associated, path);
             }
         }
         crate::item::Parsed::Trait(item) => {

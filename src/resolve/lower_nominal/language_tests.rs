@@ -16731,6 +16731,31 @@ println!(\"{} {} {}\", run(runtime::window::Action::Open(7)),
     assert_eq!(printed(source), "7 0 shadowed\n");
 }
 
+/// An impl's associated type is a signature's type: a path through the
+/// parent's `use std::time;` is std's `time::Duration`, as rustc resolves
+/// it, and iced's `type Executor = iced_futures::backend::default::Executor;`
+/// starts at its crate's extern prelude.
+#[test]
+fn an_impls_associated_type_resolves_as_a_signatures_type() {
+    let source = "use std::time;
+mod inner {
+    pub struct Count(pub u32);
+    impl Iterator for Count {
+        type Item = super::time::Duration;
+        fn next(&mut self) -> Option<Self::Item> {
+            if self.0 == 0 {
+                return None;
+            }
+            self.0 -= 1;
+            Some(super::time::Duration::from_millis(5))
+        }
+    }
+}
+println!(\"{}\", inner::Count(2).count());
+";
+    assert_eq!(printed(source), "2\n");
+}
+
 /// harfrust's `<() as Pick<8>>::T`: a qualified path's self type is `()`
 /// or a tuple. It parses, and its projection is refused as one on a type
 /// that is no parameter or script type, not as a syntax error.
