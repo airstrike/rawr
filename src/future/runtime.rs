@@ -953,6 +953,19 @@ pub trait Remote: crate::func::SendSync {
         None
     }
 
+    /// `lhs`'s `partial_cmp` of `rhs`, or with `total` its `cmp`, by their
+    /// script type's own `PartialOrd` or `Ord` when the program wrote one,
+    /// and else as a derived one orders them. `Ok(None)` when unordered.
+    fn compare(
+        &self,
+        lhs: &Dynamic,
+        rhs: &Dynamic,
+        total: bool,
+    ) -> Option<RawrResultOf<Option<std::cmp::Ordering>>> {
+        let _ = (lhs, rhs, total);
+        None
+    }
+
     /// `value`'s text as its script type's own `Display` writes it; `None`
     /// when the type has none.
     fn display(&self, value: &Dynamic) -> Option<RawrResultOf<String>> {
@@ -1633,6 +1646,16 @@ pub(crate) fn debug(value: &Dynamic) -> Option<String> {
 /// they belong to.
 pub(crate) fn equal(lhs: &Dynamic, rhs: &Dynamic) -> Option<RawrResultOf<bool>> {
     published()?.equal(lhs, rhs)
+}
+
+/// `lhs`'s `partial_cmp` of `rhs`, or with `total` its `cmp`, by their
+/// script type's `PartialOrd` or `Ord`, through the program they belong to.
+pub(crate) fn compare(
+    lhs: &Dynamic,
+    rhs: &Dynamic,
+    total: bool,
+) -> Option<RawrResultOf<Option<std::cmp::Ordering>>> {
+    published()?.compare(lhs, rhs, total)
 }
 
 /// Whether `value` is of the script type the runner names by `path`,

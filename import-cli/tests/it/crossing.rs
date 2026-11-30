@@ -1770,6 +1770,21 @@ fn a_crate_type_compares_with_a_number_through_std_provided_methods() {
     assert_eq!(rawr, "turn left\ntrue false false true false\ntrue false");
 }
 
+/// A crate's generic `largest` and `sorted_partially` at program types
+/// order them by the program's own `Ord` and `PartialOrd`, which the
+/// runner's class forwards (D1137.4): `Rank` orders backwards by hand and
+/// `Pair` derives its order. The output is `cargo run`'s.
+#[test]
+fn a_crate_generic_orders_program_values_by_the_programs_ord() {
+    let (rawr, cargo) = both_printed("ordered_class.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(
+        rawr,
+        "largest rank Some(Rank(1))\nsorted ranks [Rank(3), Rank(2), Rank(1)]\n\
+         largest pair Some(Pair(2, 'b'))\nsorted pairs [Pair(1, 'z'), Pair(2, 'a'), Pair(2, 'b')]"
+    );
+}
+
 /// iced's game_of_life: `translation + (cursor - start) * (1.0 / scaling)`
 /// on a generic `Point` with two `Sub` impls, `Sub<Point>` whose `Output`
 /// is a `Vector` and `Sub<Vector>` whose `Output` is `Self`. Each operator

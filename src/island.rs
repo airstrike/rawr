@@ -1583,6 +1583,38 @@ fn share(
     };
     let clones = methods("Clone::clone");
     let equals = methods("PartialEq::eq");
+    // `impl PartialOrd for T` is keyed by its `Rhs`, `T` itself
+    // (`PartialOrd<Rank>::partial_cmp`): an order with another type is no
+    // order of two values of `T`.
+    let partial_orders = authority
+        .items()
+        .filter(|item| item.kind() == item::Kind::Method)
+        .filter_map(|item| {
+            let owner = item.key().owner()?;
+            let rhs = item
+                .key()
+                .name()
+                .strip_prefix("PartialOrd")?
+                .strip_suffix("::partial_cmp")?;
+            let own = match owner {
+                type_def::Identity::Script(script) => {
+                    rhs.is_empty()
+                        || rhs
+                            .strip_prefix('<')
+                            .and_then(|rhs| rhs.strip_suffix('>'))
+                            .is_some_and(|rhs| {
+                                rhs == script.name()
+                                    || rhs
+                                        .strip_prefix(script.name())
+                                        .is_some_and(|rest| rest.starts_with('<'))
+                            })
+                }
+                type_def::Identity::Host(_) => rhs.is_empty(),
+            };
+            own.then(|| (owner.clone(), item.clone()))
+        })
+        .collect::<HashMap<_, _>>();
+    let orders = methods("Ord::cmp");
     let displays = methods("Display::fmt");
     let defaults = authority
         .items()
@@ -1631,6 +1663,8 @@ fn share(
         runtime,
         clones,
         equals,
+        partial_orders,
+        orders,
         displays,
         defaults,
         members,
@@ -2177,6 +2211,10 @@ struct Shared {
     clones: HashMap<type_def::Identity, item::Value>,
     /// Each script type's own `PartialEq::eq`.
     equals: HashMap<type_def::Identity, item::Value>,
+    /// Each script type's own `PartialOrd::partial_cmp`.
+    partial_orders: HashMap<type_def::Identity, item::Value>,
+    /// Each script type's own `Ord::cmp`.
+    orders: HashMap<type_def::Identity, item::Value>,
     /// Each script type's own `Display::fmt`.
     displays: HashMap<type_def::Identity, item::Value>,
     /// Each script type's own `impl Default`, by its path (D594).
@@ -2231,6 +2269,39 @@ impl crate::future::Remote for Shared {
                     equal
                         .as_bool()
                         .map_err(|actual| crate::future::error(format!("rawr: `eq` gave {actual}")))
+                }),
+        )
+    }
+
+    fn compare(
+        &self,
+        lhs: &Dynamic,
+        rhs: &Dynamic,
+        total: bool,
+    ) -> Option<crate::RawrResultOf<Option<std::cmp::Ordering>>> {
+        let identity = script_identity(lhs)?;
+        let own = if total {
+            self.orders.get(identity)
+        } else {
+            self.partial_orders.get(identity)
+        };
+        let Some(own) = own else {
+            return Some(Ok(self.authority.model().island_order(lhs, rhs)));
+        };
+        // An `Ordering` is its integer at runtime, and `partial_cmp` gives
+        // an `Option` of one.
+        let ordering = |order: &Dynamic| order.as_int().ok().map(|order| order.cmp(&0));
+        Some(
+            self.invoke(own, &mut [lhs.clone(), rhs.clone()])
+                .map(|order| {
+                    if total {
+                        ordering(&order)
+                    } else {
+                        crate::option::read(&order)
+                            .flatten()
+                            .as_ref()
+                            .and_then(ordering)
+                    }
                 }),
         )
     }

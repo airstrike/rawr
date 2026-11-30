@@ -28091,7 +28091,15 @@ const CLASS: &str = "crate::__RawrClass";
 /// as the class asks only these of it (`beyond_class`, D1137.4). It has no
 /// `Default` and no `Copy`, so a use that needs one runs from source
 /// (D1125.2(a), D1124.3).
-pub const CLASS_TRAITS: [&str; 5] = ["Clone", "Debug", "Display", "PartialEq", "Eq"];
+pub const CLASS_TRAITS: [&str; 7] = [
+    "Clone",
+    "Debug",
+    "Display",
+    "PartialEq",
+    "Eq",
+    "PartialOrd",
+    "Ord",
+];
 
 /// The class's impl of `trait_name`, one of [`CLASS_TRAITS`].
 fn class_impl(trait_name: &str) -> &'static str {
@@ -28136,6 +28144,34 @@ fn class_impl(trait_name: &str) -> &'static str {
         // A marker over `PartialEq`, which the check holds a program type
         // a native bound asks `Eq` of to having.
         "Eq" => "impl ::core::cmp::Eq for __RawrClass {}\n",
+        "PartialOrd" => {
+            "impl ::core::cmp::PartialOrd for __RawrClass {
+    /// Two values of two program types are never compared (D1125.5).
+    fn partial_cmp(&self, other: &Self) -> ::core::option::Option<::core::cmp::Ordering> {
+        assert!(
+            self.0.same_type(&other.0),
+            \"rawr: two values of two program types are compared\"
+        );
+        self.0.compare(&other.0, false)
+    }
+}
+"
+        }
+        "Ord" => {
+            "impl ::core::cmp::Ord for __RawrClass {
+    /// Two values of two program types are never compared (D1125.5).
+    fn cmp(&self, other: &Self) -> ::core::cmp::Ordering {
+        assert!(
+            self.0.same_type(&other.0),
+            \"rawr: two values of two program types are compared\"
+        );
+        self.0
+            .compare(&other.0, true)
+            .expect(\"rawr: a program value's `Ord` gave no order\")
+    }
+}
+"
+        }
         _ => "",
     }
 }

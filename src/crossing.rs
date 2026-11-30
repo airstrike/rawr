@@ -252,6 +252,25 @@ impl PartialEq for Proxy {
 }
 
 impl Proxy {
+    /// `partial_cmp` of the two values, or with `total` their `cmp`, by
+    /// their script type's own `PartialOrd` or `Ord` where the program
+    /// wrote one, and else as a derived one orders them (D1137.4).
+    ///
+    /// # Panics
+    ///
+    /// When no program runs, or the program's impl fails.
+    #[must_use]
+    pub fn compare(&self, other: &Self, total: bool) -> Option<std::cmp::Ordering> {
+        self.settle();
+        other.settle();
+        let (lhs, rhs) = (self.value.flatten_clone(), other.value.flatten_clone());
+        match crate::future::compare(&lhs, &rhs, total) {
+            Some(Ok(order)) => order,
+            Some(Err(error)) => panic!("{}", crate::future::message(&error)),
+            None => panic!("rawr: no program orders a program value"),
+        }
+    }
+
     /// The value's text as its script type's own `Display` writes it, as
     /// a runner's newtype's `Display` gives it, and else its `Debug` text.
     ///
