@@ -412,7 +412,7 @@ impl<'a> Parser<'a> {
         self.move_local(&mut future)?;
         // A crate value whose type is a future is awaited as the core's
         // future of its `Output`.
-        if self.task_output(&future.ty).is_none() {
+        if self.task_output(&future.ty).is_none() && self.future_bound(&future.ty).is_none() {
             future = self.core_future(future, &output, whole)?;
         }
         let mut source = origin::Fragment::plain(format!("{}(", crate::eval::machine::AWAIT));
@@ -440,6 +440,17 @@ impl<'a> Parser<'a> {
     pub(super) fn awaited_output(&mut self, ty: &Ty, span: Span) -> Result<Option<Ty>, Error> {
         if let Some(output) = self.task_output(ty) {
             return Ok(Some(output));
+        }
+        // A parameter std's `Future` bounds, as `F: Future<Output = T>`,
+        // gives the bound's `Output`. Its value is the core's future at run
+        // time, as every future is (D511.3).
+        if let Some(trait_name) = self.future_bound(ty) {
+            let projection = Ty::Projection(
+                Box::new(self.inference.resolve(ty)),
+                trait_name,
+                "Output".into(),
+            );
+            return Ok(Some(self.inference.resolve(&projection)));
         }
         #[cfg(feature = "rust-import")]
         if let Ty::Host { proof, arguments } = self.inference.resolve(ty)
@@ -477,6 +488,20 @@ impl<'a> Parser<'a> {
         #[cfg(not(feature = "rust-import"))]
         let _ = span;
         Ok(None)
+    }
+
+    /// The name std's `Future` bounds the generic parameter `ty` by, when it
+    /// does: `Future` of `F: Future<Output = T>` after `use
+    /// std::future::Future;`.
+    fn future_bound(&self, ty: &Ty) -> Option<ImmutableString> {
+        let parameter = self.inference.resolve(ty);
+        if !matches!(parameter, Ty::Param(..)) {
+            return None;
+        }
+        self.bound_traits(&parameter).into_iter().find(|name| {
+            self.std_trait(name)
+                && crate::resolve::std_trait::anywhere(name) == Some("core::future::future::Future")
+        })
     }
 
     /// The core's future of `value`, a crate value whose type is a future

@@ -306,6 +306,30 @@ fn a_future_bound_names_stds_future() {
     assert_eq!(block_on(future).unwrap().as_int().unwrap(), 15);
 }
 
+/// `.await` on a parameter std's `Future` bounds gives the bound's
+/// `Output`, as iced's `Task::perform` awaits its `impl Future`: a generic
+/// `F: Future<Output = T>`, an argument-position `impl Future` and a
+/// `where` bound, each with a program future.
+#[test]
+fn awaiting_a_future_bound_parameter_gives_its_output() {
+    let future = main_of(
+        r#"
+        use std::future::Future;
+        async fn doubled<F: Future<Output = i64>>(future: F) -> i64 { future.await * 2 }
+        async fn passed<T>(future: impl Future<Output = T>) -> T { future.await }
+        async fn added<F>(future: F, by: i64) -> i64 where F: Future<Output = i64> {
+            future.await + by
+        }
+        async fn seven() -> i64 { 7 }
+        #[tokio::main]
+        pub async fn main() -> i64 {
+            doubled(seven()).await + passed(seven()).await + added(seven(), 100).await
+        }
+        "#,
+    );
+    assert_eq!(block_on(future).unwrap().as_int().unwrap(), 128);
+}
+
 #[test]
 fn try_join_is_not_yet_in_a_program_without_iced() {
     let mut engine = Engine::new();
