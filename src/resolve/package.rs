@@ -5242,6 +5242,28 @@ impl<'a> Resolver<'a> {
             primary: context.source,
             ..failure
         };
+        // A program module of a crate module's generic items misses only
+        // what the crates hold, so its miss is asked for by the crate path
+        // the `use` spells, as `crate::futures::futures::channel::oneshot`
+        // in iced_runtime is through its `pub use iced_futures as futures;`
+        // and iced_futures's `pub use futures;`, never by the program's
+        // own spelling, which no demand gives.
+        if context
+            .namespace
+            .modules
+            .first()
+            .is_some_and(|module| crate::package::crate_source::is_name(module))
+            && let Some(spelled) = self.rust_spelling(context, path)
+        {
+            return Failure {
+                error: Error::UnknownImport {
+                    path: spelled.join("::").into(),
+                    reference,
+                    missing: Unresolved::Path,
+                },
+                ..failure
+            };
+        }
         let written = match tree {
             crate::item::UseTree::Path(prefix, _)
             | crate::item::UseTree::Group { prefix, .. }
