@@ -97,7 +97,9 @@ const APPENDED: &str = "\n// rawr: the module's own globs and bindings follow\n"
 /// as glam's `use core::arch::aarch64::*;`: `use` and its tree, written
 /// with no spaces. One that starts at a sysroot crate names the same in
 /// every module, so it is refused in each ([`without_refused_imports`]);
-/// any other only in its own, by its start.
+/// any other only in its own, by its start. A failure at one name of a
+/// group, as `LocalPinned` of `use parts::{LocalPinned, Pinned};`, refuses
+/// that name alone: the key adds where the name starts in the `use`.
 pub(crate) fn refused_import(text: &str, at: usize) -> Option<String> {
     use super::super::polyglot::Token;
     // A glob rawr appends after the module's text ([`APPENDED`]), as its
@@ -136,34 +138,107 @@ pub(crate) fn refused_import(text: &str, at: usize) -> Option<String> {
     ]
     .iter()
     .any(|start| tree.starts_with(start));
-    Some(if sysroot {
+    let whole = if sysroot {
         tree.to_owned()
     } else {
         format!("{tree}@{}", item.bytes.start)
+    };
+    // The innermost name of a group the failure is at.
+    let named = group_names(&tokens, &item.bytes)
+        .into_iter()
+        .filter(|name| name.contains(&at))
+        .min_by_key(|name| name.len());
+    Some(match named {
+        Some(name) => format!("{whole}#{}", name.start - item.bytes.start),
+        None => whole,
     })
 }
 
+/// The byte range of each name in a group of the `use` at `bytes`, by
+/// `tokens`: `B` and `C` of `use a::{B, c::C};`'s `c::C`, and `c::C` itself.
+fn group_names(
+    tokens: &[(super::super::polyglot::Token<'_>, usize)],
+    bytes: &std::ops::Range<usize>,
+) -> Vec<std::ops::Range<usize>> {
+    use super::super::polyglot::Token;
+    let mut names = Vec::new();
+    // Where the name open in each group so far starts.
+    let mut open: Vec<Option<usize>> = Vec::new();
+    let mut end = bytes.start;
+    for (token, at) in tokens.iter().filter(|(_, at)| bytes.contains(at)) {
+        match token {
+            Token::Punct(b'{') => open.push(None),
+            Token::Punct(b',') => {
+                if let Some(start) = open.last_mut().and_then(Option::take) {
+                    names.push(start..end);
+                }
+            }
+            Token::Punct(b'}') => {
+                if let Some(Some(start)) = open.pop() {
+                    names.push(start..end);
+                }
+            }
+            _ => {
+                if let Some(start @ None) = open.last_mut() {
+                    *start = Some(*at);
+                }
+            }
+        }
+        end = at
+            + match token {
+                Token::Ident(name, _) => name.len(),
+                Token::Punct(_) => 1,
+                Token::Str(text) => text.len() + 2,
+            };
+    }
+    names
+}
+
 /// `text` with each `use` blank, but its line breaks, that `refused` says
-/// rawr's check refused ([`refused_import`]): the module's bindings take
-/// their names from its other imports, and a binding that needed the
-/// refused one fails and is refused on its own.
+/// rawr's check refused ([`refused_import`]), and each refused name of a
+/// group blank with its comma: the module's bindings take their names from
+/// its other imports, and a binding that needed the refused one fails and
+/// is refused on its own.
 pub(crate) fn without_refused_imports(text: &str, refused: &dyn Fn(&str) -> bool) -> String {
     let tokens = super::super::polyglot::placed(text);
-    let mut kept = text.to_owned();
-    for item in super::super::polyglot::module_items(text, &tokens) {
-        if item.keyword != "use"
-            || !refused_import(text, item.bytes.start).is_some_and(|name| refused(&name))
-        {
-            continue;
-        }
-        let blank = text[item.bytes.clone()]
+    let blank = |kept: &mut String, bytes: std::ops::Range<usize>| {
+        let spaces = text[bytes.clone()]
             .chars()
             .map(|character| match character {
                 '\n' | '\r' => character.to_string(),
                 _ => " ".repeat(character.len_utf8()),
             })
             .collect::<String>();
-        kept.replace_range(item.bytes.clone(), &blank);
+        kept.replace_range(bytes, &spaces);
+    };
+    let mut kept = text.to_owned();
+    for item in super::super::polyglot::module_items(text, &tokens) {
+        if item.keyword != "use" {
+            continue;
+        }
+        if refused_import(text, item.bytes.start).is_some_and(|name| refused(&name)) {
+            blank(&mut kept, item.bytes.clone());
+            continue;
+        }
+        for name in group_names(&tokens, &item.bytes) {
+            if !refused_import(text, name.start).is_some_and(|key| refused(&key)) {
+                continue;
+            }
+            // The name and the comma after it, else the one before it.
+            let after = text[name.end..item.bytes.end]
+                .find(|character: char| !character.is_whitespace())
+                .map(|offset| name.end + offset)
+                .filter(|&at| text.as_bytes()[at] == b',');
+            let before = text[item.bytes.start..name.start]
+                .rfind(|character: char| !character.is_whitespace())
+                .map(|offset| item.bytes.start + offset)
+                .filter(|&at| text.as_bytes()[at] == b',');
+            match (after, before) {
+                (Some(comma), _) => blank(&mut kept, name.start..comma + 1),
+                (None, Some(comma)) => blank(&mut kept, comma..name.end),
+                (None, None) => blank(&mut kept, name),
+            }
+        }
     }
     kept
 }
@@ -283,6 +358,32 @@ mod tests {
         assert_eq!(
             kept.lines().map(str::trim).collect::<Vec<_>>(),
             ["", "use super::Near;", "pub struct V(u8);"]
+        );
+    }
+
+    /// A failure at one name of a `use` group refuses that name alone, as
+    /// rustc's E0432 is at it: the group's other names stay.
+    #[test]
+    fn a_refused_name_of_a_group_is_blank_alone() {
+        let text = "pub use parts::{LocalPinned, Pinned, tally::{Shown, Kept}};
+";
+        let at = |name: &str| text.find(name).expect("the name");
+        let local = super::refused_import(text, at("LocalPinned")).expect("a key");
+        assert_eq!(
+            local,
+            "use parts::{LocalPinned,Pinned,tally::{Shown,Kept}};@0#16"
+        );
+        let kept_name = super::refused_import(text, at("Kept")).expect("a key");
+        // The path before the group is the whole `use`'s.
+        assert_eq!(
+            super::refused_import(text, at("parts")).as_deref(),
+            Some("use parts::{LocalPinned,Pinned,tally::{Shown,Kept}};@0")
+        );
+        let kept = super::without_refused_imports(text, &|name| name == local || name == kept_name);
+        assert_eq!(kept.len(), text.len());
+        assert_eq!(
+            kept.split_whitespace().collect::<String>(),
+            "pubuseparts::{Pinned,tally::{Shown}};"
         );
     }
 
