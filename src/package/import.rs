@@ -1306,6 +1306,15 @@ fn failed_natives(
 ) -> Option<Vec<(Box<[ImmutableString]>, String)>> {
     let (_, natives) = natives.iter().find(|(index, _)| *index == source)?;
     let text = sources.get(source)?.text();
+    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+        let failure = format!("{error:?}");
+        eprintln!(
+            "rawr: a from-source body failed, so its native callees run from source: {}",
+            failure
+                .get(..failure.floor_char_boundary(600))
+                .unwrap_or(&failure)
+        );
+    }
     let span = error.primary_span();
     let written = if span.is_none() {
         Default::default()
@@ -5456,6 +5465,7 @@ impl Types {
                     .iter()
                     .map(|binding| ImmutableString::from(binding.name()))
                     .collect(),
+                object.auto().into(),
             ),
             Type::Unit => host::type_ref::Type::unit(),
             Type::Never => host::type_ref::Type::builtin(host::type_ref::Builtin::Never),

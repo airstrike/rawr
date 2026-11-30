@@ -588,7 +588,7 @@ impl<'a> Parser<'a> {
         });
         if let Some((trait_name, bindings, auto, concrete)) = unsizing {
             // `dyn Shape + Send` holds only what is `Send`.
-            if matches!(auto, ty::Auto::Written { send: true, .. })
+            if auto.sends()
                 && let Some(unsendable) = self.unsendable(&concrete, &|_| None)
             {
                 return Err(unsendable.error(&self.models, value.span, None));

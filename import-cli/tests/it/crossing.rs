@@ -4540,6 +4540,21 @@ fn a_crate_generic_fn_polls_its_pinned_boxed_future_from_native_callbacks() {
     );
 }
 
+/// A crate's generic code at the program's message pushes pinned boxed
+/// objects, `Pin<Box<dyn Source<Item = M> + Send>>`, into a crate's
+/// generic collection made by `Merged::new()`, as iced's `Task::batch`
+/// pushes its tasks' `BoxStream`s into futures's `SelectAll::new()`: the
+/// collection's type argument is the object at its binding, its auto trait
+/// and its pin (D1142.4), where it was refused as a crate's type argument.
+/// The output is `cargo run`'s.
+#[test]
+fn a_crate_generic_collection_holds_pinned_boxed_objects_at_the_programs_item() {
+    let root = lane(Some("batched.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "3 [Added(1), Noted(\"one\"), Idle, Added(2)]");
+}
+
 /// A crate root's generic fn run from source whose argument-position
 /// `impl` names a child module's trait by its path checks, as `iced::run`
 /// takes `impl application::UpdateFn<State, Message> + 'static`. The

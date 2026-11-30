@@ -20,7 +20,7 @@ pub use cached::Cached;
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-const SCHEMA: u32 = 94;
+const SCHEMA: u32 = 95;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -1186,7 +1186,8 @@ pub enum Type {
     Callable { input: Box<Type>, output: Box<Type> },
     /// A crate's trait object behind a pointer, of the trait `identity` at
     /// its type `arguments` (D872). The last `bound.len()` arguments are the
-    /// associated types it binds, by those names (D1142.4).
+    /// associated types it binds, by those names (D1142.4), and `auto` the
+    /// auto traits it names after its trait, as `Send` of `BoxStream`.
     Object {
         pointer: crate::classify::representability::object::Pointer,
         #[serde(with = "crate::hex")]
@@ -1194,6 +1195,8 @@ pub enum Type {
         arguments: Box<[Type]>,
         #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
         bound: Box<[Box<str>]>,
+        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        auto: Box<[crate::classify::representability::object::Auto]>,
     },
     /// An input `&T` or `&mut T` the call leases from the value's slot
     /// (D558.5).
@@ -4849,6 +4852,7 @@ fn ty(
                     .iter()
                     .map(|binding| Box::from(binding.name()))
                     .collect(),
+                auto: object.auto().into(),
             }
         }
         Source::Unit => Type::Unit,

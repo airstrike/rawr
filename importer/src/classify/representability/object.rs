@@ -53,7 +53,7 @@ impl Pointer {
 }
 
 /// An auto trait an object names beside its trait.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum Auto {
     Send,
     Sync,

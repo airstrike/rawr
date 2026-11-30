@@ -963,20 +963,77 @@ pub(super) enum Ty {
 }
 
 /// The auto traits a trait object's type writes after its trait: `Send`
-/// of `dyn Shape + Send`. An object a crate's signature or a program's
-/// item signature names, or one rawr makes for std, has them unknown, and
-/// is taken to have each.
+/// of `dyn Shape + Send`. An object a program's item signature names, or
+/// one rawr makes for std, has them unknown, and is taken to have each.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) enum Auto {
     Unknown,
-    Written { send: bool, sync: bool },
+    Written {
+        send: bool,
+        sync: bool,
+    },
+    /// A crate's object as a crate's signature names it: the auto traits
+    /// it writes, and whether its pointer pins it, as futures's
+    /// `BoxStream` is `Pin<Box<dyn Stream<Item = T> + Send>>` (D1142.2,
+    /// D1142.4). Its trait's supertraits aren't known here, so it is never
+    /// taken to be unsent.
+    Crate {
+        send: bool,
+        sync: bool,
+        pinned: bool,
+    },
 }
 
 impl Auto {
     /// Whether an object of the trait `trait_name` is known not to be
     /// `Send`: the program writes it without `+ Send`, and the trait has
     /// no `Send` supertrait.
+    /// The auto traits a crate's signature names after its object's
+    /// trait, and whether its pointer pins it.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn of_crate(
+        auto: &[rawr_import::classify::representability::object::Auto],
+        pinned: bool,
+    ) -> Self {
+        use rawr_import::classify::representability::object::Auto;
+        Self::Crate {
+            send: auto.contains(&Auto::Send),
+            sync: auto.contains(&Auto::Sync),
+            pinned,
+        }
+    }
+
+    /// Whether the object's type writes `+ Send`, so it holds only what
+    /// is `Send`.
+    pub(super) const fn sends(self) -> bool {
+        matches!(
+            self,
+            Self::Written { send: true, .. } | Self::Crate { send: true, .. }
+        )
+    }
+
+    /// Whether the object's pointer pins it (D1142.2).
+    #[cfg(feature = "rust-import")]
+    pub(super) const fn pinned(self) -> bool {
+        matches!(self, Self::Crate { pinned: true, .. })
+    }
+
+    /// The auto traits it names after its trait, as a crate's object
+    /// names them (D1142.4).
+    #[cfg(feature = "rust-import")]
+    pub(super) fn crate_auto(self) -> Vec<rawr_import::classify::representability::object::Auto> {
+        use rawr_import::classify::representability::object::Auto;
+        let (send, sync) = match self {
+            Self::Unknown => (false, false),
+            Self::Written { send, sync } | Self::Crate { send, sync, .. } => (send, sync),
+        };
+        [(send, Auto::Send), (sync, Auto::Sync)]
+            .into_iter()
+            .filter_map(|(named, auto)| named.then_some(auto))
+            .collect()
+    }
+
     pub(super) fn unsent(self, models: &Models, trait_name: &str) -> bool {
         matches!(self, Self::Written { send: false, .. })
             && !models.traits.get(trait_name).is_some_and(|(_, declared)| {
@@ -989,24 +1046,15 @@ impl Auto {
 
     /// ` + Send + Sync`, as rustc names the object after its trait.
     fn written(self) -> &'static str {
-        match self {
-            Self::Unknown
-            | Self::Written {
-                send: false,
-                sync: false,
-            } => "",
-            Self::Written {
-                send: true,
-                sync: false,
-            } => " + Send",
-            Self::Written {
-                send: false,
-                sync: true,
-            } => " + Sync",
-            Self::Written {
-                send: true,
-                sync: true,
-            } => " + Send + Sync",
+        let (send, sync) = match self {
+            Self::Unknown => (false, false),
+            Self::Written { send, sync } | Self::Crate { send, sync, .. } => (send, sync),
+        };
+        match (send, sync) {
+            (false, false) => "",
+            (true, false) => " + Send",
+            (false, true) => " + Sync",
+            (true, true) => " + Send + Sync",
         }
     }
 }
@@ -1300,11 +1348,20 @@ impl Ty {
                 )
                 .collect::<Vec<_>>();
             bindings.sort_by(|(a, _), (b, _)| a.cmp(b));
-            return Self::Dyn(
-                trait_name.into(),
-                bindings.into_boxed_slice(),
-                Auto::Unknown,
+            // A crate alias's object keeps its auto traits and its pin
+            // (D1142.4).
+            let marked = |mark| ty.dyn_marked(mark);
+            let (send, sync, pinned) = (
+                marked(type_ref::OBJECT_SEND),
+                marked(type_ref::OBJECT_SYNC),
+                marked(type_ref::OBJECT_PINNED),
             );
+            let auto = if send || sync || pinned {
+                Auto::Crate { send, sync, pinned }
+            } else {
+                Auto::Unknown
+            };
+            return Self::Dyn(trait_name.into(), bindings.into_boxed_slice(), auto);
         }
         if let Some((inputs, output)) = ty.fn_signature() {
             return Self::Fn {
@@ -2276,13 +2333,16 @@ pub(super) fn symbolic_input_type(ty: &type_ref::Type) -> Option<Ty> {
 /// Whether `ty` holds a generic parameter of the body being checked where
 /// a crate's item would take it as a type of its own, not as a script
 /// value: the parameter itself, or inside a crate type, a borrow, an
-/// `Option`, a `Result`, a tuple or a collection.
+/// `Option`, a `Result`, a tuple, a collection, or a crate object's
+/// binding, as `Item = M` of `Pin<Box<dyn Stream<Item = M>>>`.
 #[cfg(feature = "rust-import")]
 pub(super) fn reaches_param(ty: &Ty) -> bool {
     match ty {
         Ty::Param(..) => true,
+        Ty::Dyn(_, bindings, _) => bindings.iter().any(|(_, ty)| reaches_param(ty)),
         Ty::Reference { target, .. }
         | Ty::Boxed(target)
+        | Ty::Counted(_, target)
         | Ty::Range(target)
         | Ty::OpenRange(_, target)
         | Ty::InclusiveOf(target) => reaches_param(target),

@@ -282,6 +282,14 @@ pub(crate) enum Argument {
 /// which at runtime is the value itself.
 pub(crate) const DYN_PREFIX: &str = "dyn ";
 
+/// The marks a crate's object a crate alias names carries among its
+/// bindings, as futures's `BoxStream` is `Pin<Box<dyn Stream<Item = T> +
+/// Send>>`: `+ Send`, `+ Sync`, and the pin of its box (D1142.4). No
+/// associated type has such a name.
+pub(crate) const OBJECT_SEND: &str = "+Send";
+pub(crate) const OBJECT_SYNC: &str = "+Sync";
+pub(crate) const OBJECT_PINNED: &str = "+Pin";
+
 /// The builtin name of the unsized `str` a `&mut str` borrows.
 pub(crate) const UNSIZED_STR: &str = "str";
 
@@ -1594,13 +1602,15 @@ fn host_type(
         // T>` is `Pin<Box<dyn Stream<Item = T> + Send + 'a>>`: the object
         // the program writes so, behind its pointer, its bindings kept as
         // a written one's are (D1142). A pin is the pointer it pins, as a
-        // program's is.
+        // program's is, and its pin and auto traits are marks among the
+        // bindings, which a crate's type argument of it names (D1142.4).
         #[cfg(feature = "rust-import")]
         Shape::Object {
             pointer,
             identity,
             arguments: inner,
             bound,
+            auto,
         } => {
             use rawr_import::classify::representability::object::Pointer;
             let name = host.trait_name(identity)?;
@@ -1615,6 +1625,19 @@ fn host_type(
                     ))),
                     None => written.push(argument),
                 }
+            }
+            use rawr_import::classify::representability::object::Auto;
+            let marks = [
+                (auto.contains(&Auto::Send), OBJECT_SEND),
+                (auto.contains(&Auto::Sync), OBJECT_SYNC),
+                (*pointer == Pointer::Pinned, OBJECT_PINNED),
+            ];
+            for (_, mark) in marks.into_iter().filter(|(marked, _)| *marked) {
+                written.push(Argument::Type(path(
+                    &format!("{}{mark}", item::type_ref::BINDING_PREFIX),
+                    Target::Builtin,
+                    Box::new([Argument::Type(Type::Unit(span))]),
+                )));
             }
             let object = path(
                 &format!("{DYN_PREFIX}{name}"),
@@ -1652,6 +1675,12 @@ fn host_type(
         ),
         _ => return None,
     })
+}
+
+/// Whether a binding's `name` is a mark of a crate's object rather than
+/// an associated type (`OBJECT_SEND`).
+fn is_object_mark(name: &str) -> bool {
+    matches!(name, OBJECT_SEND | OBJECT_SYNC | OBJECT_PINNED)
 }
 
 /// `path` as std writes it when it names a crate's re-export of a std type,
@@ -2718,6 +2747,9 @@ impl Type {
             .filter_map(|argument| match argument {
                 Argument::Type(Type::Path(binding)) => {
                     let name = binding.name.strip_prefix(item::type_ref::BINDING_PREFIX)?;
+                    if is_object_mark(name) {
+                        return None;
+                    }
                     match &binding.arguments[..] {
                         [Argument::Type(ty)] => Some((ImmutableString::from(name), ty)),
                         _ => None,
@@ -2726,6 +2758,18 @@ impl Type {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Whether a trait object of a crate alias carries `mark`
+    /// (`OBJECT_SEND`, `OBJECT_SYNC` or `OBJECT_PINNED`).
+    pub(crate) fn dyn_marked(&self, mark: &str) -> bool {
+        let Type::Path(path) = self else {
+            return false;
+        };
+        path.arguments.iter().any(|argument| {
+            matches!(argument, Argument::Type(Type::Path(binding))
+                if binding.name.strip_prefix(item::type_ref::BINDING_PREFIX) == Some(mark))
+        })
     }
 
     /// The type arguments of a trait object's generic trait:

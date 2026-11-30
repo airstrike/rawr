@@ -381,9 +381,9 @@ pub(super) fn imported_surface_type(
         // A crate's trait object (D872): `dyn Trait` itself where a `&T`
         // takes it, as the `&dyn Trait` input a call reads as `&impl
         // Trait` is, and `Box<dyn Trait>`.
-        Ty::Dyn(name, bindings, _) if models.native_trait(name) => {
-            native_object(inference, models, name, bindings, operation, imported)?
-        }
+        Ty::Dyn(name, bindings, auto) if models.native_trait(name) => native_object(
+            inference, models, name, bindings, *auto, operation, imported,
+        )?,
         Ty::Boxed(inner) | Ty::Counted(_, inner)
             if matches!(inference.resolved_ref(inner),
                 Ty::Dyn(name, ..) if models.native_trait(name)) =>
@@ -393,7 +393,9 @@ pub(super) fn imported_surface_type(
             else {
                 return Err(unsupported_type_argument(ty.name(models), operation));
             };
-            Type::Object(Box::new(object.behind(owning_pointer(ty))))
+            Type::Object(Box::new(
+                object.behind(owning_pointer(ty, inference.resolved_ref(inner))),
+            ))
         }
         // A `Box<T>`: alloc's, which a crate's signature names (D711
         // step 5).
@@ -597,32 +599,51 @@ fn lends_object(inference: &Inference, models: &Models, target: &Ty) -> bool {
         Ty::Dyn(name, ..) if models.native_trait(name))
 }
 
-/// The pointer a crate's trait object owned by `ty`, a `Box`, `Rc` or
-/// `Arc` of it, is behind (#1304).
+/// The pointer a crate's trait object `object` owned by `ty`, a `Box`,
+/// `Rc` or `Arc` of it, is behind (#1304): a box that pins it, as
+/// futures's `BoxStream` does, is behind its pin (D1142.2).
 #[cfg(feature = "rust-import")]
-fn owning_pointer(ty: &Ty) -> rawr_import::classify::representability::object::Pointer {
+fn owning_pointer(
+    ty: &Ty,
+    object: &Ty,
+) -> rawr_import::classify::representability::object::Pointer {
     use rawr_import::classify::representability::object::Pointer;
     match ty {
         Ty::Counted(Counter::Rc, _) => Pointer::Rc,
         Ty::Counted(Counter::Arc, _) => Pointer::Arc,
+        _ if matches!(object, Ty::Dyn(_, _, auto) if auto.pinned()) => Pointer::Pinned,
         _ => Pointer::Boxed,
     }
 }
 
-/// `dyn Trait<..>` of the crate trait `name` with `bindings`, as a crate's
-/// type argument (D872): the trait by its identity, at its positional
-/// arguments. One that binds an associated type isn't one yet.
+/// The associated types an object's `bindings` bind by name, beside its
+/// trait's positional arguments (D1142.4).
+#[cfg(feature = "rust-import")]
+fn named_bindings(
+    bindings: &[(ImmutableString, Ty)],
+) -> impl Iterator<Item = &(ImmutableString, Ty)> {
+    bindings
+        .iter()
+        .filter(|(binding, _)| binding.parse::<usize>().is_err())
+}
+
+/// `dyn Trait<..> + auto` of the crate trait `name` with `bindings`, as a
+/// crate's type argument (D872): the trait by its identity, at its
+/// positional arguments, with the associated types it binds and its auto
+/// traits, which the plan's key names (D1142.4).
 #[cfg(feature = "rust-import")]
 fn native_object(
     inference: &Inference,
     models: &Models,
     name: &ImmutableString,
     bindings: &[(ImmutableString, Ty)],
+    auto: super::ty::Auto,
     operation: Span,
     imported: &mut ImportedContext<'_>,
 ) -> Result<rawr_import::classify::representability::convert::Type, Error> {
+    use rawr_import::classify::representability::object::Binding;
     let unsupported = || unsupported_type_argument(format!("dyn {name}").into(), operation);
-    let identity = native_object_identity(models, name, bindings).ok_or_else(unsupported)?;
+    let identity = native_object_identity(models, name).ok_or_else(unsupported)?;
     let positional = super::dyn_arguments(bindings);
     let mut arguments = imported.entries(positional.len())?;
     for argument in &positional {
@@ -630,41 +651,41 @@ fn native_object(
             inference, models, argument, operation, imported,
         )?);
     }
+    let mut named = imported.entries(bindings.len().saturating_sub(positional.len()))?;
+    for (binding, ty) in named_bindings(bindings) {
+        named.push(Binding::new(
+            binding.as_str().into(),
+            imported_surface_type(inference, models, ty, operation, imported)?,
+        ));
+    }
     Ok(shared_object(
         models,
         name,
         identity,
         arguments.into_boxed_slice(),
+        named,
+        auto.crate_auto(),
     ))
 }
 
-/// The identity of the crate trait `name` that an object of it with
-/// `bindings` names, when the object binds no associated type (D872).
+/// The identity of the crate trait `name` an object of it names (D872).
 #[cfg(feature = "rust-import")]
-fn native_object_identity(
-    models: &Models,
-    name: &str,
-    bindings: &[(ImmutableString, Ty)],
-) -> Option<[u8; 32]> {
-    if bindings
-        .iter()
-        .any(|(binding, _)| binding.parse::<usize>().is_err())
-    {
-        return None;
-    }
+fn native_object_identity(models: &Models, name: &str) -> Option<[u8; 32]> {
     let path = crate::host::path::Path::parse(name).ok()?;
     Some(models.host.trait_header(&path)?.identity)
 }
 
-/// `dyn Trait<arguments>` of the crate trait `identity` at `name`, where a
-/// `&T` takes it (D872), with the call a program's function fills it by
-/// (`object_call`).
+/// `dyn Trait<arguments, bindings> + auto` of the crate trait `identity`
+/// at `name`, where a `&T` takes it (D872), with the call a program's
+/// function fills it by (`object_call`).
 #[cfg(feature = "rust-import")]
 fn shared_object(
     models: &Models,
     name: &str,
     identity: [u8; 32],
     arguments: Box<[rawr_import::classify::representability::convert::Type]>,
+    bindings: Vec<rawr_import::classify::representability::object::Binding>,
+    auto: Vec<rawr_import::classify::representability::object::Auto>,
 ) -> rawr_import::classify::representability::convert::Type {
     use rawr_import::classify::representability::{convert, object};
     let call = object_call(models, name, &arguments);
@@ -673,8 +694,9 @@ fn shared_object(
             object::Pointer::Shared,
             rawr_import::surface::identity::Definition::authenticated(identity),
             arguments,
-            Vec::new(),
+            auto,
         )
+        .with_bindings(bindings)
         .with_call(call),
     ))
 }
@@ -1202,14 +1224,25 @@ pub(super) fn instance_surface_type(
                 .collect::<Option<_>>()?,
         },
         // A crate's trait object, as `imported_surface_type` has it (D872).
-        Ty::Dyn(name, bindings, _) if models.native_trait(name) => shared_object(
+        Ty::Dyn(name, bindings, auto) if models.native_trait(name) => shared_object(
             models,
             name,
-            native_object_identity(models, name, bindings)?,
+            native_object_identity(models, name)?,
             super::dyn_arguments(bindings)
                 .iter()
                 .map(|argument| instance_surface_type(inference, models, argument))
                 .collect::<Option<_>>()?,
+            named_bindings(bindings)
+                .map(|(binding, ty)| {
+                    Some(
+                        rawr_import::classify::representability::object::Binding::new(
+                            binding.as_str().into(),
+                            instance_surface_type(inference, models, ty)?,
+                        ),
+                    )
+                })
+                .collect::<Option<_>>()?,
+            auto.crate_auto(),
         ),
         Ty::Boxed(inner) | Ty::Counted(_, inner)
             if matches!(inference.resolved_ref(inner),
@@ -1218,7 +1251,9 @@ pub(super) fn instance_surface_type(
             let Type::Object(object) = instance_surface_type(inference, models, inner)? else {
                 return None;
             };
-            Type::Object(Box::new(object.behind(owning_pointer(ty))))
+            Type::Object(Box::new(
+                object.behind(owning_pointer(ty, inference.resolved_ref(inner))),
+            ))
         }
         Ty::Boxed(inner) => Type::Nominal {
             definition: rawr_import::surface::identity::Definition::boxed(),

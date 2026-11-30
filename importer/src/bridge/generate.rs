@@ -30635,6 +30635,10 @@ fn render_generic_arguments(
                     | convert::Type::Range(_)
                     | convert::Type::Borrowed { .. }
                     | convert::Type::Result(..) => concrete_type(ty),
+                    // An object that owns its value, which no argument may
+                    // fill, as `St` of futures's `SelectAll::new()` is its
+                    // `Pin<Box<dyn Stream<Item = T> + Send>>` (D1142.4).
+                    convert::Type::Object(object) if object.pointer().owns() => concrete_type(ty),
                     // In a type, which a scope family's declaration can't
                     // leave to inference: the `Vec` a crate's `&[T]`
                     // constant crosses as, as `pick_list(.., Backend::ALL,
@@ -30676,9 +30680,10 @@ fn render_generic_arguments(
                         | convert::Type::Sequence { .. }
                         | convert::Type::ConstArray { .. }
                         | convert::Type::Tuple(_) => concrete.as_deref().unwrap_or("_").as_bytes(),
-                        // A trait object, which Rust infers from the
-                        // argument it fills (D872).
-                        convert::Type::Object(_) => b"_",
+                        // A borrowed trait object, which Rust infers from
+                        // the argument it fills (D872); an owning one as
+                        // its type.
+                        convert::Type::Object(_) => concrete.as_deref().unwrap_or("_").as_bytes(),
                         // `&[u8]` or `&str`, as `Reader<&'a [u8]>` takes
                         // (D558 tier 1).
                         convert::Type::Borrowed { .. } if concrete.is_some() => {

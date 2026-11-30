@@ -1664,6 +1664,7 @@ pub(crate) fn ty(source: &facade::Type) -> Result<host::type_ref::Type, Error> {
             identity,
             arguments,
             bound,
+            auto,
         } => host::type_ref::Type::object(
             *pointer,
             *identity,
@@ -1672,6 +1673,7 @@ pub(crate) fn ty(source: &facade::Type) -> Result<host::type_ref::Type, Error> {
                 .iter()
                 .map(|name| crate::ImmutableString::from(&**name))
                 .collect(),
+            auto.clone(),
         ),
     })
 }

@@ -2520,6 +2520,7 @@ impl<'a> Parser<'a> {
                 identity,
                 arguments,
                 bound,
+                auto,
             } => {
                 let name = self.models.host.trait_name(identity).ok_or_else(|| {
                     unnamed_signature_type(operation, span, Some("a trait object's trait"))
@@ -2544,16 +2545,19 @@ impl<'a> Parser<'a> {
                         )?,
                     ));
                 }
+                use rawr_import::classify::representability::object::Pointer;
+                // Its auto traits and its pin, which a crate's type argument
+                // of it names (D1142.4).
                 let object = Box::new(Ty::Dyn(
                     name,
                     bindings.into_boxed_slice(),
-                    ty::Auto::Unknown,
+                    ty::Auto::of_crate(auto, *pointer == Pointer::Pinned),
                 ));
-                use rawr_import::classify::representability::object::Pointer;
                 match pointer {
                     // A stand-in is what no crate's signature names; it
                     // holds its value as a box does.
-                    // A pin is the pointer it pins, as a program's is.
+                    // A pin is the pointer it pins, as a program's is, with
+                    // its tag on the object.
                     Pointer::Boxed | Pointer::Pinned | Pointer::StandIn => Ty::Boxed(object),
                     Pointer::Rc => Ty::Counted(Counter::Rc, object),
                     Pointer::Arc => Ty::Counted(Counter::Arc, object),

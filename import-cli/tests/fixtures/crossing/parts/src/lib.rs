@@ -525,4 +525,5 @@ pub struct Pool;
 /// code `events`' generic code calls through `events`' re-export of it.
 pub mod channel;
 pub mod looping;
+pub mod merged;
 pub mod tally;
