@@ -4436,6 +4436,25 @@ fn a_crate_body_calls_a_generic_function_at_its_blocks_own_type() {
     assert_eq!(saved, "calm 2 on Pool\ndeep 1 on Pool\n");
 }
 
+/// A crate's generic type run from source at the program's message names
+/// a native alias of a pinned boxed object with an associated-type
+/// binding, `Pin<Box<dyn Source<Item = i64> + Send>>`, in its bound and its
+/// field, as iced_futures's subscription `Runner` names `EventStream`
+/// (D1142). Naming it is no use: the body holds native code's pin in
+/// place and hands it back to native code, which polls it. The start
+/// holds the generic at a number; the save runs it from source. The
+/// output is `cargo run`'s.
+#[test]
+fn a_crate_generic_type_holds_a_native_pinned_object_its_alias_names() {
+    let root = lane(Some("fed.rs"));
+    let saved = printed_then_saved(&root, "fed_messages.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        assert_eq!(rawr, "11\n");
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert_eq!(saved, "11\n12\n");
+}
+
 /// A crate type's generic method run from the crate's source whose bound
 /// names a crate trait by the single name the module's `use` binds
 /// (`use crate::framed::Shown;` then `&impl Shown`), as iced's

@@ -43,6 +43,10 @@ pub(crate) enum Std {
     Duration,
     /// std's `Instant`: rawr's own.
     Instant,
+    /// core's `Pin<P>`: held as its pointer `P` is, with a pin tag (D1142.2).
+    /// Of a `Box<dyn Trait>` it is the object behind a pinned box; of any
+    /// other pointer it is not run yet.
+    Pin,
     /// core's `task::Context<'a>`, lent `&mut`: the core future's context,
     /// whose waker native code is lent a `Context` of.
     Context,
@@ -125,7 +129,7 @@ impl Unrun {
 }
 
 /// Each std definition rawr represents, by its definition path.
-pub(crate) const BINDING: [(&[&str], Std); 33] = [
+pub(crate) const BINDING: [(&[&str], Std); 34] = [
     (&["alloc", "borrow", "Cow"], Std::Cow),
     (&["alloc", "boxed", "Box"], Std::Box),
     (
@@ -197,6 +201,7 @@ pub(crate) const BINDING: [(&[&str], Std); 33] = [
             clone: true,
         },
     ),
+    (&["core", "pin", "Pin"], Std::Pin),
     (&["core", "result", "Result"], Std::Result),
     (&["core", "task", "poll", "Poll"], Std::Poll),
     (&["core", "task", "wake", "Context"], Std::Context),

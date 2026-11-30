@@ -2506,14 +2506,21 @@ impl<'a> Parser<'a> {
                 pointer,
                 identity,
                 arguments,
+                bound,
             } => {
                 let name = self.models.host.trait_name(identity).ok_or_else(|| {
                     unnamed_signature_type(operation, span, Some("a trait object's trait"))
                 })?;
+                // Each argument by its position, then each associated type
+                // it binds by its name (D1142.4).
+                let positional = arguments.len().saturating_sub(bound.len());
                 let mut bindings = Vec::new();
                 for (position, argument) in arguments.iter().enumerate() {
                     bindings.push((
-                        ImmutableString::from(position.to_string()),
+                        position
+                            .checked_sub(positional)
+                            .and_then(|at| bound.get(at).cloned())
+                            .unwrap_or_else(|| ImmutableString::from(position.to_string())),
                         self.instantiate_host_type(
                             argument,
                             parameters,
@@ -2533,7 +2540,8 @@ impl<'a> Parser<'a> {
                 match pointer {
                     // A stand-in is what no crate's signature names; it
                     // holds its value as a box does.
-                    Pointer::Boxed | Pointer::StandIn => Ty::Boxed(object),
+                    // A pin is the pointer it pins, as a program's is.
+                    Pointer::Boxed | Pointer::Pinned | Pointer::StandIn => Ty::Boxed(object),
                     Pointer::Rc => Ty::Counted(Counter::Rc, object),
                     Pointer::Arc => Ty::Counted(Counter::Arc, object),
                     Pointer::Lasting | Pointer::Shared => Ty::Reference {

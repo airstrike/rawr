@@ -37,7 +37,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 344;
+const CLASSIFIER_VERSION: u32 = 345;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -12108,11 +12108,32 @@ impl<'graph> Context<'graph> {
         pointer: representability::object::Pointer,
         bounds: &[model::ObjectBound],
     ) -> Result<representability::convert::Type, Failure> {
-        use representability::object::{self, Auto, Object};
+        use representability::object::{self, Auto, Binding, Object};
         let rejected = || Failure::from(representability::reject::Kind::TraitObject);
         let mut principal = None;
         let mut auto = Vec::new();
+        let mut bindings = Vec::new();
         for bound in bounds {
+            // An associated type it binds, as `Item = Event` of
+            // `dyn Stream<Item = Event>` (D1142.4).
+            if let model::ObjectBound::ProjectionEquality {
+                associated,
+                arguments,
+                ty,
+            } = bound
+            {
+                let name = self
+                    .graph
+                    .definition_index(associated)
+                    .and_then(|index| self.graph.definition_at(index))
+                    .and_then(|definition| definition.display_path().last())
+                    .ok_or_else(rejected)?;
+                if !arguments.is_empty() {
+                    return Err(rejected());
+                }
+                bindings.push(Binding::new(name.into(), self.convert(ty)?));
+                continue;
+            }
             let model::ObjectBound::Trait(model::Bound::Trait {
                 trait_id,
                 arguments,
@@ -12170,6 +12191,7 @@ impl<'graph> Context<'graph> {
                 converted.into_boxed_slice(),
                 auto,
             )
+            .with_bindings(bindings)
             .with_call(call),
         )))
     }
@@ -12834,6 +12856,41 @@ impl<'graph> Context<'graph> {
                             )?,
                         )?]),
                     },
+                    // A `Pin<Box<dyn Trait>>` of a crate's trait, as
+                    // futures's `BoxStream` is: the box's object with a pin
+                    // tag, which native code made and pinned (D1142.2). An
+                    // early lifetime is `'static`, as a type argument's is
+                    // (D558 tier 0); a shorter one lives only where it is
+                    // lent (D1142.4).
+                    Some(Std::Pin)
+                        if let Some(model::Type::Definition {
+                            id: pointer,
+                            arguments: pointed,
+                        }) = std_binding::type_argument(arguments, 0)
+                            && self
+                                .graph
+                                .definition_index(pointer)
+                                .and_then(|index| self.graph.definition_at(index))
+                                .and_then(std_binding::of)
+                                == Some(Std::Box)
+                            && let Some(model::Type::TraitObject { bounds, lifetime }) =
+                                std_binding::type_argument(pointed, 0) =>
+                    {
+                        if !matches!(
+                            lifetime,
+                            model::Lifetime::Static | model::Lifetime::Early { .. }
+                        ) {
+                            return Err(representability::reject::Kind::TraitObject.into());
+                        }
+                        self.convert_object(representability::object::Pointer::Pinned, bounds)?
+                    }
+                    // A pin of any other pointer is not run yet.
+                    Some(Std::Pin) => {
+                        return Err(representability::reject::Kind::StdNotRun(
+                            std_binding::Unrun::Other,
+                        )
+                        .into())
+                    }
                     // An `Rc<dyn Trait>` or `Arc<dyn Trait>` of a crate's
                     // trait, as a `Box<dyn Trait>` is (#1304).
                     Some(Std::Counted { arc })

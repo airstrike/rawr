@@ -1807,6 +1807,7 @@ impl Framed {
                     Pointer::Arc => 4,
                     Pointer::StandIn => 5,
                     Pointer::Mutable => 6,
+                    Pointer::Pinned => 7,
                 });
                 self.bytes(object.principal().as_bytes());
                 self.count(object.auto().len());
@@ -1819,6 +1820,11 @@ impl Framed {
                 self.count(object.arguments().len());
                 for argument in object.arguments() {
                     self.converted_type(argument);
+                }
+                self.count(object.bindings().len());
+                for binding in object.bindings() {
+                    self.bytes(binding.name().as_bytes());
+                    self.converted_type(binding.ty());
                 }
             }
         }

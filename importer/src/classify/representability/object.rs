@@ -24,6 +24,11 @@ pub enum Pointer {
     Mutable,
     /// `Box<dyn Trait>`, which owns its value.
     Boxed,
+    /// `Pin<Box<dyn Trait>>`: a [`Pointer::Boxed`] with a pin tag, as
+    /// futures's `BoxStream` is (D1142.2). Native code makes and pins it;
+    /// the runner moves only the box, never its value, and never pins a
+    /// box again.
+    Pinned,
     /// `Rc<dyn Trait>`, which shares its value (#1304).
     Rc,
     /// `Arc<dyn Trait>`, which shares its value across threads (#1304).
@@ -40,7 +45,10 @@ impl Pointer {
     /// rather than borrowing it.
     #[must_use]
     pub const fn owns(self) -> bool {
-        matches!(self, Self::Boxed | Self::Rc | Self::Arc | Self::StandIn)
+        matches!(
+            self,
+            Self::Boxed | Self::Pinned | Self::Rc | Self::Arc | Self::StandIn
+        )
     }
 }
 
@@ -62,12 +70,42 @@ impl Auto {
     }
 }
 
-/// `dyn Trait<arguments> + auto` behind `pointer`.
+/// An associated type an object binds, as `Item = T` of `dyn Stream<Item =
+/// T>`: the associated type's name and the type it is.
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct Binding {
+    name: Box<str>,
+    ty: Type,
+}
+
+impl Binding {
+    #[must_use]
+    pub const fn new(name: Box<str>, ty: Type) -> Self {
+        Self { name, ty }
+    }
+
+    /// The associated type's name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The type it is bound to.
+    #[must_use]
+    pub const fn ty(&self) -> &Type {
+        &self.ty
+    }
+}
+
+/// `dyn Trait<arguments, bindings> + auto` behind `pointer`.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Object {
     pointer: Pointer,
     principal: crate::surface::identity::Definition,
     arguments: Box<[Type]>,
+    /// The associated types it binds, by name (D1142.4).
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    bindings: Box<[Binding]>,
     auto: Box<[Auto]>,
     /// What a program's function or closure fills the trait with, when the
     /// crate implements it for every callable of one signature, as iced's
@@ -267,8 +305,19 @@ impl Object {
             pointer,
             principal,
             arguments,
+            bindings: Box::default(),
             auto: auto.into_boxed_slice(),
             call: None,
+        }
+    }
+
+    /// This object, which binds `bindings`, in their names' order.
+    #[must_use]
+    pub fn with_bindings(self, mut bindings: Vec<Binding>) -> Self {
+        bindings.sort_unstable();
+        Self {
+            bindings: bindings.into_boxed_slice(),
+            ..self
         }
     }
 
@@ -310,6 +359,16 @@ impl Object {
                 .iter()
                 .map(&mut map)
                 .collect::<Result<_, _>>()?,
+            bindings: self
+                .bindings
+                .iter()
+                .map(|binding| {
+                    Ok(Binding {
+                        name: binding.name.clone(),
+                        ty: map(&binding.ty)?,
+                    })
+                })
+                .collect::<Result<_, _>>()?,
             auto: self.auto.clone(),
             call,
         })
@@ -332,6 +391,12 @@ impl Object {
         &self.arguments
     }
 
+    /// The associated types it binds, by name.
+    #[must_use]
+    pub fn bindings(&self) -> &[Binding] {
+        &self.bindings
+    }
+
     #[must_use]
     pub fn auto(&self) -> &[Auto] {
         &self.auto
@@ -343,14 +408,17 @@ impl Object {
         self.call.as_deref()
     }
 
-    /// Each type the object names: its trait's arguments, and the inputs
-    /// and output of its call.
+    /// Each type the object names: its trait's arguments, its bindings,
+    /// and the inputs and output of its call.
     pub fn types(&self) -> impl Iterator<Item = &Type> {
-        self.arguments.iter().chain(
-            self.call
-                .iter()
-                .flat_map(|call| call.inputs.iter().chain([&call.output])),
-        )
+        self.arguments
+            .iter()
+            .chain(self.bindings.iter().map(|binding| &binding.ty))
+            .chain(
+                self.call
+                    .iter()
+                    .flat_map(|call| call.inputs.iter().chain([&call.output])),
+            )
     }
 }
 

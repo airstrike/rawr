@@ -4933,14 +4933,19 @@ fn written(
                     .collect::<String>();
                 format!("#{prefix}")
             });
-            if !object.arguments().is_empty() {
-                name = format!("{name}<{}>", list(object.arguments()));
+            let mut arguments = object.arguments().iter().map(write).collect::<Vec<_>>();
+            for binding in object.bindings() {
+                arguments.push(format!("{} = {}", binding.name(), write(binding.ty())));
+            }
+            if !arguments.is_empty() {
+                name = format!("{name}<{}>", arguments.join(", "));
             }
             match object.pointer() {
                 Pointer::Lasting => format!("&'static dyn {name}"),
                 Pointer::Shared => format!("&dyn {name}"),
                 Pointer::Mutable => format!("&mut dyn {name}"),
                 Pointer::Boxed => format!("Box<dyn {name}>"),
+                Pointer::Pinned => format!("Pin<Box<dyn {name}>>"),
                 Pointer::Rc => format!("Rc<dyn {name}>"),
                 Pointer::Arc => format!("Arc<dyn {name}>"),
                 Pointer::StandIn => format!("impl {name}"),
@@ -5389,15 +5394,22 @@ impl Types {
         use representability::convert::{Builtin, Type};
         Ok(match ty {
             Type::Inferred => unreachable!("a crate item's signature names no inferred type"),
-            // A crate's trait object, named by its trait's identity (D872).
+            // A crate's trait object, named by its trait's identity (D872),
+            // its bindings after its arguments (D1142.4).
             Type::Object(object) => host::type_ref::Type::object(
                 object.pointer(),
                 *object.principal().as_bytes(),
                 object
                     .arguments()
                     .iter()
+                    .chain(object.bindings().iter().map(|binding| binding.ty()))
                     .map(|argument| Self::convert_charged(argument, parameters))
                     .collect::<Result<Box<[_]>, _>>()?,
+                object
+                    .bindings()
+                    .iter()
+                    .map(|binding| ImmutableString::from(binding.name()))
+                    .collect(),
             ),
             Type::Unit => host::type_ref::Type::unit(),
             Type::Never => host::type_ref::Type::builtin(host::type_ref::Builtin::Never),

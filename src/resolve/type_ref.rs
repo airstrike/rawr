@@ -329,6 +329,19 @@ pub(super) fn resolve(
             if super::std_phantom(&written) {
                 return Ok(Type::Unit(path.span));
             }
+            // `Pin<P>` that crate code names where a runner holds native
+            // values, as futures's `BoxStream` is `Pin<Box<dyn Stream ..>>`:
+            // the pointer it pins, as a body's `Pin` is. Naming it is no
+            // use; an operation rawr can't run through it is refused where
+            // it is used (D1142.3). With no runner it stays not-yet.
+            #[cfg(feature = "rust-import")]
+            if native.is_some()
+                && super::std_pin(&written)
+                && let [.., last] = &path.segments[..]
+                && let [item::type_ref::Argument::Type(pointer)] = &last.arguments[..]
+            {
+                return resolve(pointer.clone(), types, host, native);
+            }
             // A bare `str`, as `AsRef<str>` writes it, is the text a `&str`
             // is: Rawr's `String` marked borrowed (`Type::is_str`).
             if written == "str"
@@ -1542,6 +1555,58 @@ fn host_type(
                 Target::Host { definition, owner },
                 inner,
             )
+        }
+        // A crate's trait object an alias names, as futures's `BoxStream<'a,
+        // T>` is `Pin<Box<dyn Stream<Item = T> + Send + 'a>>`: the object
+        // the program writes so, behind its pointer, its bindings kept as
+        // a written one's are (D1142). A pin is the pointer it pins, as a
+        // program's is.
+        #[cfg(feature = "rust-import")]
+        Shape::Object {
+            pointer,
+            identity,
+            arguments: inner,
+            bound,
+        } => {
+            use rawr_import::classify::representability::object::Pointer;
+            let name = host.trait_name(identity)?;
+            let positional = inner.len().checked_sub(bound.len())?;
+            let mut written = Vec::new();
+            for (at, argument) in convert(inner, owner)?.into_iter().enumerate() {
+                match at.checked_sub(positional).and_then(|at| bound.get(at)) {
+                    Some(binding) => written.push(Argument::Type(path(
+                        &format!("{}{binding}", item::type_ref::BINDING_PREFIX),
+                        Target::Builtin,
+                        Box::new([argument]),
+                    ))),
+                    None => written.push(argument),
+                }
+            }
+            let object = path(
+                &format!("{DYN_PREFIX}{name}"),
+                Target::Builtin,
+                written.into_boxed_slice(),
+            );
+            match pointer {
+                Pointer::Boxed | Pointer::Pinned | Pointer::StandIn => {
+                    path("Box", Target::Builtin, Box::new([Argument::Type(object)]))
+                }
+                Pointer::Rc | Pointer::Arc => path(
+                    if *pointer == Pointer::Arc {
+                        "Arc"
+                    } else {
+                        "Rc"
+                    },
+                    Target::Builtin,
+                    Box::new([Argument::Type(object)]),
+                ),
+                Pointer::Lasting | Pointer::Shared | Pointer::Mutable => Type::Reference {
+                    mutable: *pointer == Pointer::Mutable,
+                    lifetime: None,
+                    target: Box::new(object),
+                    span,
+                },
+            }
         }
         // A const argument's value, as `2` of objc2's `pub type
         // AllocFamily = MethodFamily<2>;`, as Rawr writes `MethodFamily<2>`.

@@ -1663,10 +1663,15 @@ pub(crate) fn ty(source: &facade::Type) -> Result<host::type_ref::Type, Error> {
             pointer,
             identity,
             arguments,
+            bound,
         } => host::type_ref::Type::object(
             *pointer,
             *identity,
             arguments.iter().map(ty).collect::<Result<_, _>>()?,
+            bound
+                .iter()
+                .map(|name| crate::ImmutableString::from(&**name))
+                .collect(),
         ),
     })
 }

@@ -20,7 +20,7 @@ pub use cached::Cached;
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-const SCHEMA: u32 = 93;
+const SCHEMA: u32 = 94;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -1185,12 +1185,15 @@ pub enum Type {
     /// one input (a tuple of several, or unit) and one output (D513.7 b).
     Callable { input: Box<Type>, output: Box<Type> },
     /// A crate's trait object behind a pointer, of the trait `identity` at
-    /// its type `arguments` (D872).
+    /// its type `arguments` (D872). The last `bound.len()` arguments are the
+    /// associated types it binds, by those names (D1142.4).
     Object {
         pointer: crate::classify::representability::object::Pointer,
         #[serde(with = "crate::hex")]
         identity: [u8; 32],
         arguments: Box<[Type]>,
+        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        bound: Box<[Box<str>]>,
     },
     /// An input `&T` or `&mut T` the call leases from the value's slot
     /// (D558.5).
@@ -4828,15 +4831,24 @@ fn ty(
         Source::Object(object) => {
             let mut arguments = Vec::new();
             arguments
-                .try_reserve_exact(object.arguments().len())
+                .try_reserve_exact(object.arguments().len() + object.bindings().len())
                 .map_err(|_| super::Error::Allocation)?;
-            for argument in object.arguments() {
+            for argument in object
+                .arguments()
+                .iter()
+                .chain(object.bindings().iter().map(|binding| binding.ty()))
+            {
                 arguments.push(ty(argument, parameters)?);
             }
             Type::Object {
                 pointer: object.pointer(),
                 identity: *object.principal().as_bytes(),
                 arguments: arguments.into_boxed_slice(),
+                bound: object
+                    .bindings()
+                    .iter()
+                    .map(|binding| Box::from(binding.name()))
+                    .collect(),
             }
         }
         Source::Unit => Type::Unit,

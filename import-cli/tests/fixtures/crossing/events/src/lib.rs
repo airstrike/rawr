@@ -20,6 +20,7 @@ pub mod custom;
 pub mod diverging;
 mod edges;
 pub mod elevated;
+pub mod fed;
 pub mod flags;
 pub mod fonts;
 pub mod framed;

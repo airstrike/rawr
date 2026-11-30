@@ -203,12 +203,15 @@ pub(crate) enum Shape {
     },
     /// A crate's trait object behind a pointer, as tracing's `Identifier`
     /// holds a `&'static dyn Callsite` (D872): of the trait `identity` at
-    /// its type `arguments`.
+    /// its type `arguments`. The last `bound.len()` arguments are the
+    /// associated types it binds, each by its name in `bound`, as `Item =
+    /// Event` of futures's `BoxStream` (D1142.4).
     #[cfg(feature = "rust-import")]
     Object {
         pointer: rawr_import::classify::representability::object::Pointer,
         identity: [u8; 32],
         arguments: Box<[Type]>,
+        bound: Box<[crate::ImmutableString]>,
     },
     External {
         export: Box<host::type_def::Export>,
@@ -357,10 +360,12 @@ impl Type {
                 pointer,
                 identity,
                 arguments,
+                bound,
             } => Shape::Object {
                 pointer: *pointer,
                 identity: *identity,
                 arguments: slice(arguments)?,
+                bound: bound.clone(),
             },
             Shape::Imported {
                 identity,
@@ -591,17 +596,20 @@ impl Type {
     }
 
     /// Construct a crate's trait object of the trait `identity` at
-    /// `arguments`, behind `pointer` (D872).
+    /// `arguments`, behind `pointer` (D872), whose last `bound.len()`
+    /// arguments are the associated types it binds by those names.
     #[cfg(feature = "rust-import")]
     pub(crate) fn object(
         pointer: rawr_import::classify::representability::object::Pointer,
         identity: [u8; 32],
         arguments: Box<[Self]>,
+        bound: Box<[crate::ImmutableString]>,
     ) -> Self {
         Self(Shape::Object {
             pointer,
             identity,
             arguments,
+            bound,
         })
     }
 
@@ -719,10 +727,12 @@ impl Type {
                 pointer,
                 identity,
                 arguments,
+                bound,
             } => Ok(Self::object(
                 *pointer,
                 *identity,
                 resolve_types(arguments, root, declared, parameters, item)?,
+                bound.clone(),
             )),
             Shape::Parameter(name) => {
                 if parameters
@@ -1226,6 +1236,7 @@ impl crate::digest::Write for Type {
                 pointer,
                 identity,
                 arguments,
+                bound,
             } => {
                 use rawr_import::classify::representability::object::Pointer;
                 writer.tag(match pointer {
@@ -1236,9 +1247,13 @@ impl crate::digest::Write for Type {
                     Pointer::Arc => 0x2365,
                     Pointer::StandIn => 0x2366,
                     Pointer::Mutable => 0x2367,
+                    Pointer::Pinned => 0x2368,
                 });
                 writer.bytes(identity);
                 write_slice(writer, arguments)?;
+                for name in bound {
+                    writer.text(name);
+                }
             }
             Shape::External { export, arguments } => {
                 writer.tag(0x2307);

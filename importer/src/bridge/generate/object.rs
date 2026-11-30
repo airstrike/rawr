@@ -360,7 +360,9 @@ fn trait_type(object: &Object) -> Option<String> {
 /// the program's value `inner` behind the owning pointer, or `None` when
 /// the trait has no stand-in or the pointer owns nothing.
 fn program_arm(object: &Object, rust: &str) -> Result<Option<String>, request::Error> {
-    if !object.pointer().owns() {
+    // A pin of a program's value waits for a program that makes one
+    // (D1142.6).
+    if !object.pointer().owns() || object.pointer() == Pointer::Pinned {
         return Ok(None);
     }
     let Some(name) = stand_in(object)? else {
@@ -430,12 +432,19 @@ fn object_type(object: &Object) -> Option<String> {
     text.push_str(
         &TYPE_PATHS.with_borrow(|paths| paths.get(object.principal().as_bytes()).cloned())?,
     );
-    if !object.arguments().is_empty() {
-        let arguments = object
-            .arguments()
-            .iter()
-            .map(concrete_type)
-            .collect::<Option<Vec<_>>>()?;
+    let mut arguments = object
+        .arguments()
+        .iter()
+        .map(concrete_type)
+        .collect::<Option<Vec<_>>>()?;
+    for binding in object.bindings() {
+        arguments.push(format!(
+            "{} = {}",
+            binding.name(),
+            concrete_type(binding.ty())?
+        ));
+    }
+    if !arguments.is_empty() {
         write!(text, "<{}>", arguments.join(", ")).ok()?;
     }
     for auto in object.auto() {
@@ -445,11 +454,13 @@ fn object_type(object: &Object) -> Option<String> {
 }
 
 /// The function that puts a value behind the owning pointer `pointer`, as
-/// `Box::new` does.
+/// `Box::new` does. A native value moved out of its slot is pinned where
+/// it is boxed, once (D1142.2).
 fn owner(pointer: Pointer) -> &'static str {
     match pointer {
         Pointer::Rc => "std::rc::Rc::new",
         Pointer::Arc => "std::sync::Arc::new",
+        Pointer::Pinned => "Box::pin",
         Pointer::Boxed
         | Pointer::Lasting
         | Pointer::Shared
@@ -470,6 +481,7 @@ pub(super) fn rust_type(object: &Object) -> Option<String> {
         Pointer::Shared => format!("&({dynamic})"),
         Pointer::Mutable => format!("&mut ({dynamic})"),
         Pointer::Boxed => format!("Box<{dynamic}>"),
+        Pointer::Pinned => format!("::core::pin::Pin<Box<{dynamic}>>"),
         Pointer::Rc => format!("std::rc::Rc<{dynamic}>"),
         Pointer::Arc => format!("std::sync::Arc<{dynamic}>"),
         Pointer::StandIn => return None,
@@ -551,6 +563,7 @@ pub(super) fn render_owned(
         | Pointer::Shared
         | Pointer::Mutable
         | Pointer::Boxed
+        | Pointer::Pinned
         | Pointer::StandIn => {
             format!("arguments.arena.take::<{rust}>(handle)")
         }
@@ -653,6 +666,11 @@ fn closure(
 /// `&'static`, one per function, as rustc promotes `&Code::highlight` to a
 /// static. A closure that captures lives in no static (E0597).
 fn callable_arm(object: &Object, rust: &str) -> Result<Option<String>, request::Error> {
+    // A pin of a program's callable waits for a program that makes one
+    // (D1142.6).
+    if object.pointer() == Pointer::Pinned {
+        return Ok(None);
+    }
     let Some(Closure { block: closure, .. }) = closure(object, "inner.clone()", "value")? else {
         return Ok(None);
     };

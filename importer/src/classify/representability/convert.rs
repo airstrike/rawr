@@ -286,9 +286,12 @@ impl Type {
                 arguments: all(arguments)?,
                 holder: holder.clone(),
             },
-            Self::Unit | Self::Never | Self::Builtin(_) | Self::Inferred | Self::Object(_) => {
-                self.clone()
-            }
+            Self::Object(object) => Self::Object(Box::new(
+                object
+                    .try_map(|ty| ty.with_parameters(given).ok_or(()))
+                    .ok()?,
+            )),
+            Self::Unit | Self::Never | Self::Builtin(_) | Self::Inferred => self.clone(),
         })
     }
 
