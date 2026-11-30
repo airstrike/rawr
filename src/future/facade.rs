@@ -83,6 +83,22 @@ pub fn definition() -> Result<facade::Definition, host::Error> {
         crate::receiver::Mode::Shared,
         waker_of.finish(),
     )?)?;
+    // `Context::from_waker(&waker)`, the context of a task `waker` wakes.
+    // A facade takes a borrowed value of its own as the value.
+    let mut from_waker = signature::Builder::new();
+    from_waker.parameter(waker()?);
+    from_waker.output(Type::registered("future::Context")?);
+    builder.item(item::Definition::associated_function(
+        "future::Context::from_waker",
+        from_waker.finish(),
+    )?)?;
+    // `Waker::noop()`, the waker that wakes no task.
+    let mut noop = signature::Builder::new();
+    noop.output(Type::reference(false, waker()?));
+    builder.item(item::Definition::associated_function(
+        "future::Waker::noop",
+        noop.finish(),
+    )?)?;
     for (wake, receiver) in [
         ("wake", crate::receiver::Mode::Owned),
         ("wake_by_ref", crate::receiver::Mode::Shared),
@@ -282,6 +298,22 @@ pub fn runtime() -> Result<host::runtime::Facade, host::Error> {
                 .ok_or_else(|| error("`Context::waker` takes a `Context`"))
         })
         .expect("the rawr bindings declare `Context::waker` once");
+    builder
+        .bind_with_context(format!("{CONTEXT}::from_waker"), |_call, args| {
+            let [waker] = args else {
+                return Err(error("`Context::from_waker` takes a waker"));
+            };
+            waker
+                .read_lock::<std::task::Waker>()
+                .map(|waker| Dynamic::from(super::Waking::new(waker.clone())))
+                .ok_or_else(|| error("`Context::from_waker` takes a `Waker`"))
+        })
+        .expect("the rawr bindings declare `Context::from_waker` once");
+    builder
+        .bind_with_context(format!("{WAKER}::noop"), |_call, _args| {
+            Ok(Dynamic::from(std::task::Waker::noop().clone()))
+        })
+        .expect("the rawr bindings declare `Waker::noop` once");
     for wake in ["wake", "wake_by_ref"] {
         builder
             .bind_with_context(format!("{WAKER}::{wake}"), |_call, args| {

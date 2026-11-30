@@ -111,7 +111,7 @@ impl Parser<'_> {
     /// The future a receiver of type `ty` reaches through its references
     /// and boxes, as `Pin<&mut F>` and `Pin<Box<F>>` are at runtime, and
     /// that future's output: the core future's, which `Future::poll` polls.
-    fn polled_future(&self, ty: &Ty) -> Option<Ty> {
+    pub(super) fn polled_future(&self, ty: &Ty) -> Option<Ty> {
         match self.inference.resolve(ty) {
             Ty::Reference { target, .. } | Ty::Boxed(target) => self.polled_future(&target),
             ty => self.task_output(&ty),
@@ -130,7 +130,8 @@ impl Parser<'_> {
         let Some(output) = self.polled_future(&future.ty) else {
             return Ok(None);
         };
-        let (mut arguments, end) = self.parse_call_arguments("`poll` arguments")?;
+        // Its context is `&mut cx` as often as a `cx` it was given.
+        let (mut arguments, end) = self.parse_borrowing_arguments("`poll` arguments")?;
         let call = span(future.span.start(), end);
         if arguments.len() != 1 {
             return Err(Error::argument_count(

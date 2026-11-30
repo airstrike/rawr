@@ -482,6 +482,13 @@ impl std::fmt::Debug for Waking {
 }
 
 impl Waking {
+    /// The context of a task that `waker` wakes, as
+    /// `Context::from_waker(&waker)` makes it.
+    #[must_use]
+    pub fn new(waker: Waker) -> Self {
+        Self(waker)
+    }
+
     /// The polling task's waker.
     #[must_use]
     pub fn waker(&self) -> &Waker {

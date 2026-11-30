@@ -1455,6 +1455,35 @@ impl<'a> Parser<'a> {
                 }),
             };
         }
+        // `dyn Future<Output = T>` is the core's future of `T`, as `impl
+        // Future<Output = T>` is (D511.3).
+        if trait_name == "Future"
+            && !self.models.traits.contains_key(trait_name)
+            && positional.is_empty()
+            && let Some(definition) = self.models.host.type_(crate::future::facade::FUTURE)
+        {
+            let output = match &mut bindings[..] {
+                [] => Ty::Unit,
+                [(name, output)] if name.as_str() == "Output" => {
+                    std::mem::replace(output, Ty::Unknown)
+                }
+                _ => {
+                    return Err(Error::UnsupportedNominalSyntax {
+                        construct: "`dyn Future` with bindings other than `<Output = T>`".into(),
+                        source: span,
+                    });
+                }
+            };
+            let owner = self
+                .models
+                .host
+                .type_owner(crate::future::facade::FUTURE)
+                .cloned();
+            return Ok(Ty::Host {
+                proof: HostTyProof::new(definition.clone(), None, owner),
+                arguments: Box::new([output]),
+            });
+        }
         // A native trait's object: the crate checked the trait. An argument
         // left out is the trait's default, as `dyn Operation` is `dyn
         // Operation<()>`.

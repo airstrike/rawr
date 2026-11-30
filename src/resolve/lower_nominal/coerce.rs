@@ -215,6 +215,21 @@ impl<'a> Parser<'a> {
                 source = self.inference.resolve(&value.ty);
             }
         }
+        // `Box<Pin<Box<F>>>` where a `Box<dyn Future<Output = T>>` is
+        // taken: a pinned box of a future is itself a future of its output
+        // (std's `impl Future for Pin<P>`), and `dyn Future<Output = T>` is
+        // the core's future of `T`. A `Pin` is its pointer and a box its
+        // value at runtime, so the value is unchanged.
+        if let Ty::Boxed(to) = &target
+            && let Some(output) = self.task_output(to)
+            && let Ty::Boxed(from) = &source
+            && let Ty::Boxed(pinned) = self.inference.resolve(from)
+            && let Some(made) = self.polled_future(&pinned)
+            && self.unify_type(&output, &made)
+        {
+            value.ty = target.clone();
+            source = target.clone();
+        }
         // A tuple expression coerces each field to its expected type, as
         // `pair((&name, &catalog))` passes a `&String` field as `&str`.
         if let (Ty::Tuple(to), Ty::Tuple(from)) = (&target, &source)

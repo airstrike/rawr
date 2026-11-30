@@ -329,18 +329,25 @@ pub(super) fn resolve(
             if super::std_phantom(&written) {
                 return Ok(Type::Unit(path.span));
             }
-            // `Pin<P>` that crate code names where a runner holds native
-            // values, as futures's `BoxStream` is `Pin<Box<dyn Stream ..>>`:
-            // the pointer it pins, as a body's `Pin` is. Naming it is no
-            // use; an operation rawr can't run through it is refused where
-            // it is used (D1142.3). With no runner it stays not-yet.
-            #[cfg(feature = "rust-import")]
-            if native.is_some()
-                && super::std_pin(&written)
+            // `Pin<P>` is the pointer it pins, as a body's `Pin` is: crate
+            // code's where a runner holds native values, as futures's
+            // `BoxStream` is `Pin<Box<dyn Stream ..>>`, and a program's own,
+            // as `Pin<Box<dyn Future<Output = T>>>` of an async body's
+            // future is. Naming it is no use; an operation rawr can't run
+            // through it is refused where it is used (D1142.3). rawr never
+            // moves a value a pointer holds, and code without `unsafe`
+            // can't observe its address (D1142.6).
+            if super::std_pin(&written)
                 && let [.., last] = &path.segments[..]
                 && let [item::type_ref::Argument::Type(pointer)] = &last.arguments[..]
             {
-                return resolve(pointer.clone(), types, host, native);
+                return resolve(
+                    pointer.clone(),
+                    types,
+                    host,
+                    #[cfg(feature = "rust-import")]
+                    native,
+                );
             }
             // A bare `str`, as `AsRef<str>` writes it, is the text a `&str`
             // is: Rawr's `String` marked borrowed (`Type::is_str`).
@@ -826,6 +833,33 @@ fn resolve_path(
         && first.name.text.as_str() == item::type_ref::DYN_SEGMENT
         && !rest.is_empty()
     {
+        // `dyn Future<Output = T>` of std's `Future` is the core's future
+        // of `T`, as `impl Future<Output = T>` is (D511.3): an async
+        // body's future is the one value of the trait rawr runs.
+        if std_object_trait(rest, types).is_some_and(|definition| definition == STD_FUTURE)
+            && let Some(definition) = host.type_(CORE_FUTURE)
+        {
+            let output = binding(&rest[rest.len() - 1], "Output");
+            let output = match output {
+                Some(output) => resolve(
+                    output.clone(),
+                    types,
+                    host,
+                    #[cfg(feature = "rust-import")]
+                    native,
+                )?,
+                None => Type::Unit(span),
+            };
+            return Ok(Path {
+                target: Target::Host {
+                    definition: definition.clone(),
+                    owner: host.type_owner(CORE_FUTURE).cloned(),
+                },
+                name: CORE_FUTURE.into(),
+                arguments: Box::new([Argument::Type(output)]),
+                span,
+            });
+        }
         // Traits are crate-wide by name; a native trait is its full path,
         // as the resolver writes it (`package::write_native_trait_objects`).
         let last = &rest[rest.len() - 1];
@@ -1994,6 +2028,63 @@ fn resolve_impl(
 
 /// The core's future, where no host's type runs futures.
 const CORE_FUTURE: &str = "rawr::future::Future";
+
+/// The type a trait path's `segment` binds `name` to, as `Output = T`
+/// binds `Output`, which the parser keeps as the argument `=Output<T>`.
+fn binding<'s>(
+    segment: &'s item::type_ref::Segment,
+    name: &str,
+) -> Option<&'s item::type_ref::Type> {
+    segment.arguments.iter().find_map(|argument| {
+        let item::type_ref::Argument::Type(item::type_ref::Type::Path(path)) = argument else {
+            return None;
+        };
+        let [bound] = &path.segments[..] else {
+            return None;
+        };
+        if bound.name.text.strip_prefix(item::type_ref::BINDING_PREFIX) != Some(name) {
+            return None;
+        }
+        match &bound.arguments[..] {
+            [item::type_ref::Argument::Type(ty)] => Some(ty),
+            _ => None,
+        }
+    })
+}
+
+/// std's `Future` trait, by its definition.
+const STD_FUTURE: &str = "core::future::future::Future";
+
+/// The std trait a trait object's trait `segments` names, as rustc's scope
+/// has it: through a `use` that binds it, a path written in full, or the
+/// prelude, unless the scope declares the name itself.
+fn std_object_trait(
+    segments: &[item::type_ref::Segment],
+    types: &BTreeMap<ImmutableString, Target>,
+) -> Option<&'static str> {
+    let first = segments.first()?;
+    if declared(types, first.name.text.as_str()).is_some() {
+        return None;
+    }
+    let scoped = through_scope(
+        item::type_ref::Path {
+            segments: segments.into(),
+            span: first.span,
+            global: false,
+        },
+        types,
+    )
+    .ok()?;
+    let names = scoped
+        .segments
+        .iter()
+        .map(|segment| segment.name.text.as_str())
+        .collect::<Vec<_>>();
+    match names[..] {
+        [name] => super::std_trait::named(name, []),
+        _ => super::std_trait::by_path(&names),
+    }
+}
 
 /// `impl Future<Output = T>` (or `std::future::Future`): `Some(Some(T))`,
 /// or `Some(None)` without its `Output`.

@@ -128,6 +128,166 @@ fn poll_fn_keeps_what_its_move_closure_changed() {
     panic!("the closure lost what it changed");
 }
 
+/// Compile `source` with the core future, serve it, and call its `main`,
+/// which polls what it makes itself.
+fn served_main(source: &str) -> Dynamic {
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(super::facade::definition().unwrap())
+        .unwrap();
+    let authority = Shared::new(engine)
+        .compile_authority(source)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let mut registry = host::runtime::Registry::new();
+    registry.install(super::facade::runtime().unwrap()).unwrap();
+    let runtime = Shared::new(registry);
+    super::serve(Rc::new(Program {
+        authority: authority.clone(),
+        runtime: runtime.clone(),
+    }));
+    let main = authority
+        .items()
+        .find(|item| item.key().name() == "main")
+        .expect("a main")
+        .clone();
+    authority
+        .invoke_bound(&main, &mut [], runtime)
+        .unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// A program's own future, boxed and pinned as `Pin<Box<dyn Future<Output
+/// = T>>>` in a struct's field, polls by hand with a `Context` of a waker
+/// to its end, through several polls, and one dropped before it is ready
+/// lets go of what it holds then (D1142.6). The text is rustc's.
+#[test]
+fn a_pinned_boxed_program_future_polls_by_hand_and_drops_when_cancelled() {
+    let output = served_main(
+        r#"
+        use std::cell::RefCell;
+        use std::future::Future;
+        use std::pin::Pin;
+        use std::rc::Rc;
+        use std::task::{Context, Poll, Waker};
+
+        async fn counted(n: i64, log: Rc<RefCell<Vec<String>>>) -> i64 {
+            let mut left = 3;
+            std::future::poll_fn(move |cx| {
+                if left == 0 {
+                    Poll::Ready(())
+                } else {
+                    left -= 1;
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                }
+            })
+            .await;
+            log.borrow_mut().push(format!("ran {n}"));
+            n * 2
+        }
+
+        struct Runner {
+            instance: Pin<Box<dyn Future<Output = i64>>>,
+        }
+
+        fn main() -> String {
+            let log = Rc::new(RefCell::new(Vec::new()));
+            let mut runner = Runner {
+                instance: Box::pin(counted(21, log.clone())),
+            };
+            let waker = Waker::noop();
+            let mut context = Context::from_waker(&waker);
+            let mut polls = 0;
+            loop {
+                polls += 1;
+                match runner.instance.as_mut().poll(&mut context) {
+                    Poll::Ready(value) => {
+                        log.borrow_mut().push(format!("ready {value} after {polls}"));
+                        break;
+                    }
+                    Poll::Pending => {}
+                }
+            }
+            log.borrow_mut().push(format!("held {}", Rc::strong_count(&log)));
+            let mut cancelled = Runner {
+                instance: Box::pin(counted(1, log.clone())),
+            };
+            let first = cancelled.instance.as_mut().poll(&mut context);
+            log.borrow_mut().push(format!("pending {} holds {}", first.is_pending(), Rc::strong_count(&log) > 1));
+            drop(cancelled);
+            log.borrow_mut().push(format!("cancelled held {}", Rc::strong_count(&log)));
+            let joined = log.borrow().join(", ");
+            joined
+        }
+        "#,
+    );
+    assert_eq!(
+        output.into_string().unwrap(),
+        "ran 21, ready 42 after 4, held 1, pending true holds true, cancelled held 1"
+    );
+}
+
+/// `dyn Future<Output = T>` names std's `Future` as rustc resolves it, by a
+/// `use` or its path, as the core's future of `T`; `+ Unpin` is an auto
+/// trait's bound. A program's own trait named `Future` is its own.
+#[test]
+fn a_dyn_future_names_stds_future_as_rustc_resolves_it() {
+    let output = served_main(
+        r#"
+        use std::future::Future;
+        use std::pin::Pin;
+        use std::task::{Context, Poll, Waker};
+
+        async fn counted(n: i64) -> i64 {
+            n + 1
+        }
+
+        struct Runner {
+            instance: Box<dyn Future<Output = i64> + Unpin>,
+            written: Box<dyn std::future::Future<Output = i64> + Unpin>,
+        }
+
+        fn main() -> String {
+            let mut runner = Runner {
+                instance: Box::new(Box::pin(counted(3))),
+                written: Box::new(Box::pin(counted(5))),
+            };
+            let mut context = Context::from_waker(Waker::noop());
+            let first = match Pin::new(&mut runner.instance).poll(&mut context) {
+                Poll::Ready(n) => n,
+                Poll::Pending => 0,
+            };
+            let second = match Pin::new(&mut runner.written).poll(&mut context) {
+                Poll::Ready(n) => n,
+                Poll::Pending => 0,
+            };
+            format!("{first} {second}")
+        }
+        "#,
+    );
+    assert_eq!(output.into_string().unwrap(), "4 6");
+    let output = served_main(
+        r#"
+        trait Future {
+            fn value(&self) -> i64;
+        }
+
+        struct Seven;
+
+        impl Future for Seven {
+            fn value(&self) -> i64 {
+                7
+            }
+        }
+
+        fn main() -> String {
+            let held: Box<dyn Future> = Box::new(Seven);
+            format!("{}", held.value())
+        }
+        "#,
+    );
+    assert_eq!(output.into_string().unwrap(), "7");
+}
+
 #[test]
 fn try_join_is_not_yet_in_a_program_without_iced() {
     let mut engine = Engine::new();

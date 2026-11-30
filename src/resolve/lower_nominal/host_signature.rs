@@ -697,6 +697,19 @@ impl<'a> Parser<'a> {
                         target => target,
                     };
                 }
+                // `&waker` of a `waker: &Waker`: Rust's deref coercion of
+                // `&&T` to `&T`, a facade value the facade takes as itself.
+                Ty::Reference {
+                    mutable: false,
+                    target,
+                } if let Ty::Reference {
+                    mutable: false,
+                    target: inner,
+                } = self.inference.resolve(&target)
+                    && matches!(self.inference.resolve(&inner), Ty::Host { .. }) =>
+                {
+                    argument.ty = self.inference.resolve(&inner);
+                }
                 // iced's `Option<&T>` (a combo box's selection) is an
                 // `Option<T>` in the facade.
                 Ty::Option(ref inner)
