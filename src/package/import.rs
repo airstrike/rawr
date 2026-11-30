@@ -1529,7 +1529,13 @@ fn bound_items<'b>(
     let items = match super::crate_source::bound::bound_item(text, at) {
         Some(item) => vec![item.to_owned()],
         None => {
-            let (path, _) = diagnostic_path(error)?;
+            // A type a `use` names that resolves to nothing rawr can name,
+            // as an alias of std's `Iterator` object no header declares,
+            // misses its path as an unknown import does.
+            let path = match error {
+                crate::resolve::Error::UnknownType { name, .. } => name.to_string(),
+                _ => diagnostic_path(error)?.0,
+            };
             let path = path.split('<').next().unwrap_or(&path);
             let name = path.rsplit("::").next().unwrap_or(path);
             let writing = super::crate_source::bound::items_writing(text, name);
@@ -6624,6 +6630,38 @@ mod tests {
         assert!(
             !globbed.iter().any(|item| item.starts_with("use ")),
             "{globbed:?}"
+        );
+    }
+
+    /// A group's name whose path resolves to a type rawr can't name, as
+    /// `LocalPinned` of `pub use parts::tally::{LocalPinned, Pinned};` once
+    /// the prepared set binds `parts::tally` and the alias's object is std's
+    /// `Iterator`, refuses that name alone (D1120.4), as an unknown import
+    /// at it does.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_unnameable_type_at_a_groups_name_refuses_that_name() {
+        let text = "pub use parts::tally::{LocalPinned, Pinned};\n";
+        let error = crate::resolve::Error::UnknownType {
+            name: "__rawr_source_parts::tally::LocalPinned".into(),
+            reference: crate::Span::new(crate::Position::new(1, 24), crate::Position::new(1, 34)),
+            path: false,
+            imports: Default::default(),
+        };
+        let module: Box<[crate::ImmutableString]> = Box::new(["events".into(), "framed".into()]);
+        let bindings = crate::package::crate_source::Bindings {
+            unbound: Vec::new(),
+            file: std::path::PathBuf::from("unused.refused"),
+            modules: vec![(1, module)],
+        };
+        let sources = [
+            crate::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            crate::diagnostic::Source::new("framed.rs", text).expect("source"),
+        ];
+        let refused = super::bound_items(&bindings, &sources, 1, &error);
+        assert_eq!(
+            refused.map(|(_, items)| items),
+            Some(vec!["use parts::tally::{@0#23".to_owned()])
         );
     }
 
