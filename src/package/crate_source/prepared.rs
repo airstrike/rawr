@@ -100,8 +100,10 @@ fn producer_of(
 /// by its canonical copy's registry. Format 41 keeps a crate root as a
 /// shell an instance fills, as any other module with a from-source body.
 /// Format 42 keeps a type's impls apart from its typed edges and marks
-/// each item whose use has no native form (D1137.1).
-const FORMAT: u32 = 42;
+/// each item whose use has no native form (D1137.1). Format 43 binds what
+/// a generic body reaches in a crate the program doesn't link, by its
+/// library's name.
+const FORMAT: u32 = 43;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -184,6 +186,20 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
         }
     }
     let reach = Reach::prepared(&crates, &within, Some(cells), Some(typed));
+    // A crate a generic body reaches natively is bound with the set by its
+    // library's name, behind its hidden dependency where the program names
+    // it by none, as `parts` behind `events` is: P is an upper bound of
+    // what a body run from source calls natively (D1130.1, D1130.2), so a
+    // save that runs the body builds no runner for its callees.
+    for item in reach.items.iter().filter(|item| !item.generic) {
+        if let Some(index) = graph.index_of(&item.canonical.package)
+            && let Some((library, _)) = graph.library(index)
+        {
+            roots
+                .entry(index)
+                .or_insert_with(|| ImmutableString::from(library));
+        }
+    }
     let mut prepared = Prepared::default();
     // A trait impl's member is reached with its impl, as a call through
     // the trait selects it; a destructor's never is called (E0040). A

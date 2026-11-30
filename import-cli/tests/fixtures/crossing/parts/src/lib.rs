@@ -516,6 +516,11 @@ pub struct Point {
     pub y: f32,
 }
 
+/// What runs a program's work, as iced_futures's
+/// `backend::default::Executor`, which `events` re-exports.
+#[derive(Debug, Default)]
+pub struct Pool;
+
 /// Places, as iced_core's `widget::tree` diffs a widget's children: generic
 /// code `events`' generic code calls through `events`' re-export of it.
 pub mod tally;

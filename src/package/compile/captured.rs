@@ -187,6 +187,11 @@ fn lower<A: host::ImportAllocation, T>(
                     &sources,
                     failure.primary.index(),
                     &failure.error,
+                )
+                || package::import::settled_by_check(
+                    bindings.as_ref(),
+                    failure.primary.index(),
+                    &failure.error,
                 );
             let error = package::Error::resolution(sources.clone(), failure);
             if missed {
@@ -195,6 +200,14 @@ fn lower<A: host::ImportAllocation, T>(
                 Error::Source(error)
             }
         })?;
+    // A failure at a crate item in a crate module run from source, which
+    // the check settles (`settled_by_check`).
+    #[cfg(not(target_arch = "wasm32"))]
+    let settled = |source, error: &resolve::Error| {
+        package::import::settled_by_check(bindings.as_ref(), source, error)
+    };
+    #[cfg(target_arch = "wasm32")]
+    let settled = |_: usize, _: &resolve::Error| false;
     let (executable, imported) = resolve::lower_package_with_uses(
         engine,
         cache.map(package::import::resident::Cache::lowerings),
@@ -232,7 +245,7 @@ fn lower<A: host::ImportAllocation, T>(
                 (
                     resolve::LoweringEvidence::Original(source),
                     crate::ParseErrorType::Resolution(error),
-                ) => native.matches(*source, error),
+                ) => native.matches(*source, error) || settled(source.index(), error),
                 _ => false,
             };
             let error = package::Error::compilation(sources.clone(), evidence, error);

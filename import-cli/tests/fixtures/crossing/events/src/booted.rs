@@ -11,10 +11,10 @@ pub trait Program {
     fn title(&self) -> String;
 }
 
-/// What runs a program's work, as iced_futures's
-/// `backend::default::Executor`.
-#[derive(Debug, Default)]
-pub struct Pool;
+/// What runs a program's work, as iced re-exports iced_futures's
+/// `backend::default::Executor`: a type of another crate, which the block's
+/// impl below names through this crate's extern prelude.
+pub use parts::Pool;
 
 /// `title`'s program at the program's `Message`, run with `messages` of it,
 /// as iced's `application` builds its program at the program's message.
@@ -28,7 +28,7 @@ pub fn booted<Message>(title: &str, messages: Vec<Message>) -> String {
     }
 
     impl<Message> Program for Instance<Message> {
-        type Executor = crate::booted::Pool;
+        type Executor = parts::Pool;
 
         fn title(&self) -> String {
             format!("{} {}", self.title, self.messages.len())

@@ -2294,7 +2294,14 @@ impl<'a> Builder<'a> {
             let kept_path = path.clone();
             let path = found.mount.or(found.hidden).unwrap_or(path);
             // The module's forwarders, at its path from its crate's root
-            // in the crate's canonical copy.
+            // in the crate's canonical copy. A path crate the program
+            // reaches only through another, as `parts` behind `events`, is
+            // its own source, which has no copy: its module names its
+            // crate's public items alone.
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            let copied = !found.dependency.as_ref().is_some_and(|dependency| {
+                matches!(dependency.source, manifest::rust::Source::Path(_))
+            });
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             let registry = found
                 .root
@@ -2304,7 +2311,7 @@ impl<'a> Builder<'a> {
                 .chain(found.module.iter().cloned())
                 .collect::<Vec<_>>();
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-            let registry = Some(registry.as_slice());
+            let registry = copied.then_some(registry.as_slice());
             #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
             let registry = None;
             // What the module re-exports, which its prepared form leaves

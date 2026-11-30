@@ -142,6 +142,9 @@ struct Export {
     written: Span,
     /// Where the binding is visible, as its `use`'s `pub` marker says.
     reach: super::Reach,
+    /// Whether a glob binds it, as `pub use inner::*;` binds each of
+    /// `inner`'s names.
+    glob: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -775,6 +778,7 @@ impl<'a> Resolver<'a> {
                             span: name.span,
                             written: use_item.written(&name),
                             reach: context.namespace.reach(None),
+                            glob: false,
                         };
                         self.tables.alias_at(address, export);
                     }
@@ -817,6 +821,7 @@ impl<'a> Resolver<'a> {
                             span: name.span,
                             written: use_item.written(&name),
                             reach: context.namespace.reach(use_item.header.visibility.as_ref()),
+                            glob: false,
                         },
                     ) {
                         return Err(Failure {
@@ -1012,6 +1017,7 @@ impl<'a> Resolver<'a> {
                                     span: *span,
                                     written: *span,
                                     reach: context.namespace.reach(used.header.visibility.as_ref()),
+                                    glob: true,
                                 },
                             ));
                         }
@@ -1037,6 +1043,7 @@ impl<'a> Resolver<'a> {
                             span: *span,
                             written: *span,
                             reach,
+                            glob: true,
                         };
                         found.insert(address, (export, public));
                     }
@@ -2057,7 +2064,20 @@ impl<'a> Resolver<'a> {
         }
         let mut active = BTreeSet::new();
         active.insert(address.clone());
-        self.resolve_any_path(&export.context, &export.path, export.span, &mut active)?;
+        match self.resolve_any_path(&export.context, &export.path, export.span, &mut active) {
+            Ok(_) => {}
+            // A glob re-exports each of its names on its own, as rustc's
+            // never fails for one of them: a name whose target rawr can't
+            // name, as an alias of a std trait's object no header declares,
+            // fails where a path names it (D1120.4, D1142.3). A name that
+            // misses is still the import's miss.
+            Err(failure)
+                if export.glob && !matches!(failure.error, Error::UnknownImport { .. }) =>
+            {
+                return Ok(());
+            }
+            Err(failure) => return Err(failure),
+        }
         // A re-export reaches no further than what it re-exports: rustc's
         // E0364.
         if let Some((address, declaration)) = self.declared_at(&context, &path)
@@ -2644,6 +2664,18 @@ impl<'a> Resolver<'a> {
                             // import that resolves to nothing the program
                             // reaches binds nothing there.
                             Err(_) if self.prepared_module(context) => continue,
+                            // A glob binds each of its names on its own, as
+                            // rustc's never fails for one of them: a name
+                            // whose target rawr can't name, as an alias of a
+                            // std trait's object no header declares, fails
+                            // where a path names it (D1120.4, D1142.3). A
+                            // name that misses is still the import's miss.
+                            Err(failure)
+                                if glob(&parsed_items[index])
+                                    && !matches!(failure.error, Error::UnknownImport { .. }) =>
+                            {
+                                continue;
+                            }
                             Err(failure) => {
                                 #[cfg(feature = "rust-import")]
                                 let missed = failure.error.clone();

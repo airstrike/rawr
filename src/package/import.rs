@@ -1486,6 +1486,22 @@ pub(crate) fn refusable(
     })
 }
 
+/// Whether `error`, in the source at `source`, fails at a crate item in a
+/// program module of a crate module run from source. Only a check settles
+/// how each crate generic instance there is held (D1120.2): one the
+/// runner can't hold runs from source in its next round, as `Runner {
+/// .. }` of private fields at a program closure does. So a save whose
+/// compile fails there goes to the check, as a native miss does.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn settled_by_check(
+    bindings: Option<&super::crate_source::Bindings>,
+    source: usize,
+    error: &crate::resolve::Error,
+) -> bool {
+    bindings.is_some_and(|bindings| bindings.modules.iter().any(|(index, _)| *index == source))
+        && diagnostic_path(error).is_some()
+}
+
 /// The prepared module whose binding `error`, in the source at `source` of
 /// `sources`, failed in, with the items it refuses: the item of the
 /// binding whose text holds the error's span, else each one whose binding
