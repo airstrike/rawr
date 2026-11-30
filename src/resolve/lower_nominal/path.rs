@@ -1878,6 +1878,9 @@ impl<'a> Parser<'a> {
                 _ => owner_ty.clone(),
             };
             let receiver = match mode {
+                receiver::Mode::Owned if definition.receiver_boxed() => {
+                    Ty::Boxed(Box::new(owner_ty.clone()))
+                }
                 receiver::Mode::Owned => owner_ty.clone(),
                 mode => Ty::Reference {
                     mutable: mode == receiver::Mode::Mutable,
@@ -1906,6 +1909,9 @@ impl<'a> Parser<'a> {
             && given != definition.parameters().len() + 1
         {
             let receiver = match mode {
+                receiver::Mode::Owned if definition.receiver_boxed() => {
+                    Ty::Boxed(Box::new(owner_ty.clone()))
+                }
                 receiver::Mode::Owned => owner_ty.clone(),
                 mode => Ty::Reference {
                     mutable: mode == receiver::Mode::Mutable,

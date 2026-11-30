@@ -16644,13 +16644,12 @@ println!(\"{} {} {} {}\", s.shared(), S(1).owned(), S(1).moved(), s.0);
     assert_eq!(printed(source), "5 1 2 5\n");
 }
 
-/// futures' `self: Pin<&mut Self>` and `self: Box<Self>`, `self: Rc<Self>`
-/// or `self: Arc<Self>`: a receiver of a pointer parses and is refused by
-/// its pointer's name, not as a syntax error.
+/// futures' `self: Pin<&mut Self>`, `self: Rc<Self>` or `self: Arc<Self>`:
+/// a receiver of a counted or pinned pointer parses and is refused by its
+/// pointer's name, not as a syntax error.
 #[test]
 fn a_pointer_self_receiver_is_refused_by_name() {
     for (pointer, ty) in [
-        ("Box", "Box<Self>"),
         ("Rc", "std::rc::Rc<Self>"),
         ("Arc", "std::sync::Arc<Self>"),
         ("Pin", "std::pin::Pin<&mut Self>"),
@@ -16665,6 +16664,42 @@ fn a_pointer_self_receiver_is_refused_by_name() {
             "{error}"
         );
     }
+}
+
+/// iced_futures' `fn stream(self: Box<Self>, ..)` of its `Recipe`: the
+/// method takes the box itself, on a `Box` of the type or of a trait
+/// object of it, as rustc dispatches it, and the body's `self` is the box.
+#[test]
+fn a_boxed_self_receiver_takes_the_box() {
+    let source = "trait Recipe { fn stream(self: Box<Self>, input: i64) -> i64; }
+struct Map { inner: Box<dyn Recipe>, by: i64 }
+struct Count(i64);
+impl Recipe for Count {
+    fn stream(self: Box<Self>, input: i64) -> i64 { self.0 + input }
+}
+impl Recipe for Map {
+    fn stream(self: Box<Self>, input: i64) -> i64 {
+        let by = self.by;
+        self.inner.stream(input) * by
+    }
+}
+impl Count {
+    fn unboxed(mut self: Box<Self>) -> Count { self.0 += 1; *self }
+}
+let recipes: Vec<Box<dyn Recipe>> = vec![
+    Box::new(Count(1)),
+    Box::new(Map { inner: Box::new(Count(2)), by: 10 }),
+];
+let streamed: Vec<i64> = recipes.into_iter().map(|recipe| recipe.stream(3)).collect();
+let count = Box::new(Count(4)).unboxed();
+println!(\"{:?} {} {}\", streamed, count.0, Box::new(Count(5)).stream(1));
+";
+    assert_eq!(printed(source), "[4, 50] 5 6\n");
+    let error = rejected(
+        "struct S(i64); impl S { fn get(self: Box<Self>) -> i64 { self.0 } }
+         pub fn run() -> i64 { S(1).get() } run()",
+    );
+    assert!(error.contains("takes `self: Box<Self>`"), "{error}");
 }
 
 /// harfrust's `<() as Pick<8>>::T`: a qualified path's self type is `()`

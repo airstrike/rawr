@@ -32,7 +32,7 @@ use crate::{parse, source, ImmutableString, Position, Span};
 const MAGIC: &[u8; 4] = b"RPCL";
 
 /// Bumped when the encoding below changes.
-const FORMAT: u32 = 23;
+const FORMAT: u32 = 24;
 
 /// What a cell must have been written by to be read: the format, the crate
 /// version, a digest of the parser's sources (see `build.rs`), whether it
@@ -675,6 +675,8 @@ impl Codec for item::Receiver {
             Self::Mutable(_) => 1,
             Self::Owned(_) => 2,
             Self::OwnedMutable(_) => 3,
+            Self::Boxed { mutable: false, .. } => 4,
+            Self::Boxed { mutable: true, .. } => 5,
         });
         self.span().put(writer);
     }
@@ -686,6 +688,10 @@ impl Codec for item::Receiver {
             1 => Some(Self::Mutable(span)),
             2 => Some(Self::Owned(span)),
             3 => Some(Self::OwnedMutable(span)),
+            4 | 5 => Some(Self::Boxed {
+                span,
+                mutable: tag == 5,
+            }),
             _ => None,
         }
     }

@@ -1295,6 +1295,7 @@ impl<'a> Parser<'a> {
                         mutable: true,
                         target: Box::new(self_ty),
                     },
+                    crate::item::Receiver::Boxed { .. } => Ty::Boxed(Box::new(self_ty)),
                     _ => self_ty,
                 };
                 let mut hint = vec![receiver];
@@ -1413,6 +1414,7 @@ impl<'a> Parser<'a> {
                         target: Box::new(receiver_self),
                     }
                 }
+                crate::item::Receiver::Boxed { .. } => Ty::Boxed(Box::new(receiver_self)),
                 _ => receiver_self,
             };
             let inputs: Vec<Ty> = std::iter::once(receiver)
@@ -1459,6 +1461,23 @@ impl<'a> Parser<'a> {
                 return Err(Error::TypeMismatch {
                     expected: format!("&{}", self_ty.as_ref().unwrap_or(&ty).name(&self.models))
                         .into(),
+                    actual: ty.name(&self.models),
+                    expression: receiver.span,
+                });
+            }
+            // `self: Box<Self>` takes `Box<T>`, a `T` at runtime.
+            (false, Ty::Boxed(target))
+                if matches!(receiver_mode, crate::item::Receiver::Boxed { .. }) =>
+            {
+                *target
+            }
+            (false, ty) if matches!(receiver_mode, crate::item::Receiver::Boxed { .. }) => {
+                return Err(Error::TypeMismatch {
+                    expected: format!(
+                        "Box<{}>",
+                        self_ty.as_ref().unwrap_or(&ty).name(&self.models)
+                    )
+                    .into(),
                     actual: ty.name(&self.models),
                     expression: receiver.span,
                 });
@@ -1581,6 +1600,16 @@ impl<'a> Parser<'a> {
                     .map(|declared| declared.name),
                 arguments: Some(places),
             });
+        }
+        // `self: Box<Self>` takes the box the call's receiver is.
+        if matches!(receiver, crate::item::Receiver::Boxed { .. })
+            && !self.boxed_calls.contains(&member_span.start())
+        {
+            return Err(super::postfix::unboxed_call(
+                param.clone(),
+                function.name.text.clone(),
+                call,
+            ));
         }
         // A trait object's value is unsized: it cannot be moved out.
         if matches!(self_ty, Ty::Dyn(..))
@@ -1822,10 +1851,7 @@ impl<'a> Parser<'a> {
             let source = self.copied_call(source, &places)?;
             return Ok(self.borrowed_call(&receiver, source, borrowed, call));
         }
-        let source = if matches!(
-            receiver,
-            crate::item::Receiver::Owned(_) | crate::item::Receiver::OwnedMutable(_)
-        ) {
+        let source = if receiver.takes_value() {
             // The method takes the value, as a move or copy does.
             self.move_local(&mut value)?;
             let temporary = self.temporary("receiver");

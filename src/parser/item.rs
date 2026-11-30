@@ -5404,8 +5404,9 @@ fn missing_const_type(name: &crate::item::Name) -> crate::ParseError {
 /// The receiver `self: ty` (or `mut self: ty`, `mutable`) written from
 /// `start` stands for, with its lifetime: `self: Self` takes the value,
 /// and `self: &'a Self` and `self: &'a mut Self` borrow it, as `self`,
-/// `&'a self` and `&'a mut self` do. A receiver of any other type (`self:
-/// Box<Self>`, `self: Pin<&mut Self>`) is refused by its type's name.
+/// `&'a self` and `&'a mut self` do, and `self: Box<Self>` takes the box.
+/// A receiver of any other type (`self: Rc<Self>`, `self: Pin<&mut
+/// Self>`) is refused by its type's name.
 fn typed_receiver(
     ty: type_ref::Type,
     start: Position,
@@ -5419,7 +5420,31 @@ fn typed_receiver(
                 && path.segments[0].name.text == "Self"
                 && path.segments[0].arguments.is_empty())
     };
+    // `Box<Self>`, as std's prelude names it, or by its path in std or
+    // alloc.
+    let boxed = |ty: &type_ref::Type| {
+        let type_ref::Type::Path(path) = ty else {
+            return false;
+        };
+        let names = path
+            .segments
+            .iter()
+            .map(|segment| segment.name.text.as_str())
+            .collect::<Vec<_>>();
+        let named = match names.as_slice() {
+            ["Box"] => !path.global,
+            ["std" | "alloc", "boxed", "Box"] => true,
+            _ => false,
+        };
+        let Some((last, before)) = path.segments.split_last() else {
+            return false;
+        };
+        named
+            && before.iter().all(|segment| segment.arguments.is_empty())
+            && matches!(&*last.arguments, [type_ref::Argument::Type(element)] if is_self(element))
+    };
     match ty {
+        ty if boxed(&ty) => Ok((crate::item::Receiver::Boxed { span, mutable }, None)),
         ty if is_self(&ty) && mutable => Ok((crate::item::Receiver::OwnedMutable(span), None)),
         ty if is_self(&ty) => Ok((crate::item::Receiver::Owned(span), None)),
         type_ref::Type::Reference {

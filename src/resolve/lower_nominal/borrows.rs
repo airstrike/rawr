@@ -1032,9 +1032,9 @@ impl Parser<'_> {
             receiver: function.receiver.as_ref().map(|receiver| match receiver {
                 crate::item::Receiver::Shared(_) => signature::Receiver::Shared,
                 crate::item::Receiver::Mutable(_) => signature::Receiver::Mutable,
-                crate::item::Receiver::Owned(_) | crate::item::Receiver::OwnedMutable(_) => {
-                    signature::Receiver::Owned
-                }
+                crate::item::Receiver::Owned(_)
+                | crate::item::Receiver::OwnedMutable(_)
+                | crate::item::Receiver::Boxed { .. } => signature::Receiver::Owned,
             }),
             parameters: function
                 .parameters

@@ -846,6 +846,10 @@ struct Parser<'a> {
     /// box's type by its member's position: what rustc's E0599 names
     /// (`boxed_no_item`).
     boxed_receivers: BTreeMap<Position, Ty>,
+    /// Each method call whose receiver is a `Box` itself, not a reference
+    /// to one, by its member's position: a call a `self: Box<Self>`
+    /// method takes the box of.
+    boxed_calls: BTreeSet<Position>,
     /// The turbofish of the host function call whose signature is being
     /// instantiated (`rand::random::<f64>()`).
     host_turbofish: Option<Vec<Ty>>,
@@ -1332,6 +1336,7 @@ impl<'a> Parser<'a> {
             std_probed: BTreeMap::new(),
             std_receivers: BTreeMap::new(),
             boxed_receivers: BTreeMap::new(),
+            boxed_calls: BTreeSet::new(),
             host_turbofish: None,
             explicit_trait_arguments: None,
             binding_mode: std::cell::Cell::new(None),
@@ -1551,6 +1556,10 @@ impl<'a> Parser<'a> {
                     },
                     true,
                 ),
+                // `self: Box<Self>` is the box itself.
+                receiver::Mode::Owned if definition.receiver_boxed() => {
+                    (Ty::Boxed(Box::new(owner)), definition.receiver_mutable())
+                }
                 receiver::Mode::Owned => (owner, definition.receiver_mutable()),
             };
             parser.bindings.insert(

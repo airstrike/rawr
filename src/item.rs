@@ -1361,6 +1361,15 @@ pub enum Receiver {
     Owned(Span),
     /// A `mut self` receiver, which takes the value into a mutable binding.
     OwnedMutable(Span),
+    /// A `self: Box<Self>` receiver, which takes the box itself, as rustc
+    /// passes it: a call's receiver is a `Box` of the owner, or of a trait
+    /// object of it, and the body's `self` is that `Box`.
+    Boxed {
+        /// The receiver's source span.
+        span: Span,
+        /// Whether it is `mut self: Box<Self>`.
+        mutable: bool,
+    },
 }
 
 impl Receiver {
@@ -1371,8 +1380,19 @@ impl Receiver {
             Self::Shared(span)
             | Self::Mutable(span)
             | Self::Owned(span)
-            | Self::OwnedMutable(span) => *span,
+            | Self::OwnedMutable(span)
+            | Self::Boxed { span, .. } => *span,
         }
+    }
+
+    /// Whether the receiver takes its value, as `self`, `mut self` and
+    /// `self: Box<Self>` do, rather than borrowing it.
+    #[must_use]
+    pub const fn takes_value(&self) -> bool {
+        matches!(
+            self,
+            Self::Owned(_) | Self::OwnedMutable(_) | Self::Boxed { .. }
+        )
     }
 }
 

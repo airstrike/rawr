@@ -6271,6 +6271,8 @@ fn trait_impl_functions(
             crate::item::Receiver::Shared(_) => 0,
             crate::item::Receiver::Mutable(_) => 1,
             crate::item::Receiver::Owned(_) | crate::item::Receiver::OwnedMutable(_) => 2,
+            // An impl's `self: Box<Self>` matches only its trait's.
+            crate::item::Receiver::Boxed { .. } => 3,
         })
     };
     let signature = |function: &item::Function, from_trait: bool| {

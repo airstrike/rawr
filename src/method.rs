@@ -51,6 +51,10 @@ pub(crate) struct Definition {
     receiver_span: Option<Span>,
     /// `mut self`: the owned receiver binding is mutable.
     receiver_mutable: bool,
+    /// Whether the receiver is `self: Box<Self>`, which takes the box
+    /// itself: the body's `self` is a `Box` of the owner, and a call's
+    /// receiver is one.
+    receiver_boxed: bool,
     parameters: Box<[resolve::item::Parameter]>,
     output: type_ref::Type,
     body: Span,
@@ -110,15 +114,19 @@ impl Definition {
         let receiver = function.receiver.as_ref().map(|receiver| match receiver {
             crate::item::Receiver::Shared(_) => receiver::Mode::Shared,
             crate::item::Receiver::Mutable(_) => receiver::Mode::Mutable,
-            crate::item::Receiver::Owned(_) | crate::item::Receiver::OwnedMutable(_) => {
-                receiver::Mode::Owned
-            }
+            crate::item::Receiver::Owned(_)
+            | crate::item::Receiver::OwnedMutable(_)
+            | crate::item::Receiver::Boxed { .. } => receiver::Mode::Owned,
         });
         let receiver_span = function.receiver.as_ref().map(crate::item::Receiver::span);
         let receiver_mutable = matches!(
             function.receiver,
-            Some(crate::item::Receiver::OwnedMutable(_))
+            Some(
+                crate::item::Receiver::OwnedMutable(_)
+                    | crate::item::Receiver::Boxed { mutable: true, .. }
+            )
         );
+        let receiver_boxed = matches!(function.receiver, Some(crate::item::Receiver::Boxed { .. }));
         let output = function
             .output
             .clone()
@@ -145,6 +153,7 @@ impl Definition {
             receiver,
             receiver_span,
             receiver_mutable,
+            receiver_boxed,
             parameters: function.parameters.clone(),
             output,
             body: function.body.span,
@@ -398,6 +407,11 @@ impl Definition {
 
     pub(crate) const fn receiver_mutable(&self) -> bool {
         self.receiver_mutable
+    }
+
+    /// Whether the receiver is `self: Box<Self>`.
+    pub(crate) const fn receiver_boxed(&self) -> bool {
+        self.receiver_boxed
     }
 
     pub(crate) fn parameters(&self) -> &[resolve::item::Parameter] {

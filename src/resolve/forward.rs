@@ -257,7 +257,9 @@ fn forwards_function(
         Some(Receiver::Owned(_) | Receiver::OwnedMutable(_)) if copy => {
             &[&[Kind::Star, Kind::SelfValue]]
         }
-        Some(Receiver::Owned(_) | Receiver::OwnedMutable(_)) => return false,
+        Some(Receiver::Owned(_) | Receiver::OwnedMutable(_) | Receiver::Boxed { .. }) => {
+            return false;
+        }
         Some(Receiver::Shared(_)) => &[
             &[Kind::Star, Kind::SelfValue],
             &[Kind::Ampersand, Kind::Star, Kind::Star, Kind::SelfValue],
@@ -276,7 +278,7 @@ fn forwards_function(
     };
     // `(*self).f(` and `(**self).f(`.
     let receivers: &[&[Kind]] = match function.receiver {
-        None => &[],
+        None | Some(Receiver::Boxed { .. }) => &[],
         Some(Receiver::Owned(_) | Receiver::OwnedMutable(_)) => &[&[
             Kind::LeftParen,
             Kind::Star,

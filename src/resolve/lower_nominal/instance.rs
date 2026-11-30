@@ -723,9 +723,14 @@ impl Parser<'_> {
             (Some(crate::item::Receiver::Shared(_)), 0) => Adjustment::Borrow,
             (Some(crate::item::Receiver::Mutable(_)), 0) => Adjustment::BorrowMut,
             (Some(crate::item::Receiver::Shared(_) | crate::item::Receiver::Mutable(_)), 1)
-            | (Some(crate::item::Receiver::Owned(_) | crate::item::Receiver::OwnedMutable(_)), 0) => {
-                Adjustment::Value
-            }
+            | (
+                Some(
+                    crate::item::Receiver::Owned(_)
+                    | crate::item::Receiver::OwnedMutable(_)
+                    | crate::item::Receiver::Boxed { .. },
+                ),
+                0,
+            ) => Adjustment::Value,
             (Some(crate::item::Receiver::Owned(_) | crate::item::Receiver::OwnedMutable(_)), 1)
             | (Some(crate::item::Receiver::Shared(_) | crate::item::Receiver::Mutable(_)), 2) => {
                 Adjustment::Deref

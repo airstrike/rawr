@@ -578,6 +578,11 @@ impl<'a> Parser<'a> {
             }
             // `Box<T>` auto-derefs for method calls and fields, as in Rust.
             if let Some((unboxed, boxed)) = self.unbox(&value.ty) {
+                if matches!(self.peek(), Token::LeftParen | Token::Unit)
+                    && matches!(self.inference.resolve(&value.ty), Ty::Boxed(_))
+                {
+                    self.boxed_calls.insert(member_span.start());
+                }
                 // A crate's type keeps its own miss, which the importer
                 // asks the crate for.
                 if matches!(self.peek(), Token::LeftParen | Token::Unit)
@@ -2483,6 +2488,13 @@ impl<'a> Parser<'a> {
                     call: span(value.span.start(), end),
                 });
             };
+            if definition.receiver_boxed() && !self.boxed_calls.contains(&member_span.start()) {
+                return Err(unboxed_call(
+                    owner_name,
+                    member,
+                    span(value.span.start(), end),
+                ));
+            }
             let substitution = self.method_substitution(
                 &definition,
                 Some(&value.ty),
@@ -5017,5 +5029,16 @@ impl<'a> Parser<'a> {
             help: None,
             at,
         }
+    }
+}
+
+/// A call of a `self: Box<Self>` method on a value that is no `Box`, which
+/// rustc's probe never finds the method for.
+pub(super) fn unboxed_call(owner: ImmutableString, method: ImmutableString, call: Span) -> Error {
+    Error::InvalidMethodCall {
+        owner,
+        method,
+        reason: "takes `self: Box<Self>`, so it is called on a `Box` of the value".into(),
+        call,
     }
 }

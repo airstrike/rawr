@@ -2873,9 +2873,11 @@ pub(super) fn native_impl(
                 None => ImplReceiver::None,
                 Some(crate::item::Receiver::Shared(_)) => ImplReceiver::Shared,
                 Some(crate::item::Receiver::Mutable(_)) => ImplReceiver::Mutable,
-                Some(crate::item::Receiver::Owned(_) | crate::item::Receiver::OwnedMutable(_)) => {
-                    ImplReceiver::Owned
-                }
+                Some(
+                    crate::item::Receiver::Owned(_)
+                    | crate::item::Receiver::OwnedMutable(_)
+                    | crate::item::Receiver::Boxed { .. },
+                ) => ImplReceiver::Owned,
             };
             let (inputs, output) = match instance {
                 Some(_) => (

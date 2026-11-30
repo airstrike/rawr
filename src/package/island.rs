@@ -2835,6 +2835,11 @@ impl<'a> Generator<'a> {
             Some(item::Receiver::Shared(_)) => Some(Pass::Borrow),
             Some(item::Receiver::Mutable(_)) => Some(Pass::Mutable),
             Some(item::Receiver::Owned(_) | item::Receiver::OwnedMutable(_)) => Some(Pass::Value),
+            // Native code would pass the box itself, which no pass gives.
+            Some(item::Receiver::Boxed { .. }) => {
+                reasons.push("a `self: Box<Self>` receiver can't cross yet".to_owned());
+                None
+            }
         };
         if object && !matches!(receiver, Some(Pass::Object)) {
             reasons.push("a trait object's function takes `&self` or `&mut self`".to_owned());
@@ -4724,6 +4729,11 @@ fn generic_trampoline(
             item::Receiver::Mutable(_) => ("self", "__self", format!("&{lifetime}mut {owner}")),
             item::Receiver::Owned(_) => ("self", "__self", owner.to_owned()),
             item::Receiver::OwnedMutable(_) => ("self", "mut __self", owner.to_owned()),
+            item::Receiver::Boxed { mutable, .. } => (
+                "self",
+                if *mutable { "mut __self" } else { "__self" },
+                format!("Box<{owner}>"),
+            ),
         }
     });
     let mut given = Vec::new();
