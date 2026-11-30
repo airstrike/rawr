@@ -1364,9 +1364,18 @@ fn refused_bindings<'e>(
             continue;
         };
         match demandable(error) {
-            Some((path, through_alias, member)) => {
-                if !misses.iter().any(|(known, ..)| *known == path) {
-                    misses.push((path, through_alias, member));
+            Some(first) => {
+                // One unit's unresolved imports, gathered in one error, each
+                // demanded in this round rather than one round each.
+                let members = match error {
+                    crate::resolve::Error::UnknownImports { imports } => imports.get(1..),
+                    _ => None,
+                };
+                let rest = members.into_iter().flatten().filter_map(&demandable);
+                for miss in std::iter::once(first).chain(rest) {
+                    if !misses.iter().any(|(known, ..)| *known == miss.0) {
+                        misses.push(miss);
+                    }
                 }
                 deferred.entry(module).or_default().extend(items);
             }
@@ -6621,6 +6630,63 @@ mod tests {
         assert!(!super::refusable(None, &sources, 1, &error));
         bindings.unbound.push(1);
         assert!(!super::refusable(Some(&bindings), &sources, 1, &error));
+    }
+
+    /// A unit's unresolved imports, which its resolution gathers in one
+    /// error, as iced_winit's `use crate::core::{Alignment::Center,
+    /// Length::{Fill, Shrink}};`, are each demanded in the same round, not
+    /// one round each (D1137.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_units_unresolved_imports_are_demanded_in_one_round() {
+        let text = "pub use parts::tally::{LocalPinned, Pinned};\n";
+        let import = |name: &str, column: u16| crate::resolve::Error::UnknownImport {
+            path: format!("parts::tally::{name}").into(),
+            reference: crate::Span::new(
+                crate::Position::new(1, column),
+                crate::Position::new(1, column),
+            ),
+            missing: crate::resolve::Unresolved::Path,
+        };
+        let error = import("LocalPinned", 24).with_unknown_import(import("Pinned", 37));
+        let module: Box<[crate::ImmutableString]> = Box::new(["events".into(), "framed".into()]);
+        let bindings = crate::package::crate_source::Bindings {
+            unbound: Vec::new(),
+            file: std::path::PathBuf::from("unused.refused"),
+            modules: vec![(1, module)],
+        };
+        let sources = [
+            crate::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            crate::diagnostic::Source::new("framed.rs", text).expect("source"),
+        ];
+        // As `rust_miss` reads them: a `use`'s members by its first.
+        let demandable = |error: &crate::resolve::Error| {
+            let first = match error {
+                crate::resolve::Error::UnknownImports { imports } => &imports[0],
+                one => one,
+            };
+            match first {
+                crate::resolve::Error::UnknownImport { path, .. } => {
+                    Some((path.to_string(), false, false))
+                }
+                _ => None,
+            }
+        };
+        let missed = super::refused_bindings(
+            "resolving",
+            demandable,
+            Some(&bindings),
+            &sources,
+            (1, &error),
+            [],
+        )
+        .expect("the misses");
+        let paths = missed
+            .rust_misses()
+            .into_iter()
+            .map(|(path, ..)| path)
+            .collect::<Vec<_>>();
+        assert_eq!(paths, ["parts::tally::LocalPinned", "parts::tally::Pinned"]);
     }
 
     /// A binding's miss a demand may give refuses nothing yet: the check
