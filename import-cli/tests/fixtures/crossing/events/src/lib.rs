@@ -9,6 +9,7 @@ use std::fmt::Debug;
 // reaches iced_core by `crate::core`.
 pub use parts::tally;
 
+pub mod booted;
 pub mod buffers;
 pub mod choices;
 pub mod classic;

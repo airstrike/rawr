@@ -1237,7 +1237,7 @@ impl<'a> Parser<'a> {
             .collect::<Vec<_>>();
         // A generic of this body's own reaching one compiled per
         // instantiation makes this body one too.
-        self.reaches_host |= resolved.iter().any(reaches_param);
+        self.reaches_host |= resolved.iter().any(names_param);
         let instance = self
             .called_instance(&resolved, call)
             .and_then(|names| {
@@ -1488,7 +1488,7 @@ impl<'a> Parser<'a> {
             .iter()
             .map(|ty| self.inference.resolve(ty))
             .collect::<Vec<_>>();
-        self.reaches_host |= resolved.iter().any(reaches_param);
+        self.reaches_host |= resolved.iter().any(names_param);
         let instance = self
             .called_instance(&resolved, call)
             .and_then(|names| {

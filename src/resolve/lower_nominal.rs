@@ -341,7 +341,7 @@ use ty::{
     is_unsettled, owned_symbolic_type, symbolic_input_type,
 };
 #[cfg(feature = "rust-import")]
-use ty::{first_inference, mentions_script, reaches_param};
+use ty::{first_inference, mentions_script, names_param, reaches_param};
 #[cfg(all(test, feature = "rust-import"))]
 use ty::{host_ty_proof_allocations, reset_host_ty_proof_allocations};
 use ty::{

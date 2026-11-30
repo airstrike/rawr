@@ -4407,6 +4407,23 @@ fn a_crate_module_reexported_from_another_crate_runs_from_its_source() {
     assert!(!bound.contains("tally::tallied"), "{bound}");
 }
 
+/// A save that boots the program at its own message, which the runner
+/// holds no instance at, runs the crate's generic `booted` from source.
+/// Its body declares a type and its impl of a crate trait, and hands the
+/// type, at `booted`'s own parameter, to a generic `run`, as iced's
+/// `application` builds its block's `Instance` and runs it. Each output is
+/// `cargo run`'s.
+#[test]
+fn a_crate_body_calls_a_generic_function_at_its_blocks_own_type() {
+    let root = lane(Some("booted.rs"));
+    let saved = printed_then_saved(&root, "booted_framed.rs", |root, rawr| {
+        assert_eq!(rawr, cargo_printed(root));
+        assert_eq!(rawr, "calm 2 on Pool\n");
+    });
+    assert_eq!(saved, cargo_printed(&root));
+    assert_eq!(saved, "calm 2 on Pool\ndeep 1 on Pool\n");
+}
+
 /// A crate type's generic method run from the crate's source whose bound
 /// names a crate trait by the single name the module's `use` binds
 /// (`use crate::framed::Shown;` then `&impl Shown`), as iced's

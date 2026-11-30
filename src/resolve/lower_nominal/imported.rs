@@ -9,7 +9,7 @@ use super::ty::{Float, Int, Ty};
 #[cfg(feature = "rust-import")]
 use super::{
     body_source, contains_open_literal, holds_value, impl_surface_type, kept, lifetime_text,
-    mentions_parameter, reaches_param, source_span, ImportedContext, ImportedUse, Parser,
+    mentions_parameter, names_param, source_span, ImportedContext, ImportedUse, Parser,
 };
 use crate::resolve::type_ref;
 #[cfg(feature = "rust-import")]
@@ -1508,7 +1508,7 @@ fn reaches_host(parser: &mut Parser<'_>) -> bool {
     parser.reaches_host
         || take_instance_calls(parser)
             .iter()
-            .any(|(_, types, _)| types.iter().any(reaches_param))
+            .any(|(_, types, _)| types.iter().any(names_param))
 }
 
 /// The method numbered `index` among `program`'s methods, those of impls

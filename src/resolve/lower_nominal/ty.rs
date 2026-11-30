@@ -2294,6 +2294,17 @@ pub(super) fn reaches_param(ty: &Ty) -> bool {
     }
 }
 
+/// Whether `ty`, the type a call of a template gives one of its
+/// parameters, holds a generic parameter of the calling body anywhere, a
+/// script type's argument among them, as `run(Instance { .. })` gives
+/// `Instance<Message>` in a body generic over `Message`: no instance is
+/// named for it (`instance_names`) unless the body is compiled per
+/// instantiation too.
+#[cfg(feature = "rust-import")]
+pub(super) fn names_param(ty: &Ty) -> bool {
+    contains(ty, &|ty| matches!(ty, Ty::Param(..)))
+}
+
 /// Whether `ty` is a script type, or holds one as a crate type's argument
 /// or behind a borrow.
 #[cfg(feature = "rust-import")]
