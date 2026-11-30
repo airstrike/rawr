@@ -5235,6 +5235,13 @@ impl<'a> Resolver<'a> {
         if *at != reference {
             return failure;
         }
+        // The miss is at this `use`'s own span, so it is this module's,
+        // though its path went on through another module's import, whose
+        // context it failed in (`through_imported_module`).
+        let failure = Failure {
+            primary: context.source,
+            ..failure
+        };
         let written = match tree {
             crate::item::UseTree::Path(prefix, _)
             | crate::item::UseTree::Group { prefix, .. }
@@ -6658,5 +6665,44 @@ mod tests {
                 failure.error
             );
         }
+    }
+
+    /// A `use` whose path goes on through another module's import fails
+    /// against its own module's source, where its span is: `crate::x` is
+    /// the root's `pub use a as x;`, and the miss under it is `b.rs`'s,
+    /// as rustc reports it.
+    #[test]
+    fn a_use_through_another_modules_import_fails_at_its_own_source() {
+        let engine = crate::Engine::new();
+        let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let files = vec![
+            ("/pair/Cargo.toml".into(), manifest.into()),
+            (
+                "/pair/src/main.rs".into(),
+                "// rawr\npub mod a;\nmod b;\npub use a as x;\n\nfn main() {}\n".into(),
+            ),
+            ("/pair/src/a.rs".into(), "// rawr\npub fn f() {}\n".into()),
+            (
+                "/pair/src/b.rs".into(),
+                "// rawr\n\n\n\n\n\n\n\nuse crate::x::missing::Thing;\n".into(),
+            ),
+        ];
+        let snapshot =
+            crate::package::snapshot::Snapshot::new("/pair/src/main.rs".into(), files).unwrap();
+        let graph = crate::package::Graph::load_snapshot(
+            &engine,
+            &snapshot,
+            &mut crate::project::cargo::Answers::new(),
+        )
+        .unwrap();
+        let b = graph
+            .sources()
+            .iter()
+            .position(|source| source.path().ends_with("b.rs"))
+            .unwrap();
+        let Err(failure) = super::resolve(graph, &engine.host_registry) else {
+            panic!("`missing` is no module of `a`");
+        };
+        assert_eq!(failure.primary.index(), b, "{:?}", failure.error);
     }
 }
