@@ -179,6 +179,8 @@ struct CrateSourceRoot {
     /// The program's path to the crate module, as a check's records name
     /// it (`crate_source::seeds_in`).
     kept: Box<[ImmutableString]>,
+    /// Whether the program module binds a prepared item of the module.
+    binds: bool,
     /// The crate module's path in the prepared set
     /// (`crate_source::Prepared::modules`), when the program module binds
     /// any of its items, else a kept module's own path: the module whose
@@ -683,6 +685,7 @@ impl Package {
         sources: &[super::source::Source],
     ) -> Option<super::crate_source::Bindings> {
         let file = self.crate_source_refusals.clone()?;
+        let mut unbound = Vec::new();
         let modules = sources
             .iter()
             .enumerate()
@@ -694,10 +697,17 @@ impl Package {
                     .crate_source_roots
                     .iter()
                     .find(|root| root.module == *module)?;
+                if !root.binds {
+                    unbound.push(index);
+                }
                 Some((index, root.bound.clone()?))
             })
             .collect();
-        Some(super::crate_source::Bindings { file, modules })
+        Some(super::crate_source::Bindings {
+            file,
+            modules,
+            unbound,
+        })
     }
 
     /// Each program module of a crate module, with what it demands below
@@ -2316,6 +2326,7 @@ impl<'a> Builder<'a> {
                     spelled: found.spelled,
                     prepared: !kept,
                     kept: kept_path,
+                    binds: at.is_some(),
                     bound: refusing,
                     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
                     demand,

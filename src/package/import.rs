@@ -340,7 +340,8 @@ impl crate::Engine {
                     crate::resolve::Error::MacroExpansionRequired { .. }
                         | crate::resolve::Error::ImportedApplicationRequired { .. }
                 ) && crate_bindings.as_ref().is_some_and(|bindings| {
-                    bound_items(bindings, &sources, source.index(), error).is_some()
+                    !bindings.unbound.contains(&source.index())
+                        && bound_items(bindings, &sources, source.index(), error).is_some()
                 })
             };
             crate::resolve::package::resolve_tolerating(graph, &registry, &tolerated, &others)
@@ -6399,6 +6400,7 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         let module: Box<[crate::ImmutableString]> = Box::new(["demo".into(), "pair".into()]);
         let bindings = crate::package::crate_source::Bindings {
+            unbound: Vec::new(),
             file: file.clone(),
             modules: vec![(1, module.clone())],
         };
@@ -6476,6 +6478,7 @@ mod tests {
         let file = directory.join("set.refused");
         let _ = std::fs::remove_file(&file);
         let bindings = crate::package::crate_source::Bindings {
+            unbound: Vec::new(),
             file: file.clone(),
             modules: vec![(1, Box::new(["demo".into(), "pair".into()]))],
         };

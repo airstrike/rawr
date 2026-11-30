@@ -360,6 +360,10 @@ pub(crate) struct Bindings {
     /// Each one's source index among the graph's sources, with its crate
     /// module's path in the prepared set.
     pub(crate) modules: Vec<(usize, Box<[ImmutableString]>)>,
+    /// The source indices among `modules` of kept modules that bind no
+    /// prepared item: a failure in one refuses its import, but the check
+    /// never goes on past it, as the module's own types need its unit.
+    pub(crate) unbound: Vec<usize>,
 }
 
 impl Prepared {
