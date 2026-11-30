@@ -3596,6 +3596,54 @@ fn an_edit_to_a_script_impl_takes_effect_at_its_next_call() {
     assert!(status.success(), "{}", run.seen.join("\n"));
 }
 
+/// A save that changes the associated type of a program impl that a crate
+/// loop run from source reads, as iced's `run` holds the program's
+/// `Program::Message`, restarts the program with one line that names the
+/// loop: the live frame's lowering changed, and a frame runs on only in
+/// the body it started in (D1141.2). The loop runs from source from the
+/// start, as it takes the program's own `show`.
+#[test]
+fn a_save_that_changes_an_associated_type_a_live_crate_loop_reads_restarts() {
+    let root = lane(Some("pumped.rs"));
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+        ],
+    );
+    let pid = run.until(|line| line.starts_with("pid "));
+    run.until(|line| line == "3 unit 3");
+
+    let text = fs::read_to_string(&main).unwrap();
+    let written =
+        "    type Unit = i64;\n\n    fn next(&mut self, step: i64) -> i64 {\n        step\n    }";
+    let shown = "fn show(unit: &i64) -> String {";
+    assert!(text.contains(written) && text.contains(shown), "{text}");
+    fs::write(
+        &main,
+        text.replace(
+            written,
+            "    type Unit = String;\n\n    fn next(&mut self, step: i64) -> String {\n        \
+             format!(\"s{step}\")\n    }",
+        )
+        .replace(shown, "fn show(unit: &String) -> String {"),
+    )
+    .unwrap();
+    run.until_unless(
+        |line| line.starts_with("pid ") && *line != pid,
+        |line| line.starts_with("1000 unit "),
+    );
+    run.until(|line| line == "1 unit s1");
+    let seen = run.seen.join("\n");
+    assert_eq!(seen.matches("changed its lowering").count(), 1, "{seen}");
+
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+}
+
 /// A save that changes a script impl's shape, here a function it adds to
 /// override the trait's provided `update` with no native use of its own,
 /// reaches native code: it calls the new function, not the provided one
