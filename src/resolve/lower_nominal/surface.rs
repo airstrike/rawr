@@ -1003,14 +1003,38 @@ pub(super) fn keyless_type_argument(
     operation: Span,
 ) -> Error {
     let reason = match inference.resolve(ty) {
-        Ty::Unknown => "type annotations needed: a crate's type argument is unknown (E0282)".into(),
+        Ty::Unknown => UNKNOWN_ARGUMENT.into(),
         ty => unsupported_type_argument_reason(&ty.name(models)),
     };
     Error::InvalidHostOperation {
-        item: format!("{}'s `{parameter}`", item.path()).into(),
+        item: format!("{}'s {KEYLESS_OPEN}{parameter}`", item.path()).into(),
         reason,
         operation,
     }
+}
+
+/// What opens the parameter's name in a keyless type argument's item.
+#[cfg(feature = "rust-import")]
+const KEYLESS_OPEN: &str = "'s `";
+
+/// Why a crate's type argument rustc can't infer keys no instance.
+#[cfg(feature = "rust-import")]
+const UNKNOWN_ARGUMENT: &str =
+    "type annotations needed: a crate's type argument is unknown (E0282)";
+
+/// The crate item whose type argument keys none of its instances because
+/// Rust can't take the argument (`keyless_type_argument`), as rustc's
+/// path writes it: the use fails at a type it knows, so its instance runs
+/// from source (D1137.1). A trait's member over a program type's `Self`
+/// (`Trait::__rawr_self::m`) is the trait's own `Trait::m`. `None` for any
+/// other error, and for an argument rustc can't infer either (E0282).
+#[cfg(feature = "rust-import")]
+pub(crate) fn keyless_item(error: &Error) -> Option<String> {
+    let Error::InvalidHostOperation { item, reason, .. } = error else {
+        return None;
+    };
+    let (path, _) = item.rsplit_once(KEYLESS_OPEN)?;
+    (**reason != *UNKNOWN_ARGUMENT).then(|| rawr_import::surface::member::written(path))
 }
 
 /// A const argument of a crate's generic item rustc can't infer either.
@@ -1516,5 +1540,35 @@ pub(super) fn is_erased(ty: &rawr_import::classify::representability::convert::T
         | Type::Constant(_)
         | Type::FunctionItem { .. }
         | Type::Parameter(_) => false,
+    }
+}
+
+#[cfg(all(test, feature = "rust-import"))]
+mod tests {
+    use super::*;
+
+    fn keyless(item: &str, reason: &str) -> Error {
+        Error::InvalidHostOperation {
+            item: item.into(),
+            reason: reason.into(),
+            operation: Span::NONE,
+        }
+    }
+
+    #[test]
+    fn a_trait_members_keyless_argument_names_the_traits_own_member() {
+        let error = keyless(
+            "events::canvas::Program::__rawr_self::update's `__rawr_projected_0_0`",
+            &unsupported_type_argument_reason("&mut RefCell<Vec<i64>>"),
+        );
+        assert_eq!(
+            keyless_item(&error).as_deref(),
+            Some("events::canvas::Program::update")
+        );
+        let unknown = keyless(
+            "events::canvas::Program::__rawr_self::update's `P`",
+            UNKNOWN_ARGUMENT,
+        );
+        assert_eq!(keyless_item(&unknown), None);
     }
 }

@@ -46,6 +46,35 @@ impl<'a> Parser<'a> {
             .map(Ok)
     }
 
+    /// Whether the crate trait's provided `member` that `value`'s program
+    /// type leaves to the trait names a projection of its `Self` in its
+    /// signature, as canvas's `update(&self, state: &mut Self::State, ..)`:
+    /// no class answers a projection at a program type (D1128.1), so the
+    /// trait's body runs from source at the program's types (D1138.5).
+    pub(super) fn provided_projects_self(&mut self, value: &ParsedExpr, member: &str) -> bool {
+        let receiver = match self.inference.resolve(&value.ty) {
+            Ty::Reference { target, .. } => self.inference.resolve(&target),
+            ty => ty,
+        };
+        if !matches!(receiver, Ty::Script(..)) {
+            return false;
+        }
+        let templates = self.provided_templates(member);
+        let mut found = templates
+            .into_iter()
+            .filter(|(trait_path, _)| self.leaves_to_trait(&receiver, trait_path, member));
+        let (Some((_, function)), None) = (found.next(), found.next()) else {
+            return false;
+        };
+        let definition = &function.definition;
+        definition
+            .parameters
+            .iter()
+            .map(|parameter| &parameter.ty)
+            .chain(definition.output.as_ref())
+            .any(projects_self)
+    }
+
     /// Each opened trait's provided method `member` as its function
     /// (`crate_source::provided`), with the trait's path, which bounds the
     /// function's `Self`.
@@ -215,5 +244,74 @@ impl<'a> Parser<'a> {
             }
             None => self.move_local(value),
         }
+    }
+}
+
+/// Whether `ty` names a projection of the provided method's `Self`
+/// (`crate_source::provided::SELF_TYPE`), as `&mut Self::State` does.
+fn projects_self(ty: &type_ref::Type) -> bool {
+    match ty {
+        type_ref::Type::Unit(_) => false,
+        type_ref::Type::Tuple { members, .. } => members.iter().any(projects_self),
+        type_ref::Type::Reference { target, .. } => projects_self(target),
+        type_ref::Type::Path(path) => {
+            let own = match &path.target {
+                type_ref::Target::Projection(base, _) => {
+                    matches!(&**base, type_ref::Type::Path(base)
+                        if base.name.as_str() == crate::package::crate_source::provided::SELF_TYPE)
+                        || projects_self(base)
+                }
+                _ => false,
+            };
+            own || path.arguments.iter().any(|argument| match argument {
+                type_ref::Argument::Type(ty) => projects_self(ty),
+                type_ref::Argument::Lifetime(_) => false,
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(name: &str, target: type_ref::Target) -> type_ref::Type {
+        type_ref::Type::Path(type_ref::Path {
+            name: name.into(),
+            target,
+            arguments: Box::default(),
+            span: Span::NONE,
+        })
+    }
+
+    fn mutable(target: type_ref::Type) -> type_ref::Type {
+        type_ref::Type::Reference {
+            mutable: true,
+            lifetime: None,
+            target: Box::new(target),
+            span: Span::NONE,
+        }
+    }
+
+    #[test]
+    fn a_provided_signature_projects_self_only_through_its_self_type() {
+        let own = path(
+            crate::package::crate_source::provided::SELF_TYPE,
+            type_ref::Target::Parameter,
+        );
+        let state = path(
+            "State",
+            type_ref::Target::Projection(Box::new(own), Some("Program".into())),
+        );
+        assert!(projects_self(&mutable(state)));
+        let other = path(
+            "State",
+            type_ref::Target::Projection(
+                Box::new(path("T", type_ref::Target::Parameter)),
+                Some("Program".into()),
+            ),
+        );
+        assert!(!projects_self(&mutable(other)));
+        assert!(!projects_self(&path("Event", type_ref::Target::Builtin)));
     }
 }

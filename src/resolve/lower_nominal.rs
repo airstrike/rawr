@@ -316,7 +316,9 @@ use surface::{
     unknown_const_argument, ImportedFunctionProof, ScopePaths,
 };
 #[cfg(feature = "rust-import")]
-pub(crate) use surface::{imported_range, ImportedFunctionUse, ImportedMapperUse, ImportedUse};
+pub(crate) use surface::{
+    imported_range, keyless_item, ImportedFunctionUse, ImportedMapperUse, ImportedUse,
+};
 use surface::{
     method_without_call, range_inclusive_element, range_type_id, unnamed_signature_type, unpassable,
 };

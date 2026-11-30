@@ -1338,6 +1338,12 @@ fn refused_instances(
             _ => (path, Namespace::Value),
         })
         .collect::<Vec<_>>();
+    // A use whose type argument Rust can't take fails at its own types
+    // (D1137.1), as a trait's provided method called at a program type
+    // whose signature projects its `Self` (D1138.5).
+    if let Some(path) = crate::resolve::lower_nominal::keyless_item(error) {
+        items.push((path, Namespace::Value));
+    }
     // A native instance of a crate generic type the runner can't hold.
     // The calls that made its value run from source with it.
     if let crate::resolve::Error::UnsupportedNominalSyntax { construct, .. } = error

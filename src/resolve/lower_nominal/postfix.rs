@@ -1980,6 +1980,18 @@ impl<'a> Parser<'a> {
                 && (self.models.method(definition_id, &member).is_none()
                     || self.spliced_traits.contains_key(&member_span.start()))
             {
+                // A provided method whose signature projects `Self`, which
+                // no class answers at a program type, runs the trait's own
+                // body from source (D1138.5).
+                if self.provided_projects_self(&value, &member) {
+                    match self.provided_body_call(value, &member, member_span)? {
+                        Ok(called) => {
+                            value = called;
+                            continue;
+                        }
+                        Err(back) => value = back,
+                    }
+                }
                 match self.spliced_trait_call(value, &member, member_span)? {
                     Ok(called) => {
                         value = called;
