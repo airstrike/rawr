@@ -146,8 +146,9 @@ fn linked_roots(
 }
 
 /// The program's names of the crates of `program` whose canonical copy the
-/// runner links (`linked`), each by the name the program writes it by
-/// and by its hidden one: a module of another crate is its own source,
+/// runner links (`linked`), and of each crate in the source tree of a
+/// linked registry or git crate, each by the name the program writes it
+/// by and by its hidden one: a module of another crate is its own source,
 /// with no registry of forwarders (D1120.3).
 pub(crate) fn copied(program: &Program, linked: &Linked) -> BTreeSet<ImmutableString> {
     let Some(graph) = super::located::graph(program.manifest()) else {
@@ -156,9 +157,27 @@ pub(crate) fn copied(program: &Program, linked: &Linked) -> BTreeSet<ImmutableSt
     let Some(root) = graph.root_package() else {
         return BTreeSet::new();
     };
-    let (_, roots) = linked_roots(&graph, root, linked);
+    let (within, roots) = linked_roots(&graph, root, linked);
+    // A registry or git crate's copy is of its whole source tree, as
+    // iced's git checkout holds `iced_winit` beside `iced_widget`
+    // (`rust::opened_crates`).
+    let trees = within
+        .iter()
+        .filter(|index| graph.package(**index).source.is_some())
+        .map(|index| graph.package(*index).copy_root())
+        .collect::<BTreeSet<_>>();
+    let siblings = graph
+        .package_ids()
+        .filter_map(|id| graph.index_of(id))
+        .filter(|index| {
+            let package = graph.package(*index);
+            package.source.is_some() && trees.contains(&package.copy_root())
+        })
+        .filter_map(|index| graph.library(index).map(|(library, _)| library.into()))
+        .collect::<Vec<ImmutableString>>();
     roots
         .into_values()
+        .chain(siblings)
         .flat_map(|name| [super::located::hidden_name(&name), name])
         .collect()
 }
