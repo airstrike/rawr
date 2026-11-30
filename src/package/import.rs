@@ -410,21 +410,24 @@ impl crate::Engine {
                     }
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                if let Some(grew) = failed_natives(
-                    &crate_natives,
-                    &sources,
-                    failure.primary.index(),
-                    &failure.error,
-                )
-                .or_else(|| unincluded_miss(&crate_unincluded, &failure.error))
-                .and_then(|failed| {
-                    let cause = crate_source_records.cause(
-                        &sources,
-                        failure.primary.index(),
-                        failure.error.primary_span(),
-                    )?;
-                    grown(&project, &crate_source_records, &cause, &failed)
-                }) {
+                if let Some(grew) = unincluded_miss(&crate_unincluded, &failure.error)
+                    .or_else(|| {
+                        failed_natives(
+                            &crate_natives,
+                            &sources,
+                            failure.primary.index(),
+                            &failure.error,
+                        )
+                    })
+                    .and_then(|failed| {
+                        let cause = crate_source_records.cause(
+                            &sources,
+                            failure.primary.index(),
+                            failure.error.primary_span(),
+                        )?;
+                        grown(&project, &crate_source_records, &cause, &failed)
+                    })
+                {
                     return Err(grew);
                 }
                 if let Some(report) =
@@ -621,17 +624,18 @@ impl crate::Engine {
                         {
                             return Err(proving(grew));
                         }
-                        if let Some(grew) =
-                            failed_natives(&crate_natives, &sources, source.index(), resolution)
-                                .or_else(|| unincluded_miss(&crate_unincluded, resolution))
-                                .and_then(|failed| {
-                                    let cause = crate_source_records.cause(
-                                        &sources,
-                                        source.index(),
-                                        resolution.primary_span(),
-                                    )?;
-                                    grown(&project, &crate_source_records, &cause, &failed)
-                                })
+                        if let Some(grew) = unincluded_miss(&crate_unincluded, resolution)
+                            .or_else(|| {
+                                failed_natives(&crate_natives, &sources, source.index(), resolution)
+                            })
+                            .and_then(|failed| {
+                                let cause = crate_source_records.cause(
+                                    &sources,
+                                    source.index(),
+                                    resolution.primary_span(),
+                                )?;
+                                grown(&project, &crate_source_records, &cause, &failed)
+                            })
                         {
                             return Err(proving(grew));
                         }
@@ -1268,11 +1272,10 @@ fn grown(
     }))
 }
 
-/// The native callees of the from-source body `error` failed in, at
-/// `source` of `sources`, that run from source next round (D1137.2): those
-/// the failing span writes, or every one of the body's when it writes
-/// none, as a mismatch of a native value with a from-source one names
-/// neither. `None` when the failure is in no such body.
+/// The from-source item `error` misses in a program module of a crate
+/// module, which no seed included, with its module: it runs from source
+/// next round (D1137.2), as `window::Manager` in iced_winit's
+/// `run_instance`. `None` when the error names no such item.
 #[cfg(not(target_arch = "wasm32"))]
 fn unincluded_miss(
     unincluded: &super::crate_source::Unincluded,
@@ -1282,6 +1285,12 @@ fn unincluded_miss(
     unincluded.of(&path).map(|found| vec![found])
 }
 
+/// The native callees of the from-source body `error` failed in, at
+/// `source` of `sources`, that run from source next round (D1137.2): those
+/// the failing span writes, or every one of the body's when it writes
+/// none, as a mismatch of a native value with a from-source one names
+/// neither. `None` when the failure is in no such body.
+#[cfg(not(target_arch = "wasm32"))]
 fn failed_natives(
     natives: &[(usize, Vec<super::crate_source::Native>)],
     sources: &[diagnostic::Source],
