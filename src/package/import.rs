@@ -1467,9 +1467,13 @@ fn bound_items<'b>(
             let name = path.rsplit("::").next().unwrap_or(path);
             let writing = super::crate_source::bound::items_writing(text, name);
             // An import of the module's own that no binding's name explains,
-            // as glam's `use core::arch::aarch64::*;`, is refused itself.
+            // as glam's `use core::arch::aarch64::*;`, is refused itself. So
+            // is one that names the item itself, as iced_core's `pub use
+            // transformation::Transformation;`: the import fails whatever a
+            // binding writes, and a binding that needed it fails on its own.
+            // A glob fails for the binding that names a type through it.
             match super::crate_source::generic::refused_import(text, at)
-                .filter(|_| writing.is_empty())
+                .filter(|import| writing.is_empty() || !import.contains('*'))
             {
                 Some(import) => vec![import],
                 None => writing.into_iter().map(str::to_owned).collect(),
@@ -6491,6 +6495,57 @@ mod tests {
         )
         .is_none());
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A failing import that names the item itself is refused itself, as
+    /// iced_core's `pub use transformation::Transformation;`, though a
+    /// binding writes the name: the import fails whatever the binding
+    /// does. A glob's failure refuses the binding that names a type
+    /// through it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_failing_named_import_is_refused_though_a_binding_writes_its_name() {
+        let text = "pub use shape::Shape;\npub use shape::*;\n\
+                    pub fn area(shape: &Shape) -> u8 { 0 }\n";
+        let written = format!(
+            "{text}{}",
+            crate::package::crate_source::bound::functions(
+                text,
+                &[],
+                &|_| true,
+                &Default::default(),
+            )
+        );
+        let error = |line: u16, column: u16| crate::resolve::Error::UnknownImport {
+            path: "shape::Shape".into(),
+            reference: crate::Span::new(
+                crate::Position::new(line, column),
+                crate::Position::new(line, column),
+            ),
+            missing: crate::resolve::Unresolved::Path,
+        };
+        let module: Box<[crate::ImmutableString]> = Box::new(["demo".into()]);
+        let bindings = crate::package::crate_source::Bindings {
+            unbound: Vec::new(),
+            file: std::path::PathBuf::from("unused.refused"),
+            modules: vec![(1, module.clone())],
+        };
+        let sources = [
+            crate::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            crate::diagnostic::Source::new("demo.rs", written.as_str()).expect("source"),
+        ];
+        let named = super::bound_items(&bindings, &sources, 1, &error(1, 16));
+        assert_eq!(
+            named.map(|(_, items)| items),
+            Some(vec!["use shape::Shape;@0".to_owned()])
+        );
+        let globbed = super::bound_items(&bindings, &sources, 1, &error(2, 16))
+            .map(|(_, items)| items)
+            .expect("the binding");
+        assert!(
+            !globbed.iter().any(|item| item.starts_with("use ")),
+            "{globbed:?}"
+        );
     }
 
     /// A binding's miss a demand may give refuses nothing yet: the check
