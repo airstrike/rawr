@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::PathBuf;
 
-use super::index::package::{Kind, Namespace};
+use super::index::package::{Kind, Namespace, Visibility};
 use super::index::scope::{Canonical, Crates, Header, ImplId, ItemId, ModuleId, Resolved};
 use super::written::{Receiver, Use, Written};
 
@@ -52,12 +52,17 @@ pub(crate) type Named = (usize, Vec<String>, String);
 /// What a check includes from source with one from-source node, when an
 /// instance needs it (D1130.1): the names its module's program module
 /// keeps for it (`polyglot::generic_items`), by package index and module
-/// path, and the nodes its typed edges reach. A call by name never feeds
-/// it.
+/// path, the nodes its typed edges reach, and the impls of a type, which
+/// run from source with it. A call by name never feeds it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Included {
     pub(crate) names: BTreeSet<Named>,
     pub(crate) follows: BTreeSet<Canonical>,
+    pub(crate) parts: BTreeSet<Canonical>,
+    /// Whether its use has no native form, as a generic item other crates
+    /// can't name has no forwarder (D1137.1): a from-source body's use of
+    /// it fails wherever it is, so the body includes it.
+    pub(crate) private: bool,
 }
 
 /// One crate item a program reaches.
@@ -1321,19 +1326,51 @@ impl Walk<'_> {
             if !closures.followed(node) {
                 continue;
             }
-            let mut next = closures.typed(node);
-            if let Node::Item(item) = node {
-                next.extend(impls.get(&item).into_iter().flatten());
-            }
             let entry = included.entry(self.node_canonical(node)).or_default();
             entry.names.extend(self.included_names(node));
+            entry.private |= !self.nameable(node);
             entry.follows.extend(
-                next.into_iter()
+                closures
+                    .typed(node)
+                    .into_iter()
                     .filter(|next| closures.followed(*next))
                     .map(|next| self.node_canonical(next)),
             );
+            if let Node::Item(item) = node {
+                entry.parts.extend(
+                    impls
+                        .get(&item)
+                        .into_iter()
+                        .flatten()
+                        .filter(|next| closures.followed(**next))
+                        .map(|next| self.node_canonical(*next)),
+                );
+            }
         }
         included
+    }
+
+    /// Whether other crates name `node`, so its use has a native form
+    /// where its arguments do (D1137.1): an item written `pub`, a member
+    /// written `pub` of an impl whose type is, a trait's provided member
+    /// of a `pub` trait, and a trait impl, which is selected wherever its
+    /// trait and type are named.
+    fn nameable(&self, node: Node) -> bool {
+        let public = |item: ItemId| {
+            self.crates.package(item.module.package).modules[item.module.module].items[item.item]
+                .visibility
+                == Visibility::Public
+        };
+        match node {
+            Node::Item(item) | Node::Provided(item, _) => public(item),
+            Node::Impl(_) | Node::Header(_) => true,
+            Node::Member(impl_, index) => {
+                let block = &self.crates.package(impl_.module.package).modules[impl_.module.module]
+                    .impls[impl_.impl_];
+                block.trait_path.is_some()
+                    || block.members[index].public && self.self_type(impl_).is_none_or(public)
+            }
+        }
     }
 
     /// The names `node`'s module's program module keeps it by: an item by

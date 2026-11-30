@@ -99,7 +99,9 @@ fn producer_of(
 /// and format 36 names a generic item of a module no other crate can name
 /// by its canonical copy's registry. Format 41 keeps a crate root as a
 /// shell an instance fills, as any other module with a from-source body.
-const FORMAT: u32 = 41;
+/// Format 42 keeps a type's impls apart from its typed edges and marks
+/// each item whose use has no native form (D1137.1).
+const FORMAT: u32 = 42;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -232,6 +234,8 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
             }
         }
         inclusion.follows = included.follows.iter().map(seed_of).collect();
+        inclusion.parts = included.parts.iter().map(seed_of).collect();
+        inclusion.private = included.private;
         prepared.included.insert(seed_of(canonical), inclusion);
     }
     let direct = graph
@@ -792,6 +796,18 @@ fn written(prepared: &Prepared) -> String {
             text.push_str(follow);
             text.push('\n');
         }
+        for part in &inclusion.parts {
+            text.push(PART);
+            text.push_str(seed);
+            text.push('\t');
+            text.push_str(part);
+            text.push('\n');
+        }
+        if inclusion.private {
+            text.push(PRIVATE);
+            text.push_str(seed);
+            text.push('\n');
+        }
     }
     text
 }
@@ -811,6 +827,11 @@ const INSTANCE: char = '@';
 /// typed edges reach, in a prepared set's file (D1130.1).
 const INCLUDED: char = '~';
 const FOLLOWS: char = '^';
+
+/// What starts the line of a type's impl, which runs from source with it,
+/// and the line of an item whose use has no native form (D1137.1).
+const PART: char = '&';
+const PRIVATE: char = '!';
 
 /// What sets a module's other spelling apart from the path its items are
 /// bound at on a line of a prepared set's file: no path holds it.
@@ -866,6 +887,26 @@ fn read(text: &str) -> Prepared {
                 .or_default()
                 .follows
                 .insert(follow.to_owned());
+            continue;
+        }
+        if let Some((seed, part)) = line
+            .strip_prefix(PART)
+            .and_then(|rest| rest.split_once('\t'))
+        {
+            prepared
+                .included
+                .entry(seed.to_owned())
+                .or_default()
+                .parts
+                .insert(part.to_owned());
+            continue;
+        }
+        if let Some(seed) = line.strip_prefix(PRIVATE) {
+            prepared
+                .included
+                .entry(seed.to_owned())
+                .or_default()
+                .private = true;
             continue;
         }
         if let Some((spelled, bound)) = line.split_once(SPELLED) {

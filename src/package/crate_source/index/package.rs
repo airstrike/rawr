@@ -112,6 +112,9 @@ pub(crate) struct Member {
     /// Whether it has a body: a trait's provided method, or any method of
     /// an impl.
     pub(crate) provided: bool,
+    /// Whether it is written `pub`, so other crates name it where they
+    /// name its impl's type.
+    pub(crate) public: bool,
 }
 
 /// An impl block's header and members.
@@ -460,6 +463,8 @@ fn members(source: &Source<'_>, body_tokens: &[(Token<'_>, usize)]) -> Vec<Membe
                 bytes: member.bytes.clone(),
                 signature: tokens[member.header.end].1,
                 provided: body(tokens, &member),
+                public: visibility(tokens, first_token(tokens, member.bytes.start), &[])
+                    == Visibility::Public,
             })
         })
         .collect()

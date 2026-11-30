@@ -1790,6 +1790,17 @@ impl<'a> Builder<'a> {
                         .iter()
                         .map(|(seed, module)| (seed.as_str(), &module[..])),
                 );
+                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                    eprintln!(
+                        "rawr: {} seeds include {} names in {} modules",
+                        seeds.len(),
+                        included
+                            .values()
+                            .map(std::collections::BTreeSet::len)
+                            .sum::<usize>(),
+                        included.len()
+                    );
+                }
                 (modules, prepared, included)
             }
             None => (Vec::new(), Default::default(), BTreeMap::new()),

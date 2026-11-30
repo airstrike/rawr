@@ -154,8 +154,9 @@ pub(crate) struct Prepared {
 
 /// What a check includes from source with one from-source item, once an
 /// instance needs it (D1130.1): the names its module's program module
-/// keeps for it, by the program's path to the module, and the items its
-/// typed edges reach, by their seeds.
+/// keeps for it, by the program's path to the module, the items its
+/// typed edges reach and a type's impls, by their seeds, and whether its
+/// use has no native form (D1137.1).
 #[cfg_attr(
     not(all(feature = "rust-import", not(target_arch = "wasm32"))),
     allow(
@@ -167,6 +168,8 @@ pub(crate) struct Prepared {
 pub(crate) struct Inclusion {
     pub(crate) names: std::collections::BTreeSet<(Box<[ImmutableString]>, String)>,
     pub(crate) follows: std::collections::BTreeSet<String>,
+    pub(crate) parts: std::collections::BTreeSet<String>,
+    pub(crate) private: bool,
 }
 
 /// The text a from-source item is kept by as an instance's seed and in a
@@ -193,9 +196,13 @@ pub(crate) fn seed(package: &str, module: &[String], name: &str) -> String {
 impl Prepared {
     /// The names of each module, by the program's path to it, that the
     /// check includes from source for `seeds` (D1130.1): their names, and
-    /// those of each item their typed edges reach in turn. A seed the
-    /// prepared walk didn't reach, a miss of the prepared set, is
-    /// included by its own name at `fallback`'s module.
+    /// those of each item that runs from source with them in turn. That is
+    /// a type's impls, and each callee whose use fails wherever it is, as
+    /// one no other crate names fails (D1137.1). Any other callee is a use
+    /// the check judges as it judges the program's own (`beyond_class`),
+    /// and a failing one is a seed of the next round. A seed the prepared
+    /// walk didn't reach, a miss of the prepared set, is included by its
+    /// own name at its module.
     pub(crate) fn included_for<'s>(
         &self,
         seeds: impl IntoIterator<Item = (&'s str, &'s [ImmutableString])>,
@@ -230,10 +237,16 @@ impl Prepared {
                     .or_default()
                     .insert(name.clone());
             }
+            let failing = |next: &&String| {
+                self.included
+                    .get(next.as_str())
+                    .is_some_and(|callee| callee.private)
+            };
             pending.extend(
                 inclusion
-                    .follows
+                    .parts
                     .iter()
+                    .chain(inclusion.follows.iter().filter(failing))
                     .filter(|next| !seen.contains(*next))
                     .cloned(),
             );
@@ -530,21 +543,24 @@ mod included_tests {
     use super::{Inclusion, Prepared};
     use crate::ImmutableString;
 
-    /// A seed includes its names and those its typed edges reach in turn,
-    /// and a seed the prepared walk missed is included by its own name at
-    /// its module (D1130.1).
+    /// A seed includes its names, its type's impls and each callee no other
+    /// crate names, in turn. A callee other crates name stays native, a use
+    /// the check judges. A seed the prepared walk missed is included by its
+    /// own name at its module (D1130.1, D1137.1).
     #[test]
-    fn a_seed_includes_what_its_typed_edges_reach() {
+    fn a_seed_includes_its_impls_and_only_the_callees_with_no_native_form() {
         let module = |path: &str| -> Box<[ImmutableString]> {
             path.split("::").map(ImmutableString::from).collect()
         };
         let mut prepared = Prepared::default();
-        let mut edge = |seed: &str, at: &str, name: &str, follows: &[&str]| {
+        let mut edge = |seed: &str, at: &str, name: &str, follows: &[&str], parts: &[&str]| {
             prepared.included.insert(
                 seed.to_owned(),
                 Inclusion {
                     names: [(module(at), name.to_owned())].into(),
                     follows: follows.iter().map(|follow| (*follow).to_owned()).collect(),
+                    parts: parts.iter().map(|part| (*part).to_owned()).collect(),
+                    private: name.starts_with('_'),
                 },
             );
         };
@@ -552,10 +568,20 @@ mod included_tests {
             "w|container|Container",
             "w::container",
             "Container",
-            &["w|layout|positioned"],
+            &["w|layout|positioned", "w|layout|_measured"],
+            &["w|container|impl#0::new"],
         );
-        edge("w|layout|positioned", "w::layout", "positioned", &[]);
-        edge("w|other|unsafe_read", "w::other", "unsafe_read", &[]);
+        edge(
+            "w|container|impl#0::new",
+            "w::container",
+            "Container",
+            &["w|style|_styled"],
+            &[],
+        );
+        edge("w|style|_styled", "w::style", "_styled", &[], &[]);
+        edge("w|layout|positioned", "w::layout", "positioned", &[], &[]);
+        edge("w|layout|_measured", "w::layout", "_measured", &[], &[]);
+        edge("w|other|unsafe_read", "w::other", "unsafe_read", &[], &[]);
         let container = module("w::container");
         let missed = module("w::text");
         let included = prepared.included_for([
@@ -569,7 +595,8 @@ mod included_tests {
                 .unwrap_or_default()
         };
         assert_eq!(names("w::container"), ["Container"]);
-        assert_eq!(names("w::layout"), ["positioned"]);
+        assert_eq!(names("w::layout"), ["_measured"]);
+        assert_eq!(names("w::style"), ["_styled"]);
         assert_eq!(names("w::text"), ["shaped"]);
         assert!(names("w::other").is_empty());
     }

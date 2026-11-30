@@ -574,7 +574,9 @@ fn a_typed_method_call_reaches_its_receivers_member_alone() {
 
 /// What a check includes with a from-source item follows its typed edges
 /// alone (D1130.1): a typed call includes its receiver's member, a call
-/// by name includes no member, and a type includes its impls.
+/// by name includes no member, and a type includes its impls. An item
+/// no other crate names has no native form; a `pub` one and its `pub`
+/// member have one (D1137.1).
 #[test]
 fn an_inclusion_follows_typed_edges_never_calls_by_name() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -600,8 +602,9 @@ fn an_inclusion_follows_typed_edges_never_calls_by_name() {
          impl<T: Clone> Square<T> {\n    \
              pub fn make(value: T) -> Self { Square(value) }\n    \
              pub fn new(&self) -> Self { Square(self.0.clone()) }\n}\n\
+         fn helper<T: Clone>(value: T) -> T { value }\n\
          pub fn typed<T: Clone>(value: T) -> Square<T> {\n    \
-             let square = Square::make(value);\n    square.new()\n}\n\
+             let square = Square::make(helper(value));\n    square.new()\n}\n\
          pub fn untyped<T: Clone, U>(value: T, made: impl Fn(T) -> U) -> U {\n    \
              let shape = made(value);\n    shape.new()\n}\n",
     )
@@ -636,7 +639,18 @@ fn an_inclusion_follows_typed_edges_never_calls_by_name() {
         !untyped.iter().any(|name| name.ends_with("::new")),
         "{untyped:?}"
     );
-    let square = follows("Square");
+    let square = reach
+        .included
+        .iter()
+        .find(|(canonical, _)| canonical.name == "Square")
+        .map(|(_, included)| {
+            included
+                .parts
+                .iter()
+                .map(|canonical| canonical.name.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     assert!(square.contains(&"impl#0::new".to_owned()), "{square:?}");
     let (_, new) = reach
         .included
@@ -648,6 +662,17 @@ fn an_inclusion_follows_typed_edges_never_calls_by_name() {
         "{:?}",
         new.names
     );
+    assert!(!new.private);
+    let private = |name: &str| {
+        reach
+            .included
+            .iter()
+            .find(|(canonical, _)| canonical.name == name)
+            .is_some_and(|(_, included)| included.private)
+    };
+    assert!(private("helper"));
+    assert!(!private("typed"));
+    assert!(typed.contains(&"helper".to_owned()), "{typed:?}");
 }
 
 /// The prepared walk keeps each crate's rows in its cell (D1129.1), and a
