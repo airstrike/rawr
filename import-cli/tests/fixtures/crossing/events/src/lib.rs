@@ -17,6 +17,7 @@ pub mod controls;
 pub mod conversions;
 pub mod custom;
 pub mod diverging;
+mod edges;
 pub mod elevated;
 pub mod flags;
 pub mod fonts;

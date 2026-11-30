@@ -423,6 +423,16 @@ impl Tables {
         self.packages[package.index()].crate_source_child(module, name, rest)
     }
 
+    /// `spelled` of `package` through the routes of the modules on it no
+    /// other crate can name (`Package::crate_source_routed`).
+    pub(super) fn crate_source_routed(
+        &self,
+        package: graph::Id,
+        spelled: Vec<ImmutableString>,
+    ) -> Vec<ImmutableString> {
+        self.packages[package.index()].crate_source_routed(spelled)
+    }
+
     /// The program module path `spelled` of `package` goes through
     /// (`Package::crate_source_module`).
     pub(super) fn crate_source_module(

@@ -3215,7 +3215,9 @@ impl<'a> Resolver<'a> {
         {
             return None;
         }
-        Some(spelled)
+        // A path through a module no other crate can name is its items'
+        // route (`crate_source_routed`).
+        Some(self.tables.crate_source_routed(context.package, spelled))
     }
 
     /// `path` in a program module of a crate module's generic items whose

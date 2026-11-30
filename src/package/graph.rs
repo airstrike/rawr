@@ -142,7 +142,15 @@ struct CrateModule {
     /// Each module the module declares, with the path from its crate's
     /// root to its items (`crate_source::located::Located::children`).
     children: Vec<(ImmutableString, Box<[ImmutableString]>)>,
+    /// Those of each of its ancestors, from its crate's root down
+    /// (`crate_source::located::Located::ancestors`).
+    ancestors: Vec<ChildRoutes>,
 }
+
+/// Each module a crate module declares, by name, sorted, with the path
+/// from its crate's root another crate reaches its items by
+/// (`crate_source::located::Located::children`).
+type ChildRoutes = Vec<(ImmutableString, Box<[ImmutableString]>)>;
 
 /// Where a program module of a crate module's generic items
 /// (`crate_source`) reads its `crate::` and `super::` paths from.
@@ -183,6 +191,9 @@ struct CrateSourceRoot {
     /// path from the crate's root to its items
     /// (`crate_source::located::Located::children`).
     children: Box<[(ImmutableString, Box<[ImmutableString]>)]>,
+    /// Those of each of the crate module's ancestors, from the crate's
+    /// root down (`crate_source::located::Located::ancestors`).
+    ancestors: Box<[ChildRoutes]>,
 }
 
 /// One `use` declaration of a marked module that a native module's path
@@ -466,6 +477,64 @@ impl Package {
             .cloned()
             .collect();
         Some(path)
+    }
+
+    /// `spelled`, the program's path into a crate from the crate's root
+    /// ([`Package::crate_source_path`]), through the route by which the
+    /// program reaches the items of a module on it no other crate can
+    /// name, as rustc resolves futures-util's `crate::abortable::Abortable`
+    /// in `stream` to the root's private `mod abortable;`: the deepest
+    /// module on the path, a program module of the crate or one of its
+    /// ancestors, that declares the next segment as a module gives that
+    /// child's route (`crate_source::located::Located::children` and
+    /// `ancestors`). A path into a module
+    /// with a program module of its own, or one that names a module alone,
+    /// stays as it is, and a public child's route is its own path.
+    pub(crate) fn crate_source_routed(
+        &self,
+        spelled: Vec<ImmutableString>,
+    ) -> Vec<ImmutableString> {
+        if self.crate_source_module(&spelled).is_some() {
+            return spelled;
+        }
+        // Each program module of the path's crate, at itself and each of
+        // its ancestors the path goes through, with the declared child the
+        // path names next.
+        let deepest = self
+            .crate_source_roots
+            .iter()
+            .filter(|root| spelled.starts_with(&root.root))
+            .flat_map(|root| {
+                let below = &spelled[root.root.len()..];
+                root.ancestors
+                    .iter()
+                    .enumerate()
+                    .map(move |(depth, children)| (root, depth, &children[..]))
+                    .chain(std::iter::once((root, root.path.len(), &root.children[..])))
+                    .filter_map(move |(root, depth, children)| {
+                        let at = root.root.len() + depth;
+                        if depth + 1 >= below.len() || !below.starts_with(&root.path[..depth]) {
+                            return None;
+                        }
+                        let child = children
+                            .binary_search_by(|(child, _)| {
+                                child.as_str().cmp(below[depth].as_str())
+                            })
+                            .ok()?;
+                        Some((root, at, &children[child].1))
+                    })
+            })
+            .max_by_key(|(_, at, _)| *at);
+        match deepest {
+            Some((root, at, route)) => root
+                .root
+                .iter()
+                .chain(route.iter())
+                .chain(&spelled[at + 1..])
+                .cloned()
+                .collect(),
+            None => spelled,
+        }
     }
 
     /// The program's name for the crate that the crate module whose
@@ -2187,6 +2256,7 @@ impl<'a> Builder<'a> {
                     demand,
                     externs: found.externs.into_boxed_slice(),
                     children: found.children.into_boxed_slice(),
+                    ancestors: found.ancestors.into_boxed_slice(),
                 });
             let module_root = file.parent().unwrap_or(&root).to_path_buf();
             self.load_module_text(
@@ -2237,15 +2307,20 @@ impl<'a> Builder<'a> {
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
         let imported = Vec::new();
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        let (mount, nameable, children) = self.packages[package.0]
+        let (mount, nameable, children, ancestors) = self.packages[package.0]
             .cargo
             .as_ref()
             .and_then(|cargo| super::crate_source::located::locate(&cargo.path, path))
-            .map_or((None, true, Vec::new()), |located| {
-                (located.mount, located.nameable, located.children)
+            .map_or((None, true, Vec::new(), Vec::new()), |located| {
+                (
+                    located.mount,
+                    located.nameable,
+                    located.children,
+                    located.ancestors,
+                )
             });
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
-        let (mount, nameable, children) = (None, true, Vec::new());
+        let (mount, nameable, children, ancestors) = (None, true, Vec::new(), Vec::new());
         let found = |file| CrateModule {
             file,
             root: Box::new([alias.clone()]),
@@ -2261,6 +2336,7 @@ impl<'a> Builder<'a> {
             spelled: None,
             nameable,
             children: children.clone(),
+            ancestors: ancestors.clone(),
         };
         let flat = file.with_extension("rs");
         if self.is_file(&flat) {
@@ -2324,6 +2400,7 @@ impl<'a> Builder<'a> {
             inline: located.inline,
             nameable: located.nameable,
             children: located.children,
+            ancestors: located.ancestors,
         })
     }
 

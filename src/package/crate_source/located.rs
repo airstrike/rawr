@@ -74,7 +74,17 @@ pub(crate) struct Located {
     /// uniform paths read softbuffer's `use backend_dispatch::*;` after
     /// `mod backend_dispatch;` as the child's.
     pub(crate) children: Vec<(ImmutableString, Box<[ImmutableString]>)>,
+    /// The [`Located::children`] of each of the module's ancestors, from
+    /// its crate's root down: a `crate::` or `super::` path through a
+    /// child of one that no other crate can name, as futures-util's
+    /// `stream` writes `crate::abortable::Abortable`, takes the child's
+    /// route.
+    pub(crate) ancestors: Vec<ChildRoutes>,
 }
+
+/// Each module a module declares, by name, sorted, with the path from its
+/// crate's root another crate reaches its items by ([`Located::children`]).
+type ChildRoutes = Vec<(ImmutableString, Box<[ImmutableString]>)>;
 
 /// A package of the program's graph, as `cargo metadata` describes it.
 #[derive(Clone, Debug)]
@@ -339,6 +349,7 @@ pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Locate
     let nameable = graph.nameable(mount.as_deref().unwrap_or(path));
     Some(Located {
         children: graph.child_routes(&module),
+        ancestors: graph.ancestor_routes(&module),
         features: graph.features(module.package).to_vec(),
         nameable,
         mount,
@@ -1170,6 +1181,23 @@ impl Graph {
             .collect();
         routes.sort();
         routes.dedup_by(|a, b| a.0 == b.0);
+        routes
+    }
+
+    /// The [`Graph::child_routes`] of each of `module`'s ancestors, from
+    /// its crate's root down.
+    fn ancestor_routes(&self, module: &Module) -> Vec<ChildRoutes> {
+        let mut routes = Vec::new();
+        let Some(mut at) = self.root_module(module.package) else {
+            return routes;
+        };
+        for segment in &module.path {
+            routes.push(self.child_routes(&at));
+            let Some(child) = self.child(&at, segment, HOPS) else {
+                break;
+            };
+            at = child;
+        }
         routes
     }
 

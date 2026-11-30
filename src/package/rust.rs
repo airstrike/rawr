@@ -491,7 +491,9 @@ fn crate_source_seed(
         .iter()
         .map(|segment| crate::ImmutableString::from(segment.as_str()))
         .collect::<Vec<_>>();
-    entry.crate_source_path(module, supers, &rest)
+    entry
+        .crate_source_path(module, supers, &rest)
+        .map(|spelled| entry.crate_source_routed(spelled))
 }
 
 /// A script path (`crate::model::Thing`, `super::model::Thing`, or

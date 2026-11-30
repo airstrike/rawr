@@ -3,6 +3,8 @@
 //! iced's `Container<'a, W, Theme>` is a `Widget` an `Element` boxes. The
 //! trait has a supertrait, as `Widget` has `widget::Meta`.
 
+pub use crate::edges::edged;
+
 /// What a cell knows of itself whatever it shows.
 pub trait Meta {
     /// Whether the cell shows nothing, which the crate's concrete code
@@ -73,7 +75,7 @@ impl<S> Meta for Framed<S> {}
 
 impl<S: Shown> Shown for Framed<S> {
     fn shown(&self) -> String {
-        format!("{}{}{}", self.edge, self.item.shown(), self.edge)
+        edged(self.edge, &self.item.shown())
     }
 }
 
