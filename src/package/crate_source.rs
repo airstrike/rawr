@@ -569,8 +569,10 @@ const KEPT: &str = "crate-source-modules";
 /// format of the rule that makes a record, so a record of another rule is
 /// read as none and goes at the next write ([`keep_in`]). Format 1 records
 /// a callee's seed at its own name's module, not its inclusion's first.
+/// Format 2 keeps a crate module's record by the build of rawr whose check
+/// found it ([`Cause::field`]).
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const RECORDS: &str = "records.1";
+const RECORDS: &str = "records.2";
 
 /// The key of the program whose own sources are `sources`, each by its
 /// path and text: the modules a check finds are a function of it.
@@ -609,13 +611,26 @@ pub(crate) enum Cause {
 
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 impl Cause {
-    /// The record line's first field.
-    fn field(&self) -> String {
+    /// The record line's first field, written by the build of rawr `build`.
+    /// A crate module's record is that build's check's reading of the
+    /// module's body, so it carries the build: another build, which may
+    /// read the body otherwise, reads none of it, as a configuration's
+    /// refusals are kept (`prepared::refusals_of`). A program item's record
+    /// is kept by the item's own text, which its key covers (D1140).
+    fn field(&self, build: &str) -> String {
         match self {
             Self::Item(key) => format!("item {key}"),
-            Self::Module(path) => format!("module {}", path.join("::")),
+            Self::Module(path) => format!("module {build} {}", path.join("::")),
         }
     }
+}
+
+/// The module a crate module's record line's first field `cause` names,
+/// when the build of rawr `build` wrote it ([`Cause::field`]).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn module_cause<'c>(cause: &'c str, build: &str) -> Option<&'c str> {
+    let (made, frame) = cause.strip_prefix("module ")?.split_once(' ')?;
+    (made == build).then_some(frame)
 }
 
 /// What a check's failure in a source is kept by (D1140), before its
@@ -701,6 +716,17 @@ pub(crate) fn seeds_in(
     rawr: &std::path::Path,
     items: &std::collections::BTreeSet<String>,
 ) -> Vec<(String, Box<[ImmutableString]>)> {
+    seeds_by(rawr, items, crate::package::import::BUILD)
+}
+
+/// [`seeds_in`] as the build of rawr `build` reads them: a crate module's
+/// records another build wrote are none.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn seeds_by(
+    rawr: &std::path::Path,
+    items: &std::collections::BTreeSet<String>,
+    build: &str,
+) -> Vec<(String, Box<[ImmutableString]>)> {
     let Ok(text) = std::fs::read_to_string(rawr.join(KEPT).join(RECORDS)) else {
         return Vec::new();
     };
@@ -738,7 +764,7 @@ pub(crate) fn seeds_in(
     loop {
         let mut grew = false;
         for (cause, seed, module) in &records {
-            let Some(frame) = cause.strip_prefix("module ") else {
+            let Some(frame) = module_cause(cause, build) else {
                 continue;
             };
             if seeds.iter().any(|(_, path)| path.join("::") == frame) {
@@ -782,22 +808,37 @@ pub(crate) fn keep_in(
     cause: &Cause,
     found: &[(Box<[ImmutableString]>, String)],
 ) -> bool {
+    keep_by(rawr, items, cause, found, crate::package::import::BUILD)
+}
+
+/// [`keep_in`] by the build of rawr `build`: a crate module's record
+/// another build wrote is dropped, as one of an item the program no
+/// longer has is.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn keep_by(
+    rawr: &std::path::Path,
+    items: &std::collections::BTreeSet<String>,
+    cause: &Cause,
+    found: &[(Box<[ImmutableString]>, String)],
+    build: &str,
+) -> bool {
     let directory = rawr.join(KEPT);
     let file = directory.join(RECORDS);
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     let mut kept = text
         .lines()
         .filter(|line| {
-            line.split('\t')
-                .next()
-                .and_then(|cause| cause.strip_prefix("item "))
-                .is_none_or(|key| items.contains(key))
+            let cause = line.split('\t').next().unwrap_or_default();
+            match cause.strip_prefix("item ") {
+                Some(key) => items.contains(key),
+                None => module_cause(cause, build).is_some(),
+            }
         })
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let pruned = kept.len() != text.lines().count();
     let before = kept.len();
-    let field = cause.field();
+    let field = cause.field(build);
     for (path, seed) in found {
         let line = format!("{field}\t{seed}\t{}", path.join("::"));
         if !kept.contains(&line) {
@@ -848,7 +889,9 @@ pub(crate) fn name<S: AsRef<str>>(path: &[S]) -> ImmutableString {
 
 #[cfg(all(test, feature = "rust-import", not(target_arch = "wasm32")))]
 mod records_tests {
-    use super::{keep_in, modules_in, program_item, program_items, seeds_in, Cause};
+    use super::{
+        keep_by, keep_in, modules_in, program_item, program_items, seeds_by, seeds_in, Cause,
+    };
     use crate::ImmutableString;
     use std::path::Path;
 
@@ -936,6 +979,61 @@ mod records_tests {
                 "events|pen|Pen"
             ]
         );
+        let _ = std::fs::remove_dir_all(&rawr);
+    }
+
+    /// A crate module's record is kept by the build of rawr whose check
+    /// found it: another build seeds nothing from it and drops it at its
+    /// next write, while a program item's record stands (D1140).
+    #[test]
+    fn a_crate_modules_record_is_kept_by_the_build_that_found_it() {
+        let rawr = std::env::temp_dir().join(format!("rawr-records-built-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&rawr);
+        let main = Path::new("/p/src/main.rs");
+        let text = "fn view() { canvas(Sketch) }\n";
+        let items = program_items([(main, text)].into_iter());
+        let view = program_item(main, text, text.find("canvas").unwrap()).unwrap();
+        let canvas = (path("events::canvas"), "events|canvas|canvas".to_owned());
+        let channel = (path("parts::channel"), "parts|channel|Noted".to_owned());
+        assert!(keep_by(
+            &rawr,
+            &items,
+            &Cause::Item(view),
+            &[canvas],
+            "0123"
+        ));
+        // The buggy build's check of `canvas`'s body needed `Noted`.
+        assert!(keep_by(
+            &rawr,
+            &items,
+            &Cause::Module(path("events::canvas")),
+            &[channel],
+            "0123"
+        ));
+        let seeds = |build| {
+            seeds_by(&rawr, &items, build)
+                .into_iter()
+                .map(|(seed, _)| seed)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            seeds("0123"),
+            ["events|canvas|canvas", "parts|channel|Noted"]
+        );
+        // The build that fixed it reads the item's record alone.
+        assert_eq!(seeds("4567"), ["events|canvas|canvas"]);
+        // And its own check of `canvas` keeps its own records, the other
+        // build's gone.
+        let pen = (path("events::pen"), "events|pen|Pen".to_owned());
+        assert!(keep_by(
+            &rawr,
+            &items,
+            &Cause::Module(path("events::canvas")),
+            &[pen],
+            "4567"
+        ));
+        assert_eq!(seeds("4567"), ["events|canvas|canvas", "events|pen|Pen"]);
+        assert_eq!(seeds("0123"), ["events|canvas|canvas"]);
         let _ = std::fs::remove_dir_all(&rawr);
     }
 }
