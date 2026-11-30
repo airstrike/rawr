@@ -1076,7 +1076,45 @@ impl<'a> Parser<'a> {
                     deferred.insert(field.clone());
                     value
                 } else {
-                    self.parse_stored(|parser| parser.parse_expr_expecting(expected.as_ref()))?
+                    // `Runner { data: id, spawn: |_, events| .. }` of a
+                    // field `F: FnOnce(&I, EventStream) -> S`: the closure
+                    // takes its parameters' types from the field's, once
+                    // the fields before it fix the parameters they give, as
+                    // rustc checks fields in order.
+                    if matches!(self.peek(), Token::Pipe | Token::Or)
+                        && let Some(Ty::Fn { .. }) = &expected
+                    {
+                        for earlier in &order {
+                            let Some((value, _)) = values.get(earlier) else {
+                                continue;
+                            };
+                            let Some(known) =
+                                item.fields.iter().find(|known| known.name.text == *earlier)
+                            else {
+                                continue;
+                            };
+                            if deferred.contains(earlier) {
+                                continue;
+                            }
+                            let ty = instantiate(&Ty::from_resolved(&known.ty), &substitution);
+                            let checkpoint = self.inference.checkpoint();
+                            if self.unify_type(&ty, &value.ty) {
+                                self.inference.commit(checkpoint);
+                            } else {
+                                self.inference.rollback(checkpoint);
+                            }
+                        }
+                        if let Some(Ty::Fn { inputs, .. }) =
+                            expected.as_ref().map(|ty| self.inference.resolve(ty))
+                            && !inputs.iter().any(contains_inference)
+                        {
+                            self.closure_hint = Some(inputs);
+                        }
+                    }
+                    let value =
+                        self.parse_stored(|parser| parser.parse_expr_expecting(expected.as_ref()));
+                    self.closure_hint = None;
+                    value?
                 }
             } else {
                 let mut value = self.parse_name_primary(field.clone(), field_span)?;

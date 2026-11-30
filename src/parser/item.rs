@@ -2863,6 +2863,7 @@ fn parse_struct(
         let semicolon = expect(input, Token::SemiColon, "to terminate a unit struct")?;
         let end = after(semicolon, 1);
         let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others);
+        erase_struct_fn_bounds(&mut generics, &lifetimes.bounds, &mut []);
         return Ok(crate::item::Struct {
             header: crate::item::Header {
                 attributes,
@@ -2922,6 +2923,7 @@ fn parse_struct(
         let semicolon = expect(input, Token::SemiColon, "to terminate a tuple struct")?;
         let end = after(semicolon, 1);
         let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others);
+        erase_struct_fn_bounds(&mut generics, &lifetimes.bounds, &mut fields);
         return Ok(crate::item::Struct {
             header: crate::item::Header {
                 attributes,
@@ -2966,6 +2968,7 @@ fn parse_struct(
     let close = expect(input, Token::RightBrace, "to close a struct")?;
     let end = after(close, 1);
     let where_bounds = split_where_bounds(&mut generics, &mut lifetimes, others);
+    erase_struct_fn_bounds(&mut generics, &lifetimes.bounds, &mut fields);
 
     Ok(crate::item::Struct {
         header: crate::item::Header {
@@ -6751,6 +6754,28 @@ fn erase_impl_fn_bounds(
             .chain(signatures)
         {
             replace_named(ty, name, &replacement);
+        }
+        generic.bounds = Box::default();
+        generic.projections = Box::default();
+        generic.fixed = Some(replacement);
+    }
+}
+
+/// A struct's parameter bounded by `Fn(A) -> B` is that function type, as
+/// an impl's is (`erase_impl_fn_bounds`): `struct Runner<I, F> where F:
+/// FnOnce(&I) -> S` is `Runner<I, fn(&I) -> S>`, so a field of type `F`
+/// takes a closure whose parameters the bound gives.
+fn erase_struct_fn_bounds(
+    generics: &mut [crate::item::GenericParam],
+    outlives: &[(crate::item::Name, crate::item::Name)],
+    fields: &mut [crate::item::Field],
+) {
+    for generic in generics.iter_mut() {
+        let Some(replacement) = fn_bound_type(generic, outlives) else {
+            continue;
+        };
+        for field in fields.iter_mut() {
+            replace_named(&mut field.ty, &generic.name.text, &replacement);
         }
         generic.bounds = Box::default();
         generic.projections = Box::default();

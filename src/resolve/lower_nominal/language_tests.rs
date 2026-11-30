@@ -16756,6 +16756,40 @@ println!(\"{}\", inner::Count(2).count());
     assert_eq!(printed(source), "2\n");
 }
 
+/// iced_futures's `struct Runner<I, F, S, T> where F: FnOnce(&I,
+/// EventStream) -> S, S: Stream<Item = T>`: a struct's `Fn` bound is the
+/// function type its field takes, so the literal's closure takes its
+/// parameters' types from the bound, and an impl with the same bound calls
+/// the field.
+#[test]
+fn a_structs_fn_bound_types_its_fields_closure() {
+    let source = "struct Runner<I, F, S>
+where
+    F: FnOnce(&I) -> S,
+    S: Iterator<Item = i64>,
+{
+    data: I,
+    spawn: F,
+}
+impl<I, F, S> Runner<I, F, S>
+where
+    F: FnOnce(&I) -> S,
+    S: Iterator<Item = i64>,
+{
+    fn total(self) -> i64 {
+        (self.spawn)(&self.data).sum()
+    }
+}
+struct Map<F: Fn(i64) -> i64> {
+    f: F,
+}
+let runner = Runner { data: 3_i64, spawn: |n| vec![*n, *n + 1].into_iter() };
+let map = Map { f: |n| n * 10 };
+println!(\"{} {}\", runner.total(), (map.f)(4));
+";
+    assert_eq!(printed(source), "7 40\n");
+}
+
 /// harfrust's `<() as Pick<8>>::T`: a qualified path's self type is `()`
 /// or a tuple. It parses, and its projection is refused as one on a type
 /// that is no parameter or script type, not as a syntax error.
