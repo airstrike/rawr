@@ -1970,7 +1970,7 @@ impl<'a> Builder<'a> {
         // Those its checks found too (D1120.2), kept in a Cargo package's
         // Rawr directory.
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-        let (modules, prepared, included) = match &self.packages[package.0].cargo {
+        let (modules, prepared, included, copies) = match &self.packages[package.0].cargo {
             Some(cargo) => {
                 let rawr =
                     rawr_import::location::rawr_directory_here(&self.packages[package.0].root);
@@ -2004,6 +2004,9 @@ impl<'a> Builder<'a> {
                     &path_dependencies,
                 );
                 let prepared = super::crate_source::prepared::prepared(&program, &linked);
+                // The crates the runner links a canonical copy of, with
+                // its registry of forwarders.
+                let copies = super::crate_source::prepared::copied(&program, &linked);
                 // A runner binds the program its check bound, with that
                 // check's refusals, which its snapshot holds.
                 let prepared = match self.snapshot {
@@ -2049,9 +2052,14 @@ impl<'a> Builder<'a> {
                     items,
                     seeds,
                 });
-                (modules, prepared, included)
+                (modules, prepared, included, copies)
             }
-            None => (Vec::new(), Default::default(), BTreeMap::new()),
+            None => (
+                Vec::new(),
+                Default::default(),
+                BTreeMap::new(),
+                std::collections::BTreeSet::new(),
+            ),
         };
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
         let (modules, prepared, included) = (
@@ -2294,14 +2302,18 @@ impl<'a> Builder<'a> {
             let kept_path = path.clone();
             let path = found.mount.or(found.hidden).unwrap_or(path);
             // The module's forwarders, at its path from its crate's root
-            // in the crate's canonical copy. A path crate the program
-            // reaches only through another, as `parts` behind `events`, is
-            // its own source, which has no copy: its module names its
-            // crate's public items alone.
+            // in the crate's canonical copy. The copy is of a linked crate,
+            // or of a registry or git crate a module of which runs from
+            // source (`rust::opened_crates`). Any other crate is its own
+            // source, which has no copy, as `parts` behind `events` or a
+            // crate whose concrete items alone the prepared set binds: its
+            // module names its crate's public items alone.
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-            let copied = !found.dependency.as_ref().is_some_and(|dependency| {
-                matches!(dependency.source, manifest::rust::Source::Path(_))
-            });
+            let copied = found.root.first().is_some_and(|root| copies.contains(root))
+                || kept
+                    && !found.dependency.as_ref().is_some_and(|dependency| {
+                        matches!(dependency.source, manifest::rust::Source::Path(_))
+                    });
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             let registry = found
                 .root

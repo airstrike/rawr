@@ -111,21 +111,14 @@ pub(crate) fn calls_store() -> std::path::PathBuf {
     crate::package::manifest::script::home().join("calls")
 }
 
-/// The items the runner of `program`, whose linked crates are `linked`, is
-/// prepared with: read from rawr's home when this configuration's set is
-/// there, else computed and kept there.
-pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
-    if linked.path.is_empty() && linked.trees.is_empty() {
-        return Prepared::default();
-    }
-    let Some(graph) = super::located::graph(program.manifest()) else {
-        return Prepared::default();
-    };
-    let Some(root) = graph.root_package() else {
-        return Prepared::default();
-    };
-    // Each linked package by its index, and the program's path to its
-    // root: the name the program writes it by, else its library's.
+/// Each linked package of `graph`, whose program's package is `root`, by
+/// its index, and the program's path to its root: the name the program
+/// writes it by, else its library's.
+fn linked_roots(
+    graph: &super::located::Graph,
+    root: usize,
+    linked: &Linked,
+) -> (BTreeSet<usize>, BTreeMap<usize, ImmutableString>) {
     let mut within = BTreeSet::new();
     let mut roots = BTreeMap::new();
     for (name, index) in graph.dependencies_of(root) {
@@ -149,6 +142,41 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
                 .or_insert_with(|| ImmutableString::from(library));
         }
     }
+    (within, roots)
+}
+
+/// The program's names of the crates of `program` whose canonical copy the
+/// runner links (`linked`), each by the name the program writes it by
+/// and by its hidden one: a module of another crate is its own source,
+/// with no registry of forwarders (D1120.3).
+pub(crate) fn copied(program: &Program, linked: &Linked) -> BTreeSet<ImmutableString> {
+    let Some(graph) = super::located::graph(program.manifest()) else {
+        return BTreeSet::new();
+    };
+    let Some(root) = graph.root_package() else {
+        return BTreeSet::new();
+    };
+    let (_, roots) = linked_roots(&graph, root, linked);
+    roots
+        .into_values()
+        .flat_map(|name| [super::located::hidden_name(&name), name])
+        .collect()
+}
+
+/// The items the runner of `program`, whose linked crates are `linked`, is
+/// prepared with: read from rawr's home when this configuration's set is
+/// there, else computed and kept there.
+pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
+    if linked.path.is_empty() && linked.trees.is_empty() {
+        return Prepared::default();
+    }
+    let Some(graph) = super::located::graph(program.manifest()) else {
+        return Prepared::default();
+    };
+    let Some(root) = graph.root_package() else {
+        return Prepared::default();
+    };
+    let (within, mut roots) = linked_roots(&graph, root, linked);
     let directory = program.manifest().parent().unwrap_or(Path::new("."));
     let file = crate::package::manifest::script::home()
         .join("prepared")
