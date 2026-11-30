@@ -138,19 +138,32 @@ pub(crate) fn refused_import(text: &str, at: usize) -> Option<String> {
     ]
     .iter()
     .any(|start| tree.starts_with(start));
-    let whole = if sysroot {
-        tree.to_owned()
-    } else {
-        format!("{tree}@{}", item.bytes.start)
-    };
-    // The innermost name of a group the failure is at.
+    // The innermost name of a group the failure is at. Its key is the
+    // `use` up to its first group, which refusing a name never blanks,
+    // and the name, so a group with a name already blank keys it alike.
     let named = group_names(&tokens, &item.bytes)
         .into_iter()
         .filter(|name| name.contains(&at))
         .min_by_key(|name| name.len());
-    Some(match named {
-        Some(name) => format!("{whole}#{}", name.start - item.bytes.start),
-        None => whole,
+    Some(match (named, tree.find('{')) {
+        (Some(name), Some(brace)) => {
+            let head = &tree[..=brace];
+            let written = text[name.clone()]
+                .chars()
+                .filter(|character| !character.is_whitespace())
+                .collect::<String>();
+            if sysroot {
+                format!("{head}#{written}")
+            } else {
+                format!(
+                    "{head}@{}#{}",
+                    item.bytes.start,
+                    name.start - item.bytes.start
+                )
+            }
+        }
+        _ if sysroot => tree.to_owned(),
+        _ => format!("{tree}@{}", item.bytes.start),
     })
 }
 
@@ -365,14 +378,10 @@ mod tests {
     /// rustc's E0432 is at it: the group's other names stay.
     #[test]
     fn a_refused_name_of_a_group_is_blank_alone() {
-        let text = "pub use parts::{LocalPinned, Pinned, tally::{Shown, Kept}};
-";
+        let text = "pub use parts::{LocalPinned, Pinned, tally::{Shown, Kept}};\n";
         let at = |name: &str| text.find(name).expect("the name");
         let local = super::refused_import(text, at("LocalPinned")).expect("a key");
-        assert_eq!(
-            local,
-            "use parts::{LocalPinned,Pinned,tally::{Shown,Kept}};@0#16"
-        );
+        assert_eq!(local, "use parts::{@0#16");
         let kept_name = super::refused_import(text, at("Kept")).expect("a key");
         // The path before the group is the whole `use`'s.
         assert_eq!(
@@ -384,6 +393,18 @@ mod tests {
         assert_eq!(
             kept.split_whitespace().collect::<String>(),
             "pubuseparts::{Pinned,tally::{Shown}};"
+        );
+        // A name refused once another is blank keys alike, as the check
+        // reads the text the earlier refusal left.
+        let pinned = at(" Pinned") + 1;
+        assert_eq!(
+            super::refused_import(&kept, pinned),
+            super::refused_import(text, pinned)
+        );
+        let sysroot = "use core::arch::{a, b};\n";
+        assert_eq!(
+            super::refused_import(sysroot, sysroot.find('b').expect("b")).as_deref(),
+            Some("use core::arch::{#b")
         );
     }
 
