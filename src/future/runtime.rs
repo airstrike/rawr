@@ -1104,7 +1104,7 @@ pub fn offer(admit: impl FnOnce() + Send + 'static) {
 /// Inside one, the next outermost entry admits it.
 pub fn admit_idle() {
     if outermost() {
-        admit_waiting();
+        admit_waiting(Point::Idle);
     }
 }
 
@@ -1115,7 +1115,7 @@ pub fn admit_idle() {
 pub fn entry() -> Entry {
     let depth = DEPTH.with(|depth| depth.replace(depth.get() + 1));
     if depth == 0 {
-        admit_offered();
+        admit_offered(Point::Entry);
     }
     Entry(())
 }
@@ -1134,23 +1134,47 @@ pub fn trampoline() -> Option<Entry> {
     if !outermost() {
         return Some(entry());
     }
-    admit_offered();
+    admit_offered(Point::Trampoline);
     None
 }
 
 /// What the outermost entry from native code, or a sleep outside every
 /// one, does first: note that the process reached a point that admits, and
 /// on the thread that owns the program, admit the generation offered last.
-fn admit_offered() {
+fn admit_offered(point: Point) {
     if !ENTERED_ONCE.load(std::sync::atomic::Ordering::Relaxed) {
         ENTERED_ONCE.store(true, std::sync::atomic::Ordering::Release);
     }
-    admit_waiting();
+    admit_waiting(point);
+}
+
+/// Where the owner thread admits a generation (D553.1, D1141.1).
+#[derive(Clone, Copy, Debug)]
+enum Point {
+    /// The outermost call from native code into script code.
+    Entry,
+    /// A marked function's trampoline outside every such call.
+    Trampoline,
+    /// A sleep of script code outside every such call.
+    Sleep,
+    /// The main thread between events.
+    Idle,
+}
+
+impl Point {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Entry => "an entry from native code",
+            Self::Trampoline => "a trampoline",
+            Self::Sleep => "a sleep",
+            Self::Idle => "an idle main thread",
+        }
+    }
 }
 
 /// On the thread that owns the program, admit the generation offered last,
 /// if one waits.
-fn admit_waiting() {
+fn admit_waiting(point: Point) {
     if !(WAITING.load(std::sync::atomic::Ordering::Acquire) && owns()) {
         return;
     }
@@ -1166,6 +1190,10 @@ fn admit_waiting() {
     // Freya doesn't have (`Runner::reload` resets hooks). D553.7 logs this
     // for a later revisit, such as an upstream proposal.
     if let Some(admit) = admit {
+        // `RAWR_VERBOSE` says where each generation is admitted.
+        if std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0") {
+            eprintln!("rawr runner: a generation is admitted at {}", point.name());
+        }
         admit();
     }
 }
@@ -1204,7 +1232,7 @@ thread_local! {
 /// [`wait`] waits.
 pub fn sleep(duration: std::time::Duration) {
     if outermost() {
-        admit_offered();
+        admit_offered(Point::Sleep);
     }
     match SLEEP.with_borrow(Clone::clone) {
         Some(sleep) => sleep(duration),
