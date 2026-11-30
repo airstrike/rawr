@@ -91,7 +91,7 @@ impl Engine {
         snapshot: &package::snapshot::Snapshot,
         cache: &mut Cache,
     ) -> Result<Outcome, Error> {
-        Ok(match self.compile_covered(snapshot, Some(cache))? {
+        Ok(match self.compile_covered(snapshot, Some(cache), true)? {
             Ok(compiled) => Outcome::Compiled(compiled),
             Err(unbound) => {
                 // Under `RAWR_VERBOSE=1`, which use the running build lacks:
@@ -116,21 +116,45 @@ impl Engine {
         &self,
         snapshot: &package::snapshot::Snapshot,
     ) -> Result<Compiled, Error> {
-        self.compile_covered(snapshot, None)?
+        self.compile_covered(snapshot, None, false)?
             .map_err(|unbound| Error::Source(unbound.error()))
     }
 
     /// The compiled program, or the first native miss: a lookup with
     /// native provenance, or a use the carrier doesn't cover. A compile
     /// lent `cache` reads and keeps there.
+    ///
+    /// With `rounds`, a crate generic use the carrier doesn't hold whose
+    /// item runs from source grows what runs from source, kept by its
+    /// program item, and the snapshot compiles again in a round of its
+    /// own (D1140.2): a save never prepares for an instance the inclusion
+    /// set lacks. Each such round keeps a new record, so the rounds end.
     pub(crate) fn compile_covered(
         &self,
         snapshot: &package::snapshot::Snapshot,
-        cache: Option<&mut Cache>,
+        mut cache: Option<&mut Cache>,
+        rounds: bool,
     ) -> Result<Result<Compiled, captured::Unbound>, Error> {
         let native = self.imported_native.as_ref().ok_or(Error::Unowned)?;
-        let mut attempt = account::support::Pending::transform(native.attempt()?);
-        let output = captured::Output::transform_plain(self, snapshot, &mut attempt, cache);
+        let (output, attempt) = loop {
+            let mut attempt = account::support::Pending::transform(native.attempt()?);
+            let output = captured::Output::transform_plain(
+                self,
+                snapshot,
+                &mut attempt,
+                cache.as_deref_mut(),
+            );
+            #[cfg(not(target_arch = "wasm32"))]
+            if rounds
+                && let Ok(output) = &output
+                && output.grew(native.carrier())
+            {
+                continue;
+            }
+            break (output, attempt);
+        };
+        #[cfg(target_arch = "wasm32")]
+        let _ = rounds;
         let output = match output {
             Ok(output) => output,
             Err(captured::Error::NativeMiss(error)) => {

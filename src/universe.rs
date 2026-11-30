@@ -210,7 +210,7 @@ fn compile(
     snapshot: &package::snapshot::Snapshot,
 ) -> Result<crate::reload::Candidate, Error> {
     match engine
-        .compile_covered(snapshot, None)
+        .compile_covered(snapshot, None, false)
         .map_err(Error::compile)?
     {
         Ok(compiled) => {

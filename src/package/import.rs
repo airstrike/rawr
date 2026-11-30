@@ -1127,6 +1127,57 @@ pub(crate) fn crossing_impls(
         .collect()
 }
 
+/// What a runner's compile of a save grows what runs from source by, in
+/// its own rounds (D1140.2): the program as the crate index reads it, its
+/// project, and what the save's findings are kept by. A save never falls
+/// back to a full preparation for an instance the inclusion set lacks.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Rounds {
+    program: Option<super::crate_source::interpreted::Program>,
+    project: std::path::PathBuf,
+    records: Records,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Rounds {
+    /// The rounds of the compile that loaded `graph`.
+    pub(crate) fn of(graph: &super::Graph) -> Self {
+        Self {
+            program: super::crate_source::interpreted::Program::of(graph),
+            project: graph.entry_package().root().to_path_buf(),
+            records: Records {
+                items: graph.crate_source_items(),
+                origins: graph.entry_package().crate_source_origins(graph.sources()),
+            },
+        }
+    }
+
+    /// Whether `uncovered`, the crate generic uses of the compile's
+    /// program in `sources` that the runner doesn't hold, grew what runs
+    /// from source: each whose item runs from source is kept by its
+    /// program item, as a check's round keeps an unheld use, and the
+    /// runner compiles again. A use of a native item grows nothing.
+    pub(crate) fn grew(
+        &self,
+        sources: &[diagnostic::Source],
+        uncovered: &[crate::resolve::lower_nominal::ImportedUse],
+    ) -> bool {
+        let Some(program) = &self.program else {
+            return false;
+        };
+        // A runner has no store of the crates' indexes, which its home's
+        // protocol keys: it reads them from the crates' sources.
+        let interpreted = super::crate_source::interpreted::of_uses(
+            program,
+            uncovered,
+            || None,
+            |_| false,
+            |_| false,
+        );
+        next_round(&self.project, &self.records, sources, &interpreted).is_some()
+    }
+}
+
 /// What a check keeps its rounds' findings by (D1140): the program's
 /// items, and what each source's failures are kept by.
 #[cfg(not(target_arch = "wasm32"))]

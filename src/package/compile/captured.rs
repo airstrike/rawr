@@ -20,6 +20,9 @@ pub(crate) struct Output {
     /// The snapshot's sources, which a use the carrier misses is reported
     /// against.
     sources: Box<[diagnostic::Source]>,
+    /// What a use the carrier misses grows what runs from source by.
+    #[cfg(not(target_arch = "wasm32"))]
+    rounds: package::import::Rounds,
 }
 
 /// The intact compiler output joined to exact native inventory metadata.
@@ -58,17 +61,21 @@ impl Output {
         mut cache: Option<&mut package::import::resident::Cache>,
     ) -> Result<Self, Error> {
         let reuse = cache.as_deref_mut().map_or(Reuse::Fresh, Reuse::Kept);
-        let lowered = lower(
-            engine,
-            snapshot,
-            allocation,
-            reuse,
-            reload::source::Graph::from_package,
-        )?;
+        let lowered = lower(engine, snapshot, allocation, reuse, |graph| {
+            (
+                reload::source::Graph::from_package(graph),
+                #[cfg(not(target_arch = "wasm32"))]
+                package::import::Rounds::of(graph),
+            )
+        })?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let (read, rounds) = lowered.read;
+        #[cfg(target_arch = "wasm32")]
+        let (read,) = lowered.read;
         let parses = cache.and_then(|cache| cache.parses());
         let candidate = reload::Candidate::from_package_plain(
             lowered.executable,
-            lowered.read,
+            read,
             engine,
             snapshot,
             parses,
@@ -77,7 +84,26 @@ impl Output {
             candidate,
             imported: lowered.imported,
             sources: lowered.sources,
+            #[cfg(not(target_arch = "wasm32"))]
+            rounds,
         })
+    }
+
+    /// Whether the crate generic uses `carrier` doesn't cover grew what
+    /// runs from source (D1140.2): the runner compiles the save again,
+    /// in its own round, rather than preparing it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn grew(&self, carrier: &manifest::Carrier) -> bool {
+        let uncovered = self
+            .imported
+            .uses
+            .iter()
+            .filter(|used| {
+                !used.types.is_empty() && matched(used, &self.imported, carrier).is_none()
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        !uncovered.is_empty() && self.rounds.grew(&self.sources, &uncovered)
     }
 
     /// Consume the actual compiled output only after every captured native use
@@ -229,38 +255,8 @@ fn covered(
     // function at each slot, so two uses that pass two need two.
     let mut held = std::collections::BTreeMap::new();
     for used in &imported.uses {
-        // A dependency crate's item from that crate's root, as the
-        // carrier names it: `iced::__rawr_crate_iced_widget_<id>::Column`
-        // is `iced_widget::Column`.
         let path = host::path::public(&used.path);
-        // The impls that cross with its script types, as the runner
-        // was built with them: a changed shape is a use it doesn't
-        // cover (#326).
-        let impls = package::import::crossing_impls(
-            &used.types,
-            &imported.impls,
-            imported.programs.source(used.source),
-        );
-        let matched = carrier.cover(
-            coverage::Use {
-                path: &*path,
-                selector: &used.selector,
-                endpoint: None,
-                types: &used.types,
-                constants: &used.constants,
-                slots: &used.slots,
-                impls: &impls,
-            },
-            used.functions.iter().map(|function| coverage::Function {
-                position: function.position,
-                path: &*function.path,
-                selector: &function.selector,
-            }),
-            used.mappers.iter().map(|mapper| coverage::Mapper {
-                position: mapper.position,
-                seal: &mapper.seal,
-            }),
-        );
+        let matched = matched(used, imported, carrier);
         let shared = matched
             .as_ref()
             .and_then(coverage::Matched::entry)
@@ -290,6 +286,46 @@ fn covered(
         digest.update(matched.digest());
     }
     Ok(digest.finalize().into())
+}
+
+/// What `carrier` holds for `used`, a native use of `imported`, or `None`
+/// when it doesn't cover it.
+fn matched<'c>(
+    used: &resolve::lower_nominal::ImportedUse,
+    imported: &resolve::lower_nominal::ImportedOutput,
+    carrier: &'c manifest::Carrier,
+) -> Option<coverage::Matched<'c>> {
+    // A dependency crate's item from that crate's root, as the carrier
+    // names it: `iced::__rawr_crate_iced_widget_<id>::Column` is
+    // `iced_widget::Column`.
+    let path = host::path::public(&used.path);
+    // The impls that cross with its script types, as the runner was built
+    // with them: a changed shape is a use it doesn't cover (#326).
+    let impls = package::import::crossing_impls(
+        &used.types,
+        &imported.impls,
+        imported.programs.source(used.source),
+    );
+    carrier.cover(
+        coverage::Use {
+            path: &*path,
+            selector: &used.selector,
+            endpoint: None,
+            types: &used.types,
+            constants: &used.constants,
+            slots: &used.slots,
+            impls: &impls,
+        },
+        used.functions.iter().map(|function| coverage::Function {
+            position: function.position,
+            path: &*function.path,
+            selector: &function.selector,
+        }),
+        used.mappers.iter().map(|mapper| coverage::Mapper {
+            position: mapper.position,
+            seal: &mapper.seal,
+        }),
+    )
 }
 
 /// The program `snapshot` holds, compiled as a save compiles it against
