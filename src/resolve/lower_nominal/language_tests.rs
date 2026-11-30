@@ -9881,6 +9881,33 @@ pub fn unit() -> Task<Message> { let none = Task::<()>::none(); none.map(|_| Mes
         .unwrap_or_else(|error| panic!("{error}"));
 }
 
+/// A host function's turbofish is its own, not the call's in its argument:
+/// `kept::<i64>(four())` gives `four` no type arguments.
+#[test]
+fn language_a_host_calls_turbofish_is_not_its_arguments_calls() {
+    use crate::host::{facade, item, signature, type_ref};
+    let mut builder = facade::Builder::new("ui", facade::Abi::new(1).unwrap()).unwrap();
+    let mut kept = signature::Builder::new();
+    kept.type_parameter("T", &[]).unwrap();
+    kept.parameter(type_ref::Type::parameter("T").unwrap())
+        .output(type_ref::Type::parameter("T").unwrap());
+    builder
+        .item(item::Definition::function("kept", kept.finish()).unwrap())
+        .unwrap();
+    let mut four = signature::Builder::new();
+    four.output(type_ref::Type::builtin(type_ref::Builtin::I64));
+    builder
+        .item(item::Definition::function("four", four.finish()).unwrap())
+        .unwrap();
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(builder.finish().unwrap())
+        .unwrap();
+    engine
+        .compile_executable("pub fn run() -> i64 { ui::kept::<i64>(ui::four()) }")
+        .unwrap_or_else(|error| panic!("{error}"));
+}
+
 /// The message and the line and column of the error compiling `source`.
 fn rejected_at(source: &str) -> (String, Option<usize>, Option<usize>) {
     let error = Engine::new()

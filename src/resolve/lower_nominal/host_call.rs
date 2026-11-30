@@ -361,11 +361,16 @@ impl<'a> Parser<'a> {
                 crate::host::type_ref::Shape::Reference { mutable: true, .. }
             )
         });
-        let (mut arguments, end) = if borrowing {
-            self.parse_borrowing_arguments("host function arguments")?
+        // The call's turbofish is its own, not an argument's call's, as
+        // `relatched::<App>(latched(4))` writes it.
+        let turbofish = self.pending_turbofish.take();
+        let parsed = if borrowing {
+            self.parse_borrowing_arguments("host function arguments")
         } else {
-            self.parse_call_arguments("host function arguments")?
+            self.parse_call_arguments("host function arguments")
         };
+        self.pending_turbofish = turbofish;
+        let (mut arguments, end) = parsed?;
         // The written arguments move into the call, as Rust's do.
         for argument in &mut arguments {
             self.move_local(argument)?;

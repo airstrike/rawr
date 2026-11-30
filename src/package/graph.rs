@@ -2653,30 +2653,37 @@ impl<'a> Builder<'a> {
 
     /// The refusal of a from-source item of the crate module in `file`,
     /// whose text is `text`, that uses a private type native code holds
-    /// other than as a value its forwarders take or give (D1143.1).
+    /// other than as a value its forwarders take or give (D1143.1), labelled
+    /// at that use in the crate's file.
     fn held_private_type(
-        &self,
+        &mut self,
         file: &Path,
         text: &str,
         refusal: &super::crate_source::private::Refusal,
     ) -> Error {
-        let before = &text[..refusal.at];
-        let line = before.matches('\n').count() + 1;
-        let column = before.len() - before.rfind('\n').map_or(0, |at| at + 1) + 1;
+        let named = refusal.ty.rsplit("::").next().unwrap_or(&refusal.ty);
+        let end = if text[refusal.at..].starts_with(named) {
+            refusal.at + named.len()
+        } else {
+            refusal.at
+        };
+        let label = match diagnostic::Source::new(file.to_string_lossy().into_owned(), text) {
+            Ok(source) => error::Label {
+                source: self.push_evidence(source),
+                span: manifest::byte_span(text, refusal.at..end),
+            },
+            Err(_) => self.start_label(),
+        };
         Error::module(
             self.evidence.clone(),
             format!(
-                "{}:{line}:{column}: rawr can't run `{}` from source: it holds the crate's \
-                 private `{}` here, and native code holds it too, in {}. A private type \
-                 crosses between native code and code run from source only as itself or a \
-                 borrow of it.",
-                file.display(),
-                refusal.item,
-                refusal.ty,
-                refusal.holder,
+                "rawr can't run `{}` from source: it holds the crate's private `{}` here, and \
+                 native code holds it too, in {}. A private type crosses between native code \
+                 and code run from source only as itself or a borrow of it.",
+                refusal.item, refusal.ty, refusal.holder,
             )
             .into(),
-            self.start_label(),
+            label,
             None,
         )
     }

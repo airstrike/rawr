@@ -4562,11 +4562,14 @@ fn a_crate_private_enum_a_native_type_holds_is_refused_in_a_native_channel() {
     assert!(!run.status.success(), "{stderr}");
     assert!(
         stderr.contains(
-            "events/src/latched.rs:32:59: rawr can't run `relatched` from source: it holds the \
-             crate's private `Latch` here, and native code holds it too, in the field of `Latched`."
+            "rawr can't run `relatched` from source: it holds the crate's private `Latch` here, \
+             and native code holds it too, in the field of `Latched`."
         ),
         "{stderr}"
     );
+    // Labelled at that use in the crate's file, not at the program's start.
+    assert!(stderr.contains("events/src/latched.rs:32:59"), "{stderr}");
+    assert!(!stderr.contains("src/main.rs:1:1"), "{stderr}");
 }
 
 /// A crate type's generic method run from the crate's source whose bound
