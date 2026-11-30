@@ -4544,9 +4544,12 @@ fn a_crate_generic_fn_polls_its_pinned_boxed_future_from_native_callbacks() {
 /// `impl` names a child module's trait by its path checks, as `iced::run`
 /// takes `impl application::UpdateFn<State, Message> + 'static`. The
 /// child has a program module of its own, and the registry's glob binds a
-/// module of its forwarders by the child's name. The declared child
-/// shadows that glob, as rustc's `mod` does, so the bound is the crate's
-/// trait, where it failed E0405 `cannot find trait UpdateFn`.
+/// module of its forwarders by the child's name. The name is the declared
+/// child, at its route, as rustc's `mod` shadows the glob, so the bound is
+/// the crate's trait, where it failed E0405 `cannot find trait UpdateFn`.
+/// The child's own `use crate::tint;` names the root's child the same way,
+/// in a struct field's type, as iced's `Application` holds its
+/// `window::Settings`, where it failed E0433 `tint`.
 #[test]
 fn a_crate_generic_fns_impl_argument_names_a_child_modules_trait_by_its_path() {
     let root = lane(Some("reduced.rs"));
