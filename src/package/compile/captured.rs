@@ -156,6 +156,10 @@ fn lower<A: host::ImportAllocation, T>(
     let expanded = graph.expand_crate_macros(&engine.host_registry);
     let sources = graph.diagnostic_sources();
     let read = read(&graph);
+    // The program modules that bind prepared items, whose failure only a
+    // check's refusal settles (D1120.4).
+    #[cfg(not(target_arch = "wasm32"))]
+    let bindings = graph.entry_package().crate_source_bindings(graph.sources());
     let native = resolve::native::Capture::from_graph(&graph, allocation)?;
     let program = expanded
         .and_then(|()| {
@@ -176,6 +180,14 @@ fn lower<A: host::ImportAllocation, T>(
                 crate::program::source::Id::from_index(failure.primary.index()),
                 &failure.error,
             );
+            #[cfg(not(target_arch = "wasm32"))]
+            let missed = missed
+                || package::import::refusable(
+                    bindings.as_ref(),
+                    &sources,
+                    failure.primary.index(),
+                    &failure.error,
+                );
             let error = package::Error::resolution(sources.clone(), failure);
             if missed {
                 Error::NativeMiss(error)

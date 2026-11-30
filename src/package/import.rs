@@ -1459,6 +1459,24 @@ pub(crate) fn refuse_missed(error: &Error) -> bool {
     fresh
 }
 
+/// Whether `error`, in the source at `source` of `sources`, fails in a
+/// program module that binds prepared items, which a check refuses and
+/// checks again (D1120.4). A runner binds with its check's refusals and
+/// keeps none of its own, so a save whose compile fails there goes to the
+/// check, as a native miss does.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn refusable(
+    bindings: Option<&super::crate_source::Bindings>,
+    sources: &[diagnostic::Source],
+    source: usize,
+    error: &crate::resolve::Error,
+) -> bool {
+    bindings.is_some_and(|bindings| {
+        !bindings.unbound.contains(&source)
+            && bound_items(bindings, sources, source, error).is_some()
+    })
+}
+
 /// The prepared module whose binding `error`, in the source at `source` of
 /// `sources`, failed in, with the items it refuses: the item of the
 /// binding whose text holds the error's span, else each one whose binding
@@ -6570,6 +6588,39 @@ mod tests {
             !globbed.iter().any(|item| item.starts_with("use ")),
             "{globbed:?}"
         );
+    }
+
+    /// A runner's compile that fails at a group's name of a module that
+    /// binds prepared items, as the fixture's `pub use parts::tally::
+    /// {LocalPinned, Pinned};` once a save's round runs `framed` from
+    /// source, fails where only a check's refusal settles it, so the save
+    /// goes to the check (D1120.4). The same failure in the program's own
+    /// source, or in a kept module that binds no prepared item, is the
+    /// program's error.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_runners_failure_that_a_refusal_settles_goes_to_the_check() {
+        let text = "pub use parts::tally::{LocalPinned, Pinned};\n";
+        let error = crate::resolve::Error::UnknownImport {
+            path: "parts::tally::LocalPinned".into(),
+            reference: crate::Span::new(crate::Position::new(1, 24), crate::Position::new(1, 24)),
+            missing: crate::resolve::Unresolved::Path,
+        };
+        let module: Box<[crate::ImmutableString]> = Box::new(["events".into(), "framed".into()]);
+        let mut bindings = crate::package::crate_source::Bindings {
+            unbound: Vec::new(),
+            file: std::path::PathBuf::from("unused.refused"),
+            modules: vec![(1, module)],
+        };
+        let sources = [
+            crate::diagnostic::Source::new("main.rs", text).expect("source"),
+            crate::diagnostic::Source::new("framed.rs", text).expect("source"),
+        ];
+        assert!(super::refusable(Some(&bindings), &sources, 1, &error));
+        assert!(!super::refusable(Some(&bindings), &sources, 0, &error));
+        assert!(!super::refusable(None, &sources, 1, &error));
+        bindings.unbound.push(1);
+        assert!(!super::refusable(Some(&bindings), &sources, 1, &error));
     }
 
     /// A binding's miss a demand may give refuses nothing yet: the check
