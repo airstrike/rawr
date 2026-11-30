@@ -91,6 +91,11 @@ pub struct Package {
     /// (`crate_source::Inclusions::natives`, D1137.2).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     crate_source_natives: Vec<super::crate_source::Native>,
+    /// The seed of each from-source item no seed included, by its
+    /// module's program path and its name
+    /// (`crate_source::Inclusions::unincluded`, D1137.2).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    crate_source_unincluded: BTreeMap<(Box<[ImmutableString]>, String), String>,
     /// The file that keeps the configuration's refused prepared items
     /// (`crate_source::Prepared::refusals`, D1120.4).
     crate_source_refusals: Option<PathBuf>,
@@ -441,6 +446,31 @@ impl Package {
                 (!natives.is_empty()).then_some((index, natives))
             })
             .collect()
+    }
+
+    /// The seed and module of each from-source item no seed included, by
+    /// the program module of a crate module's generic items that would
+    /// hold it and its name: a from-source body's `window::Manager` takes
+    /// the path `crate::__rawr_crate__..__window::Manager` into its
+    /// child's program module, which holds only what seeds included
+    /// (D1137.2).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_source_unincluded(&self) -> super::crate_source::Unincluded {
+        let mut seeds = BTreeMap::new();
+        for root in &self.crate_source_roots {
+            let module = (root.kept.clone(), String::new());
+            for ((_, name), seed) in self
+                .crate_source_unincluded
+                .range(module..)
+                .take_while(|((kept, _), _)| *kept == root.kept)
+            {
+                seeds.insert(
+                    (root.module.clone(), name.clone()),
+                    (root.kept.clone(), seed.clone()),
+                );
+            }
+        }
+        super::crate_source::Unincluded { seeds }
     }
 
     /// What a check's failure in each of `sources` is kept by (D1140): a
@@ -1756,6 +1786,8 @@ impl<'a> Builder<'a> {
             crate_source_called: Vec::new(),
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             crate_source_natives: Vec::new(),
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            crate_source_unincluded: BTreeMap::new(),
             crate_source_refusals: None,
             crate_source_refused: None,
             crate_source_spellings: Vec::new(),
@@ -1964,12 +1996,14 @@ impl<'a> Builder<'a> {
                 let super::crate_source::Inclusions {
                     names: included,
                     natives,
+                    unincluded,
                 } = prepared.included_for(
                     seeds
                         .iter()
                         .map(|(seed, module)| (seed.as_str(), &module[..])),
                 );
                 self.packages[package.0].crate_source_natives = natives;
+                self.packages[package.0].crate_source_unincluded = unincluded;
                 if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
                     eprintln!(
                         "rawr: {} seeds include {} names in {} modules",

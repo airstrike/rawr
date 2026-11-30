@@ -279,7 +279,21 @@ impl Prepared {
                 }
             }
         }
-        Inclusions { names, natives }
+        let mut unincluded = std::collections::BTreeMap::new();
+        for (seed, inclusion) in &self.included {
+            let own = own_name(seed);
+            for (module, name) in &inclusion.names {
+                let held = names.get(module).is_some_and(|held| held.contains(name));
+                if name == own && !held && !seen.contains(seed) {
+                    unincluded.insert((module.clone(), name.clone()), seed.clone());
+                }
+            }
+        }
+        Inclusions {
+            names,
+            natives,
+            unincluded,
+        }
     }
 }
 
@@ -313,6 +327,41 @@ pub(crate) struct Inclusions {
         std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>,
     /// Each callee of an included item that stays native.
     pub(crate) natives: Vec<Native>,
+    /// The seed of each from-source item the walk reached that no seed
+    /// included, by its module's program path and its name: a body's
+    /// path to it misses in the module's program module, as iced_winit's
+    /// `window::Manager::new()` in `run_instance`, and the next round
+    /// includes it (D1137.2).
+    pub(crate) unincluded: std::collections::BTreeMap<(Box<[ImmutableString]>, String), String>,
+}
+
+/// The from-source items no seed included, by the program module that
+/// would hold each and its name, with the program's path to its crate
+/// module and its seed (`Package::crate_source_unincluded`).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+#[derive(Debug, Default)]
+pub(crate) struct Unincluded {
+    pub(crate) seeds: std::collections::BTreeMap<(ImmutableString, String), Unheld>,
+}
+
+/// The program's path to a crate module and the seed of its item that no
+/// seed included ([`Unincluded`]).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) type Unheld = (Box<[ImmutableString]>, String);
+
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+impl Unincluded {
+    /// The module and seed of the item `path`, a program's path into a
+    /// program module of a crate module (`crate::__rawr_crate__..::Name`),
+    /// names there, when no seed included it.
+    pub(crate) fn of(&self, path: &str) -> Option<Unheld> {
+        let path = path.strip_prefix("crate::").unwrap_or(path);
+        let mut segments = path.split("::");
+        let module = ImmutableString::from(segments.next()?);
+        let name = segments.next()?;
+        let name = name.split('<').next().unwrap_or(name).to_owned();
+        self.seeds.get(&(module, name)).cloned()
+    }
 }
 
 /// A callee of an included from-source item that stays native, a use the
@@ -948,6 +997,59 @@ mod included_tests {
         assert_eq!(
             natives,
             [(super::name(&container).to_string(), "positioned")]
+        );
+    }
+
+    /// An item the walk reached that no seed included is kept by its
+    /// module's program path and its name, so a from-source body's path
+    /// into that module's program module that misses it finds its seed,
+    /// as iced_winit's `run_instance` writes `window::Manager::new()`
+    /// (D1137.2). An included item is no such miss.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[test]
+    fn an_item_no_seed_included_is_found_by_its_program_modules_path() {
+        let module = |path: &str| -> Box<[ImmutableString]> {
+            path.split("::").map(ImmutableString::from).collect()
+        };
+        let mut prepared = Prepared::default();
+        for (seed, at, name) in [
+            ("w||run", "w", "run"),
+            ("w|window|Manager", "w::window", "Manager"),
+            ("w|window|impl#0::new", "w::window", "Manager"),
+        ] {
+            prepared.included.insert(
+                seed.to_owned(),
+                Inclusion {
+                    names: [(module(at), name.to_owned())].into(),
+                    ..Inclusion::default()
+                },
+            );
+        }
+        let root = module("w");
+        let inclusions = prepared.included_for([("w||run", &root[..])]);
+        let window = module("w::window");
+        assert_eq!(
+            inclusions.unincluded.into_iter().collect::<Vec<_>>(),
+            [(
+                (window.clone(), "Manager".to_owned()),
+                "w|window|Manager".to_owned()
+            )]
+        );
+        let program_module = super::name(&window);
+        let unincluded = super::Unincluded {
+            seeds: [(
+                (program_module.clone(), "Manager".to_owned()),
+                (window.clone(), "w|window|Manager".to_owned()),
+            )]
+            .into(),
+        };
+        assert_eq!(
+            unincluded.of(&format!("crate::{program_module}::Manager")),
+            Some((window, "w|window|Manager".to_owned()))
+        );
+        assert_eq!(
+            unincluded.of(&format!("crate::{program_module}::Window")),
+            None
         );
     }
 }

@@ -325,6 +325,10 @@ impl crate::Engine {
         // failure in such a body runs from source next round (D1137.2).
         #[cfg(not(target_arch = "wasm32"))]
         let crate_natives = graph.entry_package().crate_source_natives(graph.sources());
+        // The from-source items no seed included, which a from-source
+        // body's path that misses one includes next round (D1137.2).
+        #[cfg(not(target_arch = "wasm32"))]
+        let crate_unincluded = graph.entry_package().crate_source_unincluded();
         #[cfg(not(target_arch = "wasm32"))]
         let runner = kept.as_deref().and_then(Kept::runner).cloned();
         // A failure in a unit that binds prepared items goes on to the
@@ -412,6 +416,7 @@ impl crate::Engine {
                     failure.primary.index(),
                     &failure.error,
                 )
+                .or_else(|| unincluded_miss(&crate_unincluded, &failure.error))
                 .and_then(|failed| {
                     let cause = crate_source_records.cause(
                         &sources,
@@ -618,6 +623,7 @@ impl crate::Engine {
                         }
                         if let Some(grew) =
                             failed_natives(&crate_natives, &sources, source.index(), resolution)
+                                .or_else(|| unincluded_miss(&crate_unincluded, resolution))
                                 .and_then(|failed| {
                                     let cause = crate_source_records.cause(
                                         &sources,
@@ -1268,6 +1274,14 @@ fn grown(
 /// none, as a mismatch of a native value with a from-source one names
 /// neither. `None` when the failure is in no such body.
 #[cfg(not(target_arch = "wasm32"))]
+fn unincluded_miss(
+    unincluded: &super::crate_source::Unincluded,
+    error: &crate::resolve::Error,
+) -> Option<Vec<(Box<[ImmutableString]>, String)>> {
+    let (path, _) = diagnostic_path(error)?;
+    unincluded.of(&path).map(|found| vec![found])
+}
+
 fn failed_natives(
     natives: &[(usize, Vec<super::crate_source::Native>)],
     sources: &[diagnostic::Source],
