@@ -965,7 +965,8 @@ fn build(
                 header.supertraits().map(ImmutableString::from).collect(),
             )
             .map_err(|source| entry_error(facade.root(), header.path(), source.into()))?
-            .associated_bounds(header.associated_bounds());
+            .associated_bounds(header.associated_bounds())
+            .reference_forwards(header.reference_forwards());
     }
     for header in facade.impls() {
         let Some(header) = impl_header(header) else {

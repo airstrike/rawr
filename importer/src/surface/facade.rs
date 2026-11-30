@@ -20,7 +20,7 @@ pub use cached::Cached;
 /// selects and how it encodes them. Bump it when a change alters a plan
 /// this module writes. A bump selects each plan again from the classified
 /// contract it keeps, so nothing is classified again (#1766).
-const SCHEMA: u32 = 92;
+const SCHEMA: u32 = 93;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
@@ -254,9 +254,20 @@ pub struct TraitHeader {
     /// Each trait rustc elaborates as its supertrait, by its path.
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     supertraits: Box<[Box<str>]>,
+    /// The mutability of each impl of it for a reference whose associated
+    /// types are the referent's (`headers::TraitHeader::reference_forwards`).
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    reference_forwards: Box<[bool]>,
 }
 
 impl TraitHeader {
+    /// The mutability of each impl of the trait for `&T` (`false`) or
+    /// `&mut T` (`true`) whose associated types are each `T`'s, as iced's
+    /// `impl<T: Program> Program for &T` gives `type State = T::State`.
+    #[must_use]
+    pub fn reference_forwards(&self) -> &[bool] {
+        &self.reference_forwards
+    }
     /// Each trait rustc elaborates as its supertrait, through the
     /// supertraits' own, by its path, as `core::fmt::Debug` of iced_core's
     /// `trait Window: HasWindowHandle + HasDisplayHandle + Debug`.

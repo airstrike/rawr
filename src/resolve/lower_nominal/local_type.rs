@@ -1143,11 +1143,14 @@ impl<'a> Parser<'a> {
                 || self.native_associated_type(trait_name, member)
         };
         let candidates: Vec<ImmutableString> = match self.inference.resolve(base) {
-            ty @ Ty::Param(..) => self
-                .bound_traits(&ty)
-                .into_iter()
-                .filter(|trait_name| declares(trait_name))
-                .collect(),
+            // A crate trait's too, as `P::State` of `P: canvas::Program`.
+            ty @ Ty::Param(..) => {
+                let mut traits = self.bound_traits(&ty);
+                #[cfg(feature = "rust-import")]
+                traits.extend(self.crate_bound_traits(&ty));
+                traits.retain(|trait_name| declares(trait_name));
+                traits
+            }
             Ty::Script(id, _) => {
                 // In an impl of a trait giving it, `Self::Output` is that
                 // impl's, as in Rust.

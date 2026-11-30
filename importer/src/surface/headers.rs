@@ -42,6 +42,11 @@ pub struct TraitHeader {
     /// Each trait rustc elaborates as its supertrait, by its path, as
     /// `core::fmt::Debug` of iced_core's `Window`.
     pub supertraits: Box<[Box<str>]>,
+    /// The mutability of each impl of the trait for `&T` (`false`) or
+    /// `&mut T` (`true`) that gives every associated type as `T`'s, as
+    /// iced's `impl<T: Program> Program for &T` gives `type State =
+    /// T::State`: `<&X as Trait>::Name` is `<X as Trait>::Name`.
+    pub reference_forwards: Box<[bool]>,
 }
 
 /// The std traits each associated type of a trait is bounded by, by the
@@ -576,7 +581,75 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
             associated: self.associated_names(definition.kind()),
             associated_bounds: self.associated_bounds(definition.kind()),
             supertraits: elaborated.clone(),
+            reference_forwards: self.reference_forwards(definition.id()),
         })
+    }
+
+    /// The mutability of each impl of the trait `trait_id` for a reference
+    /// to one of its parameters whose associated types are each the
+    /// parameter's own of the same trait at the same arguments
+    /// ([`TraitHeader::reference_forwards`]).
+    fn reference_forwards(&self, trait_id: &api::identity::Definition) -> Box<[bool]> {
+        let types = |arguments: &[model::Argument]| {
+            arguments
+                .iter()
+                .filter(|argument| !matches!(argument, model::Argument::Lifetime(_)))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let mut forwards = Vec::new();
+        for implementation in self.models.graph.implementations_of(trait_id) {
+            let (
+                model::Polarity::Positive,
+                model::Type::Reference { mutability, ty, .. },
+                model::Trait::Trait { arguments, .. },
+            ) = (
+                implementation.polarity(),
+                implementation.self_type(),
+                implementation.trait_ref(),
+            )
+            else {
+                continue;
+            };
+            let model::Type::Parameter { index, .. } = &**ty else {
+                continue;
+            };
+            let written = types(arguments);
+            let forwarded = |associated: &api::identity::Definition| {
+                let Some(definition) = self.model(&identity(associated)) else {
+                    return false;
+                };
+                let model::Kind::AssociatedType { default, .. } = definition.kind() else {
+                    return true;
+                };
+                let model::Default::Present(model::Type::Projection {
+                    trait_id: projected,
+                    associated: named,
+                    arguments,
+                }) = default
+                else {
+                    return false;
+                };
+                let projected_arguments = types(arguments);
+                let Some((model::Argument::Type(model::Type::Parameter { index: base, .. }), rest)) =
+                    projected_arguments.split_first()
+                else {
+                    return false;
+                };
+                projected == trait_id
+                    && base == index
+                    && written.ends_with(rest)
+                    && self
+                        .model(&identity(named))
+                        .and_then(|named| named.display_path().last())
+                        == definition.display_path().last()
+            };
+            let mutable = *mutability == model::Mutability::Mutable;
+            if implementation.associated().all(forwarded) && !forwards.contains(&mutable) {
+                forwards.push(mutable);
+            }
+        }
+        forwards.into_boxed_slice()
     }
 
     /// The names of the associated types a trait of `kind` declares.

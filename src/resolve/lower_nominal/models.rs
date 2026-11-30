@@ -765,6 +765,27 @@ impl Models {
             let item::Kind::Impl(implementation) = &shell.kind else {
                 continue;
             };
+            // `type State = ..` of the program's impl of a crate trait for a
+            // type of its own, as the_matrix's `impl canvas::Program for
+            // Ticker`: `<Ticker as canvas::Program>::State`, by the trait's
+            // path (D1138.3).
+            if let Some(item::TraitImpl::Native { path, .. }) = &implementation.trait_
+                && let type_ref::Type::Path(owner) = &implementation.owner
+                && let type_ref::Target::Script { definition, .. } = &owner.target
+            {
+                let (parameters, written) = owner_arguments(owner);
+                for (assoc, ty) in &implementation.associated {
+                    let key = (*definition, path.clone(), assoc.text.clone());
+                    let mut impls = associated
+                        .impls
+                        .remove(&key)
+                        .map(Vec::from)
+                        .unwrap_or_default();
+                    impls.push((ty.clone(), parameters.clone(), written.clone()));
+                    associated.impls.insert(key, impls.into_boxed_slice());
+                }
+                continue;
+            }
             let Some(item::TraitImpl::User {
                 name,
                 arguments: trait_arguments,
@@ -790,30 +811,8 @@ impl Models {
                     None => continue,
                 },
             };
-            // `impl<T> Shape for Wrapper<T>`: the owner's type arguments bind
-            // the impl's parameters.
-            let parameters: Box<[Option<ImmutableString>]> = owner
-                .arguments
-                .iter()
-                .filter_map(|argument| match argument {
-                    type_ref::Argument::Type(type_ref::Type::Path(path))
-                        if path.target == type_ref::Target::Parameter =>
-                    {
-                        Some(Some(path.name.clone()))
-                    }
-                    type_ref::Argument::Type(_) => Some(None),
-                    type_ref::Argument::Lifetime(_) => None,
-                })
-                .collect();
+            let (parameters, written) = owner_arguments(owner);
             if let Some(mutable) = reference {
-                let written: Box<[type_ref::Type]> = owner
-                    .arguments
-                    .iter()
-                    .filter_map(|argument| match argument {
-                        type_ref::Argument::Type(ty) => Some(ty.clone()),
-                        type_ref::Argument::Lifetime(_) => None,
-                    })
-                    .collect();
                 for (assoc, ty) in &implementation.associated {
                     let key = (*definition, name.text.clone(), assoc.text.clone(), mutable);
                     let mut impls = associated
@@ -879,14 +878,6 @@ impl Models {
             }
             // Keyed by trait: two traits may each give one type an
             // `Output`.
-            let written: Box<[type_ref::Type]> = owner
-                .arguments
-                .iter()
-                .filter_map(|argument| match argument {
-                    type_ref::Argument::Type(ty) => Some(ty.clone()),
-                    type_ref::Argument::Lifetime(_) => None,
-                })
-                .collect();
             for (assoc, ty) in &implementation.associated {
                 let key = (*definition, name.text.clone(), assoc.text.clone());
                 let mut impls = associated
@@ -1094,6 +1085,22 @@ impl Models {
         super::ty::lower_mirrors(std::sync::Arc::clone(&mirrored));
         #[cfg(feature = "rust-import")]
         let native_projected = native_projected(&program.items, &host);
+        // `impl<T: Program> Program for &T` of a crate whose associated
+        // types are `T`'s: `<&Ticker as Program>::State` is Ticker's.
+        #[cfg(feature = "rust-import")]
+        for trait_name in &native_projected {
+            let Some(header) = crate::host::path::Path::parse(trait_name.as_str())
+                .ok()
+                .and_then(|path| host.trait_header(&path))
+            else {
+                continue;
+            };
+            for mutable in header.reference_forwards.iter() {
+                associated
+                    .reference_forwards
+                    .insert((trait_name.clone(), *mutable));
+            }
+        }
         let tables = Tables {
             runtime,
             host,
@@ -2103,6 +2110,32 @@ fn laid_out(program: &Program, engine: &Engine) -> LaidOut {
         }
     }
     laid_out
+}
+
+/// The impl parameter each of `owner`'s type arguments names, as `T` of
+/// `impl<T> Shape for Wrapper<T>`, and the type arguments as the impl
+/// writes them: what an associated type of the impl is instantiated by.
+fn owner_arguments(
+    owner: &type_ref::Path,
+) -> (Box<[Option<ImmutableString>]>, Box<[type_ref::Type]>) {
+    let types = || {
+        owner
+            .arguments
+            .iter()
+            .filter_map(|argument| match argument {
+                type_ref::Argument::Type(ty) => Some(ty),
+                type_ref::Argument::Lifetime(_) => None,
+            })
+    };
+    let parameters = types()
+        .map(|ty| match ty {
+            type_ref::Type::Path(path) if path.target == type_ref::Target::Parameter => {
+                Some(path.name.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    (parameters, types().cloned().collect())
 }
 
 /// The crate traits of `items`' bounds and of the projections their

@@ -1922,7 +1922,7 @@ impl<'a> Parser<'a> {
         };
         let owner = self.models.item_owner(path).cloned();
         let start = value.span.start();
-        let (arguments, end) = self.parse_call_arguments("trait method arguments")?;
+        let (arguments, end) = self.parse_borrowing_arguments("trait method arguments")?;
         let mut inputs = Vec::with_capacity(arguments.len() + 1);
         self.take_self_member_receiver(&mut value, &items)?;
         inputs.push(value);
@@ -2011,6 +2011,23 @@ impl<'a> Parser<'a> {
             });
         let trait_path = found.next()?;
         found.next().is_none().then(|| trait_path.into())
+    }
+
+    /// The paths of the crate traits among the crate-trait bounds of the
+    /// generic parameter `bounded` (`Generic::crate_bounds`), as
+    /// `events::canvas::Program` of `P: Program<Message, Theme>`.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn crate_bound_traits(&self, bounded: &Ty) -> Vec<ImmutableString> {
+        let Ty::Param(name, super::ty::Parameter::Declared) = bounded else {
+            return Vec::new();
+        };
+        self.generic_crate_bounds
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter_map(type_ref::Type::opaque_trait)
+            .map(ImmutableString::from)
+            .collect()
     }
 
     /// The path of the trait's method over its `Self` (`surface::member`)

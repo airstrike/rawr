@@ -211,6 +211,10 @@ pub(crate) struct TraitHeader {
     /// `core::fmt::Debug` of iced_core's `Window`: what a `dyn` of it
     /// derives (`capability`).
     pub(crate) supertraits: Box<[ImmutableString]>,
+    /// The mutability of each impl of it for `&T` (`false`) or `&mut T`
+    /// (`true`) whose associated types are each `T`'s, as iced's `impl<T:
+    /// Program> Program for &T` gives `type State = T::State`.
+    pub(crate) reference_forwards: Box<[bool]>,
 }
 
 /// The supertraits a trait's stand-in implements too, each by its path and
@@ -311,6 +315,7 @@ impl TraitHeader {
             associated: self.associated.clone(),
             associated_bounds: self.associated_bounds.clone(),
             supertraits: self.supertraits.clone(),
+            reference_forwards: self.reference_forwards.clone(),
         })
     }
 }
@@ -395,6 +400,7 @@ impl TraitHeader {
             associated: self.associated.clone(),
             associated_bounds: self.associated_bounds.clone(),
             supertraits: self.supertraits.clone(),
+            reference_forwards: self.reference_forwards.clone(),
         })
     }
 }
@@ -895,8 +901,20 @@ impl Builder {
             associated,
             associated_bounds: Box::default(),
             supertraits,
+            reference_forwards: Box::default(),
         });
         Ok(self)
+    }
+
+    /// Give the crate trait header recorded last the mutability of each
+    /// of its impls for a reference whose associated types are the
+    /// referent's (`TraitHeader::reference_forwards`).
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn reference_forwards(&mut self, forwards: &[bool]) -> &mut Self {
+        if let Some(header) = self.trait_headers.last_mut() {
+            header.reference_forwards = forwards.into();
+        }
+        self
     }
 
     /// Give the crate trait header recorded last the std traits each of

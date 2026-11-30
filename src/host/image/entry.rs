@@ -199,6 +199,7 @@ impl Held {
                         })
                         .collect(),
                     supertraits: header.supertraits().map(ImmutableString::from).collect(),
+                    reference_forwards: header.reference_forwards().into(),
                 }
                 .resolve(self.root(), self)
             })

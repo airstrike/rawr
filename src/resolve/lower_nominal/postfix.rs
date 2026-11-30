@@ -1967,13 +1967,18 @@ impl<'a> Parser<'a> {
             // `Trait::method(value, ..)` of a crate's trait on a script type
             // that implements it, as `column!`'s `Widget::_boxed(circle)`:
             // the trait's method over its `Self` (`surface::member`), which
-            // the script's own impl of the trait answers.
+            // the script's own impl of the trait answers. A call a generic
+            // body's bound selected the trait for (`seed_selections`) keeps
+            // it over the type's inherent namesake, as the_matrix's
+            // `program.update(..)` of a `Ticker` with its own `update`
+            // (D1138.3).
             #[cfg(feature = "rust-import")]
-            if self.models.method(definition_id, &member).is_none()
-                && !self
-                    .models
-                    .trait_methods
-                    .contains_key(&(definition_id, member.clone()))
+            if !self
+                .models
+                .trait_methods
+                .contains_key(&(definition_id, member.clone()))
+                && (self.models.method(definition_id, &member).is_none()
+                    || self.spliced_traits.contains_key(&member_span.start()))
             {
                 match self.spliced_trait_call(value, &member, member_span)? {
                     Ok(called) => {
