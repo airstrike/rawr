@@ -1458,7 +1458,7 @@ impl<'a> Parser<'a> {
         // `dyn Future<Output = T>` is the core's future of `T`, as `impl
         // Future<Output = T>` is (D511.3).
         if trait_name == "Future"
-            && !self.models.traits.contains_key(trait_name)
+            && (!self.models.traits.contains_key(trait_name) || self.std_trait(trait_name))
             && positional.is_empty()
             && let Some(definition) = self.models.host.type_(crate::future::facade::FUTURE)
         {
