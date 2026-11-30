@@ -3562,8 +3562,16 @@ fn an_edit_to_a_script_impl_takes_effect_at_its_next_call() {
         ),
     )
     .unwrap();
-    // The presses go on from where they were: the state was kept.
-    let edited = run.until(|line| line.contains(" edited#1"));
+    // The presses go on from where they were: the state was kept. A save
+    // that keeps the previous generation fails at once, and one that has
+    // not swapped by the program's 1000th event fails there, not after
+    // its last.
+    let edited = run.until_unless(
+        |line| line.contains(" edited#1"),
+        |line| {
+            line.contains("keeps running the previous generation") || line.starts_with("1000 view ")
+        },
+    );
     let presses = edited
         .split("plain ")
         .nth(1)

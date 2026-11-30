@@ -129,6 +129,17 @@ impl Run {
     /// printed and its events; one that exits, whose program ends, or that
     /// ends its output, fails it once its output has given what it printed.
     pub fn until(&mut self, accept: impl Fn(&str) -> bool) -> String {
+        self.until_unless(accept, |_| false)
+    }
+
+    /// [`Run::until`], failing the test at once at a line, of stdout or
+    /// stderr, that `refuse` takes, as a save that keeps the previous
+    /// generation.
+    pub fn until_unless(
+        &mut self,
+        accept: impl Fn(&str) -> bool,
+        refuse: impl Fn(&str) -> bool,
+    ) -> String {
         let mut looked = Instant::now();
         let mut gone = None;
         loop {
@@ -138,8 +149,16 @@ impl Run {
                     if accept(&line) {
                         return line;
                     }
+                    if refuse(&line) {
+                        self.fail(&format!("it said `{line}`"));
+                    }
                 }
-                Ok(Line::Err(line)) => self.seen.push(format!("stderr: {line}")),
+                Ok(Line::Err(line)) => {
+                    self.seen.push(format!("stderr: {line}"));
+                    if refuse(&line) {
+                        self.fail(&format!("it said `{line}`"));
+                    }
+                }
                 Err(RecvTimeoutError::Disconnected) => self.fail("the run ended without it"),
                 // The run or its program is gone and its pipes are quiet:
                 // they gave what it printed, and a process it left may hold

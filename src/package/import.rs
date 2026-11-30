@@ -263,10 +263,14 @@ impl crate::Engine {
             return Err(super::Error::import(Error::SnapshotMismatch { path }));
         }
         took("loading");
-        // The program's own sources as loaded, before any expansion, which
-        // keys the crate modules its rounds find (D1120.2).
+        // The program's own items as loaded, before any expansion, and what
+        // each source's failures are kept by, whose records keep what its
+        // rounds find (D1120.2, D1140).
         #[cfg(not(target_arch = "wasm32"))]
-        let crate_source_key = graph.crate_source_key();
+        let crate_source_records = Records {
+            items: graph.crate_source_items(),
+            origins: graph.entry_package().crate_source_origins(graph.sources()),
+        };
 
         let mut allocation = contract
             .allocation(limits)
@@ -394,7 +398,9 @@ impl crate::Engine {
                         &paths,
                         crate::program::source::Id::from_index(failure.primary.index()),
                     );
-                    if let Some(grew) = next_round(&project, &crate_source_key, &refused) {
+                    if let Some(grew) =
+                        next_round(&project, &crate_source_records, &sources, &refused)
+                    {
                         return Err(grew);
                     }
                 }
@@ -405,8 +411,14 @@ impl crate::Engine {
                     failure.primary.index(),
                     &failure.error,
                 )
-                .and_then(|failed| grown(&project, &crate_source_key, &failed))
-                {
+                .and_then(|failed| {
+                    let cause = crate_source_records.cause(
+                        &sources,
+                        failure.primary.index(),
+                        failure.error.primary_span(),
+                    )?;
+                    grown(&project, &crate_source_records, &cause, &failed)
+                }) {
                     return Err(grew);
                 }
                 if let Some(report) =
@@ -598,12 +610,21 @@ impl crate::Engine {
                             &paths,
                             source,
                         );
-                        if let Some(grew) = next_round(&project, &crate_source_key, &refused) {
+                        if let Some(grew) =
+                            next_round(&project, &crate_source_records, &sources, &refused)
+                        {
                             return Err(proving(grew));
                         }
                         if let Some(grew) =
                             failed_natives(&crate_natives, &sources, source.index(), resolution)
-                                .and_then(|failed| grown(&project, &crate_source_key, &failed))
+                                .and_then(|failed| {
+                                    let cause = crate_source_records.cause(
+                                        &sources,
+                                        source.index(),
+                                        resolution.primary_span(),
+                                    )?;
+                                    grown(&project, &crate_source_records, &cause, &failed)
+                                })
                         {
                             return Err(proving(grew));
                         }
@@ -668,7 +689,8 @@ impl crate::Engine {
                     use_: outside,
                 }));
             }
-            if let Some(grew) = next_round(&project, &crate_source_key, &interpreted) {
+            if let Some(grew) = next_round(&project, &crate_source_records, &sources, &interpreted)
+            {
                 return Err(grew);
             }
         }
@@ -933,7 +955,8 @@ impl crate::Engine {
                 |_| false,
                 |_| false,
             );
-            if let Some(grew) = next_round(&project, &crate_source_key, &interpreted) {
+            if let Some(grew) = next_round(&project, &crate_source_records, &sources, &interpreted)
+            {
                 return Err(grew);
             }
         }
@@ -1103,46 +1126,81 @@ pub(crate) fn crossing_impls(
         .collect()
 }
 
+/// What a check keeps its rounds' findings by (D1140): the program's
+/// items, and what each source's failures are kept by.
+#[cfg(not(target_arch = "wasm32"))]
+struct Records {
+    items: std::collections::BTreeSet<String>,
+    origins: Vec<super::crate_source::Origin>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Records {
+    /// What a failure at `span` of the source at `source` of `sources` is
+    /// kept by: the program item there, or the crate module run from
+    /// source there.
+    fn cause(
+        &self,
+        sources: &[diagnostic::Source],
+        source: usize,
+        span: crate::Span,
+    ) -> Option<super::crate_source::Cause> {
+        let text = sources.get(source)?.text();
+        let start = span.start();
+        let at = crate::diagnostic::offset(
+            text,
+            start.line().unwrap_or(1),
+            start.position().unwrap_or(1),
+        );
+        self.origins.get(source)?.cause(text, at)
+    }
+}
+
 /// The failure that starts the next round when `instances` add to the
-/// crate code the program in `project`, keyed `key`, runs from source
-/// (D1120.2). Until D1120.3's source package, the next round reads each
-/// instance's module whole (`crate_source::modules_in`). `None` when the
-/// set holds them already.
+/// crate code the program in `project` runs from source (D1120.2), each
+/// kept by what its place in `sources` is kept by (D1140). Until D1120.3's
+/// source package, the next round reads each instance's module whole
+/// (`crate_source::modules_in`). `None` when the records hold them
+/// already.
 #[cfg(not(target_arch = "wasm32"))]
 fn next_round(
     project: &std::path::Path,
-    key: &str,
+    records: &Records,
+    sources: &[diagnostic::Source],
     instances: &[super::crate_source::interpreted::Instance],
 ) -> Option<super::Error> {
-    let modules = instances
-        .iter()
-        .map(|instance| {
-            let canonical = &instance.item.canonical;
-            (
-                instance.module.clone(),
-                super::crate_source::seed(&canonical.package, &canonical.module, &canonical.name),
-            )
-        })
-        .collect::<Vec<_>>();
-    grown(project, key, &modules)
+    let mut grew = None;
+    for instance in instances {
+        let Some(cause) = records.cause(sources, instance.source.index(), instance.span) else {
+            continue;
+        };
+        let canonical = &instance.item.canonical;
+        let seed =
+            super::crate_source::seed(&canonical.package, &canonical.module, &canonical.name);
+        if let Some(error) = grown(project, records, &cause, &[(instance.module.clone(), seed)]) {
+            grew.get_or_insert(error);
+        }
+    }
+    grew
 }
 
-/// Keep `seeds`, each with its module, for the next round, when that grows
-/// what runs from source.
+/// Keep `seeds`, each with its module, as records of `cause` for the next
+/// round, when that grows what runs from source.
 #[cfg(not(target_arch = "wasm32"))]
 fn grown(
     project: &std::path::Path,
-    key: &str,
+    records: &Records,
+    cause: &super::crate_source::Cause,
     seeds: &[(Box<[ImmutableString]>, String)],
 ) -> Option<super::Error> {
     let rawr = rawr_import::location::rawr_directory_here(project);
-    if seeds.is_empty() || !super::crate_source::keep_in(&rawr, key, seeds) {
+    if seeds.is_empty() || !super::crate_source::keep_in(&rawr, &records.items, cause, seeds) {
         return None;
     }
     rawr_import::progress::grew_from_source();
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
         eprintln!(
-            "rawr: {} crate generic instances run from source next round",
+            "rawr: {} crate generic instances run from source next round, kept by {cause:?}",
             seeds.len()
         );
     }

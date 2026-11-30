@@ -176,6 +176,9 @@ struct CrateSourceRoot {
     /// none of its generic items: every program path into the crate
     /// module stays native.
     prepared: bool,
+    /// The program's path to the crate module, as a check's records name
+    /// it (`crate_source::seeds_in`).
+    kept: Box<[ImmutableString]>,
     /// The crate module's path in the prepared set
     /// (`crate_source::Prepared::modules`), when the program module binds
     /// any of its items, else a kept module's own path: the module whose
@@ -434,6 +437,34 @@ impl Package {
                     .cloned()
                     .collect::<Vec<_>>();
                 (!natives.is_empty()).then_some((index, natives))
+            })
+            .collect()
+    }
+
+    /// What a check's failure in each of `sources` is kept by (D1140): a
+    /// program source's items, or the crate module a source runs from
+    /// source.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_source_origins(
+        &self,
+        sources: &[super::source::Source],
+    ) -> Vec<super::crate_source::Origin> {
+        sources
+            .iter()
+            .map(|source| {
+                if source.package() != self.name {
+                    return super::crate_source::Origin::Other;
+                }
+                match source.modules().first() {
+                    Some(module) if super::crate_source::is_name(module) => self
+                        .crate_source_roots
+                        .iter()
+                        .find(|root| source.modules().contains(&root.module))
+                        .map_or(super::crate_source::Origin::Other, |root| {
+                            super::crate_source::Origin::Module(root.kept.clone())
+                        }),
+                    _ => super::crate_source::Origin::Program(source.path().to_path_buf()),
+                }
             })
             .collect()
     }
@@ -989,11 +1020,19 @@ impl Graph {
         self.rawr = Some(directory);
     }
 
-    /// The key of the program's own sources, which the crate modules its
-    /// checks found are kept by (`crate_source::program_key`).
+    /// The key of the program's own sources (`crate_source::program_key`),
+    /// which a program with no configuration key keeps its linked crates by.
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(crate) fn crate_source_key(&self) -> String {
         program_key(&self.sources, self.entry_package().name())
+    }
+
+    /// The keys of the program's own items, whose records keep what its
+    /// checks found runs from source (`crate_source::program_items`,
+    /// D1140).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_source_items(&self) -> std::collections::BTreeSet<String> {
+        program_items(&self.sources, self.entry_package().name())
     }
 
     /// The project's Rawr directory: the one kept, or resolved now.
@@ -1909,8 +1948,9 @@ impl<'a> Builder<'a> {
                 };
                 // Those its checks found, with what the instances they
                 // found include from source (D1130.1).
-                let modules = super::crate_source::modules_in(&rawr, &key);
-                let seeds = super::crate_source::seeds_in(&rawr, &key);
+                let items = program_items(&self.sources, name);
+                let modules = super::crate_source::modules_in(&rawr, &items);
+                let seeds = super::crate_source::seeds_in(&rawr, &items);
                 let super::crate_source::Inclusions {
                     names: included,
                     natives,
@@ -2173,6 +2213,7 @@ impl<'a> Builder<'a> {
             // stands for that path.
             let mounted = found.mount.is_some();
             let nameable = found.nameable;
+            let kept_path = path.clone();
             let path = found.mount.or(found.hidden).unwrap_or(path);
             // The module's forwarders, at its path from its crate's root
             // in the crate's canonical copy.
@@ -2274,6 +2315,7 @@ impl<'a> Builder<'a> {
                     mounted,
                     spelled: found.spelled,
                     prepared: !kept,
+                    kept: kept_path,
                     bound: refusing,
                     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
                     demand,
@@ -3956,22 +3998,38 @@ fn respelled(
     })
 }
 
+/// The sources of the program `package` names among `sources`: its own,
+/// not the crate modules mounted beside them.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn program_sources<'s>(
+    sources: &'s [source::Source],
+    package: &'s str,
+) -> impl Iterator<Item = &'s source::Source> {
+    sources.iter().filter(move |source| {
+        source.package() == package
+            && !source
+                .modules()
+                .first()
+                .is_some_and(|module| super::crate_source::is_name(module))
+    })
+}
+
 /// The key of the program `package` names among `sources`: its own
 /// sources, not the crate modules mounted beside them
 /// (`crate_source::program_key`).
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 fn program_key(sources: &[source::Source], package: &str) -> String {
     super::crate_source::program_key(
-        sources
-            .iter()
-            .filter(|source| {
-                source.package() == package
-                    && !source
-                        .modules()
-                        .first()
-                        .is_some_and(|module| super::crate_source::is_name(module))
-            })
-            .map(|source| (source.path(), source.text())),
+        program_sources(sources, package).map(|source| (source.path(), source.text())),
+    )
+}
+
+/// The keys of the items of the program `package` names among `sources`
+/// (`crate_source::program_items`).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn program_items(sources: &[source::Source], package: &str) -> std::collections::BTreeSet<String> {
+    super::crate_source::program_items(
+        program_sources(sources, package).map(|source| (source.path(), source.text())),
     )
 }
 

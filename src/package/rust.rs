@@ -729,7 +729,7 @@ impl Copies {
 }
 
 /// `config` with each path dependency whose modules rawr reads generic code
-/// from for the program `key` names (`crate_source::modules_in`) named
+/// from for the program's items (`crate_source::modules_in`) named
 /// through the runner's canonical copy of it (`crate_source::canonical`),
 /// written beside the runner as `opened-<name>` in the project's Rawr
 /// directory, and the `[patch]` of each other crate's source tree with
@@ -746,8 +746,7 @@ fn opened_crates(
 ) -> rawr_import::Result<(Config, Vec<Patch>)> {
     let entry = graph.entry_package();
     let rawr = copies.rawr_directory(entry.root(), environment);
-    let key = graph.crate_source_key();
-    let modules = super::crate_source::modules_in(&rawr, &key);
+    let modules = super::crate_source::modules_in(&rawr, &graph.crate_source_items());
     let mut crates = super::crate_source::crates(&modules);
     // A path dependency whose generic items the program's reach touches
     // is linked from the first start on, so a later save that runs one
@@ -763,7 +762,7 @@ fn opened_crates(
     });
     let linked = super::crate_source::linked::linked_in(
         &rawr,
-        &key,
+        &graph.crate_source_key(),
         program.as_ref(),
         !config.dependencies.is_empty(),
         &path_dependencies,

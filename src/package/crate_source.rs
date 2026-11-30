@@ -494,17 +494,17 @@ pub(crate) fn crates(modules: &[Box<[ImmutableString]>]) -> Vec<ImmutableString>
     crates
 }
 
-/// The directory in a project's Rawr directory that keeps the crate
-/// modules its checks found a program runs generic instances of from
-/// source (D1120.2): one file per program, named by [`program_key`], each
-/// module a path from the crate's name on its own line. Only the last
-/// program's file is kept.
-///
-/// This is the interim carrier of a round's instances to the next: the
-/// next round mounts each module it names. D1120.3's source package per
-/// defining crate replaces it.
+/// The directory in a project's Rawr directory that keeps what its checks
+/// found the program runs from source (D1120.2, D1140): the file
+/// [`RECORDS`] in it.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 const KEPT: &str = "crate-source-modules";
+
+/// The file in [`KEPT`] that holds each record a check found, one a line:
+/// what found it ([`Cause`]), then the instance's [`seed`] and the
+/// program's path to its module, tab-separated.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const RECORDS: &str = "records";
 
 /// The key of the program whose own sources are `sources`, each by its
 /// path and text: the modules a check finds are a function of it.
@@ -528,90 +528,237 @@ pub(crate) fn program_key<'a>(
         .collect()
 }
 
-/// The crate modules rawr reads generic code from for the program `key`
-/// names, in the project whose Rawr directory is `rawr`: those its checks
-/// found and kept there.
+/// What a check found an instance that runs from source by (D1140): the
+/// program item whose check needed it, by that item's own inputs, or the
+/// crate module run from source whose body needed it, a crate cell the
+/// configuration fixes (D1129.2).
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn modules_in(rawr: &std::path::Path, key: &str) -> Vec<Box<[ImmutableString]>> {
-    let mut modules = Vec::new();
-    let Ok(text) = std::fs::read_to_string(rawr.join(KEPT).join(key)) else {
-        return modules;
-    };
-    for line in text.lines().filter(|line| !line.starts_with(SEED)) {
-        let path = line
-            .split("::")
-            .map(ImmutableString::from)
-            .collect::<Box<[_]>>();
-        if path.len() >= 2 && !modules.contains(&path) {
-            modules.push(path);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Cause {
+    /// A program item, by its [`program_items`] key.
+    Item(String),
+    /// A crate module run from source, by the program's path to it.
+    Module(Box<[ImmutableString]>),
+}
+
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+impl Cause {
+    /// The record line's first field.
+    fn field(&self) -> String {
+        match self {
+            Self::Item(key) => format!("item {key}"),
+            Self::Module(path) => format!("module {}", path.join("::")),
         }
     }
-    modules
 }
 
-/// The seeds of the instances the checks of the program `key` names found
-/// to run from source, kept in `rawr` (D1130.1): each one's [`seed`] and
-/// the program's path to its module.
+/// What a check's failure in a source is kept by (D1140), before its
+/// place in the source is read ([`Origin::cause`]).
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn seeds_in(rawr: &std::path::Path, key: &str) -> Vec<(String, Box<[ImmutableString]>)> {
-    let Ok(text) = std::fs::read_to_string(rawr.join(KEPT).join(key)) else {
-        return Vec::new();
-    };
-    text.lines()
-        .filter_map(|line| line.strip_prefix(SEED)?.split_once('\t'))
-        .map(|(seed, module)| {
-            (
-                seed.to_owned(),
-                module.split("::").map(ImmutableString::from).collect(),
-            )
-        })
-        .collect()
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// A program source, by its path: the item at the failure's place.
+    Program(std::path::PathBuf),
+    /// A source of a crate module run from source, by the program's path
+    /// to the module.
+    Module(Box<[ImmutableString]>),
+    /// Another package's source, which keeps nothing.
+    Other,
 }
 
-/// What starts an instance's seed's line among the kept modules' lines.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-const SEED: char = '#';
+impl Origin {
+    /// The cause of a failure at byte `at` of `text`, the source's text.
+    pub(crate) fn cause(&self, text: &str, at: usize) -> Option<Cause> {
+        match self {
+            Self::Program(path) => program_item(path, text, at).map(Cause::Item),
+            Self::Module(path) => Some(Cause::Module(path.clone())),
+            Self::Other => None,
+        }
+    }
+}
 
-/// Keep `found`, each instance's module and its [`seed`], with the crate
-/// modules and seeds kept for the program `key` names in `rawr`, and
-/// whether that grew them (D1130.1). Another program's are dropped.
+/// The key of each item of the program sources `sources`, each by its
+/// path and text: a digest of the item's path and its own text, which a
+/// save that leaves the item as it was keeps (D1140). Each source's whole
+/// text keys what a failure in no item finds.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn keep_in(
-    rawr: &std::path::Path,
-    key: &str,
-    found: &[(Box<[ImmutableString]>, String)],
-) -> bool {
-    let directory = rawr.join(KEPT);
-    let file = directory.join(key);
-    let text = std::fs::read_to_string(&file).unwrap_or_default();
-    let mut kept = text.lines().map(str::to_owned).collect::<Vec<_>>();
-    let before = kept.len();
-    for (path, seed) in found {
-        let module = path.join("::");
-        for line in [module.clone(), format!("{SEED}{seed}\t{module}")] {
-            if !kept.contains(&line) {
-                kept.push(line);
+pub(crate) fn program_items<'a>(
+    sources: impl Iterator<Item = (&'a std::path::Path, &'a str)>,
+) -> std::collections::BTreeSet<String> {
+    let mut keys = std::collections::BTreeSet::new();
+    for (path, text) in sources {
+        keys.insert(item_key(path, text));
+        let tokens = super::polyglot::placed(text);
+        for item in super::polyglot::module_items(text, &tokens) {
+            if let Some(own) = text.get(item.bytes.clone()) {
+                keys.insert(item_key(path, own));
             }
         }
     }
-    if kept.len() == before {
+    keys
+}
+
+/// The [`program_items`] key of the item of `text`, the program source at
+/// `path`, that holds byte `at`, else of the whole source.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn program_item(path: &std::path::Path, text: &str, at: usize) -> Option<String> {
+    let tokens = super::polyglot::placed(text);
+    let own = super::polyglot::module_items(text, &tokens)
+        .into_iter()
+        .find(|item| item.bytes.contains(&at))
+        .and_then(|item| text.get(item.bytes))
+        .unwrap_or(text);
+    Some(item_key(path, own))
+}
+
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn item_key(path: &std::path::Path, own: &str) -> String {
+    use sha2::Digest as _;
+    let mut digest = sha2::Sha256::new();
+    digest.update(path.as_os_str().as_encoded_bytes());
+    digest.update([0]);
+    digest.update(own.as_bytes());
+    digest.finalize()[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The seeds of the instances that run from source for the program whose
+/// items are `items`, kept in `rawr` (D1140): each one's [`seed`] and the
+/// program's path to its module. They are the records of the program's
+/// items, closed over the records of the crate modules those reach
+/// (D1129.2). A record of an item the program no longer has is no seed.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn seeds_in(
+    rawr: &std::path::Path,
+    items: &std::collections::BTreeSet<String>,
+) -> Vec<(String, Box<[ImmutableString]>)> {
+    let Ok(text) = std::fs::read_to_string(rawr.join(KEPT).join(RECORDS)) else {
+        return Vec::new();
+    };
+    let records = text
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            Some((fields.next()?, fields.next()?, fields.next()?))
+        })
+        .collect::<Vec<_>>();
+    let mut seeds = Vec::<(String, Box<[ImmutableString]>)>::new();
+    let add = |seed: &str, module: &str, seeds: &mut Vec<_>| {
+        let module = module
+            .split("::")
+            .map(ImmutableString::from)
+            .collect::<Box<[_]>>();
+        let found = (seed.to_owned(), module);
+        if !seeds.contains(&found) {
+            seeds.push(found);
+            true
+        } else {
+            false
+        }
+    };
+    for (cause, seed, module) in &records {
+        if cause
+            .strip_prefix("item ")
+            .is_some_and(|key| items.contains(key))
+        {
+            add(seed, module, &mut seeds);
+        }
+    }
+    // A crate module's records apply once a seed runs in it, and their
+    // seeds may reach others.
+    loop {
+        let mut grew = false;
+        for (cause, seed, module) in &records {
+            let Some(frame) = cause.strip_prefix("module ") else {
+                continue;
+            };
+            if seeds.iter().any(|(_, path)| path.join("::") == frame) {
+                grew |= add(seed, module, &mut seeds);
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    seeds.sort();
+    seeds
+}
+
+/// The crate modules rawr reads generic code from for the program whose
+/// items are `items`, in the project whose Rawr directory is `rawr`: the
+/// modules of its [`seeds_in`], sorted.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn modules_in(
+    rawr: &std::path::Path,
+    items: &std::collections::BTreeSet<String>,
+) -> Vec<Box<[ImmutableString]>> {
+    let mut modules = seeds_in(rawr, items)
+        .into_iter()
+        .map(|(_, module)| module)
+        .filter(|module| module.len() >= 2)
+        .collect::<Vec<_>>();
+    modules.sort();
+    modules.dedup();
+    modules
+}
+
+/// Keep `found`, each instance's module and its [`seed`], as records of
+/// `cause` among those kept in `rawr`, and whether that grew them
+/// (D1140). A record of an item not among `items`, the program's, is
+/// dropped: the program no longer has that item.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn keep_in(
+    rawr: &std::path::Path,
+    items: &std::collections::BTreeSet<String>,
+    cause: &Cause,
+    found: &[(Box<[ImmutableString]>, String)],
+) -> bool {
+    let directory = rawr.join(KEPT);
+    let file = directory.join(RECORDS);
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let mut kept = text
+        .lines()
+        .filter(|line| {
+            line.split('\t')
+                .next()
+                .and_then(|cause| cause.strip_prefix("item "))
+                .is_none_or(|key| items.contains(key))
+        })
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let pruned = kept.len() != text.lines().count();
+    let before = kept.len();
+    let field = cause.field();
+    for (path, seed) in found {
+        let line = format!("{field}\t{seed}\t{}", path.join("::"));
+        if !kept.contains(&line) {
+            kept.push(line);
+        }
+    }
+    let grew = kept.len() != before;
+    if !grew && !pruned {
         return false;
     }
     kept.sort_unstable();
     let mut written = kept.join("\n");
     written.push('\n');
+    // Another form's files, as a whole program's, go.
     if let Ok(entries) = std::fs::read_dir(&directory) {
         for entry in entries.flatten() {
-            if entry.file_name() != key {
+            if entry.file_name() != RECORDS {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
     }
-    let partial = directory.join(format!("{key}.partial"));
-    std::fs::create_dir_all(&directory)
+    let partial = directory.join(format!("{RECORDS}.partial"));
+    let wrote = std::fs::create_dir_all(&directory)
         .and_then(|()| std::fs::write(&partial, written))
         .and_then(|()| std::fs::rename(&partial, &file))
-        .is_ok()
+        .is_ok();
+    wrote && grew
 }
 
 /// Whether `module` is the name of a program module that holds a crate
@@ -631,6 +778,100 @@ pub(crate) fn name<S: AsRef<str>>(path: &[S]) -> ImmutableString {
         name.push_str(segment.as_ref());
     }
     name.into()
+}
+
+#[cfg(all(test, feature = "rust-import", not(target_arch = "wasm32")))]
+mod records_tests {
+    use super::{keep_in, modules_in, program_item, program_items, seeds_in, Cause};
+    use crate::ImmutableString;
+    use std::path::Path;
+
+    fn path(text: &str) -> Box<[ImmutableString]> {
+        text.split("::").map(ImmutableString::from).collect()
+    }
+
+    /// A save reuses the records of the items it left as they were and
+    /// none of the items it changed or removed, and a crate module's
+    /// records follow wherever a seed runs in it (D1140, D1129.2).
+    #[test]
+    fn a_save_keeps_the_records_of_the_items_it_left_as_they_were() {
+        let rawr = std::env::temp_dir().join(format!("rawr-records-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&rawr);
+        let main = Path::new("/p/src/main.rs");
+        let before = "fn view() { canvas(Sketch) }\n\nimpl Program for Sketch {\n    fn draw(&self) { pen.stroke(\"a\") }\n}\n";
+        let after = before.replace("\"a\"", "\"a edited\"");
+        let items = program_items([(main, before)].into_iter());
+        let view = program_item(main, before, before.find("canvas").unwrap()).unwrap();
+        let draw = program_item(main, before, before.find("stroke").unwrap()).unwrap();
+        assert_ne!(view, draw);
+        let canvas = (path("events::canvas"), "events|canvas|canvas".to_owned());
+        let update = (
+            path("events::canvas"),
+            "events|canvas|Program::update".to_owned(),
+        );
+        let pen = (path("events::pen"), "events|pen|Pen".to_owned());
+        assert!(keep_in(
+            &rawr,
+            &items,
+            &Cause::Item(view.clone()),
+            std::slice::from_ref(&canvas)
+        ));
+        assert!(keep_in(
+            &rawr,
+            &items,
+            &Cause::Item(draw),
+            std::slice::from_ref(&update)
+        ));
+        assert!(!keep_in(
+            &rawr,
+            &items,
+            &Cause::Item(view),
+            std::slice::from_ref(&canvas)
+        ));
+        // A body run from source in `canvas` needed `Pen`.
+        assert!(keep_in(
+            &rawr,
+            &items,
+            &Cause::Module(path("events::canvas")),
+            std::slice::from_ref(&pen)
+        ));
+        let seeds = |items| {
+            seeds_in(&rawr, items)
+                .into_iter()
+                .map(|(seed, _)| seed)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            seeds(&items),
+            [
+                "events|canvas|Program::update",
+                "events|canvas|canvas",
+                "events|pen|Pen"
+            ]
+        );
+        // The save changed `draw` alone: `view`'s records stand, and the
+        // crate module's follow them.
+        let saved = program_items([(main, after.as_str())].into_iter());
+        assert_eq!(seeds(&saved), ["events|canvas|canvas", "events|pen|Pen"]);
+        assert_eq!(
+            modules_in(&rawr, &saved),
+            [path("events::canvas"), path("events::pen")]
+        );
+        // The save's rounds find what the changed item needs, and drop the
+        // records of the item it replaced.
+        let draw = program_item(main, &after, after.find("stroke").unwrap()).unwrap();
+        assert!(keep_in(&rawr, &saved, &Cause::Item(draw), &[update]));
+        assert_eq!(seeds(&items), ["events|canvas|canvas", "events|pen|Pen"]);
+        assert_eq!(
+            seeds(&saved),
+            [
+                "events|canvas|Program::update",
+                "events|canvas|canvas",
+                "events|pen|Pen"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&rawr);
+    }
 }
 
 #[cfg(test)]
