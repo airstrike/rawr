@@ -1440,11 +1440,17 @@ impl<'a> Resolver<'a> {
         let natives = self
             .resolve_natives(root_types.as_ref())
             .map_err(|failure| self.passed().unwrap_or(failure))?;
+        // A unit the pass went on past left its types declared and no
+        // shell of them.
+        let went_past = self
+            .tolerated
+            .is_some_and(|(_, others)| !others.borrow().is_empty());
         let definitions = finish_definitions(
             std::mem::take(&mut self.type_declarations),
             &shells,
             self.host,
             &self.expanded,
+            went_past,
         )
         .map_err(|error| {
             self.passed()
@@ -6538,11 +6544,16 @@ fn collect_type_paths<'a>(
     }
 }
 
+/// The definitions of `declarations`, each with the schema and the
+/// capabilities its item in `items` gives. When the pass `went_past` a
+/// unit, a type of that unit has no item, and has no definition either:
+/// the pass fails with the unit's failure.
 fn finish_definitions(
     declarations: Vec<type_def::Declaration>,
     items: &[item::Shell],
     host: &crate::host::Registry,
     expanded: &crate::capability::Expanded,
+    went_past: bool,
 ) -> Result<Vec<type_def::Definition>, LocatedError> {
     let mut schemas = BTreeMap::new();
     let capabilities = crate::capability::resolve(items, host, expanded)?;
@@ -6562,12 +6573,16 @@ fn finish_definitions(
     }
     Ok(declarations
         .into_iter()
-        .map(|declaration| {
-            let schema = schemas
-                .remove(&declaration.id())
-                .expect("each predeclared package type resolves exactly one schema");
+        .filter_map(|declaration| {
+            let Some(schema) = schemas.remove(&declaration.id()) else {
+                assert!(
+                    went_past,
+                    "each predeclared package type resolves exactly one schema: {declaration:?}"
+                );
+                return None;
+            };
             let capability_set = capabilities[&declaration.id()];
-            declaration.resolve(schema, capability_set)
+            Some(declaration.resolve(schema, capability_set))
         })
         .collect())
 }
@@ -6637,6 +6652,47 @@ mod tests {
         assert_eq!(others.len(), 1, "{:?}", first.error);
         assert_ne!(first.primary, others[0].primary);
         assert!(modules.contains(&first.primary.index()));
+    }
+
+    /// A unit the pass goes on past declared its types, and has no shell
+    /// of them: the pass fails with the unit's failure, never on the
+    /// types (D1120.4).
+    #[test]
+    fn a_tolerated_units_types_leave_the_pass_its_failure() {
+        let engine = crate::Engine::new();
+        let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let files = vec![
+            ("/pair/Cargo.toml".into(), manifest.into()),
+            (
+                "/pair/src/main.rs".into(),
+                "// rawr\nmod left;\n\nfn main() {\n    left::left();\n}\n".into(),
+            ),
+            (
+                "/pair/src/left.rs".into(),
+                "// rawr\npub struct Left;\npub fn left() {}\nlet left = 1;\n".into(),
+            ),
+        ];
+        let snapshot =
+            crate::package::snapshot::Snapshot::new("/pair/src/main.rs".into(), files).unwrap();
+        let graph = crate::package::Graph::load_snapshot(
+            &engine,
+            &snapshot,
+            &mut crate::project::cargo::Answers::new(),
+        )
+        .unwrap();
+        let left = graph
+            .sources()
+            .iter()
+            .position(|source| source.path().ends_with("left.rs"))
+            .unwrap();
+        let others = RefCell::new(Vec::new());
+        let tolerated = |source: super::source::Id, _: &super::Error| source.index() == left;
+        let Err(first) =
+            super::resolve_tolerating(graph, &engine.host_registry, &tolerated, &others)
+        else {
+            panic!("`left.rs` fails");
+        };
+        assert_eq!(first.primary.index(), left, "{:?}", first.error);
     }
 
     /// A whole-program phase goes on past each item it tolerates, each of
