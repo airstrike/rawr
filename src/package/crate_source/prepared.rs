@@ -104,8 +104,9 @@ fn producer_of(
 /// a generic body reaches in a crate the program doesn't link, by its
 /// library's name. Format 44 runs a private type only from-source code
 /// holds from source with it (D1143.1). Format 45 binds the inherent
-/// members of a reached type of a crate the walk doesn't read.
-const FORMAT: u32 = 45;
+/// members of a reached type of a crate the walk doesn't read. Format 46
+/// fixes no instance at a private type that runs from source (D1143.2).
+const FORMAT: u32 = 46;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -640,7 +641,9 @@ pub(crate) fn refuse(refusals: &Path, module: &[ImmutableString], names: &[&str]
 /// no dependency of its own by its hidden one. An item of a module no
 /// other crate can name is named by its crate root's re-export of it, as
 /// iced_core's `background::Background` is `iced_core::Background`.
-/// `None` for one with neither.
+/// `None` for one with neither, and for a private type that runs from
+/// source (D1143.2): no native instance holds it, so an instance at it is
+/// the class's, as one at a program type is (D1131.2).
 fn spelled(
     crates: &Crates,
     roots: &BTreeMap<usize, ImmutableString>,
@@ -656,6 +659,15 @@ fn spelled(
         Fixed::Item(canonical, arguments) => (canonical, arguments),
     };
     let index = graph.index_of(&canonical.package)?;
+    let package = crates.package(index);
+    if package.module_at(&canonical.module).is_some_and(|module| {
+        package.modules[module]
+            .items
+            .iter()
+            .any(|item| item.interpreted && item.name == canonical.name)
+    }) {
+        return None;
+    }
     let crate_root = match roots.get(&index) {
         Some(crate_root) => crate_root.clone(),
         None => ImmutableString::from(graph.library(index)?.0),
@@ -1043,7 +1055,10 @@ fn read(text: &str) -> Prepared {
 #[cfg(test)]
 mod tests {
     /// A type of a private module is spelled by its crate root's
-    /// re-export, and one with no path another crate can write by none.
+    /// re-export, and one with no path another crate can write by none. A
+    /// private type only generic code holds is spelled by none, as its
+    /// instances are the class's (D1143.2), and one a native type holds by
+    /// its own path.
     #[test]
     fn a_private_modules_type_is_spelled_by_its_roots_reexport() {
         use super::super::index::scope::{Canonical, Crates};
@@ -1069,7 +1084,11 @@ mod tests {
         std::fs::write(
             root.join("shapes/src/lib.rs"),
             "mod background { pub struct Background; pub struct Hidden; }\n\
-             pub use background::Background;\n",
+             pub use background::Background;\n\
+             enum Control { Exit }\n\
+             pub fn run<P>() { let _ = Control::Exit; }\n\
+             enum Latch { Up }\n\
+             pub struct Latched { latch: Latch }\n",
         )
         .unwrap();
         let main = "fn main() {}\n";
@@ -1082,21 +1101,28 @@ mod tests {
             .unwrap();
         let roots = std::iter::once((shapes, "shapes".into())).collect();
         let direct = std::iter::once("shapes".to_owned()).collect();
-        let fixed = |name: &str| {
+        let fixed = |module: &[&str], name: &str| {
             Fixed::Item(
                 Canonical {
                     package: crates.graph().package(shapes).id.clone(),
-                    module: vec!["background".to_owned()],
+                    module: module.iter().map(|segment| (*segment).to_owned()).collect(),
                     name: name.to_owned(),
                 },
                 Vec::new(),
             )
         };
-        let background = super::spelled(&crates, &roots, &direct, &fixed("Background"));
-        let hidden = super::spelled(&crates, &roots, &direct, &fixed("Hidden"));
+        let spelled = |module: &[&str], name: &str| {
+            super::spelled(&crates, &roots, &direct, &fixed(module, name))
+        };
+        let background = spelled(&["background"], "Background");
+        let hidden = spelled(&["background"], "Hidden");
+        let control = spelled(&[], "Control");
+        let latch = spelled(&[], "Latch");
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(background.as_deref(), Some("shapes::Background"));
         assert_eq!(hidden, None);
+        assert_eq!(control, None);
+        assert_eq!(latch.as_deref(), Some("shapes::Latch"));
     }
 
     /// A generic item of a module no other crate can name is reached
