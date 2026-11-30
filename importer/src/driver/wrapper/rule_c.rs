@@ -12,8 +12,10 @@
 //!   takes no value holding it (`Default::default`, `From::from` into it),
 //!   or an associated const read at one.
 //! - **Const**: a const block or a const item of a crate evaluated at a
-//!   program type, which the prepared walk never instantiates at a
-//!   stand-in.
+//!   program type whose body reads the layout or the identity of a type
+//!   that holds one, or a value made from none (D1137.3). A const that
+//!   reads neither, as `Proxy::<Message>::MAX_SIZE = 100`, has one value
+//!   at every type.
 //! - **Layout**, reported apart and never a flag: a layout read (`size_of`,
 //!   `needs_drop`, std's own consts) at a program type, as every
 //!   allocation of one makes. Native code that holds class values reads
@@ -257,6 +259,49 @@ impl<'tcx> Closure<'tcx> {
         closure.flags
     }
 
+    /// The layout or identity read at a program type that the const
+    /// `def_id`'s body makes at `args`, walked with what it calls (D1137.3):
+    /// only such a read gives the const another value at the class. A
+    /// trivial const, as `100`, is kept as its value in place of a body:
+    /// it has that value at every type.
+    fn constant(
+        tcx: TyCtxt<'tcx>,
+        def_id: DefId,
+        args: ty::GenericArgsRef<'tcx>,
+    ) -> Option<String> {
+        if tcx.trivial_const(def_id).is_some() {
+            return None;
+        }
+        let mut closure = Self {
+            tcx,
+            queue: Vec::new(),
+            seen: HashSet::new(),
+            flags: Flags::default(),
+        };
+        let body = tcx.mir_for_ctfe(def_id);
+        let body = Instance::new_raw(def_id, args).instantiate_mir_and_normalize_erasing_regions(
+            tcx,
+            ty::TypingEnv::fully_monomorphized(),
+            ty::EarlyBinder::bind(tcx, body.clone()),
+        );
+        Reader {
+            closure: &mut closure,
+            body: &body,
+        }
+        .visit_body(&body);
+        while let Some(instance) = closure.queue.pop() {
+            if closure.seen.insert(instance) {
+                closure.body(instance);
+            }
+        }
+        let flags = closure.flags;
+        flags
+            .identity
+            .or(flags.layout)
+            .or(flags.constant)
+            .or(flags.valueless)
+    }
+
     /// Reads `instance`'s body, when rustc has one for it here.
     fn body(&mut self, instance: Instance<'tcx>) {
         let tcx = self.tcx;
@@ -438,9 +483,16 @@ impl<'tcx> mir::visit::Visitor<'tcx> for Reader<'_, 'tcx, '_> {
                 DefKind::Const { .. }
                 | DefKind::AssocConst { .. }
                 | DefKind::InlineConst
-                | DefKind::AnonConst => flag(&mut self.closure.flags.constant, || {
-                    tcx.def_path_str_with_args(unevaluated.def, unevaluated.args)
-                }),
+                | DefKind::AnonConst => {
+                    if let Some(read) = Closure::constant(tcx, unevaluated.def, unevaluated.args) {
+                        flag(&mut self.closure.flags.constant, || {
+                            format!(
+                                "{} by {read}",
+                                tcx.def_path_str_with_args(unevaluated.def, unevaluated.args)
+                            )
+                        });
+                    }
+                }
                 _ => {}
             }
         }

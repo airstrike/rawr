@@ -14,6 +14,7 @@ mod islands;
 mod objects;
 mod panes;
 mod plain;
+mod rule_c;
 mod scope;
 mod shapes;
 mod statics;
