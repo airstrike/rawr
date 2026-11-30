@@ -87,6 +87,10 @@ pub struct Package {
     /// manifest directory and the cell's file (D1132.2).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     crate_source_called: Vec<(PathBuf, PathBuf)>,
+    /// Each callee of an included from-source item that stays native
+    /// (`crate_source::Inclusions::natives`, D1137.2).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    crate_source_natives: Vec<super::crate_source::Native>,
     /// The file that keeps the configuration's refused prepared items
     /// (`crate_source::Prepared::refusals`, D1120.4).
     crate_source_refusals: Option<PathBuf>,
@@ -383,6 +387,38 @@ impl Package {
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(crate) fn crate_source_called(&self) -> &[(PathBuf, PathBuf)] {
         &self.crate_source_called
+    }
+
+    /// The native callees of the included from-source items whose bodies
+    /// `sources[index]` holds, by `index` (D1137.2): a crate module's file,
+    /// whose program module is named by the module's program path even
+    /// where it is mounted in its parent's.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_source_natives(
+        &self,
+        sources: &[super::source::Source],
+    ) -> Vec<(usize, Vec<super::crate_source::Native>)> {
+        sources
+            .iter()
+            .enumerate()
+            .filter_map(|(index, source)| {
+                let at = self
+                    .crate_sources
+                    .iter()
+                    .position(|(file, _)| file == source.path())?;
+                let root = self.crate_source_roots.get(at)?;
+                let frame = super::crate_source::name(
+                    &root.root.iter().chain(&root.path).collect::<Vec<_>>(),
+                );
+                let natives = self
+                    .crate_source_natives
+                    .iter()
+                    .filter(|native| native.frame == frame)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                (!natives.is_empty()).then_some((index, natives))
+            })
+            .collect()
     }
 
     /// The program's paths to the generic items its linked crates'
@@ -1594,6 +1630,8 @@ impl<'a> Builder<'a> {
             crate_source_demand: Vec::new(),
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             crate_source_called: Vec::new(),
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            crate_source_natives: Vec::new(),
             crate_source_refusals: None,
             crate_source_refused: None,
             crate_source_spellings: Vec::new(),
@@ -1785,11 +1823,15 @@ impl<'a> Builder<'a> {
                 // found include from source (D1130.1).
                 let modules = super::crate_source::modules_in(&rawr, &key);
                 let seeds = super::crate_source::seeds_in(&rawr, &key);
-                let included = prepared.included_for(
+                let super::crate_source::Inclusions {
+                    names: included,
+                    natives,
+                } = prepared.included_for(
                     seeds
                         .iter()
                         .map(|(seed, module)| (seed.as_str(), &module[..])),
                 );
+                self.packages[package.0].crate_source_natives = natives;
                 if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
                     eprintln!(
                         "rawr: {} seeds include {} names in {} modules",

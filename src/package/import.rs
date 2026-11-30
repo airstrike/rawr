@@ -317,6 +317,10 @@ impl crate::Engine {
         // refuse the item and check again (D1120.4).
         #[cfg(not(target_arch = "wasm32"))]
         let crate_bindings = graph.entry_package().crate_source_bindings(graph.sources());
+        // The native callees of included from-source bodies, which a
+        // failure in such a body runs from source next round (D1137.2).
+        #[cfg(not(target_arch = "wasm32"))]
+        let crate_natives = graph.entry_package().crate_source_natives(graph.sources());
         #[cfg(not(target_arch = "wasm32"))]
         let runner = kept.as_deref().and_then(Kept::runner).cloned();
         // A failure in a unit that binds prepared items goes on to the
@@ -393,6 +397,17 @@ impl crate::Engine {
                     if let Some(grew) = next_round(&project, &crate_source_key, &refused) {
                         return Err(grew);
                     }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(grew) = failed_natives(
+                    &crate_natives,
+                    &sources,
+                    failure.primary.index(),
+                    &failure.error,
+                )
+                .and_then(|failed| grown(&project, &crate_source_key, &failed))
+                {
+                    return Err(grew);
                 }
                 if let Some(report) =
                     imported_resolution_report(&failure, &sources, &paths, &project)
@@ -584,6 +599,12 @@ impl crate::Engine {
                             source,
                         );
                         if let Some(grew) = next_round(&project, &crate_source_key, &refused) {
+                            return Err(proving(grew));
+                        }
+                        if let Some(grew) =
+                            failed_natives(&crate_natives, &sources, source.index(), resolution)
+                                .and_then(|failed| grown(&project, &crate_source_key, &failed))
+                        {
                             return Err(proving(grew));
                         }
                     }
@@ -1103,20 +1124,74 @@ fn next_round(
             )
         })
         .collect::<Vec<_>>();
+    grown(project, key, &modules)
+}
+
+/// Keep `seeds`, each with its module, for the next round, when that grows
+/// what runs from source.
+#[cfg(not(target_arch = "wasm32"))]
+fn grown(
+    project: &std::path::Path,
+    key: &str,
+    seeds: &[(Box<[ImmutableString]>, String)],
+) -> Option<super::Error> {
     let rawr = rawr_import::location::rawr_directory_here(project);
-    if modules.is_empty() || !super::crate_source::keep_in(&rawr, key, &modules) {
+    if seeds.is_empty() || !super::crate_source::keep_in(&rawr, key, seeds) {
         return None;
     }
     rawr_import::progress::grew_from_source();
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
         eprintln!(
             "rawr: {} crate generic instances run from source next round",
-            instances.len()
+            seeds.len()
         );
     }
     Some(super::Error::import(Error::CrateSourcesGrew {
-        count: instances.len(),
+        count: seeds.len(),
     }))
+}
+
+/// The native callees of the from-source body `error` failed in, at
+/// `source` of `sources`, that run from source next round (D1137.2): those
+/// the failing span writes, or every one of the body's when it writes
+/// none, as a mismatch of a native value with a from-source one names
+/// neither. `None` when the failure is in no such body.
+#[cfg(not(target_arch = "wasm32"))]
+fn failed_natives(
+    natives: &[(usize, Vec<super::crate_source::Native>)],
+    sources: &[diagnostic::Source],
+    source: usize,
+    error: &crate::resolve::Error,
+) -> Option<Vec<(Box<[ImmutableString]>, String)>> {
+    let (_, natives) = natives.iter().find(|(index, _)| *index == source)?;
+    let text = sources.get(source)?.text();
+    let span = error.primary_span();
+    let written = if span.is_none() {
+        Default::default()
+    } else {
+        crate::package::polyglot::placed(span.text(text))
+            .into_iter()
+            .filter_map(|(token, _)| match token {
+                crate::package::polyglot::Token::Ident(word, _) => Some(word.to_owned()),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let named = natives
+        .iter()
+        .filter(|native| written.contains(native.name()))
+        .collect::<Vec<_>>();
+    let failed = if named.is_empty() {
+        natives.iter().collect()
+    } else {
+        named
+    };
+    Some(
+        failed
+            .into_iter()
+            .map(|native| (native.module.clone(), native.seed.clone()))
+            .collect(),
+    )
 }
 
 /// The failure that checks again once `first`, an error in the source at

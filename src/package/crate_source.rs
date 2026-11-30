@@ -198,16 +198,15 @@ impl Prepared {
     /// check includes from source for `seeds` (D1130.1): their names, and
     /// those of each item that runs from source with them in turn. That is
     /// a type's impls, and each callee whose use fails wherever it is, as
-    /// one no other crate names fails (D1137.1). Any other callee is a use
-    /// the check judges as it judges the program's own (`beyond_class`),
-    /// and a failing one is a seed of the next round. A seed the prepared
-    /// walk didn't reach, a miss of the prepared set, is included by its
-    /// own name at its module.
+    /// one no other crate names fails (D1137.1). Any other callee stays a
+    /// native use ([`Inclusions::natives`]) that the check judges as it
+    /// judges the program's own, and a failing one is a seed of the next
+    /// round (D1137.2). A seed the prepared walk didn't reach, a miss of
+    /// the prepared set, is included by its own name at its module.
     pub(crate) fn included_for<'s>(
         &self,
         seeds: impl IntoIterator<Item = (&'s str, &'s [ImmutableString])>,
-    ) -> std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>
-    {
+    ) -> Inclusions {
         let mut names = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
         let mut seen = std::collections::BTreeSet::new();
         let mut pending = Vec::new();
@@ -216,14 +215,16 @@ impl Prepared {
                 pending.push(seed.to_owned());
                 continue;
             }
-            // `impl#N::member` and `Trait::member` by the member's name.
-            let name = seed.rsplit('|').next().unwrap_or(seed);
-            let name = name.rsplit("::").next().unwrap_or(name);
             names
                 .entry(Box::from(module))
                 .or_default()
-                .insert(name.to_owned());
+                .insert(own_name(seed).to_owned());
         }
+        let failing = |next: &&String| {
+            self.included
+                .get(next.as_str())
+                .is_some_and(|callee| callee.private)
+        };
         while let Some(seed) = pending.pop() {
             if !seen.insert(seed.clone()) {
                 continue;
@@ -237,11 +238,6 @@ impl Prepared {
                     .or_default()
                     .insert(name.clone());
             }
-            let failing = |next: &&String| {
-                self.included
-                    .get(next.as_str())
-                    .is_some_and(|callee| callee.private)
-            };
             pending.extend(
                 inclusion
                     .parts
@@ -251,7 +247,106 @@ impl Prepared {
                     .cloned(),
             );
         }
-        names
+        let mut natives = Vec::new();
+        for seed in &seen {
+            let Some(inclusion) = self.included.get(seed) else {
+                continue;
+            };
+            let frames = inclusion
+                .names
+                .iter()
+                .map(|(module, _)| name(module))
+                .collect::<std::collections::BTreeSet<_>>();
+            for callee in inclusion
+                .follows
+                .iter()
+                .filter(|next| !seen.contains(*next))
+            {
+                let Some(module) = self
+                    .included
+                    .get(callee)
+                    .and_then(|callee| callee.names.first())
+                    .map(|(module, _)| module.clone())
+                else {
+                    continue;
+                };
+                for frame in &frames {
+                    natives.push(Native {
+                        frame: frame.clone(),
+                        seed: callee.clone(),
+                        module: module.clone(),
+                    });
+                }
+            }
+        }
+        Inclusions { names, natives }
+    }
+}
+
+/// The name a seed's item is kept by: `impl#N::member` and `Trait::member`
+/// by the member's.
+#[cfg_attr(
+    not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+    allow(
+        dead_code,
+        reason = "only a Cargo package's start includes per instance"
+    )
+)]
+fn own_name(seed: &str) -> &str {
+    let name = seed.rsplit('|').next().unwrap_or(seed);
+    name.rsplit("::").next().unwrap_or(name)
+}
+
+/// What a check includes from source for its seeds
+/// ([`Prepared::included_for`]).
+#[cfg_attr(
+    not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+    allow(
+        dead_code,
+        reason = "only a Cargo package's start includes per instance"
+    )
+)]
+#[derive(Debug, Default)]
+pub(crate) struct Inclusions {
+    /// The names of each module, by the program's path to it.
+    pub(crate) names:
+        std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>,
+    /// Each callee of an included item that stays native.
+    pub(crate) natives: Vec<Native>,
+}
+
+/// A callee of an included from-source item that stays native, a use the
+/// check judges at the item's instance (D1137.1). An error in the item's
+/// body at a span that names it, or that names no such callee, makes it a
+/// seed of the next round (D1137.2).
+#[cfg_attr(
+    not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+    allow(
+        dead_code,
+        reason = "only a Cargo package's start includes per instance"
+    )
+)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Native {
+    /// The program module that holds the calling item's body ([`name`]).
+    pub(crate) frame: ImmutableString,
+    /// The callee's [`seed`].
+    pub(crate) seed: String,
+    /// The program's path to the callee's module.
+    pub(crate) module: Box<[ImmutableString]>,
+}
+
+#[cfg_attr(
+    not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+    allow(
+        dead_code,
+        reason = "only a Cargo package's start includes per instance"
+    )
+)]
+impl Native {
+    /// The name the callee is written by: an item's own, a member's.
+    pub(crate) fn name(&self) -> &str {
+        own_name(&self.seed)
     }
 }
 
@@ -584,10 +679,11 @@ mod included_tests {
         edge("w|other|unsafe_read", "w::other", "unsafe_read", &[], &[]);
         let container = module("w::container");
         let missed = module("w::text");
-        let included = prepared.included_for([
+        let inclusions = prepared.included_for([
             ("w|container|Container", &container[..]),
             ("w|text|impl#3::shaped", &missed[..]),
         ]);
+        let included = &inclusions.names;
         let names = |at: &str| {
             included
                 .get(&module(at))
@@ -599,5 +695,14 @@ mod included_tests {
         assert_eq!(names("w::style"), ["_styled"]);
         assert_eq!(names("w::text"), ["shaped"]);
         assert!(names("w::other").is_empty());
+        let natives = inclusions
+            .natives
+            .iter()
+            .map(|native| (native.frame.to_string(), native.name()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            natives,
+            [(super::name(&container).to_string(), "positioned")]
+        );
     }
 }
