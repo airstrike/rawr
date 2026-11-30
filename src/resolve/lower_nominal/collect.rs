@@ -927,8 +927,20 @@ impl<'a> Parser<'a> {
             matches!(ty, Ty::Script(definition, _)
                 if self.models.holder(*definition).is_proxy())
         };
+        // What the class lacks of the std traits the runner's generator
+        // implements for it (`CLASS_TRAITS`, D1137.4).
+        let lacks = |kind: &Kind| !rawr_import::bridge::CLASS_TRAITS.contains(&kind.name());
         let made = [Kind::Default, Kind::Iterator, Kind::Error];
-        let structural = [Kind::Copy, Kind::PartialOrd, Kind::Ord, Kind::Hash];
+        let structural = [
+            Kind::Copy,
+            Kind::Clone,
+            Kind::Debug,
+            Kind::PartialEq,
+            Kind::Eq,
+            Kind::PartialOrd,
+            Kind::Ord,
+            Kind::Hash,
+        ];
         // The std traits whose members make `Self` from no value of it, or
         // observe its identity.
         const MADE: [&str; 6] = ["From", "FromStr", "FromIterator", "Sum", "Product", "Any"];
@@ -942,7 +954,11 @@ impl<'a> Parser<'a> {
             })
         };
         if classed(&ty)
-            && (made.iter().any(|kind| requirements.contains(*kind)) || made_by_relation())
+            && (made
+                .iter()
+                .filter(|kind| lacks(kind))
+                .any(|kind| requirements.contains(*kind))
+                || made_by_relation())
         {
             return true;
         }
@@ -955,7 +971,11 @@ impl<'a> Parser<'a> {
         {
             return true;
         }
-        structural.iter().any(|kind| requirements.contains(*kind)) && contains(&ty, &classed)
+        structural
+            .iter()
+            .filter(|kind| lacks(kind))
+            .any(|kind| requirements.contains(*kind))
+            && contains(&ty, &classed)
     }
 
     /// Whether the bound of `item`'s parameter `name` on a crate trait is

@@ -28003,6 +28003,9 @@ fn render_proxies(output: &mut Vec<u8>) -> Result<(), request::Error> {
     let krate = PROXY_CRATE.with_borrow(Clone::clone);
     output.extend_from_slice(HELD_SOURCE.as_bytes());
     output.extend_from_slice(CLASS_SOURCE.as_bytes());
+    for trait_name in CLASS_TRAITS {
+        output.extend_from_slice(class_impl(trait_name).as_bytes());
+    }
     // Each module path's proxies, nested as the script nests them.
     let mut tree = std::collections::BTreeMap::<
         Vec<String>,
@@ -28081,10 +28084,65 @@ pub trait __RawrHeld: Sized {
 /// How the runner's code names its class (D1125.1).
 const CLASS: &str = "crate::__RawrClass";
 
+/// The std traits the runner's class (D1125.1) implements, each through
+/// the program's impl for the value's own type, or as its derive does
+/// (D1125.5): the one list the generator writes the class's impls from
+/// ([`class_impl`]) and the check reads, so a bound on a program type held
+/// as the class asks only these of it (`beyond_class`, D1137.4). It has no
+/// `Default` and no `Copy`, so a use that needs one runs from source
+/// (D1125.2(a), D1124.3).
+pub const CLASS_TRAITS: [&str; 5] = ["Clone", "Debug", "Display", "PartialEq", "Eq"];
+
+/// The class's impl of `trait_name`, one of [`CLASS_TRAITS`].
+fn class_impl(trait_name: &str) -> &'static str {
+    match trait_name {
+        "Clone" => {
+            "impl ::core::clone::Clone for __RawrClass {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+"
+        }
+        "Debug" => {
+            "impl ::core::fmt::Debug for __RawrClass {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        ::core::fmt::Debug::fmt(&self.0, f)
+    }
+}
+"
+        }
+        "Display" => {
+            "impl ::core::fmt::Display for __RawrClass {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        self.0.display(f)
+    }
+}
+"
+        }
+        "PartialEq" => {
+            "impl ::core::cmp::PartialEq for __RawrClass {
+    /// Two values of two program types are never compared (D1125.5).
+    fn eq(&self, other: &Self) -> ::core::primitive::bool {
+        assert!(
+            self.0.same_type(&other.0),
+            \"rawr: two values of two program types are compared\"
+        );
+        self.0 == other.0
+    }
+}
+"
+        }
+        // A marker over `PartialEq`, which the check holds a program type
+        // a native bound asks `Eq` of to having.
+        "Eq" => "impl ::core::cmp::Eq for __RawrClass {}\n",
+        _ => "",
+    }
+}
+
 /// The runner's class (D1125.1), at its crate root: a program value of any
-/// type, which a value's own type tags. Its `Clone`, `Debug`, `Display` and
-/// `PartialEq` are the value's type's. It has no `Default` and no `Copy`, so
-/// a use that needs one runs from source (D1125.2(a), D1124.3).
+/// type, which a value's own type tags. Its std impls are [`CLASS_TRAITS`]'s
+/// ([`class_impl`]).
 const CLASS_SOURCE: &str =
     "/// A program value of any type where native generic code takes a Rust type
 /// (D1125.1). The value's own type is its tag.
@@ -28105,35 +28163,6 @@ impl<T: ?Sized> __RawrClassOf for T {
 impl __RawrClass {
     pub fn from_proxy(proxy: __rawr_internal::crossing::Proxy) -> Self {
         Self(proxy)
-    }
-}
-
-impl ::core::clone::Clone for __RawrClass {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-
-impl ::core::fmt::Debug for __RawrClass {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        ::core::fmt::Debug::fmt(&self.0, f)
-    }
-}
-
-impl ::core::fmt::Display for __RawrClass {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        self.0.display(f)
-    }
-}
-
-impl ::core::cmp::PartialEq for __RawrClass {
-    /// Two values of two program types are never compared (D1125.5).
-    fn eq(&self, other: &Self) -> ::core::primitive::bool {
-        assert!(
-            self.0.same_type(&other.0),
-            \"rawr: two values of two program types are compared\"
-        );
-        self.0 == other.0
     }
 }
 
