@@ -1114,6 +1114,11 @@ impl<'a> Parser<'a> {
         if self.generics.contains_key(name) {
             return Some(Ty::param(name.into()));
         }
+        // An instance's parameter (D629) is the type the instance gives it,
+        // so `S::Out` in its body is that type's `Out`, as rustc reads it.
+        if let Some(ty) = self.trait_parameters.get(name) {
+            return Some(ty.clone());
+        }
         if name == "Self" {
             return self.self_ty.clone();
         }

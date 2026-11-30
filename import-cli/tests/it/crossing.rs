@@ -4407,6 +4407,18 @@ fn a_crate_module_reexported_from_another_crate_runs_from_its_source() {
     assert!(!bound.contains("tally::tallied"), "{bound}");
 }
 
+/// A local annotated with a parameter's associated type, `let out:
+/// S::Out`, in a program function rawr compiles once per instantiation
+/// (its bound is a crate trait): each instance reads the annotation at its
+/// own type, as rustc does.
+#[test]
+fn a_local_annotated_with_a_parameters_associated_type_runs_in_an_instance() {
+    let root = lane(Some("projected.rs"));
+    let rawr = printed_in(&root);
+    assert_eq!(rawr, "step 2\ncount 2\ncount 1");
+    assert_eq!(format!("{rawr}\n"), cargo_printed(&root));
+}
+
 /// A save that boots the program at its own message, which the runner
 /// holds no instance at, runs the crate's generic `booted` from source.
 /// Its body declares a type and its impl of a crate trait, and hands the
