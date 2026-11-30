@@ -141,6 +141,11 @@ pub(crate) struct ImportedUse {
     /// runs from source at its frame.
     #[cfg_attr(feature = "rust-import", serde(default))]
     pub(crate) beyond_class: bool,
+    /// One of its slots takes a borrow of a value no slot lends its
+    /// function (`rawr_import::bridge::slot_lends`), as a program's
+    /// `show(&i64)` filling `Fn(&F::Unit)`, so the use runs from source.
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    pub(crate) unlent: bool,
     /// Its const parameters' values, in declared order, as an array's
     /// length gives `N` (#1330).
     pub(crate) constants: Box<[rawr_import::classify::representability::convert::Constant]>,

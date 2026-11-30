@@ -954,6 +954,7 @@ impl Parser<'_> {
             types: surface,
             open: false,
             beyond_class: false,
+            unlent: false,
             constants: Box::default(),
             functions: Box::default(),
             mappers: Box::default(),

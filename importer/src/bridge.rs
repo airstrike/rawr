@@ -11,7 +11,7 @@ pub(crate) mod generate;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
-pub use generate::{sync_sources, CLASS_TRAITS};
+pub use generate::{slot_lends, sync_sources, CLASS_TRAITS};
 #[cfg(not(target_arch = "wasm32"))]
 mod profile;
 pub mod request;

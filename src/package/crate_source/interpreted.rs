@@ -168,6 +168,8 @@ pub(crate) fn of_uses(
             Some("open to rustc")
         } else if using.beyond_class {
             Some("asks of a program type what the runner's class can't answer")
+        } else if using.unlent {
+            Some("a slot takes a borrow no slot lends")
         } else if !covered(using) {
             Some("not in the runner")
         } else {

@@ -154,6 +154,7 @@ impl<'a> Parser<'a> {
             types: Box::default(),
             open: false,
             beyond_class: false,
+            unlent: false,
             constants: Box::default(),
             functions: Box::default(),
             mappers: Box::default(),
@@ -845,6 +846,7 @@ impl<'a> Parser<'a> {
                 .filter(|(_, _, receiver)| !*receiver)
                 .map(|(ty, _, _)| ty.clone()),
         );
+        let unlent = self.unlent(&slots, operands);
         // A function pointer input takes a function item that coerces to
         // it, as rustc coerces one that captures nothing: a script function
         // Rawr knows by name, by its own slot (D594). A value of a function
@@ -891,6 +893,7 @@ impl<'a> Parser<'a> {
             types,
             open,
             beyond_class,
+            unlent,
             constants,
             functions: functions.into_boxed_slice(),
             mappers: mappers.into_boxed_slice(),
@@ -1089,6 +1092,42 @@ impl<'a> Parser<'a> {
                 })
             })
             .collect()
+    }
+
+    /// Whether a script function one of `slots` names takes a borrow of a
+    /// value no slot lends it (`rawr_import::bridge::slot_lends`), among
+    /// the call's `operands` (each with whether it is the receiver), as a
+    /// program's `show(&i64)` fills `pump`'s `Fn(&F::Unit)` at a `Unit` of
+    /// `i64`: no runner holds the use (D1120.2).
+    #[cfg(feature = "rust-import")]
+    fn unlent(
+        &self,
+        slots: &[rawr_import::surface::instance::Slot],
+        operands: &[(Ty, Span, bool)],
+    ) -> bool {
+        let mut arguments = operands.iter().filter(|(_, _, receiver)| !*receiver);
+        let mut at = 0;
+        slots
+            .iter()
+            .filter(|slot| !slot.is_native())
+            .filter_map(|slot| {
+                let position = usize::try_from(slot.position()).ok()?;
+                let skipped = position.checked_sub(at)?;
+                at = position + 1;
+                arguments.nth(skipped)
+            })
+            .any(|(ty, _, _)| {
+                let Ty::Callable { inputs, .. } = self.inference.resolve(ty) else {
+                    return false;
+                };
+                inputs.iter().any(|input| {
+                    let Ty::Reference { mutable, target } = self.inference.resolve(input) else {
+                        return false;
+                    };
+                    surface::instance_surface_type(&self.inference, &self.models, &target)
+                        .is_some_and(|ty| !rawr_import::bridge::slot_lends(mutable, &ty))
+                })
+            })
     }
 
     /// The crate functions `arguments` pass, each by its input's position

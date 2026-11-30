@@ -19,6 +19,7 @@ fn called(path: &str, types: &[Type]) -> ImportedUse {
         types: types.into(),
         open: false,
         beyond_class: false,
+        unlent: false,
         constants: Box::default(),
         functions: Box::default(),
         mappers: Box::default(),
@@ -123,6 +124,7 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
     // can't answer runs from source though covered (D1136).
     let defaulted = ImportedUse {
         beyond_class: true,
+        unlent: false,
         ..given.clone()
     };
     let beyond = of_uses(&program, &[defaulted], || None, |_| false, |_| true);

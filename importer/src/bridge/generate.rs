@@ -20583,6 +20583,67 @@ impl<'a> Crossed<'a> {
     }
 }
 
+/// How a slot lends its script function a borrowed input (`render_slot`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SlotLend {
+    /// A script value's place, `&mut`.
+    ScriptMutable,
+    /// A mirror native code lends, as a crate lends a style closure its
+    /// `&Theme` (#1583).
+    Mirrored,
+    /// A script value, by its handle.
+    Script,
+    /// The unit, which holds nothing to lend.
+    Unit,
+    /// One of std's values Rawr's std holds as its own, as `&Duration`, or
+    /// a facade's own value: Rawr's value of it.
+    Value,
+    /// A native value, lent for the call alone (D558.3).
+    Native,
+    /// A typed native place of a copied value, as `&mut Vec<T>` (D651).
+    Place,
+}
+
+/// How a slot lends its function a borrow of `ty`, `&mut` where `mutable`,
+/// where `unnamed` says the slot's signature names no family of its
+/// output's (`render_slot`). `None` when no slot lends it, as `&i64` of a
+/// bound's `Fn(&F::Unit)` at a program `F` whose `Unit` is `i64`: the use
+/// runs from source, never in a runner (D1120.2).
+fn slot_lend(mutable: bool, ty: &convert::Type, unnamed: bool) -> Option<SlotLend> {
+    let script = matches!(ty, convert::Type::Script { .. });
+    let nominal = matches!(ty, convert::Type::Nominal { .. });
+    Some(if mutable && script {
+        SlotLend::ScriptMutable
+    } else if !mutable && mirrored(ty) {
+        SlotLend::Mirrored
+    } else if !mutable && script {
+        SlotLend::Script
+    } else if matches!(ty, convert::Type::Unit) {
+        SlotLend::Unit
+    } else if !mutable
+        && unnamed
+        && nominal
+        && (is_duration(ty) || is_facade_value(ty))
+        && !carries_lifetime(ty)
+    {
+        SlotLend::Value
+    } else if nominal && !is_value(ty) && !carries_lifetime(ty) {
+        SlotLend::Native
+    } else if unnamed && is_copied(ty) && place::available(ty) {
+        SlotLend::Place
+    } else {
+        return None;
+    })
+}
+
+/// Whether a slot lends its function a borrow of `ty`, `&mut` where
+/// `mutable` (`slot_lend`), whatever its output: a use whose slot takes a
+/// borrow no slot lends runs from source.
+#[must_use]
+pub fn slot_lends(mutable: bool, ty: &convert::Type) -> bool {
+    slot_lend(mutable, ty, true).is_some()
+}
+
 /// A script function that fills a callable parameter as a slot (D594): a
 /// function item `slot_{local}` the call takes, which calls the function
 /// in the generation current where native code calls it, through a static
@@ -20669,10 +20730,12 @@ fn render_slot(
     let mut held = Vec::new();
     for (position, input) in inputs.iter().enumerate() {
         let name = format!("input_{position}");
-        match input {
-            convert::Type::Borrowed { mutable: true, ty }
-                if matches!(**ty, convert::Type::Script { .. }) =>
-            {
+        let lent = match input {
+            convert::Type::Borrowed { mutable, ty } => slot_lend(*mutable, ty, family.is_none()),
+            _ => None,
+        };
+        match (input, lent) {
+            (convert::Type::Borrowed { ty, .. }, Some(SlotLend::ScriptMutable)) => {
                 let rust = concrete_type(ty).ok_or_else(|| drift("a slot's input"))?;
                 parameters.push(format!("{name}: &{lifetime}mut {rust}"));
                 values.push(format!("{name}.0.lend_mut()"));
@@ -20684,15 +20747,13 @@ fn render_slot(
             // A mirror native code lends, as a crate lends a style closure
             // its `&Theme`, lent as a marked function's `&` argument is
             // (#1583); its texts are pinned with the slot's constants.
-            convert::Type::Borrowed { mutable: false, ty } if mirrored(ty) => {
+            (convert::Type::Borrowed { ty, .. }, Some(SlotLend::Mirrored)) => {
                 let rust = concrete_type(ty).ok_or_else(|| drift("a slot's input"))?;
                 parameters.push(format!("{name}: &{lifetime}{rust}"));
                 values.push(format!("lent_{position}"));
                 held.push(position);
             }
-            convert::Type::Borrowed { mutable: false, ty }
-                if matches!(**ty, convert::Type::Script { .. }) =>
-            {
+            (convert::Type::Borrowed { ty, .. }, Some(SlotLend::Script)) => {
                 let rust = concrete_type(ty).ok_or_else(|| drift("a slot's input"))?;
                 parameters.push(format!("{name}: &{lifetime}{rust}"));
                 values.push(format!("{name}.0.lend()"));
@@ -20701,10 +20762,13 @@ fn render_slot(
             // The unit a program of no state lends, as iced's `run((), view)`
             // lends `view` `&()`: the script function takes the unit, which
             // holds nothing to lend or give back.
-            convert::Type::Borrowed {
-                mutable: borrowed_mutably,
-                ty,
-            } if matches!(**ty, convert::Type::Unit) => {
+            (
+                convert::Type::Borrowed {
+                    mutable: borrowed_mutably,
+                    ..
+                },
+                Some(SlotLend::Unit),
+            ) => {
                 let borrow = if *borrowed_mutably { "mut " } else { "" };
                 parameters.push(format!("{name}: &{lifetime}{borrow}()"));
                 values.push(format!("{{ let _ = {name}; Dynamic::from(()) }}"));
@@ -20712,12 +20776,7 @@ fn render_slot(
             // A shared borrow of one of std's values Rawr's std holds as its
             // own, as `&Duration`, or of a facade's own value: Rawr's value
             // of it, as a `&str` is Rawr's string.
-            convert::Type::Borrowed { mutable: false, ty }
-                if family.is_none()
-                    && matches!(**ty, convert::Type::Nominal { .. })
-                    && (is_duration(ty) || is_facade_value(ty))
-                    && !carries_lifetime(ty) =>
-            {
+            (convert::Type::Borrowed { ty, .. }, Some(SlotLend::Value)) => {
                 let rust = concrete_type(ty).ok_or_else(|| drift("a slot's input"))?;
                 parameters.push(format!("{name}: &{rust}"));
                 let mut converted = String::new();
@@ -20738,13 +20797,13 @@ fn render_slot(
             // a widget of the view, the output's type is one for every
             // borrow of the input, so it borrows nothing of it, and the
             // input's borrow is a lifetime of its own.
-            convert::Type::Borrowed {
-                mutable: borrowed_mutably,
-                ty,
-            } if matches!(**ty, convert::Type::Nominal { .. })
-                && !is_value(ty)
-                && !carries_lifetime(ty) =>
-            {
+            (
+                convert::Type::Borrowed {
+                    mutable: borrowed_mutably,
+                    ty,
+                },
+                Some(SlotLend::Native),
+            ) => {
                 let rust = concrete_type(ty).ok_or_else(|| drift("a slot's input"))?;
                 let mut lend = LentInput::new(position, *borrowed_mutably, rust.clone());
                 let borrow = if *borrowed_mutably {
@@ -20761,10 +20820,13 @@ fn render_slot(
                 values.push(lend.value());
                 lends.push(lend);
             }
-            convert::Type::Borrowed {
-                mutable: borrowed_mutably,
-                ty,
-            } if family.is_none() && is_copied(ty) && place::available(ty) => {
+            (
+                convert::Type::Borrowed {
+                    mutable: borrowed_mutably,
+                    ty,
+                },
+                Some(SlotLend::Place),
+            ) => {
                 let rust =
                     concrete_type(ty).ok_or_else(|| drift("a slot's native sequence input"))?;
                 let borrow = if *borrowed_mutably { "&mut " } else { "&" };
@@ -20776,7 +20838,7 @@ fn render_slot(
                 }
                 native = true;
             }
-            convert::Type::Borrowed { .. } => {
+            (convert::Type::Borrowed { .. }, _) => {
                 return Err(drift(
                     "a slot's input borrows a value that isn't a script value",
                 ));
@@ -20785,7 +20847,7 @@ fn render_slot(
             // in one, as the `(u32, &str)` a crate future gives, is at
             // `'static`: a value Rawr gives native code holds a string
             // pinned for the runner's life, as a literal is (#1700).
-            input => {
+            (input, _) => {
                 let spelled = if deferred {
                     std::borrow::Cow::Owned(at_static_str(input))
                 } else {
@@ -31131,6 +31193,18 @@ mod tests {
             "__rawr_registry::valid::r#type::Disalignment"
         );
         assert_eq!(super::raw_path("crate::fmt::Write"), "crate::fmt::Write");
+    }
+
+    /// A slot lends its function the unit and a place of a copied string,
+    /// but no borrow of a number, as `&i64` of `Fn(&F::Unit)` at a `Unit`
+    /// of `i64`: such a use runs from source (D1120.2).
+    #[test]
+    fn a_slot_lends_no_borrow_of_a_number() {
+        use crate::classify::representability::convert::{Builtin, Type};
+        assert!(super::slot_lends(false, &Type::Unit));
+        assert!(super::slot_lends(true, &Type::Builtin(Builtin::String)));
+        assert!(!super::slot_lends(false, &Type::Builtin(Builtin::I64)));
+        assert!(!super::slot_lends(true, &Type::Builtin(Builtin::Bool)));
     }
 
     use super::{
