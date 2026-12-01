@@ -146,14 +146,15 @@ pub(crate) fn read_borrowed<'bytes, T: Deserialize<'bytes>>(
     Ok(value)
 }
 
-/// Read one JSON value at any depth as `seed` reads it, borrowing from
-/// `bytes` where it can.
+/// Read one JSON value at any depth as `seed` reads it, from `reader` as
+/// it reads: no copy of the whole text is held, so a seed that skips most
+/// of a large file holds only what it keeps.
 #[cfg(feature = "rustc-driver")]
-pub(crate) fn read_seeded<'bytes, S: de::DeserializeSeed<'bytes>>(
-    bytes: &'bytes [u8],
+pub(crate) fn read_seeded_from<'de, R: std::io::Read, S: de::DeserializeSeed<'de>>(
+    reader: R,
     seed: S,
 ) -> serde_json::Result<S::Value> {
-    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+    let mut deserializer = serde_json::Deserializer::from_reader(reader);
     deserializer.disable_recursion_limit();
     let value = seed.deserialize(serde_stacker::Deserializer::new(&mut deserializer))?;
     deserializer.end()?;

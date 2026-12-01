@@ -34,7 +34,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde::de::DeserializeOwned;
+use std::marker::PhantomData;
+
+use serde::de::{self, DeserializeOwned, DeserializeSeed};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -105,8 +107,8 @@ enum Kind {
 
 /// An entry's layer: the compiler units its contents name once, and the
 /// contents, naming each unit by its place. A layer is written with its
-/// contents' text and read borrowing it from the file's bytes.
-#[derive(Deserialize, Serialize)]
+/// contents' text and read from its file as it is parsed ([`Reading`]).
+#[derive(Serialize)]
 struct Stored<C> {
     schema: u32,
     units: Box<[Arc<api::identity::Unit>]>,
@@ -118,9 +120,12 @@ trait Layer: Serialize + DeserializeOwned {
     /// These with `later`'s beside them, `later`'s first.
     fn with(&self, later: &Self) -> Self;
 
-    /// The contents `bytes` hold that a classification of a graph whose
-    /// items are `wanted` may take.
-    fn read_for(bytes: &[u8], wanted: &Wanted) -> Option<Self>;
+    /// The contents `deserializer` holds that a classification of a graph
+    /// whose items are `wanted` may take.
+    fn read_for<'de, D: de::Deserializer<'de>>(
+        deserializer: D,
+        wanted: &Wanted,
+    ) -> Result<Self, D::Error>;
 }
 
 impl Layer for Items {
@@ -129,8 +134,11 @@ impl Layer for Items {
     }
 
     /// The records of `wanted`'s items alone.
-    fn read_for(bytes: &[u8], wanted: &Wanted) -> Option<Self> {
-        crate::extract::sidecar::read_seeded(bytes, wanted::Read(wanted)).ok()
+    fn read_for<'de, D: de::Deserializer<'de>>(
+        deserializer: D,
+        wanted: &Wanted,
+    ) -> Result<Self, D::Error> {
+        wanted::Read(wanted).deserialize(deserializer)
     }
 }
 
@@ -141,8 +149,81 @@ impl Layer for Contributions {
 
     /// Every contribution: each is kept by its outcome's digest, not by
     /// an item.
-    fn read_for(bytes: &[u8], _: &Wanted) -> Option<Self> {
-        crate::extract::sidecar::read(bytes).ok()
+    fn read_for<'de, D: de::Deserializer<'de>>(
+        deserializer: D,
+        _: &Wanted,
+    ) -> Result<Self, D::Error> {
+        Self::deserialize(deserializer)
+    }
+}
+
+/// A layer's contents: those a classification of a graph whose items are
+/// `wanted` may take, or with no `wanted`, all of them.
+struct Contents<'w, T> {
+    wanted: Option<&'w Wanted>,
+    layer: PhantomData<T>,
+}
+
+impl<'de, T: Layer> DeserializeSeed<'de> for Contents<'_, T> {
+    type Value = T;
+
+    fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<T, D::Error> {
+        match self.wanted {
+            Some(wanted) => T::read_for(deserializer, wanted),
+            None => T::deserialize(deserializer),
+        }
+    }
+}
+
+/// A layer as [`Stored`] writes it, read as it is parsed: its schema, its
+/// units, then its contents, each unit read as its place in the units. No
+/// copy of the file is held, so a read that skips most of a large layer
+/// holds only what it keeps. `None` for a layer of another schema.
+struct Reading<'w, T> {
+    kind: Kind,
+    contents: Contents<'w, T>,
+}
+
+impl<'de, T: Layer> DeserializeSeed<'de> for Reading<'_, T> {
+    type Value = Option<T>;
+
+    fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<Option<T>, D::Error> {
+        deserializer.deserialize_struct("Stored", &["schema", "units", "contents"], self)
+    }
+}
+
+impl<'de, T: Layer> de::Visitor<'de> for Reading<'_, T> {
+    type Value = Option<T>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a layer")
+    }
+
+    fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Option<T>, A::Error> {
+        // The layer's fields are written in this order: a schema, the
+        // units, then the contents that name them.
+        let mut current = false;
+        let mut units = None;
+        let mut contents = Some(self.contents);
+        let mut read = None;
+        while let Some(field) = map.next_key::<Box<str>>()? {
+            match &*field {
+                "schema" => current = map.next_value::<u32>()? == self.kind.schema(),
+                "units" if current => {
+                    units = Some(map.next_value::<Box<[Arc<api::identity::Unit>]>>()?);
+                }
+                "contents" if current => {
+                    let (Some(units), Some(contents)) = (units.take(), contents.take()) else {
+                        return Err(de::Error::missing_field("units"));
+                    };
+                    read = Some(api::units::read(units, || map.next_value_seed(contents))?);
+                }
+                _ => {
+                    map.next_value::<de::IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(read)
     }
 }
 
@@ -613,8 +694,7 @@ fn read<T: Layer>(directory: &Path, key: &str, kind: Kind, wanted: &Wanted) -> O
     let entry = directory.join(key);
     let mut joined: Option<T> = None;
     for (_, name, _) in layers(&entry, kind) {
-        let Some(layer) = read_layer(&entry.join(name), kind, |bytes| T::read_for(bytes, wanted))
-        else {
+        let Some(layer) = read_layer(&entry.join(name), kind, Some(wanted)) else {
             continue;
         };
         joined = Some(match joined {
@@ -625,17 +705,21 @@ fn read<T: Layer>(directory: &Path, key: &str, kind: Kind, wanted: &Wanted) -> O
     joined
 }
 
-/// The contents of the layer of `kind` at `path`, as `decode` reads its
-/// contents' text.
-fn read_layer<T>(path: &Path, kind: Kind, decode: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
-    let bytes = std::fs::read(path).ok()?;
-    let stored =
-        crate::extract::sidecar::read_borrowed::<Stored<&serde_json::value::RawValue>>(&bytes)
-            .ok()?;
-    if stored.schema != kind.schema() {
-        return None;
-    }
-    api::units::read(stored.units, || decode(stored.contents.get().as_bytes()))
+/// The contents of the layer of `kind` at `path` a classification of a
+/// graph whose items are `wanted` may take, or with no `wanted`, all of
+/// them, read from the file as it is parsed.
+fn read_layer<T: Layer>(path: &Path, kind: Kind, wanted: Option<&Wanted>) -> Option<T> {
+    let file = std::fs::File::open(path).ok()?;
+    let reading = Reading {
+        kind,
+        contents: Contents {
+            wanted,
+            layer: PhantomData,
+        },
+    };
+    crate::extract::sidecar::read_seeded_from(io::BufReader::new(file), reading)
+        .ok()
+        .flatten()
 }
 
 /// `contents` as a layer of `kind`.
@@ -664,9 +748,7 @@ fn publish<T: Layer>(directory: &Path, key: &str, kind: Kind, part: &T) -> io::R
         while let Some((_, name, length)) = layers.last()
             && *length <= bytes.len() as u64
         {
-            if let Some(earlier) = read_layer(&entry.join(name), kind, |bytes| {
-                crate::extract::sidecar::read::<T>(bytes).ok()
-            }) {
+            if let Some(earlier) = read_layer::<T>(&entry.join(name), kind, None) {
                 let both = earlier.with(joined.as_ref().unwrap_or(part));
                 bytes = encode(kind, &both)?;
                 joined = Some(both);
@@ -819,8 +901,11 @@ mod tests {
             Self(joined)
         }
 
-        fn read_for(bytes: &[u8], _: &Wanted) -> Option<Self> {
-            crate::extract::sidecar::read(bytes).ok()
+        fn read_for<'de, D: serde::de::Deserializer<'de>>(
+            deserializer: D,
+            _: &Wanted,
+        ) -> Result<Self, D::Error> {
+            serde::Deserialize::deserialize(deserializer)
         }
     }
 
@@ -946,6 +1031,32 @@ mod tests {
             named(&[("a", &large), ("b", "new"), ("c", "more")]),
             "the entry reads as its parts joined, the later ones first"
         );
+        std::fs::remove_dir_all(&directory).expect("the scratch directory goes");
+    }
+
+    /// A layer is read from its file as it parses: one of another schema
+    /// is left out, its contents unread, and the entry reads as its other
+    /// layers.
+    #[test]
+    fn a_layer_of_another_schema_is_left_out_of_its_entry() {
+        if !crate::extract::engine::home::alone(
+            "classify::records::tests::a_layer_of_another_schema_is_left_out_of_its_entry",
+        ) {
+            return;
+        }
+        let directory = scratch("schema");
+        super::publish(&directory, "crate", Kind::Records, &named(&[("a", "kept")])).unwrap();
+        let stale = serde_json::to_vec(&super::Stored {
+            schema: Kind::Records.schema() + 1,
+            units: Box::default(),
+            contents: named(&[("a", "stale"), ("b", "stale")]),
+        })
+        .unwrap();
+        std::fs::write(directory.join("crate").join(Kind::Records.layer(1)), stale).unwrap();
+        assert_eq!(layers(&directory, "crate").len(), 2);
+        let read: Named =
+            super::read(&directory, "crate", Kind::Records, &Wanted::default()).unwrap();
+        assert_eq!(read, named(&[("a", "kept")]));
         std::fs::remove_dir_all(&directory).expect("the scratch directory goes");
     }
 }
