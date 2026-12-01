@@ -527,10 +527,31 @@ impl Graph {
                         );
                     }
                 }
-                found.push(derived);
+                found.push(derived.defined_at(self.prepared_path(&defined), last));
             }
         }
         found
+    }
+
+    /// The path of `module` in the prepared set: its crate by the name the
+    /// program's package writes it by, else by its library's, then its
+    /// modules (`prepared::linked_roots`).
+    fn prepared_path(&self, module: &Module) -> Box<[ImmutableString]> {
+        let root = self
+            .root_package()
+            .and_then(|root| {
+                self.dependencies_of(root)
+                    .find(|(_, index)| *index == module.package)
+                    .map(|(name, _)| ImmutableString::from(name.replace('-', "_")))
+            })
+            .or_else(|| {
+                self.library(module.package)
+                    .map(|(library, _)| ImmutableString::from(library))
+            })
+            .unwrap_or_default();
+        std::iter::once(root)
+            .chain(module.path.iter().cloned())
+            .collect()
     }
 }
 

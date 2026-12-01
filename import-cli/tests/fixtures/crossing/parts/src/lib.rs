@@ -527,3 +527,18 @@ pub mod channel;
 pub mod looping;
 pub mod merged;
 pub mod tally;
+
+mod code;
+
+pub use code::Code;
+
+/// Keys, whose `Code` shares its name with the crate root's, as iced_core's
+/// `keyboard::key::Code` shares it with `iced_core::Code`.
+pub mod keyboard {
+    /// A key's physical place.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Code {
+        KeyA,
+        KeyB,
+    }
+}

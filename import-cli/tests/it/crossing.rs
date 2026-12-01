@@ -4603,6 +4603,20 @@ fn a_crate_generic_body_builds_a_private_enum_a_public_type_holds() {
     );
 }
 
+/// A crate module run from source re-exports a crate's type, `pub use
+/// parts::Code`, whose name `parts::keyboard::Code`, which its generic
+/// code reaches, shares, as iced's root re-exports `iced_core::Code`
+/// beside `iced_core::keyboard::key::Code`: the module binds the derives
+/// of the type its import resolves to only where the prepared set holds
+/// that type, never another of its name. The output is `cargo run`'s.
+#[test]
+fn a_re_exported_type_binds_its_derives_only_where_the_prepared_set_holds_it() {
+    let root = lane(Some("coded.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "[Added(1), Idle] KeyA");
+}
+
 /// A crate generic type's `Debug` at the program's message names the
 /// message's type by `std::any::type_name::<T>()`, as iced_runtime's
 /// `impl<T> Debug for Task<T>` does, run from source with the code that

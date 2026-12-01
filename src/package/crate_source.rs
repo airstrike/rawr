@@ -440,9 +440,11 @@ impl Prepared {
         !name.contains('@') && self.refused.values().any(|names| names.contains(name))
     }
 
-    /// Whether a module binds the type `name`.
-    pub(crate) fn binds_type(&self, name: &str) -> bool {
-        self.modules.values().any(|names| names.contains(name))
+    /// Whether the module at `module` binds its type `name`.
+    pub(crate) fn binds_type(&self, module: &[ImmutableString], name: &str) -> bool {
+        self.modules
+            .get(module)
+            .is_some_and(|names| names.contains(name))
     }
 }
 

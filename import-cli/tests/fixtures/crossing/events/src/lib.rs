@@ -15,6 +15,7 @@ pub mod booted;
 pub mod buffers;
 pub mod choices;
 pub mod classic;
+pub mod coded;
 pub mod color;
 pub mod controls;
 pub mod conversions;

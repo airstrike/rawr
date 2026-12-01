@@ -2307,7 +2307,11 @@ impl<'a> Builder<'a> {
             let imported = found
                 .imported
                 .iter()
-                .filter(|derived| prepared.binds_type(derived.name()))
+                .filter(|derived| {
+                    derived
+                        .defined()
+                        .is_some_and(|(module, name)| prepared.binds_type(module, name))
+                })
                 .filter(|derived| {
                     !at.as_ref()
                         .is_some_and(|at| prepared.refused(at, derived.name()))

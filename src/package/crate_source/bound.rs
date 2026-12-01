@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 
 use crate::package::polyglot::{self, ModuleItem, Token};
+use crate::ImmutableString;
 
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 mod forwarded;
@@ -102,6 +103,11 @@ const PRIMITIVES: [&str; 20] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Derived {
     name: String,
+    /// The module that defines the type, by its path in the prepared set
+    /// (`Prepared::modules`), and its name there: the type a prepared
+    /// module binds is the one rustc resolves the import to, never another
+    /// of its name.
+    defined: Option<(Box<[ImmutableString]>, String)>,
     derives: Vec<&'static str>,
     impls: Vec<Binding>,
     /// Each concrete trait impl of the type that has no binding, by its
@@ -278,6 +284,7 @@ impl WrittenDerived {
         }
         Some(Derived {
             name,
+            defined: None,
             derives: self.derives.clone(),
             impls,
             excluded,
@@ -315,6 +322,22 @@ impl Derived {
     /// The type's name.
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The type defined as `name` in the module at `module`, by its path in
+    /// the prepared set.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn defined_at(mut self, module: Box<[ImmutableString]>, name: &str) -> Self {
+        self.defined = Some((module, name.to_owned()));
+        self
+    }
+
+    /// The module that defines the type, by its path in the prepared set,
+    /// and its name there.
+    pub(crate) fn defined(&self) -> Option<(&[ImmutableString], &str)> {
+        self.defined
+            .as_ref()
+            .map(|(module, name)| (&**module, name.as_str()))
     }
 
     /// Each concrete trait impl of the type with no binding, by its header,
@@ -683,6 +706,7 @@ pub(crate) fn functions(
             // The module's own trait impls are bound as its items.
             bound.derives(&Derived {
                 name: name.to_owned(),
+                defined: None,
                 derives,
                 impls: Vec::new(),
                 excluded: Vec::new(),
