@@ -269,10 +269,19 @@ impl WrittenDerived {
         let mut impls = Vec::new();
         let mut excluded = Vec::new();
         for (header, bindings) in &self.impls {
+            // `Self` in an impl whose self type is the type as written, as
+            // glam's `impl Add<&Self> for DMat3`, is the type.
+            let own = before_where(header)
+                .rsplit_once(" for ")
+                .is_some_and(|(_, ty)| ty.trim() == defined);
+            let spell_own = |word: &str| match word {
+                "Self" if own => Some(name.clone()),
+                _ => spell(word),
+            };
             let spelled = match bindings {
                 Ok(bindings) => bindings
                     .iter()
-                    .map(|binding| binding.spelled(spell))
+                    .map(|binding| binding.spelled(&spell_own))
                     .collect::<Option<Vec<_>>>()
                     .ok_or(UNNAMED),
                 Err(rule) => Err(*rule),

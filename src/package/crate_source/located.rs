@@ -1116,8 +1116,9 @@ impl Graph {
             // A name no item, import or crate glob of the module binds
             // comes from a glob of std's crates, as glam's `Shl` from `use
             // core::ops::*;`: one such glob is the name's path, as rustc
-            // resolves it. Several leave which one open.
-            if home.is_none() {
+            // resolves it. Several leave which one open. `Self` is no
+            // glob's.
+            if home.is_none() && word != "Self" {
                 let mut globs = parsed.globs().filter(|import| {
                     import
                         .path
@@ -1751,7 +1752,8 @@ mod tests {
     /// A type's trait impl that names its trait through a glob of std's
     /// crates, as glam's `impl Shl<u8> for UVec3` under `use core::ops::*;`,
     /// is bound in a module that imports the type: the trait's path is the
-    /// glob's, as rustc resolves it.
+    /// glob's, as rustc resolves it, and `Self` in an impl of the type as
+    /// written, as glam's `impl Add<&Self> for DMat3`, is the type.
     #[test]
     fn an_impls_trait_from_a_std_glob_is_spelled_through_the_glob() {
         let root = std::env::temp_dir().join(format!("rawr-std-glob-{}", std::process::id()));
@@ -1778,7 +1780,9 @@ mod tests {
             "outer/src/vector.rs",
             "use core::ops::*;\n\n#[derive(Clone, Copy)]\npub struct V(pub u32);\n\n\
              impl Shl<u8> for V {\n    type Output = Self;\n    \
-             fn shl(self, rhs: u8) -> Self {\n        V(self.0 << rhs)\n    }\n}\n",
+             fn shl(self, rhs: u8) -> Self {\n        V(self.0 << rhs)\n    }\n}\n\n\
+             impl Add<&Self> for V {\n    type Output = Self;\n    \
+             fn add(self, rhs: &Self) -> Self {\n        V(self.0 + rhs.0)\n    }\n}\n",
         );
         write(
             "outer/src/user.rs",
