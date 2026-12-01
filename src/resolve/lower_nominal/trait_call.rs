@@ -878,10 +878,9 @@ impl<'a> Parser<'a> {
                 reference: member_span,
             });
         };
-        // `<T as Default>::default` named as a value, as a generic body's
-        // `booted(State::default, ..)` reads at `State = i64` once its
-        // parameter's path is qualified through the bound: the closure
-        // that calls it, whose output is `T`.
+        // `<T as Default>::default` named as a value, as
+        // `boot(<i64 as Default>::default)` passes it: the closure that
+        // calls it, whose output is `T`.
         if trait_name == "Default" && !matches!(self.peek(), Token::LeftParen | Token::Unit) {
             let path = ["std", "default", "Default", "default"];
             let mut tokens = vec![(Token::Or, member_span.start())];
@@ -1332,11 +1331,10 @@ impl<'a> Parser<'a> {
             self.splice_tokens(tokens);
             return self.parse_closure(Token::Pipe, span(start, member_span.end()), false);
         }
-        // `<T as Trait>::f` as a value of a function without `self`, as a
-        // generic body's `State::default` reads at `State = i64` once its
-        // parameter's path is qualified through the bound: the closure
-        // `|a, ..| <T as Trait>::f(a, ..)`, its `T` named by a parameter
-        // of the body's own that stands for the written type.
+        // `<T as Trait>::f` as a value of a function without `self`, as
+        // `boot(<i64 as Make>::make)` passes it: the closure `|a, ..| <T
+        // as Trait>::f(a, ..)`, its `T` named by a parameter of the body's
+        // own that stands for the written type.
         if function.receiver.is_none()
             && !function.body.constant
             && turbofish.is_none()

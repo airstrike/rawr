@@ -9359,8 +9359,7 @@ fn language_builtin_default_calls() {
 }
 
 /// `<T as Default>::default` named as a value is the closure that calls
-/// it, at `T`, as a generic body's `State::default` reads once qualified
-/// through its bound at `State = i64`.
+/// it, at `T`.
 #[test]
 fn language_a_qualified_default_named_as_a_value() {
     let value = run(r#"
