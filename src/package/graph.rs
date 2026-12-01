@@ -101,6 +101,10 @@ pub struct Package {
     /// items and Rawr directory they were read for.
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     crate_source_seeds: Option<CrateSourceSeeds>,
+    /// The file of the records of what runs from source, by its canonical
+    /// path, with the text the check read, which a runner reads instead
+    /// (D1140).
+    crate_source_records: Option<(PathBuf, String)>,
     /// The file that keeps the configuration's refused prepared items
     /// (`crate_source::Prepared::refusals`, D1120.4).
     crate_source_refusals: Option<PathBuf>,
@@ -528,6 +532,12 @@ impl Package {
     /// the text the prepared set was made without (D1120.4).
     pub(crate) fn crate_source_refused(&self) -> Option<&(PathBuf, String)> {
         self.crate_source_refused.as_ref()
+    }
+
+    /// The file of the records of what runs from source, with the text the
+    /// check read (D1140).
+    pub(crate) fn crate_source_records(&self) -> Option<&(PathBuf, String)> {
+        self.crate_source_records.as_ref()
     }
 
     /// The program's path that a program module of a crate module's
@@ -1817,6 +1827,7 @@ impl<'a> Builder<'a> {
             crate_source_unincluded: BTreeMap::new(),
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             crate_source_seeds: None,
+            crate_source_records: None,
             crate_source_refusals: None,
             crate_source_refused: None,
             crate_source_spellings: Vec::new(),
@@ -2023,8 +2034,20 @@ impl<'a> Builder<'a> {
                 // Those its checks found, with what the instances they
                 // found include from source (D1130.1).
                 let items = program_items(&self.sources, name);
-                let modules = super::crate_source::modules_in(&rawr, &items);
-                let seeds = super::crate_source::seeds_in(&rawr, &items);
+                // A runner reads the records its check read, which its
+                // snapshot carries, as a prebuilt rawr of a digest of its
+                // own; a check reads its own build's (D1140).
+                let records_file = std::fs::canonicalize(&rawr)
+                    .map(|rawr| super::crate_source::records_file(&rawr))
+                    .unwrap_or_else(|_| super::crate_source::records_file(&rawr));
+                let records = match self.snapshot {
+                    Some(snapshot) => snapshot.read(&records_file).unwrap_or_default().to_owned(),
+                    None => super::crate_source::records_read(&rawr),
+                };
+                let seeds = super::crate_source::seeds_of(&records, &items);
+                let modules = super::crate_source::modules_of(&seeds);
+                self.packages[package.0].crate_source_records =
+                    (!records.is_empty()).then_some((records_file, records));
                 let super::crate_source::Inclusions {
                     names: included,
                     natives,

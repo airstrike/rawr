@@ -30,6 +30,10 @@ pub struct Package {
     /// refused, with the text the check read (D1120.4): an input of the
     /// check, which a snapshot names by digest.
     refused: Option<(PathBuf, String)>,
+    /// The file that keeps the records of what runs from source, with the
+    /// text the check read (D1140): the runner reads that text, whatever
+    /// rawr it is.
+    records: Option<(PathBuf, String)>,
     /// The features Cargo enables for the package's target.
     features: crate::project::cargo::features::Enabled,
 }
@@ -152,6 +156,7 @@ impl Graph {
                     .cargo_manifest()
                     .map(|(path, text)| (path.to_path_buf(), text.to_owned())),
                 refused: package.crate_source_refused().cloned(),
+                records: package.crate_source_records().cloned(),
                 features: package.features().clone(),
             })
             .collect();
@@ -490,6 +495,13 @@ impl Snapshot {
                             use sha2::Digest as _;
                             sha2::Sha256::digest(text.as_bytes()).into()
                         }),
+                    }))
+                    // The records the check read decide what runs from
+                    // source, and a later check may change the file.
+                    .chain(package.records.iter().map(|(path, text)| File {
+                        path: path.clone(),
+                        contents: text.as_bytes().into(),
+                        named: None,
                     }))
             })
             .collect::<Vec<_>>();

@@ -658,9 +658,10 @@ impl Cause {
     /// digest is `build` (`import::BUILD`). A crate module's record is
     /// that rawr's check's reading of the module's body, so it carries the
     /// digest: the next write by rawr built from other sources, which may
-    /// read the body otherwise, drops it ([`keep_in`]). Each reader reads
-    /// it before that write, since a runner's prebuilt rawr has a digest
-    /// of its own and reads what its check kept. A program item's record
+    /// read the body otherwise, drops it, and so does a check by such rawr
+    /// as it reads ([`records_read`]). A runner's prebuilt rawr has a
+    /// digest of its own, so it reads the text its check read, from its
+    /// snapshot. A program item's record
     /// is kept by the item's own text, which its key covers (D1140).
     fn field(&self, build: &str) -> String {
         match self {
@@ -762,9 +763,55 @@ pub(crate) fn seeds_in(
     rawr: &std::path::Path,
     items: &std::collections::BTreeSet<String>,
 ) -> Vec<(String, Box<[ImmutableString]>)> {
-    let Ok(text) = std::fs::read_to_string(rawr.join(KEPT).join(RECORDS)) else {
-        return Vec::new();
+    seeds_of(&records_read(rawr), items)
+}
+
+/// The file in the Rawr directory `rawr` that keeps the records of what
+/// runs from source ([`RECORDS`]).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn records_file(rawr: &std::path::Path) -> std::path::PathBuf {
+    rawr.join(KEPT).join(RECORDS)
+}
+
+/// The records kept in `rawr` a check reads: a crate module's record rawr
+/// of other sources wrote goes from the file as the check reads it, since
+/// that rawr's reading of the module's body isn't this one's
+/// ([`Cause::field`]). A runner reads the text its check read instead,
+/// which its snapshot carries, whatever rawr it is.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn records_read(rawr: &std::path::Path) -> String {
+    records_read_by(rawr, crate::package::import::BUILD)
+}
+
+/// [`records_read`] by rawr of the sources' digest `build`.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn records_read_by(rawr: &std::path::Path, build: &str) -> String {
+    let file = records_file(rawr);
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return String::new();
     };
+    let kept = text
+        .lines()
+        .filter(|line| {
+            let cause = line.split('\t').next().unwrap_or_default();
+            cause.starts_with("item ") || module_cause(cause, Some(build)).is_some()
+        })
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
+    if kept != text {
+        let partial = file.with_extension("partial");
+        let _ = std::fs::write(&partial, &kept).and_then(|()| std::fs::rename(&partial, &file));
+    }
+    kept
+}
+
+/// The seeds of the instances that run from source for the program whose
+/// items are `items`, from the records' text `text` ([`seeds_in`]).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn seeds_of(
+    text: &str,
+    items: &std::collections::BTreeSet<String>,
+) -> Vec<(String, Box<[ImmutableString]>)> {
     let records = text
         .lines()
         .filter_map(|line| {
@@ -822,9 +869,17 @@ pub(crate) fn modules_in(
     rawr: &std::path::Path,
     items: &std::collections::BTreeSet<String>,
 ) -> Vec<Box<[ImmutableString]>> {
-    let mut modules = seeds_in(rawr, items)
-        .into_iter()
-        .map(|(_, module)| module)
+    modules_of(&seeds_in(rawr, items))
+}
+
+/// The crate modules of the seeds `seeds` ([`modules_in`]), sorted.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn modules_of(
+    seeds: &[(String, Box<[ImmutableString]>)],
+) -> Vec<Box<[ImmutableString]>> {
+    let mut modules = seeds
+        .iter()
+        .map(|(_, module)| module.clone())
         .filter(|module| module.len() >= 2)
         .collect::<Vec<_>>();
     modules.sort();
@@ -924,7 +979,10 @@ pub(crate) fn name<S: AsRef<str>>(path: &[S]) -> ImmutableString {
 
 #[cfg(all(test, feature = "rust-import", not(target_arch = "wasm32")))]
 mod records_tests {
-    use super::{keep_by, keep_in, modules_in, program_item, program_items, seeds_in, Cause};
+    use super::{
+        keep_by, keep_in, modules_in, program_item, program_items, records_read_by, seeds_in,
+        seeds_of, Cause,
+    };
     use crate::ImmutableString;
     use std::path::Path;
 
@@ -1016,11 +1074,11 @@ mod records_tests {
     }
 
     /// A crate module's record carries the digest of the sources of the
-    /// rawr whose check found it: a reader of any build reads it, as a
-    /// runner's prebuilt rawr does, and the next write by rawr of other
-    /// sources drops it, while a program item's record stands (D1140).
+    /// rawr whose check found it: a check by rawr of other sources drops
+    /// it as it reads, while a program item's record stands, and a runner
+    /// reads the text its check read (D1140).
     #[test]
-    fn a_crate_modules_record_goes_at_a_write_by_other_sources() {
+    fn a_crate_modules_record_by_other_sources_goes_at_a_checks_read() {
         let rawr = std::env::temp_dir().join(format!("rawr-records-built-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&rawr);
         let main = Path::new("/p/src/main.rs");
@@ -1044,15 +1102,26 @@ mod records_tests {
             &[channel],
             "0123"
         ));
-        let seeds = || {
-            seeds_in(&rawr, &items)
+        let seeds = |build: &str| {
+            seeds_of(&records_read_by(&rawr, build), &items)
                 .into_iter()
                 .map(|(seed, _)| seed)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(seeds(), ["events|canvas|canvas", "parts|channel|Noted"]);
-        // The rawr that fixed it keeps its own records of `canvas`, and the
-        // other rawr's go.
+        assert_eq!(
+            seeds("0123"),
+            ["events|canvas|canvas", "parts|channel|Noted"]
+        );
+        // The rawr that fixed it reads none of the other rawr's module
+        // records, and they go from the file as it reads, though it found
+        // nothing new to write.
+        assert_eq!(seeds("4567"), ["events|canvas|canvas"]);
+        assert!(
+            !std::fs::read_to_string(rawr.join(super::KEPT).join(super::RECORDS))
+                .unwrap()
+                .contains("Noted")
+        );
+        // It keeps its own records of `canvas`.
         let pen = (path("events::pen"), "events|pen|Pen".to_owned());
         assert!(keep_by(
             &rawr,
@@ -1061,7 +1130,17 @@ mod records_tests {
             &[pen],
             "4567"
         ));
-        assert_eq!(seeds(), ["events|canvas|canvas", "events|pen|Pen"]);
+        let checked = records_read_by(&rawr, "4567");
+        assert_eq!(seeds("4567"), ["events|canvas|canvas", "events|pen|Pen"]);
+        // A runner, a rawr of its own digest, reads the text its check
+        // read, which its snapshot carries.
+        assert_eq!(
+            seeds_of(&checked, &items)
+                .into_iter()
+                .map(|(seed, _)| seed)
+                .collect::<Vec<_>>(),
+            ["events|canvas|canvas", "events|pen|Pen"]
+        );
         let _ = std::fs::remove_dir_all(&rawr);
     }
 }
