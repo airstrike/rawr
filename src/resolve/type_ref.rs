@@ -1605,13 +1605,14 @@ fn host_type(
         // program's is, and its pin and auto traits are marks among the
         // bindings, which a crate's type argument of it names (D1142.4).
         #[cfg(feature = "rust-import")]
-        Shape::Object {
-            pointer,
-            identity,
-            arguments: inner,
-            bound,
-            auto,
-        } => {
+        Shape::Object(object) => {
+            let crate::host::type_ref::Object {
+                pointer,
+                identity,
+                arguments: inner,
+                bound,
+                auto,
+            } = &**object;
             use rawr_import::classify::representability::object::Pointer;
             let name = host.trait_name(identity)?;
             let positional = inner.len().checked_sub(bound.len())?;

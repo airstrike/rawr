@@ -206,15 +206,10 @@ pub(crate) enum Shape {
     /// its type `arguments`. The last `bound.len()` arguments are the
     /// associated types it binds, each by its name in `bound`, as `Item =
     /// Event` of futures's `BoxStream` (D1142.4). `auto` is the auto
-    /// traits it names after its trait, as `Send` of `BoxStream`.
+    /// traits it names after its trait, as `Send` of `BoxStream`. It is
+    /// boxed, as an object is rare, so every other type stays compact.
     #[cfg(feature = "rust-import")]
-    Object {
-        pointer: rawr_import::classify::representability::object::Pointer,
-        identity: [u8; 32],
-        arguments: Box<[Type]>,
-        bound: Box<[crate::ImmutableString]>,
-        auto: Box<[rawr_import::classify::representability::object::Auto]>,
-    },
+    Object(Box<Object>),
     External {
         export: Box<host::type_def::Export>,
         arguments: Box<[Type]>,
@@ -231,6 +226,21 @@ pub(crate) enum Shape {
         #[cfg_attr(feature = "rust-import", serde(with = "crate::stored::text"))] Collection,
         Box<Type>,
     ),
+}
+
+/// A crate's trait object ([`Shape::Object`]): the pointer it is behind,
+/// its trait, its type arguments, the associated types the last
+/// `bound.len()` of them bind, and its auto traits.
+#[cfg(feature = "rust-import")]
+#[derive(
+    Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize,
+)]
+pub(crate) struct Object {
+    pub(crate) pointer: rawr_import::classify::representability::object::Pointer,
+    pub(crate) identity: [u8; 32],
+    pub(crate) arguments: Box<[Type]>,
+    pub(crate) bound: Box<[crate::ImmutableString]>,
+    pub(crate) auto: Box<[rawr_import::classify::representability::object::Auto]>,
 }
 
 /// The crate types a facade's items name: each it declares, with its
@@ -280,10 +290,13 @@ impl Type {
             | Shape::Keyed(_, types)
             | Shape::Imported {
                 arguments: types, ..
-            }
-            | Shape::Object {
-                arguments: types, ..
             } => slice(types),
+            Shape::Object(object) => slice(&object.arguments)?
+                .checked_add(std::mem::size_of::<Object>())?
+                .checked_add(std::mem::size_of_val::<[crate::ImmutableString]>(
+                    &object.bound,
+                ))?
+                .checked_add(std::mem::size_of_val(&*object.auto)),
             Shape::Callable { input, output } | Shape::ImportedFunctionItem { input, output } => {
                 input
                     .retained_bytes()
@@ -358,19 +371,12 @@ impl Type {
                 path: path.try_clone()?,
                 arguments: slice(arguments)?,
             },
-            Shape::Object {
-                pointer,
-                identity,
-                arguments,
-                bound,
-                auto,
-            } => Shape::Object {
-                pointer: *pointer,
-                identity: *identity,
-                arguments: slice(arguments)?,
-                bound: bound.clone(),
-                auto: auto.clone(),
-            },
+            Shape::Object(object) => Shape::Object(Box::new(Object {
+                arguments: slice(&object.arguments)?,
+                bound: object.bound.clone(),
+                auto: object.auto.clone(),
+                ..**object
+            })),
             Shape::Imported {
                 identity,
                 arguments,
@@ -611,13 +617,13 @@ impl Type {
         bound: Box<[crate::ImmutableString]>,
         auto: Box<[rawr_import::classify::representability::object::Auto]>,
     ) -> Self {
-        Self(Shape::Object {
+        Self(Shape::Object(Box::new(Object {
             pointer,
             identity,
             arguments,
             bound,
             auto,
-        })
+        })))
     }
 
     #[cfg(feature = "rust-import")]
@@ -730,18 +736,12 @@ impl Type {
             }
             Shape::Builtin(builtin) => Ok(Self::builtin(*builtin)),
             #[cfg(feature = "rust-import")]
-            Shape::Object {
-                pointer,
-                identity,
-                arguments,
-                bound,
-                auto,
-            } => Ok(Self::object(
-                *pointer,
-                *identity,
-                resolve_types(arguments, root, declared, parameters, item)?,
-                bound.clone(),
-                auto.clone(),
+            Shape::Object(object) => Ok(Self::object(
+                object.pointer,
+                object.identity,
+                resolve_types(&object.arguments, root, declared, parameters, item)?,
+                object.bound.clone(),
+                object.auto.clone(),
             )),
             Shape::Parameter(name) => {
                 if parameters
@@ -864,8 +864,8 @@ impl Type {
                 input.resolve_imported(root, declared, parameters, item, allocation)?;
                 output.resolve_imported(root, declared, parameters, item, allocation)?;
             }
-            Shape::Object { arguments, .. } => {
-                for argument in arguments {
+            Shape::Object(object) => {
+                for argument in &mut object.arguments {
                     argument.resolve_imported(root, declared, parameters, item, allocation)?;
                 }
             }
@@ -990,8 +990,8 @@ impl Type {
             }
             Shape::Registered { arguments, .. }
             | Shape::Imported { arguments, .. }
-            | Shape::Object { arguments, .. }
             | Shape::External { arguments, .. } => each(arguments),
+            Shape::Object(object) => each(&object.arguments),
         }
     }
 
@@ -1060,8 +1060,14 @@ impl Type {
                 }
             }
             #[cfg(feature = "rust-import")]
-            Shape::Imported { arguments, .. } | Shape::Object { arguments, .. } => {
+            Shape::Imported { arguments, .. } => {
                 for argument in arguments {
+                    argument.collect_exports(exports);
+                }
+            }
+            #[cfg(feature = "rust-import")]
+            Shape::Object(object) => {
+                for argument in &object.arguments {
                     argument.collect_exports(exports);
                 }
             }
@@ -1241,13 +1247,14 @@ impl crate::digest::Write for Type {
                 write_slice(writer, arguments)?;
             }
             #[cfg(feature = "rust-import")]
-            Shape::Object {
-                pointer,
-                identity,
-                arguments,
-                bound,
-                auto,
-            } => {
+            Shape::Object(object) => {
+                let Object {
+                    pointer,
+                    identity,
+                    arguments,
+                    bound,
+                    auto,
+                } = &**object;
                 use rawr_import::classify::representability::object::{Auto, Pointer};
                 writer.tag(match pointer {
                     Pointer::Lasting => 0x2361,

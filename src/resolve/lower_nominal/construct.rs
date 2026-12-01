@@ -2227,10 +2227,8 @@ impl<'a> Parser<'a> {
 fn lasting(ty: &crate::host::type_ref::Type) -> bool {
     matches!(
         ty.shape(),
-        crate::host::type_ref::Shape::Object {
-            pointer: rawr_import::classify::representability::object::Pointer::Lasting,
-            ..
-        }
+        crate::host::type_ref::Shape::Object(object)
+            if object.pointer == rawr_import::classify::representability::object::Pointer::Lasting
     )
 }
 

@@ -647,7 +647,7 @@ fn copy_scalar(ty: &host::type_ref::Type, facade: &host::facade::Definition) -> 
         // `&dyn Trait`, as `Held(&'static dyn Shape)` holds (#1593).
         host::type_ref::Shape::Reference { mutable: false, .. } => true,
         #[cfg(feature = "rust-import")]
-        host::type_ref::Shape::Object { pointer, .. } => !pointer.owns(),
+        host::type_ref::Shape::Object(object) => !object.pointer.owns(),
         // An array of a length of Copy values, as `position: [f32; 2]`.
         host::type_ref::Shape::Array {
             element,

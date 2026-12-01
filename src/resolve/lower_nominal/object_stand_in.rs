@@ -371,7 +371,9 @@ fn mentions(ty: &crate::host::type_ref::Type, name: &str) -> bool {
         Shape::Tuple(members) | Shape::Keyed(_, members) => any(members),
         Shape::Registered { arguments, .. } | Shape::External { arguments, .. } => any(arguments),
         #[cfg(feature = "rust-import")]
-        Shape::Imported { arguments, .. } | Shape::Object { arguments, .. } => any(arguments),
+        Shape::Imported { arguments, .. } => any(arguments),
+        #[cfg(feature = "rust-import")]
+        Shape::Object(object) => any(&object.arguments),
         Shape::Array { element, .. }
         | Shape::Option(element)
         | Shape::Iter(element)
