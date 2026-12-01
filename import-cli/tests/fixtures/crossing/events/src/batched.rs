@@ -38,3 +38,29 @@ where
     messages.push(M::default());
     messages
 }
+
+/// What [`held`] gathers into, as iced's `Instance` holds its state.
+pub struct Held<M> {
+    /// The messages gathered so far.
+    pub messages: Vec<M>,
+}
+
+/// Appends `more` to `messages`.
+fn appended<M>(messages: &mut Vec<M>, more: Vec<M>) {
+    messages.extend(more);
+}
+
+/// `items` gathered through a mutable borrow of a local's field, then the
+/// state's default, as iced's `Instance::update` lends
+/// `&mut self.state`.
+pub fn held<M>(items: Vec<M>) -> Vec<M>
+where
+    M: Default + Send + 'static,
+{
+    let mut held = Held {
+        messages: Vec::new(),
+    };
+    appended(&mut held.messages, merged::collected(merged::listed(items)));
+    held.messages.push(M::default());
+    held.messages
+}

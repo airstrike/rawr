@@ -9,7 +9,7 @@ impl<'a> Parser<'a> {
     /// crate type `ty`, as `events::made::framed` gives a `Framed<Label>`:
     /// a native instance the runner can't hold runs from source, and so do
     /// the calls that make it (D1120.2).
-    fn producers_of(&self, ty: &Ty) -> Vec<ImmutableString> {
+    pub(super) fn producers_of(&self, ty: &Ty) -> Vec<ImmutableString> {
         let ty = self.inference.resolve(ty);
         let mut producers = self
             .ops

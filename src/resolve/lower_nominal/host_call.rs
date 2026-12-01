@@ -3560,6 +3560,26 @@ impl<'a> Parser<'a> {
                 .insert(lent.source.as_str().to_owned());
             return Ok(lent);
         }
+        // `&mut held.messages` of a crate generic type's native instance,
+        // as iced's `Instance` lends `&mut self.state`: the runner has no
+        // contract that lends such a field as a place, so the next round
+        // runs the type from source, with the calls that made the value
+        // (D1120.2).
+        if !shared
+            && self.lent_mut_field == Some(receiver.span.start())
+            && let Ty::Host { proof, arguments } = held
+            && !arguments.is_empty()
+        {
+            let construct = crate::resolve::Unsupported::said(
+                "`&mut` of a value that is not a place is not supported",
+            )
+            .at_instance(super::ty::host_type_name(proof, &self.models))
+            .made_by(self.producers_of(held));
+            return Err(Error::UnsupportedNominalSyntax {
+                construct,
+                source: operation,
+            });
+        }
         // Any other field a `&` or a `&self` method borrows, as wgpu's
         // `capabilities.formats.iter()` borrows a `Vec<TextureFormat>`, is
         // read where it is too: the reader copies it out of the struct the

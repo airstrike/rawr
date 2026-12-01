@@ -4569,6 +4569,20 @@ fn a_blanket_extension_traits_method_runs_on_a_native_trait_object() {
     assert_eq!(printed, "[Added(1), Added(2), Noted(\"one\"), Idle]");
 }
 
+/// A crate's generic code at the program's message lends a field of a
+/// local of its module's generic struct mutably, as iced's
+/// `Instance::update` lends `&mut self.state`. The struct's native instance
+/// can't lend the field as a place, so it runs from source (D1120.2),
+/// alone, where every native callee of the body ran from source after
+/// "`&mut` of a value that is not a place". The output is `cargo run`'s.
+#[test]
+fn a_mutable_borrow_of_a_crate_generic_structs_field_runs_the_struct_from_source() {
+    let root = lane(Some("held.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "[Added(1), Added(2), Idle]");
+}
+
 /// A crate's generic code at the program's message builds a variant of
 /// its module's private enum and stores it in a public handle's private
 /// field, as iced_runtime's `Task::abortable` builds
