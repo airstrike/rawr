@@ -1031,14 +1031,22 @@ pub(super) fn into_conversions(
 /// as iced's `State::new<T: 'static>`, whose body boxes its `T` as `dyn
 /// Any`, and iced_runtime's `impl<T> Debug for Task<T>`, whose `fmt` spells
 /// `type_name::<T>()` at each instance.
+/// Its key starts at the crate-source module, or, for a crate type that
+/// stays native, its generic inherent methods are held by the trait
+/// `crate_source::inherent` names, keyed at the type as any builtin
+/// owner's method is: `Tally::diff_children(&mut self, items: &mut [impl
+/// Shown])`.
 #[cfg(feature = "rust-import")]
 pub(super) fn instanced_method(definition: &method::Definition) -> bool {
-    if definition
+    let crate_source = definition
         .key()
         .modules()
         .first()
         .is_some_and(|module| crate::package::crate_source::is_name(module))
-    {
+        || definition
+            .trait_name()
+            .is_some_and(|name| crate::package::crate_source::is_inherent(name));
+    if crate_source {
         return definition
             .generics()
             .iter()
