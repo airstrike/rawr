@@ -1216,11 +1216,14 @@ impl<'a> Parser<'a> {
             return;
         };
         // A `&mut` input a closure copies back after its call (`copied`)
-        // has no place to go through a pointer's call.
+        // has no place to go through a pointer's call. A program value's
+        // `&mut`, as iced's `update(&mut State, Message)` takes, is the
+        // value's own place, which the pointer's call changes.
         if inputs.iter().any(|input| {
             matches!(
                 self.inference.resolve(input),
-                Ty::Reference { mutable: true, .. }
+                Ty::Reference { mutable: true, target }
+                    if !matches!(self.inference.resolve(&target), Ty::Script(..))
             )
         }) {
             return;

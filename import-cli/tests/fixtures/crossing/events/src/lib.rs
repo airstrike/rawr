@@ -37,6 +37,7 @@ pub mod instanced;
 pub mod keyed;
 pub mod keys;
 pub mod latched;
+pub mod launched;
 pub mod layered;
 mod made;
 pub mod marked;

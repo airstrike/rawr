@@ -4617,6 +4617,19 @@ fn a_re_exported_type_binds_its_derives_only_where_the_prepared_set_holds_it() {
     assert_eq!(printed, "[Added(1), Idle] KeyA");
 }
 
+/// A crate generic entry point run from source hands the program's
+/// methods to a native generic builder, as iced's `run` hands them to its
+/// `application`: `update` is taken through `UpdateFn`, which has an impl
+/// for `()` beside the one for every `Fn`, so it crosses as the program's
+/// function, never as `()`. The output is `cargo run`'s.
+#[test]
+#[ignore = "a held function value's closure gives native code back a value its adapter can't take (#2698)"]
+fn a_from_source_entry_point_hands_the_programs_update_to_a_native_builder() {
+    let (rawr, cargo) = both_printed("launched.rs", "Increment");
+    assert_eq!(rawr, cargo);
+    assert!(rawr.contains("last view many"), "{rawr}");
+}
+
 /// A crate module run from source re-exports a type through a crate only
 /// its own crate depends on, `pub use self::core::Code` with `use
 /// relay::core`, as iced's root does through `use iced_winit::core`: the
