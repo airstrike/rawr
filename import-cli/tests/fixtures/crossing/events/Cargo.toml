@@ -6,3 +6,4 @@ publish = false
 
 [dependencies]
 parts = { path = "../parts" }
+relay = { path = "../relay" }

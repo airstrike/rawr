@@ -4617,6 +4617,19 @@ fn a_re_exported_type_binds_its_derives_only_where_the_prepared_set_holds_it() {
     assert_eq!(printed, "[Added(1), Idle] KeyA");
 }
 
+/// A crate module run from source re-exports a type through a crate only
+/// its own crate depends on, `pub use self::core::Code` with `use
+/// relay::core`, as iced's root does through `use iced_winit::core`: the
+/// prepared set spells its modules from each crate a linked crate depends
+/// on, so the type's binding maps. The output is `cargo run`'s.
+#[test]
+fn a_type_named_through_a_crate_only_a_linked_crate_depends_on_maps() {
+    let root = lane(Some("relayed.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "[Added(1), Idle] KeyB");
+}
+
 /// A crate generic type's `Debug` at the program's message names the
 /// message's type by `std::any::type_name::<T>()`, as iced_runtime's
 /// `impl<T> Debug for Task<T>` does, run from source with the code that

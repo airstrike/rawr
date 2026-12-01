@@ -2441,7 +2441,8 @@ impl<'a> Builder<'a> {
                         names.iter().chain(&forwarders).map(String::as_str),
                         &path,
                         members,
-                        &reexports,
+                        (&reexports.0, &reexports.1),
+                        found.module.is_empty(),
                     )
                 }
                 super::crate_source::generic::Bindings::Left => Default::default(),

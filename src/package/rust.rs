@@ -418,16 +418,18 @@ impl CrateModuleDemand {
     /// prepared items are `prepared`, and whose prepared impl members
     /// are `members` (`Ty::name`, `bound::impl_members`) at the
     /// module's path `own`, and whose public `use` declarations are
-    /// `reexports` (`generic::reexports`). An impl's member, `impl#N::name`,
-    /// names no path of its own.
+    /// `reexports`, beside all its `use` declarations, `scope`
+    /// (`generic::reexports`), of a crate's root where `root`. An impl's
+    /// member, `impl#N::name`, names no path of its own.
     pub(crate) fn of<'a, S: AsRef<str>>(
         text: &'a str,
         prepared: impl Iterator<Item = &'a str>,
         own: &[S],
         members: Vec<String>,
-        reexports: &str,
+        (reexports, scope): (&str, &str),
+        root: bool,
     ) -> Self {
-        let mut reexported = seed::paths(reexports)
+        let mut reexported = seed::reexported(reexports, scope, root)
             .into_iter()
             .filter(|path| path.last().is_some_and(|last| last != "*"))
             .map(|path| path.join("::"))
@@ -2221,6 +2223,70 @@ mod seed {
         paths
     }
 
+    /// Each path `reexports`, a module's public `use` declarations, names,
+    /// through the names the module's own `use` declarations in `scope`
+    /// bind, as rustc resolves iced's `pub use crate::core::Code;` after
+    /// `use iced_winit::core;` to `iced_winit::core::Code`. `self` starts
+    /// at the module, as `crate` does at its crate's root (`root`).
+    pub(super) fn reexported(reexports: &str, scope: &str, root: bool) -> Vec<Vec<String>> {
+        let tokens = tokens(scope);
+        let mut bindings = Vec::new();
+        let mut globs = Vec::new();
+        let mut index = 0;
+        while index < tokens.len() {
+            if tokens[index] != Token::Ident("use") {
+                index += 1;
+                continue;
+            }
+            let global = tokens.get(index + 1) == Some(&Token::Path);
+            let start = index + 1 + usize::from(global);
+            if !matches!(tokens.get(start), Some(Token::Ident(_))) {
+                index = start;
+                continue;
+            }
+            let mut tree = Tree {
+                global,
+                bindings: &mut bindings,
+                qualified: &mut globs,
+            };
+            index = tree.walk(&tokens, start, &[]);
+        }
+        // A path through a name a `use` binds, written from the module, as
+        // `self::core::Code`, starts at that name. Any other stays as it
+        // is written: `crate::Style` is the crate's own.
+        // A binding of the module's own item, as `pub use crate::Style;`,
+        // starts at no import.
+        let locals = bindings
+            .iter()
+            .filter(|(local, full, _)| {
+                !matches!(full.as_slice(), [start, name] if matches!(*start, "self" | "crate") && name == local)
+            })
+            .map(|(local, ..)| *local)
+            .collect::<Vec<_>>();
+        let here = |full: &mut Vec<&str>| {
+            if full.len() >= 2
+                && (full[0] == "self" || root && full[0] == "crate")
+                && locals.contains(&full[1])
+            {
+                full.remove(0);
+            }
+        };
+        for (_, full, _) in &mut bindings {
+            here(full);
+        }
+        paths(reexports)
+            .into_iter()
+            .map(|path| {
+                let mut full = path.iter().map(String::as_str).collect::<Vec<_>>();
+                here(&mut full);
+                through_bindings(&full, &bindings, &[])
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .collect()
+    }
+
     /// Each `<T as Trait>::m` of `text`, as `T`'s path and `m`: the member
     /// a qualified call names of the type.
     fn qualified_members(text: &str) -> Vec<(Vec<&str>, &str)> {
@@ -2427,6 +2493,42 @@ mod seed {
                     "outer::inner::keys",
                     "outer::inner::keys::Code",
                     "outer::inner::keys::State",
+                ]
+            );
+        }
+
+        /// A re-export through a name the module's own `use` binds starts
+        /// at that `use`'s path, by `self` anywhere and by `crate` at a
+        /// crate's root, as rustc resolves iced's `pub use
+        /// crate::core::Code;` after `use iced_winit::core;`. A path to the
+        /// crate's own item stays as written.
+        #[test]
+        fn a_reexport_through_a_modules_own_import_starts_at_its_path() {
+            let reexports = "pub use crate::core::{Code, Color};\npub use self::core::keyboard;\n\
+                pub use crate::Style;\n";
+            let scope = format!("use iced_winit::core;\n{reexports}");
+            let joined = |root| {
+                super::reexported(reexports, &scope, root)
+                    .into_iter()
+                    .map(|path| path.join("::"))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                joined(true),
+                [
+                    "iced_winit::core::Code",
+                    "iced_winit::core::Color",
+                    "iced_winit::core::keyboard",
+                    "crate::Style",
+                ]
+            );
+            assert_eq!(
+                joined(false),
+                [
+                    "crate::core::Code",
+                    "crate::core::Color",
+                    "iced_winit::core::keyboard",
+                    "crate::Style",
                 ]
             );
         }

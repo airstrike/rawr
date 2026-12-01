@@ -90,18 +90,28 @@ pub(crate) fn without_reexports(text: &str) -> String {
 
 /// Each of `text`'s public `use` declarations, one per line: what
 /// [`without_reexports`] blanks, which the module run from source still
-/// resolves, so both forms demand its paths (D1122.2).
+/// resolves, so both forms demand its paths (D1122.2). Then each of its
+/// `use` declarations, public or not, one per line: the names its public
+/// ones' paths may start at, as iced's `pub use crate::core::Code;` starts
+/// at `use iced_winit::core;`.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn reexports(text: &str) -> String {
+pub(crate) fn reexports(text: &str) -> (String, String) {
     let tokens = super::super::polyglot::placed(text);
-    let mut found = String::new();
+    let mut public = String::new();
+    let mut every = String::new();
     for item in super::super::polyglot::module_items(text, &tokens) {
-        if item.keyword == "use" && super::bound::public(&tokens, &item) {
-            found.push_str(&text[item.bytes.clone()]);
-            found.push('\n');
+        if item.keyword != "use" {
+            continue;
         }
+        let declared = &text[item.bytes.clone()];
+        if super::bound::public(&tokens, &item) {
+            public.push_str(declared);
+            public.push('\n');
+        }
+        every.push_str(declared);
+        every.push('\n');
     }
-    found
+    (public, every)
 }
 
 /// The line before the globs and bindings rawr appends to a module's text
@@ -624,7 +634,7 @@ mod tests {
     fn a_modules_reexports_are_its_public_uses() {
         let text = "use std::fmt;\npub use parts::tally::{LocalPinned, Pinned};\npub(crate) use super::Near;\npub struct V(u8);\n";
         assert_eq!(
-            super::reexports(text),
+            super::reexports(text).0,
             "pub use parts::tally::{LocalPinned, Pinned};\n"
         );
         assert!(!super::without_reexports(text).contains("parts"));

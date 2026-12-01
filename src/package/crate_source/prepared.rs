@@ -106,7 +106,9 @@ fn producer_of(
 /// holds from source with it (D1143.1). Format 45 binds the inherent
 /// members of a reached type of a crate the walk doesn't read. Format 46
 /// fixes no instance at a private type that runs from source (D1143.2).
-const FORMAT: u32 = 46;
+/// Format 47 spells each module through the crates a linked crate
+/// depends on, as its body run from source names them.
+const FORMAT: u32 = 47;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -460,7 +462,25 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
                     (super::located::hidden_name(crate_root).to_string(), *index)
                 }),
         )
-        .collect::<Vec<_>>();
+        // A crate a linked crate depends on, which its body run from source
+        // names by its hidden name, as iced's root names iced_winit's
+        // `core` (`use iced_winit::core`).
+        .chain(roots.keys().flat_map(|index| {
+            graph
+                .dependencies_of(*index)
+                .filter_map(|(_, dependency)| {
+                    let (library, _) = graph.library(dependency)?;
+                    (!direct.contains(library) && !roots.contains_key(&dependency))
+                        .then(|| (super::located::hidden_name(library).to_string(), dependency))
+                })
+                .collect::<Vec<_>>()
+        }))
+        .fold(Vec::<(String, usize)>::new(), |mut named, (name, index)| {
+            if !named.iter().any(|(known, _)| *known == name) {
+                named.push((name, index));
+            }
+            named
+        });
     for (module, spellings) in crates.spellings(named) {
         let Some(crate_root) = roots.get(&module.package) else {
             continue;
