@@ -6,15 +6,17 @@
 
 use std::fmt::Debug;
 
-use crate::{Column, Element, UpdateFn};
+use crate::{Element, UpdateFn, ViewFn};
 
 /// The application of the state's default, `update` and `view`, run.
-pub fn launch<State, Message>(
+pub fn launch<State, Message, Theme, Renderer>(
     update: impl UpdateFn<State, Message> + 'static,
-    view: impl Fn(&State) -> Column<'static, Message> + 'static,
+    view: impl for<'a> ViewFn<'a, State, Message, Theme, Renderer> + 'static,
 ) where
     State: Default + 'static,
-    Message: Debug + Clone + 'static,
+    Message: Debug + Send + Clone + 'static,
+    Theme: Default + 'static,
+    Renderer: 'static,
 {
     booted(State::default, update, view);
 }
@@ -22,22 +24,27 @@ pub fn launch<State, Message>(
 /// The application of the state `boot` makes, `update` and `view`, as
 /// iced's `application(boot, update, view)`: each event presses the
 /// view's widget and updates the state with its message.
-pub fn booted<State, Message>(
+pub fn booted<State, Message, Theme, Renderer>(
     boot: impl Fn() -> State + 'static,
     update: impl UpdateFn<State, Message> + 'static,
-    view: impl Fn(&State) -> Column<'static, Message> + 'static,
+    view: impl for<'a> ViewFn<'a, State, Message, Theme, Renderer> + 'static,
 ) where
     State: 'static,
-    Message: Debug + Clone + 'static,
+    Message: Send + Debug + Clone + 'static,
+    Theme: Default + 'static,
+    Renderer: 'static,
 {
     let mut state = boot();
     for event in 1..=2 {
-        let widget = view(&state);
-        println!("{event} view {}", widget.label());
-        if let Some(message) = widget.press() {
+        let pressed = {
+            let widget = view.view(&state);
+            println!("{event} view {}", widget.label());
+            widget.press()
+        };
+        if let Some(message) = pressed {
             println!("{event} message {message:?}");
             let _task = update.update(&mut state, message);
         }
     }
-    println!("last view {}", view(&state).label());
+    println!("last view {}", view.view(&state).label());
 }

@@ -22886,9 +22886,8 @@ fn render_take_callable(
     // iced's `PaneGrid::new(state, |id, pane, max| Content<'a, ..>)`
     // takes: made where the call is, so in the region of a call made in
     // one it gives its output at that region's lifetime (`regional`).
-    if boxed_callable(signature.output()).is_none()
-        && regional(call, signature, substitutions)?.is_some()
-    {
+    let boxed = boxed_callable(signature.output()).is_some();
+    if !boxed && let Some(family) = regional(call, signature, substitutions)? {
         if REGION_ARGUMENTS.get() {
             let closure = render_callable_closure(
                 Witnesses::Operand(index),
@@ -22896,7 +22895,7 @@ fn render_take_callable(
                 call,
                 signature,
                 substitutions,
-                Some("region.pins()"),
+                Some(("region.pins()", &family)),
             )?;
             return writeln!(output, "    let argument_{local} = {closure};")
                 .map_err(request::unwritable);
@@ -22912,18 +22911,45 @@ fn render_take_callable(
             call,
             signature,
             substitutions,
-            Some("region.pins()"),
+            Some(("region.pins()", &family)),
         )?;
         REGIONAL_CLOSURES.with_borrow_mut(|closures| {
             closures.push(format!("\n            let argument_{local} = {closure};"));
         });
+        // Called out of any region, as a from-source body calls a program's
+        // `view` (`booted(.., view)`), its call runs in a region of its own
+        // anchored on pins that last as long as the runner, as a slot's
+        // does out of one: its output, which the program's frame gives at
+        // `'static`, comes out of that region at theirs.
         let closure = render_callable_closure(
             Witnesses::Operand(index),
             &source,
             call,
             signature,
             substitutions,
-            None,
+            Some((LASTING_PINS, &family)),
+        )?;
+        return writeln!(output, "    let argument_{local} = {closure};")
+            .map_err(request::unwritable);
+    }
+    // A closure whose output a type parameter names at a type that carries
+    // a lifetime, as `W` of iced's `ViewFn` is a `Column<'a, ..>`, called
+    // out of any region: a closure-filled type argument is `'static`
+    // (D761), so its call runs in a region anchored on pins that last as
+    // long as the runner, and an output the program's frame gives there
+    // comes out at theirs.
+    if !boxed
+        && !REGION_ARGUMENTS.get()
+        && matches!(call.output(), convert::Type::Parameter(_))
+        && let Some(family) = carried_family(call, signature, substitutions)?
+    {
+        let closure = render_callable_closure(
+            Witnesses::Operand(index),
+            &source,
+            call,
+            signature,
+            substitutions,
+            Some((LASTING_PINS, &family)),
         )?;
         return writeln!(output, "    let argument_{local} = {closure};")
             .map_err(request::unwritable);
@@ -23039,12 +23065,27 @@ fn regional(
     if !matches!(call.output(), convert::Type::Nominal { .. }) {
         return Ok(None);
     }
+    carried_family(call, signature, substitutions)
+}
+
+/// The family of the output of the closure `call` fills, at the instance's
+/// types, when that output carries a lifetime.
+fn carried_family(
+    call: &crate::classify::representability::callable::Call,
+    signature: &crate::classify::representability::signature::Signature,
+    substitutions: &[convert::Type],
+) -> Result<Option<String>, request::Error> {
     let returned = substituted(call.output(), signature, substitutions)?;
     if !carries_lifetime(&returned) {
         return Ok(None);
     }
     Ok(written_family(&returned))
 }
+
+/// The pins a closure called out of any region anchors its call's region
+/// on: they last as long as the runner, as a slot's do out of one, one per
+/// text (`Pins::constant`).
+const LASTING_PINS: &str = "Some({ static PINS: __rawr_internal::scope::Pins = __rawr_internal::scope::Pins::constant(); &PINS })";
 
 /// Where the inputs of a closure [`render_callable_closure`] makes take
 /// their witnesses from, so script code reads a native value native code
@@ -23082,13 +23123,9 @@ fn render_callable_closure(
     call: &crate::classify::representability::callable::Call,
     signature: &crate::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
-    pins: Option<&str>,
+    regional: Option<(&str, &str)>,
 ) -> Result<String, request::Error> {
-    let regional = match pins {
-        Some(pins) => regional(call, signature, substitutions)?.map(|family| (pins, family)),
-        None => None,
-    };
-    let sent = call.sent() && regional.is_none();
+    let sent = call.sent() && regional.is_none_or(|(pins, _)| pins == LASTING_PINS);
     let by_value = |ty: &convert::Type| {
         !matches!(ty, convert::Type::Nominal { .. })
             || is_value(ty)
@@ -23361,6 +23398,14 @@ fn render_callable_closure(
     } else {
         ""
     };
+    // Out of any region, an output made of no script string is the
+    // arena's, at `'static` as the lasting pins are.
+    let unscoped = match regional {
+        Some((pins, _)) if pins == LASTING_PINS => format!(
+            "return {converted}.unwrap_or_else(|error| panic!(\"rawr: a closure gave back a value native code can't take: {{error:?}}\"))"
+        ),
+        _ => "panic!(\"rawr: a closure gave native code a value that isn't of the region its call runs in\")".to_owned(),
+    };
     let body = match &regional {
         // The values the call makes go in the closure's region, which
         // keeps the strings they borrow in the pins it is anchored on.
@@ -23373,11 +23418,16 @@ fn render_callable_closure(
             let value = __rawr_internal::scope::open_anchored(&mut region, || {call}).unwrap_or_else(|error| panic!(\"{{}}\", __rawr_internal::future::message(&error)));{restores}
             let scoped = value
                 .read_lock::<__rawr_internal::scope::Scoped>()
-                .map(|scoped| *scoped)
-                .unwrap_or_else(|| panic!(\"rawr: a closure gave native code a value that isn't of the region its call runs in\"));
-            region
+                .map(|scoped| *scoped);
+            let Some(scoped) = scoped else {{
+                {unscoped}
+            }};
+            let output = region
                 .take::<{family}>(scoped)
-                .unwrap_or_else(|error| panic!(\"rawr: {{error}}\"))"
+                .unwrap_or_else(|error| panic!(\"rawr: {{error}}\"));
+            static SITE: __rawr_internal::scope::Site = __rawr_internal::scope::Site::new();
+            region.keep(&SITE);
+            output"
         ),
         None => format!(
             "{call_arena}let mut values = {values};\n            let value = {call}.unwrap_or_else(|error| panic!(\"{{}}\", __rawr_internal::future::message(&error)));{restores}\n            {converted}.unwrap_or_else(|error| panic!(\"rawr: a closure gave back a value native code can't take: {{error:?}}\"))"

@@ -4621,9 +4621,11 @@ fn a_re_exported_type_binds_its_derives_only_where_the_prepared_set_holds_it() {
 /// methods to a native generic builder, as iced's `run` hands them to its
 /// `application`: `update` is taken through `UpdateFn`, which has an impl
 /// for `()` beside the one for every `Fn`, so it crosses as the program's
-/// function, never as `()`. The output is `cargo run`'s.
+/// function, never as `()`. `view` is taken through `ViewFn`, whose widget
+/// `W` the program's frame makes of a script string at `'static`, so it
+/// comes out of a region anchored on lasting pins. The output is `cargo
+/// run`'s.
 #[test]
-#[ignore = "a held function value's closure gives native code back a value its adapter can't take (#2698)"]
 fn a_from_source_entry_point_hands_the_programs_update_to_a_native_builder() {
     let (rawr, cargo) = both_printed("launched.rs", "Increment");
     assert_eq!(rawr, cargo);
