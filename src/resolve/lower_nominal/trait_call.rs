@@ -878,6 +878,33 @@ impl<'a> Parser<'a> {
                 reference: member_span,
             });
         };
+        // `<T as Default>::default` named as a value, as a generic body's
+        // `booted(State::default, ..)` reads at `State = i64` once its
+        // parameter's path is qualified through the bound: the closure
+        // that calls it, whose output is `T`.
+        if trait_name == "Default" && !matches!(self.peek(), Token::LeftParen | Token::Unit) {
+            let path = ["std", "default", "Default", "default"];
+            let mut tokens = vec![(Token::Or, member_span.start())];
+            for (index, segment) in path.into_iter().enumerate() {
+                if index > 0 {
+                    tokens.push((Token::DoubleColon, member_span.start()));
+                }
+                tokens.push((
+                    Token::Identifier(Box::new(segment.into())),
+                    member_span.start(),
+                ));
+            }
+            tokens.push((Token::Unit, member_span.start()));
+            self.splice_tokens(tokens);
+            let mut value = self.parse_primary()?;
+            if let (Some(self_ty), Ty::FnItem { output, .. }) =
+                (&self_ty, self.inference.resolve(&value.ty))
+            {
+                self.unify_type(self_ty, &output);
+            }
+            value.span = span(start, member_span.end());
+            return Ok(value);
+        }
         let mut explicit = explicit.unwrap_or_default();
         let arity = usize::from(matches!(
             trait_name,

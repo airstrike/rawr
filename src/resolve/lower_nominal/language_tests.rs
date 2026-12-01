@@ -9358,6 +9358,26 @@ fn language_builtin_default_calls() {
     assert_eq!(value, 57);
 }
 
+/// `<T as Default>::default` named as a value is the closure that calls
+/// it, at `T`, as a generic body's `State::default` reads once qualified
+/// through its bound at `State = i64`.
+#[test]
+fn language_a_qualified_default_named_as_a_value() {
+    let value = run(r#"
+        #[derive(Default)]
+        struct Count { n: i64 }
+        fn boot<T>(make: impl Fn() -> T) -> T { make() }
+        pub fn run() -> i64 {
+            let n = boot(<i64 as Default>::default) + 4;
+            let made = <Count as Default>::default;
+            let text = boot(<String as Default>::default);
+            n + made().n + text.len() as i64
+        }
+        run()
+    "#);
+    assert_eq!(value, 4);
+}
+
 #[test]
 fn language_block_like_statement_as_a_method_receiver() {
     let value = run_string(
