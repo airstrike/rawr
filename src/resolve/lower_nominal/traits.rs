@@ -1982,6 +1982,15 @@ impl<'a> Parser<'a> {
         let self_ty = self.unreferenced(self_ty);
         let fits = self.unify_type(&impl_self_ty(definition, &substitution), &self_ty);
         debug_assert!(fits, "a std impl's caller selected it for the value's type");
+        // A crate-source impl's method compiled per instance (D1144.5) runs
+        // at the value's type, as a `dyn` coercion binds its instance where
+        // it coerces. One not collected yet reads on as its template.
+        #[cfg(feature = "rust-import")]
+        let bound = self
+            .bind_method_instance(definition.clone(), &substitution, Span::NONE)
+            .ok();
+        #[cfg(feature = "rust-import")]
+        let definition = bound.as_ref().unwrap_or(definition);
         let witnesses = self.witness_arguments(definition.generics(), &substitution, Span::NONE);
         let name = self.method_call_name(definition, &substitution, Span::NONE);
         let mut call = value.surrounded("(", ")");

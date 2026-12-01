@@ -87,3 +87,29 @@ pub fn abortable<M: Default>(mut messages: Vec<M>) -> (Vec<M>, Handle) {
     let internal = Internal::Manual(Flag::default());
     (messages, Handle { internal })
 }
+
+/// A count of work of the program's message, whose `Debug` names the
+/// message's type, as iced_runtime's `Task<T>` does.
+pub struct Units<T> {
+    units: usize,
+    marker: std::marker::PhantomData<T>,
+}
+
+impl<T> std::fmt::Debug for Units<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct(&format!("Units<{}>", std::any::type_name::<T>()))
+            .field("units", &self.units)
+            .finish()
+    }
+}
+
+/// `messages`' count of work, written by its `Debug`. The message is made
+/// by `Default`, so this runs from source (D1137.3).
+pub fn units<M: Default>(mut messages: Vec<M>) -> String {
+    messages.push(M::default());
+    let units = Units::<M> {
+        units: messages.len(),
+        marker: std::marker::PhantomData,
+    };
+    format!("{units:?}")
+}

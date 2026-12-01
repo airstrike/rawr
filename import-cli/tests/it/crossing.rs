@@ -4603,6 +4603,18 @@ fn a_crate_generic_body_builds_a_private_enum_a_public_type_holds() {
     );
 }
 
+/// A crate generic type's `Debug` at the program's message names the
+/// message's type by `std::any::type_name::<T>()`, as iced_runtime's
+/// `impl<T> Debug for Task<T>` does, run from source with the code that
+/// formats it. The output is `cargo run`'s.
+#[test]
+fn a_crate_generic_types_debug_names_its_parameter_by_type_name() {
+    let root = lane(Some("units.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "Units<crossing::Message> { units: 2 }");
+}
+
 /// A crate root's generic fn run from source whose argument-position
 /// `impl` names a child module's trait by its path checks, as `iced::run`
 /// takes `impl application::UpdateFn<State, Message> + 'static`. The

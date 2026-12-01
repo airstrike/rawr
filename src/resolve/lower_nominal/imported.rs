@@ -1025,16 +1025,19 @@ pub(super) fn into_conversions(
 /// That holds for a trait impl's method as for an inherent one: `impl<T>
 /// Add<Vector<T>> for Point<T>`'s `add` reads a crate's `Vector<T>` at
 /// each `T` its callers give, as rustc monomorphises it.
-/// A crate-source module's generic inherent method is an inherent method,
-/// though its trait holds it, which no bound names. It is crate code, which
-/// rustc compiles only at the types its callers give: any type parameter
-/// makes it a template, as iced's `State::new<T: 'static>`, whose body
-/// boxes its `T` as `dyn Any`.
+/// A crate-source module's generic impl method is crate code, which rustc
+/// compiles only at the types its callers give, whether its impl is
+/// inherent or of a trait: any type parameter makes it a template (D1144.5),
+/// as iced's `State::new<T: 'static>`, whose body boxes its `T` as `dyn
+/// Any`, and iced_runtime's `impl<T> Debug for Task<T>`, whose `fmt` spells
+/// `type_name::<T>()` at each instance.
 #[cfg(feature = "rust-import")]
 pub(super) fn instanced_method(definition: &method::Definition) -> bool {
     if definition
-        .trait_name()
-        .is_some_and(|name| crate::package::crate_source::is_inherent(name))
+        .key()
+        .modules()
+        .first()
+        .is_some_and(|module| crate::package::crate_source::is_name(module))
     {
         return definition
             .generics()
