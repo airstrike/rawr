@@ -550,6 +550,39 @@ mod tests {
         assert!(bound.contains("Style::tint(__a0)"), "{bound}");
     }
 
+    /// An inherent impl whose parameters are lifetimes alone is of a
+    /// concrete type, as rustc instantiates no lifetime: its generic method
+    /// is its trait's, the trait taking the impl's lifetimes, as iced's
+    /// `impl<'a> Element<'a, ..>` gives `new(impl Widget + 'a)`. One with a
+    /// type parameter stays native.
+    #[test]
+    fn a_lifetime_only_inherent_impls_generic_method_is_its_traits() {
+        let text = "impl<'a> Stack<'a> {\n\
+                    pub fn new(item: impl Stacked + 'a) -> Self { Self(Box::new(item)) }\n\
+                    }\n\
+                    impl<T> Plate<T> {\n\
+                    pub fn with(item: impl Stacked) -> u8 { 0 }\n\
+                    }\n";
+        let generic = super::text(
+            text,
+            Some(&["events", "stacked"][..]),
+            None,
+            super::Bindings::Left,
+            &[],
+            &|_| true,
+            &|_| true,
+            &Default::default(),
+        );
+        for declared in [
+            "impl<'a> __rawr_inherent__Stack<'a> for Stack<'a> {",
+            "pub trait __rawr_inherent__Stack<'a> {",
+            "    fn new(item: impl Stacked + 'a) -> Self;",
+        ] {
+            assert!(generic.contains(declared), "{declared}:\n{generic}");
+        }
+        assert!(!generic.contains("__rawr_inherent__Plate"), "{generic}");
+    }
+
     /// Each inherent impl of a type that gives generic methods is a trait
     /// of its own, as two `impl Tally` blocks are, so the two never clash.
     #[test]

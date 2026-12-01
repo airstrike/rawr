@@ -640,13 +640,15 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Gener
         }
         // Generic types and every impl of a generic type or with
         // parameters stay native, instantiated per program (D629). Only an
-        // inherent impl of a concrete type gives its generic methods.
-        let concrete = !header.iter().any(|(token, _)| {
-            matches!(token, Token::Ident("for", _)) || *token == Token::Punct(b'<')
-        });
-        if item.keyword != "impl" || item.generic || !concrete || item.header.end >= item.end {
+        // inherent impl of a concrete type gives its generic methods. A
+        // lifetime is no parameter rustc instantiates, so `impl<'a>
+        // Stack<'a>` is of a concrete type too.
+        if item.keyword != "impl" || item.generic || item.header.end >= item.end {
             continue;
         }
+        let Some(lifetimes) = Lifetimes::of_inherent(text, header) else {
+            continue;
+        };
         let body = &tokens[item.header.end + 1..item.end];
         // A generic method the program reaches by no name stays native, as
         // iced's `Tag::of<T>`, whose body makes a `TypeId`.
@@ -660,7 +662,7 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Gener
         if methods.is_empty() {
             continue;
         }
-        let Some(owner) = header
+        let Some(owner) = header[lifetimes.after..]
             .iter()
             .take_while(|(token, _)| *token != Token::Punct(b'<'))
             .filter_map(|(token, _)| match token {
@@ -677,10 +679,11 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Gener
         let trait_name = super::crate_source::inherent(owner, *earlier);
         *earlier += 1;
         let header_bytes = item.bytes.start..tokens[item.header.end].1 + 1;
-        let owner_text = text[tokens[item.header.start].1..tokens[item.header.end].1].trim();
+        let owner_text = text[header[lifetimes.after].1..tokens[item.header.end].1].trim();
+        let parameters = lifetimes.list();
         generic.replaced.push((
             header_bytes.clone(),
-            format!("impl {trait_name} for {owner_text} {{"),
+            format!("impl{parameters} {trait_name}{parameters} for {owner_text} {{"),
         ));
         generic.kept.push(header_bytes);
         let mut signatures = String::new();
@@ -711,9 +714,9 @@ pub(crate) fn generic_items(text: &str, reached: &dyn Fn(&str) -> bool) -> Gener
         generic
             .kept
             .push(tokens[item.end].1..tokens[item.end].1 + 1);
-        generic
-            .declared
-            .push_str(&format!("\npub trait {trait_name} {{\n{signatures}}}\n"));
+        generic.declared.push_str(&format!(
+            "\npub trait {trait_name}{parameters} {{\n{signatures}}}\n"
+        ));
     }
     generic
 }
@@ -970,6 +973,71 @@ fn restricted_end(text: &str, at: usize) -> usize {
         return after + (rest.len() - trimmed.len()) + close + 1;
     }
     after
+}
+
+/// The lifetimes an inherent impl declares, as `impl<'a> Stack<'a>`
+/// declares `'a`, and where its header goes on past them.
+struct Lifetimes<'t> {
+    names: Vec<&'t str>,
+    /// The index of the header's first token past the impl's own list.
+    after: usize,
+}
+
+impl<'t> Lifetimes<'t> {
+    /// Those of the inherent impl whose header in `text` is `header`:
+    /// rustc instantiates no lifetime, so the impl is of a concrete type.
+    /// `None` for a trait's impl, or a header that names a type between
+    /// angle brackets, a type parameter's or an argument's, as `impl<T>
+    /// Wrapper<T>` and `impl Wrapper<u8>` do.
+    fn of_inherent(text: &str, header: &[(Token<'t>, usize)]) -> Option<Self> {
+        let lifetime = |at: usize| {
+            at.checked_sub(1)
+                .is_some_and(|before| text.as_bytes()[before] == b'\'')
+        };
+        let mut depth = 0_usize;
+        for (token, at) in header {
+            match token {
+                Token::Ident("for", _) => return None,
+                Token::Punct(b'<') => depth += 1,
+                Token::Punct(b'>') => depth = depth.saturating_sub(1),
+                Token::Ident(..) if depth > 0 && !lifetime(*at) => return None,
+                _ => {}
+            }
+        }
+        let after = match header.first() {
+            Some((Token::Punct(b'<'), _)) => {
+                header
+                    .iter()
+                    .position(|(token, _)| *token == Token::Punct(b'>'))?
+                    + 1
+            }
+            _ => 0,
+        };
+        let mut names = Vec::new();
+        for (token, at) in &header[..after] {
+            if let Token::Ident(name, _) = token
+                && lifetime(*at)
+                && !names.contains(name)
+            {
+                names.push(*name);
+            }
+        }
+        Some(Self { names, after })
+    }
+
+    /// The list as a trait's parameters and its arguments both write it,
+    /// `<'a, 'b>`, or nothing for none.
+    fn list(&self) -> String {
+        if self.names.is_empty() {
+            return String::new();
+        }
+        let names = self
+            .names
+            .iter()
+            .map(|name| format!("'{name}"))
+            .collect::<Vec<_>>();
+        format!("<{}>", names.join(", "))
+    }
 }
 
 /// One module-level item as [`generic_items`] reads it.
