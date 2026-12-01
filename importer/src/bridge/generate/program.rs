@@ -28,7 +28,7 @@ pub(super) struct Program {
     /// The names the runner's sources reach them by: their dependency keys
     /// and the `__rawr_crate_..` segments of hidden ones.
     crates: BTreeSet<String>,
-    /// The script types' proxies, as `crate::<path>`.
+    /// The script types' proxies and the class, as `crate::<path>`.
     proxies: Vec<String>,
     /// The items found to name the program, by name.
     named: BTreeSet<String>,
@@ -94,7 +94,13 @@ impl Program {
         Some(Self {
             packages,
             crates,
-            proxies: proxies.map(|path| format!("crate::{path}")).collect(),
+            // The class every proxy is (D1125.1), which the program's part
+            // declares with them: an adapter that names it names the
+            // program, as one that names a proxy does.
+            proxies: proxies
+                .map(|path| format!("crate::{path}"))
+                .chain([super::CLASS.to_owned(), CLASS_OF.to_owned()])
+                .collect(),
             named: BTreeSet::new(),
         })
     }
@@ -189,6 +195,10 @@ pub(super) fn identifiers(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Whether `text` holds `path` ending where a path segment does.
+/// The trait that maps a generic program type's arguments to the class
+/// (`CLASS_SOURCE`), as the program's part declares it.
+const CLASS_OF: &str = "crate::__RawrClassOf";
+
 fn spells(text: &str, path: &str) -> bool {
     text.match_indices(path).any(|(at, _)| {
         text[at + path.len()..]
@@ -253,5 +263,9 @@ mod tests {
         assert_eq!(program.sort(&groups), [false, true, true, true, false]);
         assert!(program.names("adapter(NativePlace0)"));
         assert!(!program.names("adapter(ui::Column)"));
+        // The class the program's part declares, as an adapter of a
+        // crate's callable that gives a program type names it.
+        assert!(program.names("take_native::<Box<dyn Fn(u32) -> crate::__RawrClass>>"));
+        assert!(program.names("<(T0,) as crate::__RawrClassOf>::Class"));
     }
 }
