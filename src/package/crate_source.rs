@@ -528,6 +528,8 @@ const TESTED: &str = "__rawr_is__";
 const TAKEN: &str = "__rawr_take__";
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 const DISCRIMINANT: &str = "__rawr_discriminant__";
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const FIELDS_MUT: &str = "__rawr_fields_mut__";
 
 /// The method of a private enum's wrapper that reads its discriminant,
 /// `fn(&self) -> usize`, the index of its variant among `variants`, in
@@ -550,6 +552,14 @@ pub(crate) fn tested(variant: &str) -> String {
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn variant_field(variant: &str, field: &str, mutable: bool) -> String {
     self::field(&format!("{variant}__{field}"), mutable)
+}
+
+/// The method of a private enum's wrapper that lends each field of its
+/// variant `variant` mutably at once, `fn(&mut self) -> Option<(&mut
+/// Field, ..)>`, disjoint places of one borrow (D1144.2).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn variant_fields_mut(variant: &str) -> String {
+    format!("{FIELDS_MUT}{variant}")
 }
 
 /// The method of a private enum's wrapper that consumes it at its variant

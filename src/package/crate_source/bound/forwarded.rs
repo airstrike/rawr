@@ -685,6 +685,7 @@ fn variants(
             crate::package::crate_source::tested(variant.name),
         );
         let fields = variant.fields();
+        // Each field's projection, `None` at another variant (D1144.2).
         for (key, ty) in &fields {
             for mutable in [false, true] {
                 let (borrow, reference) = if mutable {
@@ -697,10 +698,38 @@ fn variants(
                 };
                 let _ = writeln!(
                     methods,
-                    "{cfgs}pub fn {}({borrow}self) -> {borrow}{ty} {{ match {reference} {{ {built} {{ {key}: field, .. }} => {lent}, _ => unreachable!() }} }}",
+                    "{cfgs}pub fn {}({borrow}self) -> Option<{borrow}{ty}> {{ match {reference} {{ {built} {{ {key}: field, .. }} => Some({lent}), _ => None }} }}",
                     crate::package::crate_source::variant_field(variant.name, key, mutable),
                 );
             }
+        }
+        // The variant's fields lent mutably together, as disjoint places
+        // of one borrow, which separate projections can't lend at once
+        // (D1144.2).
+        let lent = fields
+            .iter()
+            .enumerate()
+            .map(|(index, (_, ty))| private.output(&format!("__a{index}"), &format!("&mut {ty}")))
+            .collect::<Option<Vec<_>>>();
+        if fields.len() > 1
+            && let Some(lent) = lent
+        {
+            let _ = writeln!(
+                methods,
+                "{cfgs}pub fn {}(&mut self) -> Option<({})> {{ match &mut self.0 {{ {built} {{ {} }} => Some(({})), _ => None }} }}",
+                crate::package::crate_source::variant_fields_mut(variant.name),
+                fields
+                    .iter()
+                    .map(|(_, ty)| format!("&mut {ty},"))
+                    .collect::<String>(),
+                fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (key, _))| format!("{key}: __a{index}"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                lent.iter().map(|value| format!("{value},")).collect::<String>(),
+            );
         }
         if !drops && !fields.is_empty() {
             let mut outputs = Vec::new();

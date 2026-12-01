@@ -101,7 +101,7 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
 #[test]
 fn a_private_enum_a_public_type_holds_gains_its_structural_surface() {
     let text = "pub struct Handle { internal: Internal }\n\
-                enum Internal { Manual(Flag), #[default] Idle, Shared { flag: Arc<Flag> }, Looped(Box<Self>) }\n\
+                enum Internal { Manual(Flag), #[default] Idle, Shared { flag: Arc<Flag> }, Looped(Box<Self>), Pair(u8, Flag) }\n\
                 pub struct Kept { dropped: Dropped }\n\
                 enum Dropped { One(u8) }\n\
                 impl Drop for Dropped { fn drop(&mut self) {} }\n\
@@ -113,14 +113,15 @@ fn a_private_enum_a_public_type_holds_gains_its_structural_surface() {
         "pub fn Internal__Manual(__a0: Flag) -> Internal { Internal(super::Internal::Manual(__a0)) }",
         "pub const Internal__Idle: Internal = Internal(super::Internal::Idle);",
         "pub fn __rawr_is__Manual(&self) -> bool { matches!(self.0, super::Internal::Manual { .. }) }",
-        "pub fn __rawr_field__Manual__0(&self) -> &Flag { match &self.0 { super::Internal::Manual { 0: field, .. } => field, _ => unreachable!() } }",
-        "pub fn __rawr_field_mut__Shared__flag(&mut self) -> &mut Arc<Flag> { match &mut self.0 { super::Internal::Shared { flag: field, .. } => field, _ => unreachable!() } }",
+        "pub fn __rawr_field__Manual__0(&self) -> Option<&Flag> { match &self.0 { super::Internal::Manual { 0: field, .. } => Some(field), _ => None } }",
+        "pub fn __rawr_field_mut__Shared__flag(&mut self) -> Option<&mut Arc<Flag>> { match &mut self.0 { super::Internal::Shared { flag: field, .. } => Some(field), _ => None } }",
         "pub fn __rawr_take__Manual(self) -> (Flag,) { match self.0 { super::Internal::Manual { 0: __a0 } => (__a0,), _ => unreachable!() } }",
         "#[repr(transparent)]\npub struct Internal(super::Internal);",
         "pub fn __rawr_field__internal(&self) -> &Internal { Internal::__rawr_of(&self.internal) }",
         "pub fn Dropped__One(__a0: u8) -> Dropped { Dropped(super::Dropped::One(__a0)) }",
         "pub fn __rawr_is__One(&self) -> bool",
-        "pub fn __rawr_discriminant__Manual__Idle__Shared__Looped(&self) -> usize { match &self.0 { super::Internal::Manual { .. } => 0, super::Internal::Idle { .. } => 1, super::Internal::Shared { .. } => 2, super::Internal::Looped { .. } => 3 } }",
+        "pub fn __rawr_discriminant__Manual__Idle__Shared__Looped__Pair(&self) -> usize { match &self.0 { super::Internal::Manual { .. } => 0, super::Internal::Idle { .. } => 1, super::Internal::Shared { .. } => 2, super::Internal::Looped { .. } => 3, super::Internal::Pair { .. } => 4 } }",
+        "pub fn __rawr_fields_mut__Pair(&mut self) -> Option<(&mut u8,&mut Flag,)> { match &mut self.0 { super::Internal::Pair { 0: __a0, 1: __a1 } => Some((__a0,__a1,)), _ => None } }",
     ] {
         assert!(generated.contains(expected), "{expected}\n{file}");
     }
