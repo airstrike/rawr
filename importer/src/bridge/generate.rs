@@ -20568,6 +20568,12 @@ impl<'a> Crossed<'a> {
         ty: &convert::Type,
         kind: impl Fn(&crate::surface::instance::Slot) -> bool,
     ) -> Option<&'a crate::classify::representability::callable::Call> {
+        // A borrow of the parameter, as the `&self` of a trait's method
+        // over a callable `Self` takes the function that fills it.
+        let ty = match ty {
+            convert::Type::Borrowed { ty, .. } => &**ty,
+            ty => ty,
+        };
         let convert::Type::Parameter(parameter) = ty else {
             return None;
         };
@@ -21185,6 +21191,16 @@ fn render_function_arguments(
                         substitutions,
                         output,
                     )?;
+                    // A borrow of a script closure, as the `&self` of a
+                    // trait's method over a callable `Self` takes it.
+                    if let convert::Type::Borrowed { mutable, .. } = ty {
+                        let borrow = if *mutable { "&mut " } else { "&" };
+                        writeln!(
+                            output,
+                            "    #[allow(unused_mut)]\n    let mut argument_{position} = argument_{position};\n    let argument_{position} = {borrow}argument_{position};"
+                        )
+                        .map_err(request::unwritable)?;
+                    }
                 } else if let Some(call) = call.filter(|call| optional_callable(ty, call)) {
                     render_take_optional_callable(
                         position,
@@ -21271,9 +21287,14 @@ fn function_argument_list(
             | (_, false, true) => {
                 return Err(request::drift("generated static operand position"));
             }
-            // A script function, as a slot (D594).
+            // A script function, as a slot (D594), or a borrow of one.
             _ if crossed.slot_at(position, ty).is_some() => {
-                write!(output, "slot_{position}").map_err(request::unwritable)?;
+                let borrow = match ty {
+                    convert::Type::Borrowed { mutable: true, .. } => "&mut ",
+                    convert::Type::Borrowed { .. } => "&",
+                    _ => "",
+                };
+                write!(output, "{borrow}slot_{position}").map_err(request::unwritable)?;
             }
             // A script closure, made a Rust closure (D513.7 b), or an
             // `Option` of one.

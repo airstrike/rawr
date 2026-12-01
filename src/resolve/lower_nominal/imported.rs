@@ -1535,6 +1535,7 @@ fn select_templates(
     templates: &BTreeSet<crate::item::Key>,
     allocation: &mut dyn crate::host::ImportAllocation,
     ahead: &mut Vec<ImportedUse>,
+    misses: &mut Vec<(crate::program::source::Id, Error)>,
 ) -> Vec<(crate::item::Key, crate::resolve::Selections)> {
     let mut selected = Vec::new();
     for key in templates {
@@ -1597,6 +1598,11 @@ fn select_templates(
                     .expect_output(definition.output.as_ref())
                     .and_then(|()| parser.parse_function_body(definition));
                 ahead.append(&mut parser.all_native_uses());
+                misses.extend(
+                    std::mem::take(&mut parser.bound_misses)
+                        .into_iter()
+                        .map(|miss| (source, miss)),
+                );
                 std::mem::take(&mut parser.selections)
             }
             (None, Some(definition)) => {
@@ -1623,6 +1629,11 @@ fn select_templates(
                             .expect_output(Some(definition.output()))
                             .and_then(|()| parser.parse_method_body(definition));
                         ahead.append(&mut parser.all_native_uses());
+                        misses.extend(
+                            std::mem::take(&mut parser.bound_misses)
+                                .into_iter()
+                                .map(|miss| (source, miss)),
+                        );
                         std::mem::take(&mut parser.selections)
                     }
                     Err(_) => Vec::new(),
@@ -1923,8 +1934,24 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
             readings.begin(program, &models);
         }
         let mut ahead = Vec::new();
-        let selections =
-            select_templates(engine, program, &models, &templates, allocation, &mut ahead);
+        let mut misses = Vec::new();
+        let selections = select_templates(
+            engine,
+            program,
+            &models,
+            &templates,
+            allocation,
+            &mut ahead,
+            &mut misses,
+        );
+        // A bound's crate trait method the facade doesn't hold yet is
+        // asked of the crate before any instance calls it (D1127.3).
+        let mut misses = misses.into_iter();
+        if let Some((source, miss)) = misses.next() {
+            let mut failure = LoweringFailure::asked(source, miss.into());
+            failure.keep(misses.map(|(_, miss)| miss));
+            return Err(crate::resolve::ImportedFailure::Lowering(failure));
+        }
         program.instances.selections.extend(selections);
         program.instances.ahead.append(&mut ahead);
         // Each call, by the body that makes it: the template and its types.

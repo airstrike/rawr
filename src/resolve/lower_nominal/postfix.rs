@@ -720,7 +720,11 @@ impl<'a> Parser<'a> {
             // `Message::Changed.with(id)`: a method of a crate's trait in
             // scope on a function or closure, which the trait's blanket
             // impl over `Fn(..)` gives it, called as the trait's method
-            // over its `Self` (`surface::member`), as rustc selects it.
+            // over its `Self` (`surface::member`), as rustc selects it. A
+            // generic body's bound that selected the trait for the call
+            // (`seed_selections`) selects it at the instance's function, in
+            // scope or not, as `update.update(..)` of `update: impl
+            // UpdateFn<S, M>`.
             #[cfg(feature = "rust-import")]
             if matches!(self.peek(), Token::LeftParen | Token::Unit)
                 && matches!(
@@ -731,7 +735,9 @@ impl<'a> Parser<'a> {
                         | Ty::Callable { .. }
                         | Ty::ImportedFunctionItem { .. }
                 )
-                && let paths = self.scoped_trait_members(&member)
+                && let paths = self
+                    .spliced_trait_member(&member, member_span)
+                    .map_or_else(|| self.scoped_trait_members(&member), |path| vec![path])
                 && let Some(path) = paths.first()
             {
                 // Each trait's method is a candidate, as `Function::with`
@@ -749,7 +755,9 @@ impl<'a> Parser<'a> {
                     .collect::<Vec<_>>();
                 let owner = self.models.item_owner(path).cloned();
                 let start = value.span.start();
-                let (arguments, end) = self.parse_call_arguments("trait method arguments")?;
+                // `update.update(&mut state, message)` of iced's `UpdateFn`
+                // lends its `&mut` arguments, as any call does.
+                let (arguments, end) = self.parse_borrowing_arguments("trait method arguments")?;
                 // A `fn` pointer, as a tuple variant's constructor is as a
                 // value, is `Fn` through the closure that calls it.
                 if let Ty::Fn { inputs, .. } = self.inference.resolve(&value.ty) {
@@ -1289,6 +1297,27 @@ impl<'a> Parser<'a> {
                 // A crate-bounded template's generic read (D629) calls a
                 // method of the parameter's crate-trait bound through the
                 // trait, and keeps the trait it selects for the instances.
+                // A bound's one crate trait whose method over its `Self` the
+                // facade doesn't hold yet misses it, so the next round
+                // demands it (D1127.3), as `update.update(..)` of `update:
+                // impl UpdateFn<S, M>` asks `UpdateFn::update`.
+                #[cfg(feature = "rust-import")]
+                if self.selecting
+                    && matches!(self.peek(), Token::LeftParen | Token::Unit)
+                    && self
+                        .bound_trait_function(&bounded, &member, member_span)?
+                        .is_none()
+                    && self.crate_bound_trait(&bounded, &member).is_none()
+                    && let [trait_path] = self.crate_bound_traits(&bounded).as_slice()
+                {
+                    let miss = Error::UnknownMember {
+                        owner: trait_path.clone(),
+                        member: member.clone(),
+                        reference: member_span,
+                    };
+                    self.bound_misses.push(miss.clone());
+                    return Err(miss);
+                }
                 #[cfg(feature = "rust-import")]
                 if self.selecting
                     && matches!(self.peek(), Token::LeftParen | Token::Unit)

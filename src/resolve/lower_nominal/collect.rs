@@ -1026,6 +1026,16 @@ impl<'a> Parser<'a> {
         arguments: impl Iterator<Item = Ty>,
     ) -> Box<[rawr_import::surface::instance::Slot]> {
         let crossing = item.signature().crossing();
+        // A parameter's callable, or a borrow of one, as the `&self` of a
+        // trait's method over a callable `Self` takes the function that
+        // fills it (`UpdateFn::update` of a blanket impl over `Fn`).
+        let callable = |shape: &crate::host::type_ref::Shape| match shape {
+            crate::host::type_ref::Shape::Reference { target, .. } => matches!(
+                target.shape(),
+                crate::host::type_ref::Shape::Callable { .. }
+            ),
+            shape => matches!(shape, crate::host::type_ref::Shape::Callable { .. }),
+        };
         // An item of one callable parameter takes a closure that captures
         // in its one closure class; one of several, as iced's `Task::sip`,
         // in a slot of its own kind at each parameter, as the classifier
@@ -1034,12 +1044,7 @@ impl<'a> Parser<'a> {
             .signature()
             .parameters()
             .iter()
-            .filter(|parameter| {
-                matches!(
-                    parameter.shape(),
-                    crate::host::type_ref::Shape::Callable { .. }
-                )
-            })
+            .filter(|parameter| callable(parameter.shape()))
             .count()
             > 1;
         arguments
@@ -1047,17 +1052,16 @@ impl<'a> Parser<'a> {
             .filter_map(|(position, ty)| {
                 // A crate's own callable value fills the parameter as
                 // itself, boxed (`Slot::native`).
+                let ty = match self.inference.resolve(&ty) {
+                    Ty::Reference { target, .. } => *target,
+                    ty => ty,
+                };
                 if self.native_callable(&ty).is_some()
                     && item
                         .signature()
                         .parameters()
                         .get(position)
-                        .is_some_and(|parameter| {
-                            matches!(
-                                parameter.shape(),
-                                crate::host::type_ref::Shape::Callable { .. }
-                            )
-                        })
+                        .is_some_and(|parameter| callable(parameter.shape()))
                 {
                     return Some(rawr_import::surface::instance::Slot::native(
                         u32::try_from(position).unwrap_or(u32::MAX),
@@ -1078,7 +1082,20 @@ impl<'a> Parser<'a> {
                     .iter()
                     .find(|closure| closure.key == *function.key())
                     .is_some_and(|closure| !closure.captures.is_empty());
-                if captures && !several {
+                // A borrowed callable, as the `&self` of a trait's method
+                // over a callable `Self`, is no closure class's: one that
+                // captures takes a slot of its own kind.
+                let borrowed =
+                    item.signature()
+                        .parameters()
+                        .get(position)
+                        .is_some_and(|parameter| {
+                            matches!(
+                                parameter.shape(),
+                                crate::host::type_ref::Shape::Reference { .. }
+                            )
+                        });
+                if captures && !several && !borrowed {
                     return None;
                 }
                 let position = u32::try_from(position).unwrap_or(u32::MAX);

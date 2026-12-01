@@ -518,6 +518,7 @@ impl crate::Engine {
                 for unknown in &unknowns {
                     misses.extend(hidden_member_misses(contract, unknown));
                 }
+                let asked = failure.asks_first();
                 let (evidence, mut error) = failure.into_parts();
                 // rustc expands a crate macro's call first, with every
                 // other the pass found, and checking again reads their
@@ -594,9 +595,13 @@ impl crate::Engine {
                     _ => None,
                 };
                 said_misses("lowering", demand.iter().chain(&misses));
+                // A generic read's miss of a bound's crate trait method is
+                // asked of the crate before the body's natives run from
+                // source (D1127.3): once asked, the read finds it.
                 #[cfg(not(target_arch = "wasm32"))]
                 if let (Some(crate_program), crate::ParseErrorType::Resolution(resolution)) =
                     (&crate_program, error.err_type())
+                    && !(asked && demand.is_some())
                 {
                     let source = match &evidence {
                         crate::resolve::LoweringEvidence::Original(source)
@@ -5336,14 +5341,18 @@ fn writes_declared(
         .iter()
         .filter(|parameter| parameter.kind() == Kind::Callable)
         .all(|parameter| calls().any(|call| call.parameter() == parameter.index()));
-    // An input a closure fills, or an `Option` of the one Rawr makes, is
-    // written as the closure's type (`callable_signature`).
+    // An input a closure fills, a borrow of one, or an `Option` of the one
+    // Rawr makes, is written as the closure's type (`callable_signature`):
+    // a trait's `&self` method over a callable `Self` borrows the function
+    // that fills it, as `UpdateFn::update` of a blanket impl over `Fn`.
     let closure = |input: &Type| {
-        calls().any(|filled| *input == Type::Parameter(filled.parameter()))
-            || call.is_some_and(|call| {
-                matches!(input, Type::Option(inner) | Type::Borrowed { ty: inner, .. }
-                    if **inner == Type::Parameter(call.parameter()))
-            })
+        calls().any(|filled| match input {
+            Type::Borrowed { ty, .. } => **ty == Type::Parameter(filled.parameter()),
+            input => *input == Type::Parameter(filled.parameter()),
+        }) || call.is_some_and(|call| {
+            matches!(input, Type::Option(inner)
+                if **inner == Type::Parameter(call.parameter()))
+        })
     };
     filled
         && signature
@@ -6116,15 +6125,19 @@ fn callable_signature(
                 if **inner == representability::convert::Type::Parameter(call.parameter()))
         });
         // A borrow of the closure, as a borrowed callable's object is read
-        // (`&mut dyn FnMut(..)` of iced's `Operation::traverse`).
-        let borrowed = call.and_then(|call| match input {
-            representability::convert::Type::Borrowed { mutable, ty }
-                if **ty == representability::convert::Type::Parameter(call.parameter()) =>
-            {
-                Some((call, *mutable))
-            }
-            _ => None,
-        });
+        // (`&mut dyn FnMut(..)` of iced's `Operation::traverse`), or of the
+        // function a trait's `&self` method over a callable `Self` takes.
+        let borrowed = call
+            .into_iter()
+            .chain(crossings)
+            .find_map(|call| match input {
+                representability::convert::Type::Borrowed { mutable, ty }
+                    if **ty == representability::convert::Type::Parameter(call.parameter()) =>
+                {
+                    Some((call, *mutable))
+                }
+                _ => None,
+            });
         if let Some(call) = found {
             builder.try_parameter(closure(call, allocation)?)?;
         } else if let Some((call, mutable)) = borrowed {

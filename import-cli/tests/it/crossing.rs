@@ -4578,23 +4578,17 @@ fn a_blanket_extension_traits_method_runs_on_a_native_trait_object() {
 /// the crate's trait, where it failed E0405 `cannot find trait UpdateFn`.
 /// The child's own `use crate::tint;` names the root's child the same way,
 /// in a struct field's type, as iced's `Application` holds its
-/// `window::Settings`, where it failed E0433 `tint`.
+/// `window::Settings`, where it failed E0433 `tint`. It runs: the body's
+/// `update.update(&mut folded.state, message)` calls the trait's method
+/// through its blanket impl over `Fn` on the program's function, as
+/// iced's `Instance::update` does, which had no runtime binding. The
+/// output is `cargo run`'s.
 #[test]
 fn a_crate_generic_fns_impl_argument_names_a_child_modules_trait_by_its_path() {
     let root = lane(Some("reduced.rs"));
-    let run = crate::support::rawr_import()
-        .arg("check")
-        .arg(&*root)
-        .current_dir(&*root)
-        .env_remove("CARGO_TARGET_DIR")
-        .env_remove("RUSTFLAGS")
-        .env_remove("RAWR_VERBOSE")
-        .env("RAWR_HOME", crate::support::runtime_home())
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&run.stderr);
-    assert!(run.status.success(), "{stderr}");
-    assert_eq!(cargo_printed(&root).trim_end(), "total 7, seen [\"one\"]");
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "total 7, seen [\"one\"]");
 }
 
 /// A crate's private enum that a native type holds in a field keeps its
