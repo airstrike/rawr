@@ -15,7 +15,7 @@ fn met(paths: &[(&str, Namespace)]) -> Vec<String> {
         .join(format!("rawr-fetch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).unwrap();
-    for part in ["Cargo.toml", "events", "parts"] {
+    for part in ["Cargo.toml", "events", "parts", "relay"] {
         copy(&source.join(part), &root.join(part));
     }
     let main = "fn main() {}\n";

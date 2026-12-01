@@ -13,7 +13,7 @@ fn fixture(name: &str, main: &str) -> PathBuf {
         .join(format!("rawr-reach-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
-    for part in ["Cargo.toml", "events", "parts"] {
+    for part in ["Cargo.toml", "events", "parts", "relay"] {
         copy(&source.join(part), &root.join(part));
     }
     std::fs::create_dir_all(root.join("src")).unwrap();

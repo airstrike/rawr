@@ -48,7 +48,7 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
         .join(format!("rawr-interpreted-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).unwrap();
-    for part in ["Cargo.toml", "events", "parts"] {
+    for part in ["Cargo.toml", "events", "parts", "relay"] {
         copy(&source.join(part), &root.join(part));
     }
     let main = std::fs::read_to_string(source.join("variants/tinted_shaded.rs")).unwrap();
