@@ -232,3 +232,47 @@ fn capture_and_lowering_allocation_refusals_precede_native_miss_classification()
     let missed = Output::transform_plain(&engine, &snapshot, &mut enough, None);
     assert!(matches!(missed, Err(Error::NativeMiss(_))));
 }
+
+/// An unresolved `use` of a declared crate's path at which the retained
+/// facades hold nothing is the runner's miss wherever it is reported, as a
+/// crate macro's expansion reports `use iced::widget::container` at the
+/// macro's call: preparation answers it. A path through a crate item stays
+/// the program's error.
+#[test]
+fn an_unheld_crate_import_reported_anywhere_requests_preparation() {
+    let engine = compiler();
+    let snapshot = native_snapshot("use native::new_function; pub fn sample() {}");
+    let graph = package::Graph::load_snapshot(
+        &engine,
+        &snapshot,
+        &mut crate::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let native =
+        resolve::native::Capture::from_graph(&graph, &mut host::TestImportAllocation::default())
+            .unwrap();
+    let source = crate::program::source::Id::from_index(0);
+    let import = |path: &str| resolve::Error::UnknownImport {
+        path: path.into(),
+        reference: crate::Span::new(crate::Position::new(9, 3), crate::Position::new(9, 9)),
+        missing: resolve::Unresolved::Path,
+    };
+    assert!(super::unheld_import(
+        &native,
+        &engine.host_registry,
+        source,
+        &import("native::new_function")
+    ));
+    assert!(!super::unheld_import(
+        &native,
+        &engine.host_registry,
+        source,
+        &import("native::echo::missing")
+    ));
+    assert!(!super::unheld_import(
+        &native,
+        &engine.host_registry,
+        source,
+        &import("undeclared::new_function")
+    ));
+}

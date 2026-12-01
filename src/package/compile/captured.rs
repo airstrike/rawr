@@ -132,6 +132,27 @@ impl Output {
     }
 }
 
+/// Whether `error` is an unresolved `use` of a path into a crate the
+/// package declares, at which the retained facades hold nothing, as `use
+/// iced::widget::container` that a save adds back after the running build
+/// was prepared without it: the build's miss, which preparation answers,
+/// wherever the use is reported, as in a crate macro's expansion that
+/// names the imported name.
+fn unheld_import(
+    native: &resolve::native::Capture,
+    host: &host::Registry,
+    source: crate::program::source::Id,
+    error: &resolve::Error,
+) -> bool {
+    match error {
+        resolve::Error::UnknownImport { path, .. } => native.at(source).missing_binding(host, path),
+        resolve::Error::UnknownImports { imports } => imports
+            .iter()
+            .any(|import| unheld_import(native, host, source, import)),
+        _ => false,
+    }
+}
+
 /// What one compile against the retained native surface lowered, and what
 /// `read` took of its package graph first.
 struct Lowered<T> {
@@ -188,6 +209,11 @@ fn lower<A: host::ImportAllocation, T>(
                 resolve::Error::ExpansionRequired { .. }
                     | resolve::Error::MacroExpansionRequired { .. }
             ) || native.matches(
+                crate::program::source::Id::from_index(failure.primary.index()),
+                &failure.error,
+            ) || unheld_import(
+                &native,
+                &engine.host_registry,
                 crate::program::source::Id::from_index(failure.primary.index()),
                 &failure.error,
             );
@@ -256,7 +282,11 @@ fn lower<A: host::ImportAllocation, T>(
                 (
                     resolve::LoweringEvidence::Original(source),
                     crate::ParseErrorType::Resolution(error),
-                ) => native.matches(*source, error) || settled(source.index(), error),
+                ) => {
+                    native.matches(*source, error)
+                        || unheld_import(&native, &engine.host_registry, *source, error)
+                        || settled(source.index(), error)
+                }
                 _ => false,
             };
             let error = package::Error::compilation(sources.clone(), evidence, error);
