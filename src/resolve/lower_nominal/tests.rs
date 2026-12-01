@@ -666,6 +666,60 @@ fn a_crate_traits_projection_of_a_builtin_type_is_its_impls_value() {
     }
 }
 
+/// A parameter's associated type through a crate trait's supertraits, as
+/// rustc elaborates its bound: `S::Item` of `S: Core` with `trait Core:
+/// Future + Sip` is `Sip`'s, and `<S as Future>::Output` is std's, as
+/// sipper's `Core` gives them to iced's `Task::sip`.
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_crate_traits_supertrait_gives_a_parameters_associated_type() {
+    let mut builder = facade::Builder::new("imported", facade::Abi::new(1).unwrap()).unwrap();
+    builder
+        .trait_header(
+            "Sip",
+            [0x51; 32],
+            Box::default(),
+            Box::default(),
+            None,
+            None,
+            Box::from(["Item".into()]),
+            Box::default(),
+        )
+        .unwrap()
+        .trait_header(
+            "Core",
+            [0x52; 32],
+            Box::default(),
+            Box::default(),
+            None,
+            None,
+            Box::default(),
+            Box::from(["core::future::Future".into(), "imported::Sip".into()]),
+        )
+        .unwrap();
+    let mut allocation = host::TestImportAllocation::default();
+    let (facade, _) = builder
+        .finish_imported(Box::default(), &mut allocation)
+        .unwrap();
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(facade)
+        .expect("the facade installs");
+    for source in [
+        "fn take<S: imported::Core>(sipper: S, f: impl Fn(S::Item)) -> i64 { 0 } 0",
+        "fn take<S: imported::Core>(sipper: S, f: impl Fn(<S as std::future::Future>::Output)) \
+         -> i64 { 0 } 0",
+    ] {
+        let program = imported_program(&engine, source);
+        let found = symbolic_imported(&engine, &program);
+        assert!(
+            found.is_ok(),
+            "{source}: {:?}",
+            found.err().map(|failure| failure.into_error().to_string())
+        );
+    }
+}
+
 #[cfg(feature = "rust-import")]
 #[test]
 fn imported_structure_and_receiver_failures_keep_rawr_positions() {

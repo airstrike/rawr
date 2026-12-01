@@ -147,6 +147,29 @@ pub(crate) fn by_path(segments: &[&str]) -> Option<&'static str> {
     }
 }
 
+/// The name the program's items know the std trait at `path` by, as
+/// rustc prints a crate trait's supertrait (`core::future::Future`), when
+/// `path` names a stable std trait. It records no write: the program
+/// names the crate trait, not this one.
+#[cfg(feature = "rust-import")]
+pub(crate) fn printed(path: &str) -> Option<&'static str> {
+    let segments = path.split("::").collect::<Vec<_>>();
+    if !segments
+        .first()
+        .is_some_and(|root| std_table::is_root(root))
+    {
+        return None;
+    }
+    match std_table::resolve(&segments, Namespace::Type) {
+        Ok(std_table::Resolved::Path(path))
+            if path.kind == "trait" && path.stability == Stability::Stable =>
+        {
+            Some(known(path.definition))
+        }
+        _ => None,
+    }
+}
+
 /// A std trait's definition and the provided functions its declaration
 /// carries.
 type Key = (&'static str, Vec<&'static str>);
@@ -777,6 +800,16 @@ pub(crate) fn declarations(
     let generics = |generics: &[item::Generic], named: &mut Vec<crate::ImmutableString>| {
         for generic in generics {
             named.extend(generic.traits.iter().map(|name| name.text.clone()));
+            // A crate trait's std supertraits, as `Future` of sipper's
+            // `Core`, whose associated types a projection of the
+            // parameter names.
+            named.extend(
+                generic
+                    .native_traits
+                    .iter()
+                    .flat_map(|path| super::crate_trait_supertraits(host, path))
+                    .filter(|name| printed_known(name)),
+            );
         }
     };
     let signature = |function: &item::Function, named: &mut Vec<crate::ImmutableString>| {
@@ -886,6 +919,11 @@ fn objects(ty: &super::type_ref::Type, named: &mut Vec<crate::ImmutableString>) 
         }
         Type::Reference { target, .. } => objects(target, named),
         Type::Path(path) => {
+            // `<S as std::future::Future>::Output`: the trait it writes.
+            if let super::type_ref::Target::Projection(base, written) = &path.target {
+                named.extend(written.iter().cloned());
+                objects(base, named);
+            }
             for argument in path.arguments.iter() {
                 if let Argument::Type(ty) = argument {
                     objects(ty, named);
@@ -893,6 +931,11 @@ fn objects(ty: &super::type_ref::Type, named: &mut Vec<crate::ImmutableString>) 
             }
         }
     }
+}
+
+/// Whether `name` is the name a std trait is known by ([`known`]).
+fn printed_known(name: &str) -> bool {
+    anywhere(name).is_some_and(|definition| known(definition) == name)
 }
 
 /// Whether the std trait `definition` has a stable function `name`, as

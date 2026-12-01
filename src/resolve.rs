@@ -5315,6 +5315,44 @@ fn resolve_projections(
             .entry(name.clone())
             .or_insert_with(|| associated(std_trait));
     }
+    // Each program trait's supertraits, as it writes them.
+    let supertraits: BTreeMap<ImmutableString, Vec<ImmutableString>> = items
+        .iter()
+        .filter_map(|shell| match &shell.kind {
+            item::Kind::Trait(declared) => Some((
+                declared.name.text.clone(),
+                declared
+                    .supertraits
+                    .1
+                    .iter()
+                    .map(|name| name.text.clone())
+                    .collect(),
+            )),
+            _ => None,
+        })
+        .collect();
+    // A bound and each trait it elaborates to, as rustc reads a bound: a
+    // program trait's supertraits, and a crate trait's as its header
+    // records them.
+    let elaborated = |bounds: Vec<ImmutableString>| {
+        let mut traits = bounds;
+        let mut at = 0;
+        while let Some(trait_name) = traits.get(at).cloned() {
+            at += 1;
+            let more = supertraits
+                .get(&trait_name)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .chain(crate_trait_supertraits(host, &trait_name));
+            for supertrait in more {
+                if !traits.contains(&supertrait) {
+                    traits.push(supertrait);
+                }
+            }
+        }
+        traits
+    };
     // The traits bounding each associated type (`type A: Program;`), whose
     // own associated types a projection of it names (`<T::A as
     // Program>::State`).
@@ -5428,18 +5466,24 @@ fn resolve_projections(
                         .cloned()
                         .into_iter()
                         .collect(),
-                    type_ref::Target::Parameter => generics
-                        .iter()
-                        .filter(|generic| generic.name.text == base_path.name)
-                        .flat_map(|generic| {
-                            generic
-                                .traits
-                                .iter()
-                                .map(|name| name.text.clone())
-                                .chain(generic.native_traits.iter().cloned())
-                        })
-                        .filter(declares)
-                        .collect(),
+                    // A parameter's bounds and their supertraits, as `S::Item`
+                    // of `S: Core` with `trait Core: Sip` is `Sip`'s.
+                    type_ref::Target::Parameter => elaborated(
+                        generics
+                            .iter()
+                            .filter(|generic| generic.name.text == base_path.name)
+                            .flat_map(|generic| {
+                                generic
+                                    .traits
+                                    .iter()
+                                    .map(|name| name.text.clone())
+                                    .chain(generic.native_traits.iter().cloned())
+                            })
+                            .collect(),
+                    )
+                    .into_iter()
+                    .filter(declares)
+                    .collect(),
                     type_ref::Target::Script { definition, .. } => implemented
                         .get(&(*definition, path.name.clone()))
                         .cloned()
@@ -6601,6 +6645,32 @@ pub(crate) fn crate_trait_identity(host: &host::Registry, path: &str) -> Option<
     {
         let _ = (host, path);
         None
+    }
+}
+
+/// The traits rustc elaborates as supertraits of the crate trait at
+/// `path`, each by its path, or a std trait by its known name, when a
+/// facade has its header.
+pub(crate) fn crate_trait_supertraits(host: &host::Registry, path: &str) -> Vec<ImmutableString> {
+    #[cfg(feature = "rust-import")]
+    {
+        host::path::Path::parse(path)
+            .ok()
+            .and_then(|parsed| host.trait_header(&parsed))
+            .map(|header| {
+                // A std trait by the name the program's items know it by.
+                header
+                    .supertraits
+                    .iter()
+                    .map(|path| std_trait::printed(path).map_or_else(|| path.clone(), Into::into))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    #[cfg(not(feature = "rust-import"))]
+    {
+        let _ = (host, path);
+        Vec::new()
     }
 }
 
