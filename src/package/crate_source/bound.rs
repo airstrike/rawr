@@ -342,7 +342,6 @@ impl Derived {
 
     /// Each concrete trait impl of the type with no binding, by its header,
     /// with the rule that leaves it out.
-    #[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
     pub(crate) fn excluded(&self) -> &[(String, &'static str)] {
         &self.excluded
     }

@@ -2292,6 +2292,9 @@ impl<'a> Builder<'a> {
             (package.name.clone(), package.root.clone())
         };
         let unreached = |_: &str| false;
+        // The impls of the types the opened modules bind that have no
+        // binding, by the crate that defines each type and the rule.
+        let mut unbound = std::collections::BTreeMap::<_, (usize, String)>::new();
         for (path, found, text, selected, (kept, bound, at, refusing, included)) in opened {
             let included = |name: &str| included.contains(name);
             let reached: &dyn Fn(&str) -> bool = if kept { &included } else { &unreached };
@@ -2321,6 +2324,19 @@ impl<'a> Builder<'a> {
                 })
                 .cloned()
                 .collect::<Vec<_>>();
+            for derived in &imported {
+                let krate = derived
+                    .defined()
+                    .and_then(|(module, _)| module.first().cloned())
+                    .unwrap_or_default();
+                for (header, rule) in derived.excluded() {
+                    let (count, first) = unbound.entry((krate.clone(), *rule)).or_default();
+                    if *count == 0 {
+                        *first = format!("`impl {header}` in `{}`", path.join("::"));
+                    }
+                    *count += 1;
+                }
+            }
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             let names = bound.clone();
             let bound = |name: &str| bound.contains(name);
@@ -2483,6 +2499,17 @@ impl<'a> Builder<'a> {
                 generic,
                 None,
             )?;
+        }
+        // One line per crate and rule, in verbose mode: a crate's types
+        // are imported by many of its modules, each of which would name
+        // the same impls again.
+        if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+            for ((krate, rule), (count, first)) in &unbound {
+                eprintln!(
+                    "rawr: {count} impls of `{krate}`'s types have no binding where a module \
+                     imports them, as {first}: {rule}"
+                );
+            }
         }
         Ok(())
     }

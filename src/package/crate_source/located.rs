@@ -519,14 +519,6 @@ impl Graph {
                 .as_ref()
                 .and_then(|written| written.spelled(last, &spell))
             {
-                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
-                    for (header, rule) in derived.excluded() {
-                        eprintln!(
-                            "rawr: `impl {header}` has no binding in `{}`: {rule}",
-                            path.join("::")
-                        );
-                    }
-                }
                 found.push(derived.defined_at(self.prepared_path(&defined), last));
             }
         }
@@ -1120,6 +1112,21 @@ impl Graph {
             // unless it binds the name to an item of its own.
             if home.is_none() && matches!(word, "std" | "core" | "alloc") {
                 return Some(word.to_owned());
+            }
+            // A name no item, import or crate glob of the module binds
+            // comes from a glob of std's crates, as glam's `Shl` from `use
+            // core::ops::*;`: one such glob is the name's path, as rustc
+            // resolves it. Several leave which one open.
+            if home.is_none() {
+                let mut globs = parsed.globs().filter(|import| {
+                    import
+                        .path
+                        .first()
+                        .is_some_and(|first| matches!(first.as_str(), "std" | "core" | "alloc"))
+                });
+                if let (Some(glob), None) = (globs.next(), globs.next()) {
+                    return Some(format!("{}::{word}", glob.path.join("::")));
+                }
             }
             // The defining module's own item.
             home.filter(|(package, path)| *package == defining.package && *path == defining.path)?;
@@ -1739,6 +1746,49 @@ mod tests {
         );
         assert_eq!(hidden.len(), 1);
         assert_eq!(hidden[0].alias.as_str(), "__rawr_source_inner_part");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    /// A type's trait impl that names its trait through a glob of std's
+    /// crates, as glam's `impl Shl<u8> for UVec3` under `use core::ops::*;`,
+    /// is bound in a module that imports the type: the trait's path is the
+    /// glob's, as rustc resolves it.
+    #[test]
+    fn an_impls_trait_from_a_std_glob_is_spelled_through_the_glob() {
+        let root = std::env::temp_dir().join(format!("rawr-std-glob-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |path: &str, text: &str| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let package = |name: &str| {
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+        };
+        write(
+            "Cargo.toml",
+            &format!(
+                "{}[dependencies]\nouter = {{ path = \"outer\" }}\n[workspace]\n",
+                package("program")
+            ),
+        );
+        write("src/main.rs", "fn main() {}\n");
+        write("outer/Cargo.toml", &package("outer"));
+        write("outer/src/lib.rs", "pub mod vector;\npub mod user;\n");
+        write(
+            "outer/src/vector.rs",
+            "use core::ops::*;\n\n#[derive(Clone, Copy)]\npub struct V(pub u32);\n\n\
+             impl Shl<u8> for V {\n    type Output = Self;\n    \
+             fn shl(self, rhs: u8) -> Self {\n        V(self.0 << rhs)\n    }\n}\n",
+        );
+        write(
+            "outer/src/user.rs",
+            "use crate::vector::V;\n\npub fn one() -> V {\n    V(1)\n}\n",
+        );
+        let manifest = root.join("Cargo.toml");
+        let path = ["outer", "user"].map(crate::ImmutableString::from);
+        let imported = super::imported(&manifest, &path);
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].excluded(), []);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
