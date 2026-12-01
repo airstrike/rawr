@@ -1297,27 +1297,6 @@ impl<'a> Parser<'a> {
                 // A crate-bounded template's generic read (D629) calls a
                 // method of the parameter's crate-trait bound through the
                 // trait, and keeps the trait it selects for the instances.
-                // A bound's one crate trait whose method over its `Self` the
-                // facade doesn't hold yet misses it, so the next round
-                // demands it (D1127.3), as `update.update(..)` of `update:
-                // impl UpdateFn<S, M>` asks `UpdateFn::update`.
-                #[cfg(feature = "rust-import")]
-                if self.selecting
-                    && matches!(self.peek(), Token::LeftParen | Token::Unit)
-                    && self
-                        .bound_trait_function(&bounded, &member, member_span)?
-                        .is_none()
-                    && self.crate_bound_trait(&bounded, &member).is_none()
-                    && let [trait_path] = self.crate_bound_traits(&bounded).as_slice()
-                {
-                    let miss = Error::UnknownMember {
-                        owner: trait_path.clone(),
-                        member: member.clone(),
-                        reference: member_span,
-                    };
-                    self.bound_misses.push(miss.clone());
-                    return Err(miss);
-                }
                 #[cfg(feature = "rust-import")]
                 if self.selecting
                     && matches!(self.peek(), Token::LeftParen | Token::Unit)

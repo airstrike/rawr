@@ -334,10 +334,6 @@ pub(crate) struct LoweringFailure {
     /// failure in each crate-source binding of the pass refuses its item
     /// in the same round (D1120.4).
     others: Vec<(program::source::Id, Error)>,
-    /// Whether the failure is a generic read's miss of a bound's crate
-    /// trait method, which the crate is asked for before the body's
-    /// natives run from source (D1127.3).
-    asked: bool,
 }
 
 #[derive(Debug)]
@@ -367,7 +363,6 @@ impl LoweringFailure {
             error,
             unknowns: Vec::new(),
             others: Vec::new(),
-            asked: false,
         }
     }
 
@@ -377,7 +372,6 @@ impl LoweringFailure {
             error,
             unknowns: Vec::new(),
             others: Vec::new(),
-            asked: false,
         }
     }
 
@@ -387,25 +381,7 @@ impl LoweringFailure {
             error,
             unknowns: Vec::new(),
             others: Vec::new(),
-            asked: false,
         }
-    }
-
-    /// A generic read's miss of a bound's crate trait method at `source`,
-    /// asked of the crate first ([`Self::asked`]).
-    #[cfg(feature = "rust-import")]
-    fn asked(source: program::source::Id, error: crate::ParseError) -> Self {
-        Self {
-            asked: true,
-            ..Self::original(source, error)
-        }
-    }
-
-    /// Whether the crate is asked for what the failure missed before
-    /// anything else answers it.
-    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) const fn asks_first(&self) -> bool {
-        self.asked
     }
 
     pub(crate) fn into_parts(self) -> (LoweringEvidence, crate::ParseError) {

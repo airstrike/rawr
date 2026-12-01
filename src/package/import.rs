@@ -518,7 +518,6 @@ impl crate::Engine {
                 for unknown in &unknowns {
                     misses.extend(hidden_member_misses(contract, unknown));
                 }
-                let asked = failure.asks_first();
                 let (evidence, mut error) = failure.into_parts();
                 // rustc expands a crate macro's call first, with every
                 // other the pass found, and checking again reads their
@@ -595,13 +594,9 @@ impl crate::Engine {
                     _ => None,
                 };
                 said_misses("lowering", demand.iter().chain(&misses));
-                // A generic read's miss of a bound's crate trait method is
-                // asked of the crate before the body's natives run from
-                // source (D1127.3): once asked, the read finds it.
                 #[cfg(not(target_arch = "wasm32"))]
                 if let (Some(crate_program), crate::ParseErrorType::Resolution(resolution)) =
                     (&crate_program, error.err_type())
-                    && !(asked && demand.is_some())
                 {
                     let source = match &evidence {
                         crate::resolve::LoweringEvidence::Original(source)

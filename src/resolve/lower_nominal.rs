@@ -965,12 +965,6 @@ struct Parser<'a> {
     /// `self.content.size()` of `W: Widget<..>` is `Widget`'s.
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     selections: Vec<(Position, ImmutableString)>,
-    /// Each method of a bound's crate trait over its `Self` that the
-    /// generic read called and the facade doesn't hold yet, as `update` of
-    /// `update: impl UpdateFn<S, M>`: the round asks the crate for it
-    /// (D1127.3).
-    #[cfg(feature = "rust-import")]
-    bound_misses: Vec<Error>,
     /// The crate-trait bounds of each of the body's generic parameters
     /// (`Generic::crate_bounds`).
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
@@ -1379,8 +1373,6 @@ impl<'a> Parser<'a> {
             #[cfg(feature = "rust-import")]
             fillings: BTreeMap::new(),
             selections: Vec::new(),
-            #[cfg(feature = "rust-import")]
-            bound_misses: Vec::new(),
             generic_crate_bounds: BTreeMap::new(),
             reaches_host: false,
             impl_uses: Vec::new(),
