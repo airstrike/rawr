@@ -4632,6 +4632,31 @@ fn a_from_source_entry_point_hands_the_programs_update_to_a_native_builder() {
     assert!(rawr.contains("last view many"), "{rawr}");
 }
 
+/// A program with nothing to update passes `()` where a crate takes `impl
+/// UpdateFn<State, Message>`, as iced's `run((), view)` does: rustc picks
+/// the trait's impl for `()` by the argument's type, beside the one for
+/// every `Fn`, where the program calls the native builder with its
+/// functions in slots and where an entry point run from source calls it
+/// with a function value. The output is `cargo run`'s.
+#[test]
+fn a_unit_update_takes_the_crates_impl_for_unit_beside_the_programs_functions() {
+    let (rawr, cargo) = both_printed("unitupdate.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(rawr.matches("last view still").count(), 2, "{rawr}");
+}
+
+/// A program whose state is an `i64` hands `update(&mut i64, Message)` to
+/// an entry point run from source: the function value fills `impl
+/// UpdateFn<i64, Message>` by the trait's impl for every `Fn`, as rustc
+/// picks it by the argument's type, never by the one for `()`. The output
+/// is `cargo run`'s.
+#[test]
+fn a_function_value_over_a_numbers_place_takes_the_crates_impl_for_fn() {
+    let (rawr, cargo) = both_printed("counted.rs", "Increment");
+    assert_eq!(rawr, cargo);
+    assert!(rawr.contains("last view many"), "{rawr}");
+}
+
 /// A crate module run from source re-exports a type through a crate only
 /// its own crate depends on, `pub use self::core::Code` with `use
 /// relay::core`, as iced's root does through `use iced_winit::core`: the

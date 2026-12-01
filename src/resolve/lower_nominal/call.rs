@@ -1215,19 +1215,10 @@ impl<'a> Parser<'a> {
         let Ty::Fn { inputs, output } = self.inference.resolve(&value.ty) else {
             return;
         };
-        // A `&mut` input a closure copies back after its call (`copied`)
-        // has no place to go through a pointer's call. A program value's
-        // `&mut`, as iced's `update(&mut State, Message)` takes, is the
-        // value's own place, which the pointer's call changes.
-        if inputs.iter().any(|input| {
-            matches!(
-                self.inference.resolve(input),
-                Ty::Reference { mutable: true, target }
-                    if !matches!(self.inference.resolve(&target), Ty::Script(..))
-            )
-        }) {
-            return;
-        }
+        // Each `&mut` input, as iced's `update(&mut State, Message)` or an
+        // `update(&mut i64, Message)` takes, is given back after the call:
+        // a pointer's call gives `[value, ..every &mut]`, as a closure's
+        // does (`copied_call`), which the native caller stores back.
         let Some(callable) = &self.callable else {
             return;
         };

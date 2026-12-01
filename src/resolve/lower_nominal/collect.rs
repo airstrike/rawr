@@ -1131,18 +1131,25 @@ impl<'a> Parser<'a> {
                 let position = usize::try_from(slot.position()).ok()?;
                 let skipped = position.checked_sub(at)?;
                 at = position + 1;
-                arguments.nth(skipped)
+                arguments.nth(skipped).map(|argument| (slot, argument))
             })
-            .any(|(ty, _, _)| {
+            .any(|(slot, (ty, _, _))| {
                 let Ty::Callable { inputs, .. } = self.inference.resolve(ty) else {
                     return false;
+                };
+                // A closure in a slot of its own kind takes what a Rust
+                // closure the generator writes takes (`closure_lends`).
+                let lends = if slot.is_closure() {
+                    rawr_import::bridge::closure_lends
+                } else {
+                    rawr_import::bridge::slot_lends
                 };
                 inputs.iter().any(|input| {
                     let Ty::Reference { mutable, target } = self.inference.resolve(input) else {
                         return false;
                     };
                     surface::instance_surface_type(&self.inference, &self.models, &target)
-                        .is_some_and(|ty| !rawr_import::bridge::slot_lends(mutable, &ty))
+                        .is_some_and(|ty| !lends(mutable, &ty))
                 })
             })
     }

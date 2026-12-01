@@ -20650,6 +20650,27 @@ pub fn slot_lends(mutable: bool, ty: &convert::Type) -> bool {
     slot_lend(mutable, ty, true).is_some()
 }
 
+/// Whether a script closure that captures, in a slot of its own kind,
+/// takes a borrow of `ty` (`render_callable_closure`): what a slot lends,
+/// and a number, `bool` or `char`, whose value crosses and, `&mut`, comes
+/// back.
+#[must_use]
+pub fn closure_lends(mutable: bool, ty: &convert::Type) -> bool {
+    slot_lends(mutable, ty) || borrowed_scalar(ty).is_some()
+}
+
+/// The Rust name of `ty` when a closure takes a borrow of it by its value
+/// (`render_callable_closure`): a number, `bool` or `char`.
+fn borrowed_scalar(ty: &convert::Type) -> Option<&'static str> {
+    match ty {
+        convert::Type::Builtin(
+            convert::Builtin::String | convert::Builtin::Text | convert::Builtin::Str,
+        ) => None,
+        convert::Type::Builtin(builtin) => builtin.rust_name(),
+        _ => None,
+    }
+}
+
 /// A script function that fills a callable parameter as a slot (D594): a
 /// function item `slot_{local}` the call takes, which calls the function
 /// in the generation current where native code calls it, through a static
@@ -23285,6 +23306,35 @@ fn render_callable_closure(
             let lend = LentInput::scoped(position, false, rust, family);
             values.push(lend.value());
             lends.push(lend);
+            continue;
+        }
+        // A borrow of a number, `bool` or `char`, as `update(&mut i64,
+        // Message)` takes the state: its value crosses, and a `&mut` one
+        // comes back from the call into the borrowed place, as the
+        // closure gives back each `&mut` (`Callable::call_places`).
+        if let convert::Type::Borrowed { mutable, ty } = input
+            && let Some(rust) = borrowed_scalar(ty)
+        {
+            let borrow = if *mutable { "&mut " } else { "&" };
+            parameters.push(format!("input_{position}: {borrow}{rust}"));
+            let mut converted = String::new();
+            render_to_dynamic(ty, &format!("(*input_{position})"), 0, &mut converted)?;
+            values.push(format!(
+                "({converted}).unwrap_or_else(|error| panic!(\"rawr: a closure's input can't cross: {{error:?}}\"))"
+            ));
+            if *mutable {
+                lent.push(position.to_string());
+                let mut back = String::new();
+                render_from_dynamic(
+                    ty,
+                    &format!("std::mem::take(&mut values[{position}])"),
+                    0,
+                    &mut back,
+                )?;
+                restores.push_str(&format!(
+                    "\n            *input_{position} = (|| {back})().unwrap_or_else(|error| panic!(\"rawr: a closure's `&mut` input can't come back: {{error:?}}\"));"
+                ));
+            }
             continue;
         }
         let rust = concrete_type(input).ok_or_else(|| request::drift("closure input type"))?;
@@ -31467,6 +31517,42 @@ mod tests {
             arguments: Box::from([value()]),
         };
         assert!(!super::holds_value(&sender));
+    }
+
+    /// A script closure that takes `&mut i64`, as `update(&mut i64,
+    /// Message)` fills `F: Fn(&mut i64, M)`: the number crosses, and the
+    /// value the call gives back for it is stored in the borrowed place.
+    #[test]
+    fn a_script_closure_takes_a_numbers_place_and_gives_it_back() {
+        use crate::classify::representability::callable::Call;
+        let mut callable = Parameter::new(0, "F".into(), Kind::Type);
+        callable.mark_callable();
+        let signature = Signature::new(
+            Box::from([callable]),
+            Box::from([Type::Parameter(0)]),
+            Type::Unit,
+        );
+        let number = Type::Builtin(crate::classify::representability::convert::Builtin::I64);
+        let call = Call::new(
+            0,
+            Box::from([Type::Borrowed {
+                mutable: true,
+                ty: Box::new(number),
+            }]),
+            Type::Unit,
+        );
+        let mut take = Vec::new();
+        super::render_take_callable(0, 0, &call, &signature, &[Type::Unit], &mut take).unwrap();
+        let take = String::from_utf8(take).unwrap();
+        assert!(take.contains("move |input_0: &mut i64|"), "{take}");
+        assert!(
+            take.contains("callable.call_places(&mut values, &[0])"),
+            "{take}"
+        );
+        assert!(
+            take.contains("*input_0 = (|| ") && take.contains("std::mem::take(&mut values[0])"),
+            "{take}"
+        );
     }
 
     /// A script closure fills `F: FnOnce() -> R`: a Rust closure that calls
