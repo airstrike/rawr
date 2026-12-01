@@ -31,7 +31,7 @@ impl Graph {
         script_project(entry)?;
         let mut copies = Copies::default();
         let (config, patches) = opened_crates(self, config, &environment, &mut copies)?;
-        let app = app_crate(self, &environment, &mut copies)?;
+        let app = app_crate(self, &config, &environment, &mut copies)?;
         request(
             entry,
             &config,
@@ -72,7 +72,7 @@ impl Graph {
         };
         script_project(entry)?;
         let (config, patches) = opened_crates(self, &config, &environment, copies)?;
-        let app = app_crate(self, &environment, copies)?;
+        let app = app_crate(self, &config, &environment, copies)?;
         let called = copies.named_calls();
         request(
             entry,
@@ -106,7 +106,7 @@ impl Graph {
         };
         script_project(entry)?;
         let (config, patches) = opened_crates(self, config, &environment, copies)?;
-        let app = app_crate(self, &environment, copies)?;
+        let app = app_crate(self, &config, &environment, copies)?;
         request_inventory(entry, &config, &patches, environment, app, closure, limits).map(Some)
     }
 
@@ -1050,6 +1050,30 @@ struct Patch {
     directory: std::path::PathBuf,
 }
 
+/// `cargo` with each path dependency whose canonical copy, one of
+/// `opened`, `config` names (`opened_crates`) at that copy, so Cargo sees
+/// one package where the crate without its marked modules and the runner
+/// both use it.
+fn with_opened(
+    cargo: &super::manifest::cargo::Cargo,
+    config: &Config,
+    opened: &[std::path::PathBuf],
+) -> super::manifest::cargo::Cargo {
+    let mut cargo = cargo.clone();
+    for dependency in &mut cargo.dependencies {
+        let Source::Path(_) = &dependency.source else {
+            continue;
+        };
+        if let Some(copy) = config.dependencies.iter().find(|copy| {
+            copy.alias == dependency.alias
+                && matches!(&copy.source, Source::Path(path) if opened.contains(path))
+        }) {
+            dependency.source = copy.source.clone();
+        }
+    }
+    cargo
+}
+
 /// The digest [`Copies`] keeps of a copy's text.
 fn digest(text: &str) -> u64 {
     ahash::RandomState::with_seeds(0x7261_7772, 0x636f_7079, 0x7368_6164, 0x6f77).hash_one(text)
@@ -1057,11 +1081,15 @@ fn digest(text: &str) -> u64 {
 
 fn app_crate(
     graph: &Graph,
+    config: &Config,
     environment: &Environment,
     copies: &mut Copies,
 ) -> rawr_import::Result<App> {
     let entry = graph.entry_package();
-    let (Some(alias), Some(cargo)) = (entry.rust_crate(), entry.cargo()) else {
+    let opened = entry
+        .cargo()
+        .map(|cargo| with_opened(cargo, config, &copies.named));
+    let (Some(alias), Some(cargo)) = (entry.rust_crate(), opened.as_ref()) else {
         if let Some(module) = entry.native_root().or_else(|| entry.rust_modules().first()) {
             return Err(rawr_import::Error::Request {
                 reason: format!(
@@ -2658,6 +2686,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use crate::package::manifest::cargo::Cargo;
+    use crate::package::manifest::rust::{Config, Source};
 
     fn cargo(path: &Path, text: &str) -> Cargo {
         Cargo::parse(
@@ -2668,6 +2697,37 @@ mod tests {
         )
         .unwrap()
         .unwrap()
+    }
+
+    /// The crate without its marked modules names a path dependency the
+    /// program's check opened by its canonical copy, as the runner does,
+    /// so Cargo locks one package of that name, where it failed with a
+    /// "package collision in the lockfile" between `events` and
+    /// `opened-events`. Another path dependency stays where it is.
+    #[test]
+    fn the_programs_native_crate_names_an_opened_path_dependency_by_its_copy() {
+        let package = Path::new("/p/app");
+        let cargo = cargo(
+            &package.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+             events = { path = \"events\" }\nparts = { path = \"parts\" }\n",
+        );
+        let copy = PathBuf::from("/p/app/target/rawr/opened-events");
+        let mut dependencies = cargo.dependencies.to_vec();
+        dependencies[0].source = Source::Path(copy.clone());
+        let config = Config::from_cargo(&cargo.path, dependencies.into_boxed_slice());
+        let generated = super::app_manifest(
+            &super::with_opened(&cargo, &config, std::slice::from_ref(&copy)),
+            Path::new("lib.rs"),
+        );
+        assert!(
+            generated.contains("events = { path = \"/p/app/target/rawr/opened-events\" }"),
+            "{generated}"
+        );
+        assert!(
+            generated.contains("parts = { path = \"/p/app/parts\" }"),
+            "{generated}"
+        );
     }
 
     /// A generated manifest declares each dependency by the package's own
