@@ -805,12 +805,13 @@ pub mod widgets {
         /// The message a press on the button labelled `label` sends.
         fn press(&self, label: &str) -> Option<Message>;
 
-        /// The widget as an element.
+        /// The widget as an element, by the element's constructor, as
+        /// iced's `Widget::_boxed` calls `Element::new(self)`.
         fn boxed<'a>(self) -> element::Element<'a, Message, Theme, Renderer>
         where
             Self: Sized + 'a,
         {
-            element::Element(Box::new(self))
+            element::Element::new(self)
         }
     }
 
@@ -953,6 +954,13 @@ pub mod widgets {
         pub struct Element<'a, Message, Theme, Renderer>(
             pub(crate) Box<dyn super::Widget<Message, Theme, Renderer> + 'a>,
         );
+
+        impl<'a, Message, Theme, Renderer> Element<'a, Message, Theme, Renderer> {
+            /// `widget`, boxed, as iced's `Element::new`.
+            pub fn new(widget: impl super::Widget<Message, Theme, Renderer> + 'a) -> Self {
+                Self(Box::new(widget))
+            }
+        }
     }
 
     /// An element at the crate's theme and renderer.

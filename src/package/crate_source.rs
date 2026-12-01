@@ -1007,6 +1007,17 @@ pub(crate) fn is_name(module: &str) -> bool {
         .is_some_and(|rest| rest.starts_with("__"))
 }
 
+/// The crate whose module the program module `module` holds the generic
+/// items of ([`name`]): `events` of `__rawr_crate__events__tinted`.
+pub(crate) fn crate_of(module: &str) -> Option<&str> {
+    module
+        .strip_prefix(PREFIX)?
+        .strip_prefix("__")?
+        .split("__")
+        .next()
+        .filter(|krate| !krate.is_empty())
+}
+
 /// The program module that holds the generic items of the crate module at
 /// `path` (`events::tinted` is `__rawr_crate__events__tinted`).
 pub(crate) fn name<S: AsRef<str>>(path: &[S]) -> ImmutableString {
@@ -1016,6 +1027,18 @@ pub(crate) fn name<S: AsRef<str>>(path: &[S]) -> ImmutableString {
         name.push_str(segment.as_ref());
     }
     name.into()
+}
+
+#[cfg(test)]
+mod name_tests {
+    /// A crate module's program module names its crate first, which a
+    /// `crate::` path in it starts at.
+    #[test]
+    fn a_program_modules_crate_is_its_first_segment() {
+        let module = super::name(&["events", "widgets"]);
+        assert_eq!(super::crate_of(&module), Some("events"));
+        assert_eq!(super::crate_of("widgets"), None);
+    }
 }
 
 #[cfg(all(test, feature = "rust-import", not(target_arch = "wasm32")))]

@@ -4084,7 +4084,7 @@ fn a_save_that_first_calls_a_generic_helper_of_an_unopened_module_converges() {
 /// last kept (D1140.2), and the save prepares no other native build. The
 /// output after the save is `cargo run`'s of the saved text.
 #[test]
-#[ignore = "no crate impl's header lists `stacked` as left to the trait; listing the trait's provided methods there made M1's edit1 check take `_boxed`'s template at native widgets and fail at its `Element::new(self)`, and in this test the runner's round then kept `Stack::new(self)` native"]
+#[ignore = "the runner now runs `stacked` and `Stack::new` from source at the plate (a generic impl lists the provided methods it leaves to the trait, and a lifetime-only inherent impl gives its generic methods); it stops at `Self(Box::new(item))`, a literal of the native `Stack<'a>`, whose private tuple field has no literal forwarder, and whose `Box<dyn Stacked>` field rawr can't hold yet"]
 fn a_crate_macro_boxing_a_from_source_frame_runs_the_provided_method_from_source() {
     const WAITING: &str = "waiting";
     let saved_text = CROSSING.read("variants/tinted_held.rs");
@@ -4131,6 +4131,56 @@ fn a_crate_macro_boxing_a_from_source_frame_runs_the_provided_method_from_source
         run.seen.join("\n")
     );
     assert!(saved.contains("[_held_]"), "{saved}");
+}
+
+/// A save to a running counter that adds a padded container of text to its
+/// `column![..]`, as M1's edit1 does, takes effect with no other native
+/// build. `column!` boxes each widget by `$crate::widgets::Widget::boxed`,
+/// whose provided body calls the generic `Element::new(self)`, as iced's
+/// `Widget::_boxed` does. The container at the program's `Message` is the
+/// program's own type, so `boxed` and `Element::new` run from source at it
+/// (D1144.5), each round reading what the last kept (D1140.2), and the
+/// text and buttons the running build holds stay native.
+#[test]
+#[ignore = "the save's check takes `boxed`'s template at the column's widgets and can't name its instance: `__RawrSelf`, `Theme` and `Renderer` are known only from the view's `impl Widget<Message>` output, as rustc infers them; the runner's round also stops at `text()`'s literal of the generic `Text`"]
+fn a_save_that_boxes_a_container_by_the_elements_constructor_takes_effect() {
+    let text = CROSSING.read("variants/counter.rs");
+    let imports = "use events::widgets::{button, column, text, Widget};";
+    let shown = "text(self.value).size(50),";
+    assert!(text.contains(imports) && text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text
+        .replace(
+            imports,
+            "use events::widgets::{button, column, container, text, Widget};",
+        )
+        .replace(
+            shown,
+            &format!("{shown}\n            container(text(\"framed\")).padding(2),"),
+        );
+    fs::write(&main, saved).unwrap();
+    run.until(|line| line.contains(" view ") && line.contains("container 2"));
+    let uncovered = run.seen[heard..]
+        .iter()
+        .filter(|line| line.contains("not covered") || line.contains("preparing again"))
+        .cloned()
+        .collect::<Vec<_>>();
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    assert!(uncovered.is_empty(), "{}", uncovered.join("\n"));
 }
 
 /// A crate's generic type at the program's arguments is the program's own

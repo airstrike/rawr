@@ -798,8 +798,12 @@ impl<'a> Resolver<'a> {
                 for (name, path) in use_paths(use_item) {
                     let address = context.address(&name.text);
                     // rustc's E0255, in the declaration's namespace; the
-                    // import binds there what the declaration is.
-                    if let Some(previous) = self.tables.declaration(&address) {
+                    // import binds there what the declaration is. An
+                    // import of a crate's macro alone binds the macro
+                    // namespace, beside the declaration.
+                    if let Some(previous) = self.tables.declaration(&address)
+                        && !self.macro_only_import(context, &path)
+                    {
                         let (namespace, kind) = match previous.target {
                             Target::Module => ("type", "module"),
                             Target::Trait(_) => ("type", "trait"),
@@ -3229,6 +3233,36 @@ impl<'a> Resolver<'a> {
                             .collect::<Vec<_>>();
                         self.crate_source_path(&alias.context, &expanded).is_some()
                     })
+    }
+
+    /// Whether a `use` of `path` in `context` binds a crate's macro alone,
+    /// as an opened crate module's `pub use crate::widgets_text as text;`
+    /// re-exports a `macro_rules!`: every item the crates' facades hold at
+    /// the path is a macro, so the import binds the macro namespace alone
+    /// (`item::Import::namespace`).
+    fn macro_only_import(&self, context: &Context, path: &[ImmutableString]) -> bool {
+        let macros = |path: &[ImmutableString]| {
+            self.host.overloads(&path.join("::")).is_some_and(|items| {
+                !items.is_empty() && items.iter().all(|item| item.kind().is_macro())
+            })
+        };
+        // In a crate module's program module, `crate` is that crate, whose
+        // facade holds its exported macros at its root.
+        let crate_path = match (path.split_first(), context.namespace.modules.first()) {
+            (Some((first, rest)), Some(module)) if first == "crate" => {
+                crate::package::crate_source::crate_of(module).map(|krate| {
+                    std::iter::once(ImmutableString::from(krate))
+                        .chain(rest.iter().cloned())
+                        .collect::<Vec<_>>()
+                })
+            }
+            _ => None,
+        };
+        macros(path)
+            || crate_path.is_some_and(|path| macros(&path))
+            || self
+                .crate_source_spelled(context, path)
+                .is_some_and(|spelled| macros(&spelled))
     }
 
     /// `path` in a program module of a crate module's generic items
