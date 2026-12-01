@@ -88,6 +88,27 @@ impl Snapshot {
         })
     }
 
+    /// The snapshot with the file at `path` holding `text`, whether or not
+    /// it held that file.
+    ///
+    /// # Errors
+    ///
+    /// When `path` escapes the root it was captured under.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn with_file(&self, path: PathBuf, text: Box<str>) -> Result<Self, Error> {
+        let path = normalize(path)?;
+        let mut files = self.files.to_vec();
+        match files.binary_search_by(|(candidate, _)| candidate.cmp(&path)) {
+            Ok(index) => files[index].1 = text,
+            Err(index) => files.insert(index, (path, text)),
+        }
+        Ok(Self {
+            entry: self.entry.clone(),
+            files: files.into_boxed_slice(),
+            features: self.features.clone(),
+        })
+    }
+
     /// The snapshot with `features` enabled for its entry package: the
     /// ones Cargo enabled for the parent's compile of the same package.
     #[must_use]
@@ -212,3 +233,37 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+#[cfg(all(test, feature = "rust-import", not(target_arch = "wasm32")))]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::Snapshot;
+
+    /// A runner's next round reads the records its round kept (D1140.2): a
+    /// snapshot with a file holds that file's new text, whether it held
+    /// the file or not, and every other file as it was.
+    #[test]
+    fn a_snapshot_with_a_file_reads_its_new_text() {
+        let entry = PathBuf::from("/project/src/main.rs");
+        let records = PathBuf::from("/project/target/rawr/kept/records");
+        let snapshot = Snapshot::new(entry.clone(), vec![(entry.clone(), "fn main() {}".into())])
+            .expect("the snapshot holds its entry");
+        assert_eq!(snapshot.read(&records), None);
+        let added = snapshot
+            .with_file(records.clone(), "item a\tseed\tmodule\n".into())
+            .expect("the records file is under the root");
+        assert_eq!(added.read(&records), Some("item a\tseed\tmodule\n"));
+        let grown = added
+            .with_file(
+                records.clone(),
+                "item a\tseed\tmodule\nitem b\tmore\tmodule\n".into(),
+            )
+            .expect("the records file is under the root");
+        assert_eq!(
+            grown.read(&records),
+            Some("item a\tseed\tmodule\nitem b\tmore\tmodule\n")
+        );
+        assert_eq!(grown.read(&entry), Some("fn main() {}"));
+    }
+}

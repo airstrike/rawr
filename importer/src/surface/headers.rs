@@ -1140,25 +1140,49 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
 
     /// The names of the methods of `implementation`, an impl of the trait
     /// `trait_id`, that the trait declares rather than the impl: its
-    /// provided methods the impl doesn't override.
+    /// provided methods the impl doesn't override. The impl's own items
+    /// are what it writes, so each provided method of the trait whose name
+    /// none of them has is left to the trait, as rustc selects the trait's
+    /// body for it.
     fn defaulted(
         &self,
         implementation: &model::Implementation,
         trait_id: &api::identity::Definition,
     ) -> Box<[Box<str>]> {
-        implementation
-            .associated()
-            .filter_map(|associated| {
-                let definition = self.model(&identity(associated))?;
-                let model::Owner::Definition(owner) = definition.owner() else {
-                    return None;
-                };
-                if owner != trait_id || !matches!(definition.kind(), model::Kind::Function { .. }) {
-                    return None;
+        let name = |definition: &model::Definition| -> Option<Box<str>> {
+            definition.display_path().last().map(Into::into)
+        };
+        let mut written = Vec::new();
+        let mut defaulted = Vec::new();
+        for associated in implementation.associated() {
+            let Some(definition) = self.model(&identity(associated)) else {
+                continue;
+            };
+            let Some(member) = name(definition) else {
+                continue;
+            };
+            let left = matches!(definition.owner(), model::Owner::Definition(owner) if owner == trait_id)
+                && matches!(definition.kind(), model::Kind::Function { .. });
+            if left {
+                defaulted.push(member);
+            } else {
+                written.push(member);
+            }
+        }
+        if let Some(model::Kind::Trait { provided, .. }) =
+            self.model(&identity(trait_id)).map(model::Definition::kind)
+        {
+            for member in provided
+                .iter()
+                .filter_map(|provided| self.model(&identity(provided)))
+                .filter_map(name)
+            {
+                if !written.contains(&member) && !defaulted.contains(&member) {
+                    defaulted.push(member);
                 }
-                definition.display_path().last().map(Into::into)
-            })
-            .collect()
+            }
+        }
+        defaulted.into_boxed_slice()
     }
 
     /// The where-clause bound `<this as Trait>::Name == value`, with a case

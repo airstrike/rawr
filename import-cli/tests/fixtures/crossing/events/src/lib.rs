@@ -64,6 +64,7 @@ pub mod shown;
 pub mod signatures;
 pub mod simulator;
 pub mod spans;
+pub mod stacked;
 pub mod staged;
 pub mod steered;
 pub mod stock;

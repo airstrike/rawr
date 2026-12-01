@@ -1194,6 +1194,17 @@ impl Rounds {
         );
         next_round(&self.project, &self.records, sources, &interpreted).is_some()
     }
+
+    /// The records file, at the path the compile's snapshot holds it by,
+    /// with the records kept there now: a round that grew them reads them
+    /// next (D1140.2), where the snapshot holds those its check read.
+    pub(crate) fn kept(&self) -> (std::path::PathBuf, String) {
+        let rawr = rawr_import::location::rawr_directory_here(&self.project);
+        (
+            super::crate_source::records_path(&rawr),
+            super::crate_source::records_kept(&rawr),
+        )
+    }
 }
 
 /// What a check keeps its rounds' findings by (D1140): the program's

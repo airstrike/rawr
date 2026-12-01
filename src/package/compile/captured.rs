@@ -106,6 +106,17 @@ impl Output {
         !uncovered.is_empty() && self.rounds.grew(&self.sources, &uncovered)
     }
 
+    /// `snapshot`, this compile's, with the records its rounds kept where
+    /// it holds those its check read: the next round's (D1140.2).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn grown(
+        &self,
+        snapshot: &package::snapshot::Snapshot,
+    ) -> Result<package::snapshot::Snapshot, package::snapshot::Error> {
+        let (path, text) = self.rounds.kept();
+        snapshot.with_file(path, text.into_boxed_str())
+    }
+
     /// Consume the actual compiled output only after every captured native use
     /// matches the same carrier. Runtime projections remain in its candidate
     /// for the normal off-live binding gate.

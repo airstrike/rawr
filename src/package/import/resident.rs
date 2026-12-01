@@ -136,11 +136,16 @@ impl Engine {
         rounds: bool,
     ) -> Result<Result<Compiled, captured::Unbound>, Error> {
         let native = self.imported_native.as_ref().ok_or(Error::Unowned)?;
+        // The snapshot with what the runner's rounds kept, once one grew
+        // what runs from source: the next round reads those records.
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut grown: Option<package::snapshot::Snapshot> = None;
         let (output, attempt) = loop {
+            let current = grown.as_ref().unwrap_or(snapshot);
             let mut attempt = account::support::Pending::transform(native.attempt()?);
             let output = captured::Output::transform_plain(
                 self,
-                snapshot,
+                current,
                 &mut attempt,
                 cache.as_deref_mut(),
             );
@@ -148,7 +153,9 @@ impl Engine {
             if rounds
                 && let Ok(output) = &output
                 && output.grew(native.carrier())
+                && let Ok(next) = output.grown(current)
             {
+                grown = Some(next);
                 continue;
             }
             break (output, attempt);

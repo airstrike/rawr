@@ -808,19 +808,42 @@ fn records_read_by(rawr: &std::path::Path, build: &str) -> String {
     let Ok(text) = std::fs::read_to_string(&file) else {
         return String::new();
     };
-    let kept = text
-        .lines()
-        .filter(|line| {
-            let cause = line.split('\t').next().unwrap_or_default();
-            cause.starts_with("item ") || module_cause(cause, Some(build)).is_some()
-        })
-        .map(|line| format!("{line}\n"))
-        .collect::<String>();
+    let kept = readable_by(&text, build);
     if kept != text {
         let partial = file.with_extension("partial");
         let _ = std::fs::write(&partial, &kept).and_then(|()| std::fs::rename(&partial, &file));
     }
     kept
+}
+
+/// The records of `text` rawr of the sources' digest `build` reads: each
+/// item's, and each crate module's that rawr wrote.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn readable_by(text: &str, build: &str) -> String {
+    text.lines()
+        .filter(|line| {
+            let cause = line.split('\t').next().unwrap_or_default();
+            cause.starts_with("item ") || module_cause(cause, Some(build)).is_some()
+        })
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// The records file of the Rawr directory `rawr` at the path a snapshot
+/// holds it by: under `rawr` made canonical, where it can be.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn records_path(rawr: &std::path::Path) -> std::path::PathBuf {
+    std::fs::canonicalize(rawr).map_or_else(|_| records_file(rawr), |rawr| records_file(&rawr))
+}
+
+/// The records kept in `rawr` that a runner's next round reads after its
+/// round kept more there (D1140.2): those [`records_read`] reads, with the
+/// file left as it is.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn records_kept(rawr: &std::path::Path) -> String {
+    std::fs::read_to_string(records_file(rawr))
+        .map(|text| readable_by(&text, crate::package::import::BUILD))
+        .unwrap_or_default()
 }
 
 /// The seeds of the instances that run from source for the program whose

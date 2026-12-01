@@ -4075,27 +4075,25 @@ fn a_save_that_first_calls_a_generic_helper_of_an_unopened_module_converges() {
     assert!(saved.contains("framed"), "{saved}");
 }
 
-/// A save to a running program whose crate macro boxes a frame of the
+/// A save to a running program whose crate macro boxes a plate of the
 /// crate's generic type by the path to its trait's provided method, as
 /// M1's edit1's `column![container(..)]` boxes a `Container` by
 /// `$crate::core::Widget::_boxed(..)`, runs the provided method from its
-/// source at the frame (D1144.5): the runner holds no instance of it, so
-/// the save prepares no other native build. The output after the save is
-/// `cargo run`'s of the saved text.
+/// source at the plate (D1144.5): the runner holds no instance of it, so
+/// its rounds grow what runs from source, each reading the records the
+/// last kept (D1140.2), and the save prepares no other native build. The
+/// output after the save is `cargo run`'s of the saved text.
 #[test]
-#[ignore = "no impl header lists `held` as left to the trait (`ImplHeader::defaulted` is empty for every `Shown` impl), so the template isn't taken"]
+#[ignore = "the runner's third round includes `Stack::new` from source, yet the template's `Stack::new(self)` at a crate type stays a native use the runner doesn't hold, where the check's round takes it from source"]
 fn a_crate_macro_boxing_a_from_source_frame_runs_the_provided_method_from_source() {
     const WAITING: &str = "waiting";
     let saved_text = CROSSING.read("variants/tinted_held.rs");
-    let call = "events::held!(events::framed(Label(\"held\".into())))";
+    let call = "events::stacked!(plate(Word(\"held\".into())))";
     assert!(saved_text.contains(call), "{saved_text}");
-    // The running program shows the frame already, so the runner knows
-    // the trait at the frame's opened module, as M1's base boxes iced's
-    // widgets through `column!`.
-    let before = saved_text.replace(
-        call,
-        "events::shown!(events::framed(Label(\"held\".into())))",
-    );
+    // The running program labels the plate already, so the runner holds
+    // the plate's native impl of the trait, as M1's base holds iced's
+    // widgets'.
+    let before = saved_text.replace(call, "events::labelled!(plate(Word(\"held\".into())))");
     let root = CROSSING.lease(&[("src/main.rs", &before)]);
     let stop = root.join("stop");
     let mut run = start(
@@ -4132,7 +4130,7 @@ fn a_crate_macro_boxing_a_from_source_frame_runs_the_provided_method_from_source
         "{}",
         run.seen.join("\n")
     );
-    assert!(saved.contains("(#held#)"), "{saved}");
+    assert!(saved.contains("[_held_]"), "{saved}");
 }
 
 /// A crate's generic type at the program's arguments is the program's own

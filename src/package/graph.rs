@@ -2040,9 +2040,7 @@ impl<'a> Builder<'a> {
                 // A runner reads the records its check read, which its
                 // snapshot carries, as a prebuilt rawr of a digest of its
                 // own; a check reads its own build's (D1140).
-                let records_file = std::fs::canonicalize(&rawr)
-                    .map(|rawr| super::crate_source::records_file(&rawr))
-                    .unwrap_or_else(|_| super::crate_source::records_file(&rawr));
+                let records_file = super::crate_source::records_path(&rawr);
                 let records = match self.snapshot {
                     Some(snapshot) => snapshot.read(&records_file).unwrap_or_default().to_owned(),
                     None => super::crate_source::records_read(&rawr),

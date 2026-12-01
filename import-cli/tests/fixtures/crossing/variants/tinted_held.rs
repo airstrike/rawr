@@ -1,13 +1,14 @@
 // rawr
-// `tinted_framed.rs` with `framing` holding the frame through the crate's
-// macro `held!`, which boxes it by the path to the trait's provided `held`,
-// as iced's `column![..]` boxes `container(..)` by `Widget::_boxed`. A save
-// that writes this body to a running program whose `framing` printed only a
-// word reaches `held` at a frame of the crate's generic type, which the
-// runner holds no instance of, as M1's edit1 reaches `_boxed` at a
-// `Container`.
+// `tinted_framed.rs` with `framing` boxing a plate through the crate's
+// macro `stacked!`, which boxes it by the path to the trait's provided
+// `stacked`, as iced's `column![..]` boxes `container(..)` by
+// `Widget::_boxed`. A save that writes this body to a running program whose
+// `framing` only labelled the plate reaches `stacked` at a plate, a crate
+// generic type, which the runner holds no instance of, as M1's edit1
+// reaches `_boxed` at a `Container`. The running program boxes a word
+// already, as M1's base boxes its text and button through `column![..]`.
 
-use events::framed::Label;
+use events::stacked::{plate, Word};
 use events::tinted::{self, Canvas, Tint};
 
 #[derive(Debug, Clone)]
@@ -30,7 +31,7 @@ impl From<Mood> for Tint {
 }
 
 fn framing() -> String {
-    events::held!(events::framed(Label("held".into())))
+    events::stacked!(plate(Word("held".into())))
 }
 
 fn main() {
@@ -50,6 +51,7 @@ fn main() {
     }
     println!("shaded {}", tinted::shaded());
     println!("{:?}", calm.retinted(Mood::Bright).tint());
+    println!("{}", events::stacked!(Word("word".into())));
     println!("{}", framing());
     // Under a test's live session, the program stays until the file
     // `EVENTS_STOP` names exists, so a save restarts it.
