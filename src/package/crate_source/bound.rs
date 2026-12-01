@@ -699,15 +699,43 @@ pub(crate) fn functions(
 /// The name of each item of the generated child that holds the forwarders
 /// of the module whose text is `text` (`forwarders`): what a body of the
 /// module run from source reaches through its registry glob, as a private
-/// struct's literal, though no text writes it.
+/// struct's literal, though no text writes it. Each public method of an
+/// impl the child writes is named through its type, `Type::method`, as a
+/// struct's field accessor and a private enum's structural surface are
+/// (D1130.3).
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn forwarder_names(text: &str) -> Vec<String> {
     let written = forwarders(text, &polyglot::placed(text));
     let tokens = polyglot::placed(&written);
-    polyglot::module_items(&written, &tokens)
-        .iter()
-        .filter_map(|item| item.name.map(str::to_owned))
-        .collect()
+    let mut names = Vec::new();
+    for item in polyglot::module_items(&written, &tokens) {
+        if let Some(name) = item.name {
+            names.push(name.to_owned());
+            continue;
+        }
+        let owner = tokens[item.header.clone()]
+            .iter()
+            .filter_map(|(token, _)| match token {
+                Token::Ident(name, _) => Some(*name),
+                _ => None,
+            })
+            .next_back();
+        let (Some(owner), "impl") = (owner, item.keyword) else {
+            continue;
+        };
+        if item.header.end >= item.end {
+            continue;
+        }
+        let body = &tokens[item.header.end + 1..item.end];
+        for method in polyglot::module_items(&written, body) {
+            if let (Some(name), "fn") = (method.name, method.keyword)
+                && public(body, &method)
+            {
+                names.push(format!("{owner}::{name}"));
+            }
+        }
+    }
+    names
 }
 
 /// Each of `prepared`'s impl members of `text` (`impl#N::name`, as

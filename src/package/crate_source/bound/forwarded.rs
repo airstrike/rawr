@@ -165,6 +165,8 @@ pub(in crate::package::crate_source) fn forwarders(
     let items = polyglot::module_items(text, tokens);
     let bound = Bound::new(text, tokens, &items);
     let mut private = Private::of(text, tokens, &items);
+    let interpreted = crate::package::crate_source::private::Touches::of(tokens, &items);
+    let interpreted = interpreted.interpreted();
     let mut written = String::new();
     for item in &items {
         // A function that gives an `impl Trait` is called through its
@@ -217,6 +219,22 @@ pub(in crate::package::crate_source) fn forwarders(
             }
             ("struct", Some(name)) if !raw(name) => {
                 fields(&mut written, &mut private, text, tokens, item, &cfgs);
+            }
+            // A private enum native code holds, which its module's
+            // from-source code builds and reads through its wrapper; one
+            // only that code holds runs from source as itself (D1143.1).
+            ("enum", Some(name))
+                if !raw(name)
+                    && private.types.contains_key(name)
+                    && !interpreted.contains(name) =>
+            {
+                let drops = items.iter().any(|other| {
+                    other.keyword == "impl"
+                        && bound
+                            .impl_owner(tokens, other)
+                            .is_some_and(|owner| owner.drops() && owner.ty.trim() == name)
+                });
+                variants(&mut written, &mut private, text, tokens, item, &cfgs, drops);
             }
             ("impl", _) => {
                 if let Some(owner) = bound.impl_owner(tokens, item) {
@@ -533,22 +551,35 @@ fn fields(
     if wrapped {
         private.wrapped.insert(name.to_owned());
     }
+    // Each accessor is a method, whose output borrows its receiver: of the
+    // wrapper of a private struct, else of the struct, in an impl the
+    // child may write, as its crate's own.
+    let mut methods = String::new();
     for (field_name, ty) in accessors {
-        let shared = private.output(&format!("&value{inner}.{field_name}"), &format!("&{ty}"));
+        let shared = private.output(&format!("&self{inner}.{field_name}"), &format!("&{ty}"));
         let mutable = private.output(
-            &format!("&mut value{inner}.{field_name}"),
+            &format!("&mut self{inner}.{field_name}"),
             &format!("&mut {ty}"),
         );
         let (Some(shared), Some(mutable)) = (shared, mutable) else {
             continue;
         };
         let _ = writeln!(
-            written,
-            "{cfgs}pub fn {}(value: &{name}) -> &{ty} {{ {shared} }}\n\
-             {cfgs}pub fn {}(value: &mut {name}) -> &mut {ty} {{ {mutable} }}",
-            crate::package::crate_source::field(name, field_name, false),
-            crate::package::crate_source::field(name, field_name, true),
+            methods,
+            "{cfgs}pub fn {}(&self) -> &{ty} {{ {shared} }}\n\
+             {cfgs}pub fn {}(&mut self) -> &mut {ty} {{ {mutable} }}",
+            crate::package::crate_source::field(field_name, false),
+            crate::package::crate_source::field(field_name, true),
         );
+    }
+    if wrapped {
+        private
+            .methods
+            .entry(name.to_owned())
+            .or_default()
+            .push_str(&methods);
+    } else if !methods.is_empty() {
+        let _ = writeln!(written, "{cfgs}impl super::{name} {{\n{methods}}}");
     }
     let wrap = |built: String| {
         if wrapped {
@@ -575,6 +606,267 @@ fn fields(
             crate::package::crate_source::updated(name, field_name),
         );
     }
+}
+
+/// The structural surface of the private enum `item` that native code
+/// holds (D1130.3), so its module's from-source code builds and reads it
+/// through its wrapper: each tuple variant's constructor, `Enum__Variant`,
+/// and each unit variant's constant of that name; then the wrapper's
+/// methods, its discriminant read, whose name spells its variants
+/// (`crate_source::discriminant`), each variant's test of it
+/// (`crate_source::tested`),
+/// each variant field's projection as a place, shared and mutable
+/// (`crate_source::variant_field`), and, with no `drops`, each variant's
+/// consuming into its fields (`crate_source::taken`). An enum whose
+/// variant or field has an attribute rawr can't be sure of has none, and
+/// an entry that holds a field that can't cross is left out.
+fn variants(
+    written: &mut String,
+    private: &mut Private<'_>,
+    text: &str,
+    tokens: &[(Token<'_>, usize)],
+    item: &ModuleItem<'_>,
+    cfgs: &str,
+    drops: bool,
+) {
+    let Some(name) = item.name else {
+        return;
+    };
+    if !tokens[item.header.clone()].is_empty() || item.header.end >= item.end {
+        return;
+    }
+    let body = &tokens[item.header.end..=item.end];
+    if body.first().map(|(token, _)| *token) != Some(Token::Punct(b'{')) {
+        return;
+    }
+    let mut declared = Vec::new();
+    for variant in split(body, 1, body.len() - 1) {
+        let Some(variant) = Variant::of(&text[variant], name) else {
+            return;
+        };
+        declared.push(variant);
+    }
+    let mut surface = String::new();
+    let mut methods = String::new();
+    for variant in &declared {
+        let built = format!("super::{name}::{}", variant.name);
+        let spelled = format!("{name}__{}", variant.name);
+        match &variant.fields {
+            Fields::Unit => {
+                let _ = writeln!(
+                    surface,
+                    "{cfgs}pub const {spelled}: {name} = {name}({built});"
+                );
+            }
+            Fields::Tuple(types) => {
+                let mut parameters = Vec::new();
+                let mut arguments = Vec::new();
+                for (index, ty) in types.iter().enumerate() {
+                    let argument = format!("__a{index}");
+                    parameters.push(format!("{argument}: {ty}"));
+                    arguments.extend(private.argument(&argument, ty));
+                }
+                // A field that can't cross leaves the variant unbuilt.
+                if arguments.len() == types.len() {
+                    let _ = writeln!(
+                        surface,
+                        "{cfgs}pub fn {spelled}({}) -> {name} {{ {name}({built}({})) }}",
+                        parameters.join(", "),
+                        arguments.join(", "),
+                    );
+                }
+            }
+            // A named variant's literal is built when a body needs it.
+            Fields::Named(_) => {}
+        }
+        let _ = writeln!(
+            methods,
+            "{cfgs}pub fn {}(&self) -> bool {{ matches!(self.0, {built} {{ .. }}) }}",
+            crate::package::crate_source::tested(variant.name),
+        );
+        let fields = variant.fields();
+        for (key, ty) in &fields {
+            for mutable in [false, true] {
+                let (borrow, reference) = if mutable {
+                    ("&mut ", "&mut self.0")
+                } else {
+                    ("&", "&self.0")
+                };
+                let Some(lent) = private.output("field", &format!("{borrow}{ty}")) else {
+                    continue;
+                };
+                let _ = writeln!(
+                    methods,
+                    "{cfgs}pub fn {}({borrow}self) -> {borrow}{ty} {{ match {reference} {{ {built} {{ {key}: field, .. }} => {lent}, _ => unreachable!() }} }}",
+                    crate::package::crate_source::variant_field(variant.name, key, mutable),
+                );
+            }
+        }
+        if !drops && !fields.is_empty() {
+            let mut outputs = Vec::new();
+            let mut bindings = Vec::new();
+            let mut values = Vec::new();
+            for (index, (key, ty)) in fields.iter().enumerate() {
+                let binding = format!("__a{index}");
+                outputs.push(format!("{ty},"));
+                bindings.push(format!("{key}: {binding}"));
+                values.extend(
+                    private
+                        .output(&binding, ty)
+                        .map(|value| format!("{value},")),
+                );
+            }
+            if values.len() == fields.len() {
+                let _ = writeln!(
+                    methods,
+                    "{cfgs}pub fn {}(self) -> ({}) {{ match self.0 {{ {built} {{ {} }} => ({}), _ => unreachable!() }} }}",
+                    crate::package::crate_source::taken(variant.name),
+                    outputs.concat(),
+                    bindings.join(", "),
+                    values.concat(),
+                );
+            }
+        }
+    }
+    let names = declared
+        .iter()
+        .map(|variant| variant.name)
+        .collect::<Vec<_>>();
+    let arms = declared
+        .iter()
+        .enumerate()
+        .map(|(index, variant)| format!("super::{name}::{} {{ .. }} => {index}", variant.name))
+        .collect::<Vec<_>>();
+    let _ = writeln!(
+        methods,
+        "{cfgs}pub fn {}(&self) -> usize {{ match &self.0 {{ {} }} }}",
+        crate::package::crate_source::discriminant(&names),
+        arms.join(", "),
+    );
+    private.wrapped.insert(name.to_owned());
+    private
+        .methods
+        .entry(name.to_owned())
+        .or_default()
+        .push_str(&methods);
+    written.push_str(&surface);
+}
+
+/// One variant of an enum, as its module writes it.
+struct Variant<'t> {
+    name: &'t str,
+    fields: Fields,
+}
+
+/// A variant's fields, each type as the module's generated child writes
+/// it.
+enum Fields {
+    Unit,
+    Tuple(Vec<String>),
+    Named(Vec<(String, String)>),
+}
+
+impl<'t> Variant<'t> {
+    /// The variant `declared` writes, its discriminant aside, of the enum
+    /// `owner`, which its fields' `Self` names: `None` when a `cfg` is on
+    /// it, an attribute on a field, or it can't be read.
+    fn of(declared: &'t str, owner: &str) -> Option<Self> {
+        let mut declared = declared.trim();
+        // Its attributes, as `#[default]`, whose `#` the split leaves out;
+        // a `cfg` among them, or one on a field, leaves the surface unsure.
+        while let Some(rest) = declared.strip_prefix('[') {
+            let close = rest.find(']')?;
+            if rest[..close].trim_start().starts_with("cfg") {
+                return None;
+            }
+            declared = rest[close + 1..]
+                .trim_start()
+                .trim_start_matches('#')
+                .trim_start();
+        }
+        if declared.contains('#') {
+            return None;
+        }
+        let open = declared.find(['(', '{']);
+        let name = declared[..open.unwrap_or(declared.len())]
+            .split('=')
+            .next()?
+            .trim();
+        if name.is_empty() || raw(name) || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return None;
+        }
+        let Some(open) = open else {
+            return Some(Self {
+                name,
+                fields: Fields::Unit,
+            });
+        };
+        let close = if declared[open..].starts_with('(') {
+            ')'
+        } else {
+            '}'
+        };
+        let inner = declared[open + 1..].trim_end();
+        let inner = inner.strip_suffix(close)?;
+        let parts = top_level(inner);
+        let fields = if close == ')' {
+            Fields::Tuple(
+                parts
+                    .into_iter()
+                    .map(|ty| named_self(&deeper(ty), owner))
+                    .collect(),
+            )
+        } else {
+            let mut named = Vec::new();
+            for part in parts {
+                let colon = top_colon(part)?;
+                named.push((
+                    part[..colon].trim().to_owned(),
+                    named_self(&deeper(part[colon + 1..].trim()), owner),
+                ));
+            }
+            Fields::Named(named)
+        };
+        Some(Self { name, fields })
+    }
+
+    /// Each field by the key a pattern names it with, an index for a
+    /// tuple variant's, and its type.
+    fn fields(&self) -> Vec<(String, String)> {
+        match &self.fields {
+            Fields::Unit => Vec::new(),
+            Fields::Tuple(types) => types
+                .iter()
+                .enumerate()
+                .map(|(index, ty)| (index.to_string(), ty.clone()))
+                .collect(),
+            Fields::Named(named) => named.clone(),
+        }
+    }
+}
+
+/// The parts of `written` apart by its top-level commas, each trimmed,
+/// with no empty one.
+fn top_level(written: &str) -> Vec<&str> {
+    let bytes = written.as_bytes();
+    let mut parts = Vec::new();
+    let mut depth = 0_usize;
+    let mut start = 0;
+    for (at, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'(' | b'[' | b'{' | b'<' => depth += 1,
+            b'>' if at > 0 && bytes[at - 1] == b'-' => {}
+            b')' | b']' | b'}' | b'>' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                parts.push(written[start..at].trim());
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(written[start..].trim());
+    parts.retain(|part| !part.is_empty());
+    parts
 }
 
 /// The type of the constant `item`, as written.

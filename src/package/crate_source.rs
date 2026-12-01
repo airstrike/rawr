@@ -489,12 +489,14 @@ const LITERAL: &str = "__rawr_new__";
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 const UPDATED: &str = "__rawr_with__";
 
-/// The forwarder that lends the field `field` of the struct `owner`,
-/// `fn(&Owner) -> &Field`, or with `mutable` its `&mut`.
+/// The accessor of a struct's private field `field` (`bound::forwarders`):
+/// a method of the struct, or of a private struct's wrapper, `fn(&self) ->
+/// &Field`, or with `mutable` its `&mut`. A method, whose borrow of its
+/// receiver the output takes, as rawr's API admits it (D1130.3).
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-pub(crate) fn field(owner: &str, field: &str, mutable: bool) -> String {
+pub(crate) fn field(field: &str, mutable: bool) -> String {
     let prefix = if mutable { FIELD_MUT } else { FIELD };
-    format!("{prefix}{owner}__{field}")
+    format!("{prefix}{field}")
 }
 
 /// The forwarder that builds the struct `owner` from each of its `fields`,
@@ -515,6 +517,47 @@ pub(crate) fn literal(owner: &str, fields: &[&str]) -> String {
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn updated(owner: &str, field: &str) -> String {
     format!("{UPDATED}{owner}__{field}")
+}
+
+/// The prefixes of the methods of a private enum's wrapper that make its
+/// structural surface (`bound::forwarders`, D1130.3), which no name a
+/// crate writes starts with.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const TESTED: &str = "__rawr_is__";
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const TAKEN: &str = "__rawr_take__";
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const DISCRIMINANT: &str = "__rawr_discriminant__";
+
+/// The method of a private enum's wrapper that reads its discriminant,
+/// `fn(&self) -> usize`, the index of its variant among `variants`, in
+/// declared order, which its name spells: the variants a match covers.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn discriminant(variants: &[&str]) -> String {
+    format!("{DISCRIMINANT}{}", variants.join("__"))
+}
+
+/// The method of a private enum's wrapper that reads its discriminant
+/// against its variant `variant`, `fn(&self) -> bool`.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn tested(variant: &str) -> String {
+    format!("{TESTED}{variant}")
+}
+
+/// The method of a private enum's wrapper that lends the field `field` of
+/// its variant `variant`, a tuple variant's by its index, `fn(&self) ->
+/// &Field`, or with `mutable` its `&mut`.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn variant_field(variant: &str, field: &str, mutable: bool) -> String {
+    self::field(&format!("{variant}__{field}"), mutable)
+}
+
+/// The method of a private enum's wrapper that consumes it at its variant
+/// `variant` into its fields, `fn(self) -> (Field, ..)`, which only an
+/// enum with no `Drop` has.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn taken(variant: &str) -> String {
+    format!("{TAKEN}{variant}")
 }
 
 /// Whether the function `name` holds a crate trait's provided method

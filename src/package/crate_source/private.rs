@@ -183,8 +183,9 @@ impl Refusal {
     /// The first use, in the module whose text's tokens are `tokens` and
     /// whose items are `items`, that an item `kept` keeps from source
     /// makes of a private type native code holds, inside a generic
-    /// argument or at the head of a path (`Latch::Up`): its wrapper
-    /// crosses at `T`, `&T` and `&mut T` alone (D1143.1).
+    /// argument or at the head of a path other than a variant's: its
+    /// wrapper crosses at `T`, `&T` and `&mut T` alone (D1143.1), and its
+    /// structural surface builds and matches its variants (D1130.3).
     pub(crate) fn of(
         tokens: &[(Token<'_>, usize)],
         items: &[ModuleItem<'_>],
@@ -206,6 +207,7 @@ impl Refusal {
                 Touch::Item(None) => Some("an impl".to_owned()),
             })
         };
+        let variants = variants(tokens, items);
         for item in items {
             let Some(name) = item.name else { continue };
             if !matches!(item.keyword, "fn" | "struct" | "enum") || !item.generic || !kept(name) {
@@ -230,6 +232,14 @@ impl Refusal {
                         if depth == 0 && !path_head {
                             continue;
                         }
+                        // A variant's path, which the enum's structural
+                        // surface builds and matches (D1130.3).
+                        if depth == 0
+                            && let Some((Token::Ident(variant, _), _)) = tokens.get(index + 3)
+                            && variants.contains(&(*ty, *variant))
+                        {
+                            continue;
+                        }
                         if let Some(holder) = held(ty) {
                             return Some(Self {
                                 item: name.to_owned(),
@@ -245,6 +255,40 @@ impl Refusal {
         }
         None
     }
+}
+
+/// Each variant of each concrete enum among `items`, with its enum's name.
+fn variants<'t>(
+    tokens: &[(Token<'t>, usize)],
+    items: &[ModuleItem<'t>],
+) -> BTreeSet<(&'t str, &'t str)> {
+    let mut variants = BTreeSet::new();
+    for item in items {
+        let Some(name) = item.name else { continue };
+        if item.keyword != "enum" || item.generic || item.header.end >= item.end {
+            continue;
+        }
+        // A variant's name is the first word of each entry of the body,
+        // past its attributes.
+        let mut depth = 0_usize;
+        let mut expecting = false;
+        for (token, _) in &tokens[item.header.end..=item.end] {
+            match token {
+                Token::Punct(b'{' | b'(' | b'[' | b'<') => {
+                    depth += 1;
+                    expecting |= depth == 1;
+                }
+                Token::Punct(b'}' | b')' | b']' | b'>') => depth = depth.saturating_sub(1),
+                Token::Punct(b',') if depth == 1 => expecting = true,
+                Token::Ident(variant, _) if depth == 1 && expecting => {
+                    variants.insert((name, *variant));
+                    expecting = false;
+                }
+                _ => {}
+            }
+        }
+    }
+    variants
 }
 
 /// Whether `item` is written with any visibility, `pub(crate)` too.
@@ -371,5 +415,27 @@ mod tests {
         assert_eq!(refusal.holder, "the field of `Latched`");
         assert_eq!(&text[refusal.at..refusal.at + 7], "Latch>(");
         assert_eq!(Refusal::of(&tokens, &items, &|name| name != "latch"), None);
+    }
+
+    /// A generic function's variant of a private enum a native type's
+    /// field holds, built and matched, isn't refused, since the enum's
+    /// structural surface builds and reads it (D1130.3); another path of
+    /// it still is.
+    #[test]
+    fn a_held_private_enums_variant_path_is_not_refused() {
+        let text = "enum Internal { #[default] Idle, Manual(Flag) }
+                    pub struct Handle { internal: Internal }
+                    fn abortable<T>(flag: Flag) -> Handle {
+                        let internal = Internal::Manual(flag);
+                        match &internal { Internal::Idle => {}, _ => {} }
+                        Handle { internal }
+                    }
+                    fn made<T>() -> Handle { Handle { internal: Internal::made() } }
+";
+        let tokens = polyglot::placed(text);
+        let items = polyglot::module_items(text, &tokens);
+        let refusal = Refusal::of(&tokens, &items, &|_| true).unwrap();
+        assert_eq!(refusal.item, "made");
+        assert_eq!(&text[refusal.at..refusal.at + 14], "Internal::made");
     }
 }

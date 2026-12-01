@@ -50,13 +50,13 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
         "pub fn helper(__a0: u32) -> u32 { super::helper(__a0) }",
         "#[cfg(unix)]\npub const LIMIT: u32 = super::LIMIT;",
         "pub fn Tinted__darker(__a0: &Tinted, __a1: u8) -> u8 { Tinted::darker(__a0, __a1) }",
-        "pub fn __rawr_field__Tinted__inner(value: &Tinted) -> &u8 { &value.inner }",
-        "pub fn __rawr_field_mut__Tinted__inner(value: &mut Tinted) -> &mut u8 { &mut value.inner }",
+        "impl super::Tinted {\npub fn __rawr_field__inner(&self) -> &u8 { &self.inner }\n\
+         pub fn __rawr_field_mut__inner(&mut self) -> &mut u8 { &mut self.inner }\n}",
         "pub fn __rawr_new__Tinted__inner__cache(__a0: u8, __a1: u32) -> Tinted { super::Tinted { inner: __a0, cache: __a1 } }",
         "pub fn __rawr_with__Tinted__cache(mut base: Tinted, value: u32) -> Tinted { base.cache = value; base }",
         "pub static SHADED: &'static Counter = unsafe { &*(&super::SHADED as *const super::Counter as *const Counter) };",
         "pub fn made() -> Counter { Counter(super::made()) }",
-        "pub fn __rawr_field__Counter__count(value: &Counter) -> &u32 { &value.0.count }",
+        "pub fn __rawr_field__count(&self) -> &u32 { &self.0.count }",
         "pub fn __rawr_new__Counter__count(__a0: u32) -> Counter { Counter(super::Counter { count: __a0 }) }",
         "pub fn __rawr_with__Counter__count(mut base: Counter, value: u32) -> Counter { base.0.count = value; base }",
         "#[repr(transparent)]\npub struct Counter(super::Counter);",
@@ -71,7 +71,7 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
         "fn shown",
         "fn picked",
         "Cache",
-        "__rawr_field__Tinted__cache",
+        "__rawr_field__cache",
         "fn held",
         "mod gone",
         "__rawr_items",
@@ -87,6 +87,54 @@ fn a_crate_root_gains_the_forwarders_of_its_private_items_and_the_registry() {
         ),
         "{file}"
     );
+}
+
+/// A private enum a public type's field holds gains its structural surface
+/// (D1130.3) through its wrapper, as iced_runtime's `InternalHandle` in
+/// `Handle`: a tuple variant's constructor and a unit variant's constant,
+/// then its wrapper's methods, the discriminant read, each variant field's
+/// projection shared and mutable, and its consuming into fields, which a
+/// `Drop` impl takes away; an entry holding a field that can't cross is
+/// left out. The public type's private field lends it as its method. A private
+/// enum only generic code holds runs from source as
+/// itself and gains none (D1143.1).
+#[test]
+fn a_private_enum_a_public_type_holds_gains_its_structural_surface() {
+    let text = "pub struct Handle { internal: Internal }\n\
+                enum Internal { Manual(Flag), #[default] Idle, Shared { flag: Arc<Flag> }, Looped(Box<Self>) }\n\
+                pub struct Kept { dropped: Dropped }\n\
+                enum Dropped { One(u8) }\n\
+                impl Drop for Dropped { fn drop(&mut self) {} }\n\
+                enum Control { Exit }\n\
+                fn run<P>(control: Control) {}\n";
+    let file = super::file(text, true, &|_| None, &|_| false);
+    let generated = &file[file.find("pub(crate) mod __rawr").unwrap_or_default()..];
+    for expected in [
+        "pub fn Internal__Manual(__a0: Flag) -> Internal { Internal(super::Internal::Manual(__a0)) }",
+        "pub const Internal__Idle: Internal = Internal(super::Internal::Idle);",
+        "pub fn __rawr_is__Manual(&self) -> bool { matches!(self.0, super::Internal::Manual { .. }) }",
+        "pub fn __rawr_field__Manual__0(&self) -> &Flag { match &self.0 { super::Internal::Manual { 0: field, .. } => field, _ => unreachable!() } }",
+        "pub fn __rawr_field_mut__Shared__flag(&mut self) -> &mut Arc<Flag> { match &mut self.0 { super::Internal::Shared { flag: field, .. } => field, _ => unreachable!() } }",
+        "pub fn __rawr_take__Manual(self) -> (Flag,) { match self.0 { super::Internal::Manual { 0: __a0 } => (__a0,), _ => unreachable!() } }",
+        "#[repr(transparent)]\npub struct Internal(super::Internal);",
+        "pub fn __rawr_field__internal(&self) -> &Internal { Internal::__rawr_of(&self.internal) }",
+        "pub fn Dropped__One(__a0: u8) -> Dropped { Dropped(super::Dropped::One(__a0)) }",
+        "pub fn __rawr_is__One(&self) -> bool",
+        "pub fn __rawr_discriminant__Manual__Idle__Shared__Looped(&self) -> usize { match &self.0 { super::Internal::Manual { .. } => 0, super::Internal::Idle { .. } => 1, super::Internal::Shared { .. } => 2, super::Internal::Looped { .. } => 3 } }",
+    ] {
+        assert!(generated.contains(expected), "{expected}\n{file}");
+    }
+    // A field that holds the enum other than as itself can't cross.
+    for absent in [
+        "__rawr_take__One",
+        "Control",
+        "fn Internal__Shared(",
+        "fn Internal__Looped(",
+        "__rawr_field__Looped__0",
+        "__rawr_take__Looped",
+    ] {
+        assert!(!generated.contains(absent), "{absent}\n{file}");
+    }
 }
 
 /// A crate's inner attributes that deny or forbid lints warn of them in

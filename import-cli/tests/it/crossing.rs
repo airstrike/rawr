@@ -4569,6 +4569,26 @@ fn a_blanket_extension_traits_method_runs_on_a_native_trait_object() {
     assert_eq!(printed, "[Added(1), Added(2), Noted(\"one\"), Idle]");
 }
 
+/// A crate's generic code at the program's message builds a variant of
+/// its module's private enum and stores it in a public handle's private
+/// field, as iced_runtime's `Task::abortable` builds
+/// `InternalHandle::Manual(handle)` into its `Handle`, where it failed
+/// "can't run `abortable` from source". Native code holds the enum, so it
+/// keeps its wrapper (D1143.1), and the generic code builds it through its
+/// structural surface, compiled in its module (D1130.3). The handle's
+/// native methods match it later, its `Drop` too. The output is `cargo
+/// run`'s.
+#[test]
+fn a_crate_generic_body_builds_a_private_enum_a_public_type_holds() {
+    let root = lane(Some("aborted.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(
+        printed,
+        "[Added(1), Added(2), Idle] false\ntrue\n[Added(3), Idle] false\ntrue"
+    );
+}
+
 /// A crate root's generic fn run from source whose argument-position
 /// `impl` names a child module's trait by its path checks, as `iced::run`
 /// takes `impl application::UpdateFn<State, Message> + 'static`. The
