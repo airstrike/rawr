@@ -678,6 +678,24 @@ impl<'a> Parser<'a> {
                         );
                     }
                 }
+                // A builtin type's item, as `State::default` at `State =
+                // i64` reads it: the item at the type's own path,
+                // `i64::default`, called or as a value.
+                let written = ty.name(&self.models).to_string();
+                if owner_id(&ty).is_none_or(|id| self.models.method(id, &member).is_none())
+                    && builtin_path_type(&written).is_some()
+                {
+                    let (at, member_at) = (owner_span.start(), member_span.start());
+                    self.splice_tokens(vec![
+                        (Token::Identifier(Box::new(written.as_str().into())), at),
+                        (Token::DoubleColon, member_at),
+                        (
+                            Token::Identifier(Box::new(member.as_str().into())),
+                            member_at,
+                        ),
+                    ]);
+                    return self.parse_primary();
+                }
                 let Some(definition) = owner_id(&ty)
                     .and_then(|id| self.models.method(id, &member))
                     .cloned()
