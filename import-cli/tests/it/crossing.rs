@@ -4084,7 +4084,7 @@ fn a_save_that_first_calls_a_generic_helper_of_an_unopened_module_converges() {
 /// last kept (D1140.2), and the save prepares no other native build. The
 /// output after the save is `cargo run`'s of the saved text.
 #[test]
-#[ignore = "the runner's third round includes `Stack::new` from source, yet the template's `Stack::new(self)` at a crate type stays a native use the runner doesn't hold, where the check's round takes it from source"]
+#[ignore = "no crate impl's header lists `stacked` as left to the trait; listing the trait's provided methods there made M1's edit1 check take `_boxed`'s template at native widgets and fail at its `Element::new(self)`, and in this test the runner's round then kept `Stack::new(self)` native"]
 fn a_crate_macro_boxing_a_from_source_frame_runs_the_provided_method_from_source() {
     const WAITING: &str = "waiting";
     let saved_text = CROSSING.read("variants/tinted_held.rs");
