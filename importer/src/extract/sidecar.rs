@@ -146,6 +146,20 @@ pub(crate) fn read_borrowed<'bytes, T: Deserialize<'bytes>>(
     Ok(value)
 }
 
+/// Read one JSON value at any depth as `seed` reads it, borrowing from
+/// `bytes` where it can.
+#[cfg(feature = "rustc-driver")]
+pub(crate) fn read_seeded<'bytes, S: de::DeserializeSeed<'bytes>>(
+    bytes: &'bytes [u8],
+    seed: S,
+) -> serde_json::Result<S::Value> {
+    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+    deserializer.disable_recursion_limit();
+    let value = seed.deserialize(serde_stacker::Deserializer::new(&mut deserializer))?;
+    deserializer.end()?;
+    Ok(value)
+}
+
 /// Without the driver no compiler sidecar is read, so serde_json's own
 /// limit stands.
 #[cfg(not(feature = "rustc-driver"))]

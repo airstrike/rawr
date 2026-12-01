@@ -39,6 +39,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::items::Items;
+use super::wanted::{self, Wanted};
 use super::{api, Policy};
 use crate::extract::engine::home;
 use crate::surface::facade::contribution::{Contributions, Owner};
@@ -103,29 +104,45 @@ enum Kind {
 }
 
 /// An entry's layer: the compiler units its contents name once, and the
-/// contents, naming each unit by its place.
+/// contents, naming each unit by its place. A layer is written with its
+/// contents' text and read borrowing it from the file's bytes.
 #[derive(Deserialize, Serialize)]
-struct Stored {
+struct Stored<C> {
     schema: u32,
     units: Box<[Arc<api::identity::Unit>]>,
-    contents: Box<serde_json::value::RawValue>,
+    contents: C,
 }
 
 /// What an entry holds, as layers of it join.
 trait Layer: Serialize + DeserializeOwned {
     /// These with `later`'s beside them, `later`'s first.
     fn with(&self, later: &Self) -> Self;
+
+    /// The contents `bytes` hold that a classification of a graph whose
+    /// items are `wanted` may take.
+    fn read_for(bytes: &[u8], wanted: &Wanted) -> Option<Self>;
 }
 
 impl Layer for Items {
     fn with(&self, later: &Self) -> Self {
         Self::with(self, later)
     }
+
+    /// The records of `wanted`'s items alone.
+    fn read_for(bytes: &[u8], wanted: &Wanted) -> Option<Self> {
+        crate::extract::sidecar::read_seeded(bytes, wanted::Read(wanted)).ok()
+    }
 }
 
 impl Layer for Contributions {
     fn with(&self, later: &Self) -> Self {
         Self::with(self, later)
+    }
+
+    /// Every contribution: each is kept by its outcome's digest, not by
+    /// an item.
+    fn read_for(bytes: &[u8], _: &Wanted) -> Option<Self> {
+        crate::extract::sidecar::read(bytes).ok()
     }
 }
 
@@ -135,6 +152,8 @@ impl Layer for Contributions {
 pub(crate) struct Loaded {
     records: Entries<Items>,
     facade: Entries<Contributions>,
+    /// The items whose records were read.
+    wanted: Wanted,
 }
 
 /// The entries of one kind: what was read of each, which were tried, and
@@ -339,14 +358,32 @@ impl Sources {
     }
 
     /// Read each entry of both kinds a classification of `graph` may read
-    /// that `loaded` has not tried.
+    /// that `loaded` has not tried. Records are read for the items of
+    /// `graph` whose records `loaded` has not read, and only theirs: an
+    /// entry read for other items is read again for these.
     pub(crate) fn load(&self, loaded: &mut Loaded, graph: &api::Graph<impl api::Phase>) {
         let entries = self.entries(graph);
-        self.load_kind(&entries, Kind::Records, &mut loaded.records);
-        self.load_kind(&entries, Kind::Facade, &mut loaded.facade);
+        let wanted = loaded.wanted.missing(graph);
+        if !wanted.is_empty() {
+            loaded.records.tried.clear();
+            self.load_kind(&entries, Kind::Records, &mut loaded.records, &wanted);
+            loaded.wanted.extend(wanted);
+        }
+        self.load_kind(
+            &entries,
+            Kind::Facade,
+            &mut loaded.facade,
+            &Wanted::default(),
+        );
     }
 
-    fn load_kind<T: Layer>(&self, entries: &BTreeSet<Entry>, kind: Kind, kept: &mut Entries<T>) {
+    fn load_kind<T: Layer>(
+        &self,
+        entries: &BTreeSet<Entry>,
+        kind: Kind,
+        kept: &mut Entries<T>,
+        wanted: &Wanted,
+    ) {
         for entry in entries {
             if !kept.tried.insert(entry.clone()) {
                 continue;
@@ -354,7 +391,7 @@ impl Sources {
             let Some((directory, key)) = self.place(entry, kind) else {
                 continue;
             };
-            if let Some(contents) = read(&directory, key, kind) {
+            if let Some(contents) = read(&directory, key, kind, wanted) {
                 kept.read.push(Arc::new(contents));
             }
         }
@@ -567,14 +604,17 @@ fn layers(entry: &Path, kind: Kind) -> Vec<(u64, String, u64)> {
     layers
 }
 
-/// The contents of `key`'s entry of `kind` under `directory`, every layer
-/// joined, read under its lease. A layer that can't be read is left out.
-fn read<T: Layer>(directory: &Path, key: &str, kind: Kind) -> Option<T> {
+/// The contents of `key`'s entry of `kind` under `directory` that a
+/// classification of a graph whose items are `wanted` may take, every
+/// layer joined, read under its lease. A layer that can't be read is left
+/// out.
+fn read<T: Layer>(directory: &Path, key: &str, kind: Kind, wanted: &Wanted) -> Option<T> {
     let _lease = home::hold(directory, key)?;
     let entry = directory.join(key);
     let mut joined: Option<T> = None;
     for (_, name, _) in layers(&entry, kind) {
-        let Some(layer) = read_layer::<T>(&entry.join(name), kind) else {
+        let Some(layer) = read_layer(&entry.join(name), kind, |bytes| T::read_for(bytes, wanted))
+        else {
             continue;
         };
         joined = Some(match joined {
@@ -585,16 +625,17 @@ fn read<T: Layer>(directory: &Path, key: &str, kind: Kind) -> Option<T> {
     joined
 }
 
-/// The contents of the layer of `kind` at `path`.
-fn read_layer<T: DeserializeOwned>(path: &Path, kind: Kind) -> Option<T> {
+/// The contents of the layer of `kind` at `path`, as `decode` reads its
+/// contents' text.
+fn read_layer<T>(path: &Path, kind: Kind, decode: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
     let bytes = std::fs::read(path).ok()?;
-    let stored = crate::extract::sidecar::read::<Stored>(&bytes).ok()?;
+    let stored =
+        crate::extract::sidecar::read_borrowed::<Stored<&serde_json::value::RawValue>>(&bytes)
+            .ok()?;
     if stored.schema != kind.schema() {
         return None;
     }
-    api::units::read(stored.units, || {
-        crate::extract::sidecar::read::<T>(stored.contents.get().as_bytes()).ok()
-    })
+    api::units::read(stored.units, || decode(stored.contents.get().as_bytes()))
 }
 
 /// `contents` as a layer of `kind`.
@@ -623,7 +664,9 @@ fn publish<T: Layer>(directory: &Path, key: &str, kind: Kind, part: &T) -> io::R
         while let Some((_, name, length)) = layers.last()
             && *length <= bytes.len() as u64
         {
-            if let Some(earlier) = read_layer::<T>(&entry.join(name), kind) {
+            if let Some(earlier) = read_layer(&entry.join(name), kind, |bytes| {
+                crate::extract::sidecar::read::<T>(bytes).ok()
+            }) {
                 let both = earlier.with(joined.as_ref().unwrap_or(part));
                 bytes = encode(kind, &both)?;
                 joined = Some(both);
@@ -639,12 +682,12 @@ fn publish<T: Layer>(directory: &Path, key: &str, kind: Kind, part: &T) -> io::R
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::os::unix::fs::MetadataExt as _;
     use std::path::PathBuf;
 
     use super::super::{Authority, Policy};
-    use super::{Kind, Layer};
+    use super::{Kind, Layer, Wanted};
 
     fn scratch(name: &str) -> PathBuf {
         let directory = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
@@ -680,8 +723,9 @@ mod tests {
                 .classify_items_on(&Policy::standard(), authority, 8, &[])
                 .expect("the fixture classifies");
             super::publish(&directory, &key, Kind::Records, &items).expect("the entry publishes");
-            let read: super::Items =
-                super::read(&directory, &key, Kind::Records).expect("the entry reads back");
+            let wanted = Wanted::default().missing(&graph);
+            let read: super::Items = super::read(&directory, &key, Kind::Records, &wanted)
+                .expect("the entry reads back");
             let (again, _, carried) = graph
                 .classify_items_on(&Policy::standard(), authority, 8, &[&read])
                 .expect("the fixture classifies from the records read back");
@@ -693,8 +737,8 @@ mod tests {
             assert_eq!(contributions.fresh(), graph.exports().len());
             super::publish(&directory, &key, Kind::Facade, &contributions)
                 .expect("the facade entry publishes");
-            let read: super::Contributions =
-                super::read(&directory, &key, Kind::Facade).expect("the facade entry reads back");
+            let read: super::Contributions = super::read(&directory, &key, Kind::Facade, &wanted)
+                .expect("the facade entry reads back");
             let (again, kept) =
                 crate::surface::facade::Plan::encode_parts_from(&graph, &first, &[&read])
                     .expect("the fixture's plan encodes from its contributions");
@@ -709,6 +753,59 @@ mod tests {
         std::fs::remove_dir_all(&directory).expect("the scratch directory goes");
     }
 
+    /// An entry read for a graph keeps the records of its items alone: read
+    /// for another graph's items it holds none of the first graph's that
+    /// the other lacks, and a classification from it classifies those anew.
+    #[test]
+    fn an_entry_read_for_a_graph_keeps_only_its_items_records() {
+        if !crate::extract::engine::home::alone(
+            "classify::records::tests::an_entry_read_for_a_graph_keeps_only_its_items_records",
+        ) {
+            return;
+        }
+        let directory = scratch("wanted");
+        let limits = crate::limits::Limits::standard();
+        let authority = Authority::production(&limits);
+        let graph = crate::test_fixture::iced_profile();
+        let other = crate::test_fixture::native_shapes();
+        let (_, _, items) = graph
+            .classify_items_on(&Policy::standard(), authority, 8, &[])
+            .expect("the fixture classifies");
+        super::publish(&directory, "crate", Kind::Records, &items).expect("the entry publishes");
+        let whole: super::Items = super::read(
+            &directory,
+            "crate",
+            Kind::Records,
+            &Wanted::default().missing(&graph),
+        )
+        .expect("the entry reads back");
+        assert_eq!(whole.definitions.len(), items.definitions.len());
+        assert_eq!(whole.exports.len(), items.exports.len());
+        let wanted = Wanted::default().missing(&other);
+        let read: super::Items = super::read(&directory, "crate", Kind::Records, &wanted)
+            .expect("the entry reads back for the other graph");
+        let ids = other.definition_ids().collect::<BTreeSet<_>>();
+        let keys = other.export_keys().collect::<BTreeSet<_>>();
+        assert!(
+            read.definitions.keys().all(|id| ids.contains(id))
+                && read.exports.keys().all(|export| keys.contains(export)),
+            "a record of an item the other graph lacks is skipped"
+        );
+        assert!(
+            read.definitions.len() < items.definitions.len(),
+            "the fixtures differ in their definitions"
+        );
+        let (_, _, carried) = graph
+            .classify_items_on(&Policy::standard(), authority, 8, &[&read])
+            .expect("the fixture classifies from the records read for the other graph");
+        assert_eq!(
+            carried.fresh().definitions,
+            items.definitions.len() - read.definitions.len(),
+            "each definition whose record was skipped is classified anew"
+        );
+        std::fs::remove_dir_all(&directory).expect("the scratch directory goes");
+    }
+
     /// Values by name, the later layer's first, as a test's layer.
     #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
     struct Named(BTreeMap<String, String>);
@@ -720,6 +817,10 @@ mod tests {
                 joined.entry(name.clone()).or_insert_with(|| value.clone());
             }
             Self(joined)
+        }
+
+        fn read_for(bytes: &[u8], _: &Wanted) -> Option<Self> {
+            crate::extract::sidecar::read(bytes).ok()
         }
     }
 
@@ -838,7 +939,8 @@ mod tests {
             "a part as large as the newest layer joins it"
         );
         assert_eq!(third[0], first[0]);
-        let read: Named = super::read(&directory, "crate", Kind::Records).unwrap();
+        let read: Named =
+            super::read(&directory, "crate", Kind::Records, &Wanted::default()).unwrap();
         assert_eq!(
             read,
             named(&[("a", &large), ("b", "new"), ("c", "more")]),

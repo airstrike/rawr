@@ -1708,6 +1708,20 @@ impl<P: Phase> Graph<P> {
             .collect()
     }
 
+    /// Each definition's identity. Where work on the graph is kept, not a
+    /// read of it.
+    #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
+    pub(crate) fn definition_ids(&self) -> impl Iterator<Item = &identity::Definition> {
+        self.definitions.iter().map(model::Definition::id)
+    }
+
+    /// Each export's path. Where work on the graph is kept, not a read of
+    /// it.
+    #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
+    pub(crate) fn export_keys(&self) -> impl Iterator<Item = &identity::Export> {
+        self.exports.iter().map(ledger::Path::key)
+    }
+
     /// Each definition's semantic identity, by its index, digested once for
     /// the graph and its copies.
     pub(crate) fn surface_definitions(&self) -> &[crate::surface::identity::Definition] {

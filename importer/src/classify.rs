@@ -27,6 +27,8 @@ pub mod representability;
 mod resolved;
 mod slice;
 pub mod std_binding;
+#[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
+mod wanted;
 
 use std_binding::Std;
 
