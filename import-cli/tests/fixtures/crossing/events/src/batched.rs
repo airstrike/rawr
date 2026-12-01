@@ -4,7 +4,7 @@
 //! merged collection's `St` is `Pin<Box<dyn Source<Item = M> + Send>>`
 //! (D1142.4).
 
-use parts::merged::{self, Merged};
+use parts::merged::{self, Merged, SourceExt};
 use parts::tally::PinnedSource;
 
 /// Each group's messages and the state's default, taken in turn from
@@ -22,4 +22,19 @@ where
     }
     select_all.push(merged::listed(vec![M::default()]));
     (units, merged::collected(merged::boxed(select_all)))
+}
+
+/// `first`'s messages, then `second`'s, then the state's default, as
+/// iced's `Task::chain` chains its tasks' `BoxStream`s through
+/// futures-util's `StreamExt::chain`, a blanket extension trait's method
+/// on a native trait object.
+pub fn chained<M>(first: Vec<M>, second: Vec<M>) -> Vec<M>
+where
+    M: Default + Send + 'static,
+{
+    let first: PinnedSource<'static, M> = merged::listed(first);
+    let second: PinnedSource<'static, M> = merged::listed(second);
+    let mut messages = merged::collected(merged::boxed(first.chain(second)));
+    messages.push(M::default());
+    messages
 }

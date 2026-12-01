@@ -1962,6 +1962,41 @@ impl<'a> Parser<'a> {
             .map(Ok)
     }
 
+    /// `value.member(..)` through the methods over their `Self`
+    /// (`surface::member`) at `paths` of the crate's traits in scope, its
+    /// arguments parsed next: each trait's method is a candidate, and the
+    /// call takes the one whose impl holds, as rustc selects it.
+    #[cfg(feature = "rust-import")]
+    pub(super) fn scoped_self_member_call(
+        &mut self,
+        mut value: ParsedExpr,
+        paths: &[String],
+    ) -> Result<ParsedExpr, Error> {
+        let items = paths
+            .iter()
+            .flat_map(|path| {
+                self.models
+                    .host_items(path)
+                    .expect("a scoped trait member has items")
+                    .iter()
+                    .cloned()
+            })
+            .collect::<Vec<_>>();
+        let owner = paths
+            .first()
+            .and_then(|path| self.models.item_owner(path).cloned());
+        let start = value.span.start();
+        let (arguments, end) = self.parse_call_arguments("trait method arguments")?;
+        let mut inputs = Vec::with_capacity(arguments.len() + 1);
+        self.take_self_member_receiver(&mut value, &items)?;
+        inputs.push(value);
+        for mut argument in arguments {
+            self.move_local(&mut argument)?;
+            inputs.push(argument);
+        }
+        self.call_host_function(&items, owner, inputs, span(start, end))
+    }
+
     /// `value` as the receiver of a trait's method over its `Self`
     /// (`surface::member`) that `items` declare: borrowed for a `&self` or
     /// `&mut self` method, as a method call autorefs it, and taken for a

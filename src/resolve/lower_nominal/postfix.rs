@@ -576,6 +576,10 @@ impl<'a> Parser<'a> {
                 };
                 continue;
             }
+            // The owning pointer a method call derefs, as `first.chain(..)`
+            // takes a `Pin<Box<dyn Stream>>` itself through `StreamExt`.
+            #[cfg(feature = "rust-import")]
+            let mut owner_pointer: Option<Ty> = None;
             // `Box<T>` auto-derefs for method calls and fields, as in Rust.
             if let Some((unboxed, boxed)) = self.unbox(&value.ty) {
                 if matches!(self.peek(), Token::LeftParen | Token::Unit)
@@ -612,6 +616,10 @@ impl<'a> Parser<'a> {
                     value.span = span(value.span.start(), end);
                     value.lvalue = None;
                     continue;
+                }
+                #[cfg(feature = "rust-import")]
+                if matches!(self.inference.resolve(&value.ty), Ty::Boxed(_)) {
+                    owner_pointer = Some(boxed.clone());
                 }
                 if member.as_str() == "clone" {
                     rebox = Some(boxed);
@@ -781,22 +789,7 @@ impl<'a> Parser<'a> {
                 && std_method::inherent(&self.inference.resolve(&value.ty), &member).is_none()
                 && let Some(path) = self.scoped_trait_member(&member)
             {
-                let items = self
-                    .models
-                    .host_items(&path)
-                    .expect("a scoped trait member has items")
-                    .to_vec();
-                let owner = self.models.item_owner(&path).cloned();
-                let start = value.span.start();
-                let (arguments, end) = self.parse_call_arguments("trait method arguments")?;
-                let mut inputs = Vec::with_capacity(arguments.len() + 1);
-                self.take_self_member_receiver(&mut value, &items)?;
-                inputs.push(value);
-                for mut argument in arguments {
-                    self.move_local(&mut argument)?;
-                    inputs.push(argument);
-                }
-                value = self.call_host_function(&items, owner, inputs, span(start, end))?;
+                value = self.scoped_self_member_call(value, &[path])?;
                 continue;
             }
             // `count.to_u32()`: a member of a crate's trait in scope that
@@ -1196,6 +1189,23 @@ impl<'a> Parser<'a> {
                         value = self.call_host_function(&items, owner, inputs, span(start, end))?;
                         continue;
                     }
+                }
+                // A method of a crate's trait in scope over its `Self`
+                // (`surface::member`) on the owning pointer, as rustc's
+                // first probe step selects futures-util's `StreamExt::chain`
+                // on a `BoxStream` through `impl<T: Stream + ?Sized>
+                // StreamExt for T`, the pinned box being a `Stream` itself.
+                // Its instance at the pointer is a P entry (D1142.4).
+                #[cfg(feature = "rust-import")]
+                if self.models.native_trait(trait_name)
+                    && matches!(self.peek(), Token::LeftParen | Token::Unit)
+                    && let Some(owned) = owner_pointer.take()
+                    && let paths = self.scoped_trait_members(&member)
+                    && !paths.is_empty()
+                {
+                    value.ty = owned;
+                    value = self.scoped_self_member_call(value, &paths)?;
+                    continue;
                 }
                 // A native trait's methods are the crate's, which rawr
                 // doesn't call through a trait object yet.

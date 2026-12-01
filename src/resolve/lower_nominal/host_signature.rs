@@ -1251,6 +1251,27 @@ impl<'a> Parser<'a> {
         None
     }
 
+    /// The associated type `name` of the crate trait `identity` that the
+    /// object `ty`, or a box of one, binds, as `Item = T` of a `Pin<Box<dyn
+    /// Stream<Item = T> + Send>>`.
+    #[cfg(feature = "rust-import")]
+    fn object_binding(&self, ty: &Ty, identity: &[u8; 32], name: &str) -> Option<Ty> {
+        let object = match self.inference.resolve(ty) {
+            Ty::Boxed(target) => self.inference.resolve(&target),
+            ty => ty,
+        };
+        let Ty::Dyn(trait_name, bindings, _) = &object else {
+            return None;
+        };
+        if super::surface::native_object_identity(&self.models, trait_name)? != *identity {
+            return None;
+        }
+        bindings
+            .iter()
+            .find(|(bound, _)| bound.as_str() == name)
+            .map(|(_, value)| value.clone())
+    }
+
     pub(super) fn apply_relations(
         &mut self,
         item: &crate::host::item::Definition,
@@ -1431,6 +1452,26 @@ impl<'a> Parser<'a> {
                     && let [declared] = relation.arguments()
                 {
                     let value = value.clone();
+                    let declared = self.pattern_type(
+                        declared,
+                        &mut BTreeMap::new(),
+                        parameters,
+                        (&item_path, span),
+                        owner,
+                    )?;
+                    // A mismatch is rustc's to report where it compiles the call.
+                    let _ = self.unify_type(&declared, &value);
+                }
+                // An object of the trait, or the owning pointer a method
+                // call takes it by, gives the associated type its binding
+                // names, as a `BoxStream<'static, T>` gives `Self::Item` of
+                // `StreamExt::chain` through futures's impl of `Stream` for
+                // `Pin<P>`, whose `Item` is its target's (D1142.4).
+                #[cfg(feature = "rust-import")]
+                if let Some((identity, name)) = relation.associated()
+                    && let [declared] = relation.arguments()
+                    && let Some(value) = self.object_binding(&actual, identity, name)
+                {
                     let declared = self.pattern_type(
                         declared,
                         &mut BTreeMap::new(),

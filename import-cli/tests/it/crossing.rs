@@ -4555,6 +4555,20 @@ fn a_crate_generic_collection_holds_pinned_boxed_objects_at_the_programs_item() 
     assert_eq!(printed, "3 [Added(1), Noted(\"one\"), Idle, Added(2)]");
 }
 
+/// A crate's generic code at the program's message calls a blanket
+/// extension trait's method on a native trait object, `first.chain(second)`
+/// of two `Pin<Box<dyn Source<Item = M> + Send>>`, as iced's `Task::chain`
+/// calls futures-util's `StreamExt::chain` on a `BoxStream`. rustc selects
+/// the method through `impl<T: Source + ?Sized> SourceExt for T` at the
+/// pinned box, which is a `Source` itself. The output is `cargo run`'s.
+#[test]
+fn a_blanket_extension_traits_method_runs_on_a_native_trait_object() {
+    let root = lane(Some("chained.rs"));
+    let printed = printed_in(&root);
+    assert_eq!(printed, cargo_printed(&root).trim_end());
+    assert_eq!(printed, "[Added(1), Added(2), Noted(\"one\"), Idle]");
+}
+
 /// A crate root's generic fn run from source whose argument-position
 /// `impl` names a child module's trait by its path checks, as `iced::run`
 /// takes `impl application::UpdateFn<State, Message> + 'static`. The

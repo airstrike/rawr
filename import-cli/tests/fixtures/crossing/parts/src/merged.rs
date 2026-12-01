@@ -101,3 +101,46 @@ impl<St: Source + Unpin> Source for Merged<St> {
         None
     }
 }
+
+/// What every [`Source`] can do, as futures-util's `StreamExt` gives every
+/// `Stream` its adapters through a blanket impl.
+pub trait SourceExt: Source {
+    /// This source's items, then `other`'s, as `StreamExt::chain`.
+    fn chain<St>(self, other: St) -> Chain<Self, St>
+    where
+        St: Source<Item = Self::Item>,
+        Self: Sized,
+    {
+        Chain {
+            first: Some(self),
+            second: other,
+        }
+    }
+}
+
+impl<T: Source + ?Sized> SourceExt for T {}
+
+/// One source's items, then another's, as futures-util's `Chain`.
+pub struct Chain<A, B> {
+    first: Option<A>,
+    second: B,
+}
+
+impl<A, B> Source for Chain<A, B>
+where
+    A: Source + Unpin,
+    B: Source<Item = A::Item> + Unpin,
+{
+    type Item = A::Item;
+
+    fn next_item(self: core::pin::Pin<&mut Self>) -> Option<A::Item> {
+        let this = self.get_mut();
+        if let Some(first) = &mut this.first {
+            match core::pin::Pin::new(first).next_item() {
+                Some(item) => return Some(item),
+                None => this.first = None,
+            }
+        }
+        core::pin::Pin::new(&mut this.second).next_item()
+    }
+}

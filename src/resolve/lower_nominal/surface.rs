@@ -670,7 +670,7 @@ fn native_object(
 
 /// The identity of the crate trait `name` an object of it names (D872).
 #[cfg(feature = "rust-import")]
-fn native_object_identity(models: &Models, name: &str) -> Option<[u8; 32]> {
+pub(super) fn native_object_identity(models: &Models, name: &str) -> Option<[u8; 32]> {
     let path = crate::host::path::Path::parse(name).ok()?;
     Some(models.host.trait_header(&path)?.identity)
 }
