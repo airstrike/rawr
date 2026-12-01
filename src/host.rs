@@ -183,6 +183,10 @@ pub struct Registry {
     /// impls (D604).
     trait_headers: Vec<facade::TraitHeader>,
     impl_headers: Vec<facade::ImplHeader>,
+    /// Where each trait's impls are in `impl_headers`, in order, by the
+    /// trait's identity: a lookup reads its trait's alone.
+    #[cfg(feature = "rust-import")]
+    impl_index: std::collections::BTreeMap<[u8; 32], Vec<usize>>,
     /// Where each facade's impl headers end in `impl_headers`, and its
     /// root, in the order they were registered: a header names its types
     /// as its own facade has them.
@@ -330,6 +334,8 @@ impl Registry {
             type_aliases: Vec::new(),
             trait_headers: Vec::new(),
             impl_headers: Vec::new(),
+            #[cfg(feature = "rust-import")]
+            impl_index: std::collections::BTreeMap::new(),
             impl_roots: Vec::new(),
             derives: Vec::new(),
             exported: Vec::new(),
@@ -557,6 +563,8 @@ impl Registry {
         for header in &self.impl_headers {
             clone.impl_headers.push(header.try_clone()?);
         }
+        #[cfg(feature = "rust-import")]
+        clone.impl_index.clone_from(&self.impl_index);
         clone.impl_roots.clone_from(&self.impl_roots);
         clone
             .derives
@@ -717,7 +725,16 @@ impl Registry {
         self.impl_headers
             .try_reserve(parts.impl_headers.len())
             .map_err(|_| Error::Allocation)?;
+        #[cfg(feature = "rust-import")]
+        let start = self.impl_headers.len();
         self.impl_headers.extend(parts.impl_headers);
+        #[cfg(feature = "rust-import")]
+        for (index, header) in self.impl_headers.iter().enumerate().skip(start) {
+            self.impl_index
+                .entry(header.trait_identity)
+                .or_default()
+                .push(index);
+        }
         self.impl_roots
             .try_reserve(1)
             .map_err(|_| Error::Allocation)?;
@@ -1838,11 +1855,16 @@ impl Registry {
         range: std::ops::Range<usize>,
         headers: &mut Vec<(&'s facade::ImplHeader, Option<&'s facade::Dependency>)>,
     ) {
-        for (index, header) in self.impl_headers[range.clone()].iter().enumerate() {
-            if header.trait_identity != identity {
-                continue;
-            }
-            let index = range.start + index;
+        let indices = self
+            .impl_index
+            .get(&identity)
+            .map_or(&[][..], Vec::as_slice);
+        let first = indices.partition_point(|index| *index < range.start);
+        for &index in indices[first..]
+            .iter()
+            .take_while(|index| **index < range.end)
+        {
+            let header = &self.impl_headers[index];
             let roots = self.impl_roots.partition_point(|(end, _)| *end <= index);
             let owner = self
                 .impl_roots
