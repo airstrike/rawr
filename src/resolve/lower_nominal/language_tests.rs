@@ -16920,7 +16920,7 @@ println!(\"{} {}\", pairs([1u8, 2].into_iter()), evens().count());
 
 /// iced's `f: impl AsyncFnOnce(Sender<T>)`: an async function trait is
 /// the function type whose output is `impl Future<Output = T>`, as rustc
-/// reads it, which a program without the core's future has none of.
+/// reads it, and `Future` is in the 2024 prelude, so the signature checks.
 #[test]
 fn an_async_function_trait_parses() {
     for ty in [
@@ -16928,13 +16928,10 @@ fn an_async_function_trait_parses() {
         "impl AsyncFn()",
         "&dyn AsyncFnMut(i64)",
     ] {
-        let error = rejected(&format!(
+        let value = run(&format!(
             "fn go(f: {ty}) -> i64 {{ 0 }} pub fn run() -> i64 {{ 0 }} run()"
         ));
-        assert!(
-            error.contains("cannot find trait `Future` in this scope"),
-            "{error}"
-        );
+        assert_eq!(value, 0, "{ty}");
     }
 }
 
