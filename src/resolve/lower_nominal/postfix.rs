@@ -1933,6 +1933,22 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if has_host {
+                // `Trait::method(value, ..)` of a provided member the
+                // type's impl leaves to the trait, whose opened module
+                // holds it as a template, as `column!`'s
+                // `Widget::_boxed(container)`: the trait's body from its
+                // source (D1144.5). A round opened it for a use the
+                // runner holds no instance of.
+                #[cfg(feature = "rust-import")]
+                if self.spliced_traits.contains_key(&member_span.start()) {
+                    match self.provided_body_call(value, &member, member_span)? {
+                        Ok(called) => {
+                            value = called;
+                            continue;
+                        }
+                        Err(back) => value = back,
+                    }
+                }
                 // `Trait::method(value, ..)` where the crate gives the
                 // value's type no such member of its own, as `column!`'s
                 // `Widget::_boxed(widget.map(f))` of a `Map`, whose impl

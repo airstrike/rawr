@@ -18,6 +18,16 @@ macro_rules! shown {
     };
 }
 
+/// `$cell` held as its trait object and shown, as iced's `column![..]`
+/// boxes each widget by its trait's provided `_boxed`, through the path
+/// `$crate::core::Widget::_boxed($x)`.
+#[macro_export]
+macro_rules! held {
+    ($cell:expr) => {
+        $crate::framed::Shown::held($cell).shown()
+    };
+}
+
 /// What a cell knows of itself whatever it shows.
 pub trait Meta {
     /// Whether the cell shows nothing, which the crate's concrete code

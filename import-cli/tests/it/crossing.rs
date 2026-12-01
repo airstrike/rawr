@@ -4075,6 +4075,66 @@ fn a_save_that_first_calls_a_generic_helper_of_an_unopened_module_converges() {
     assert!(saved.contains("framed"), "{saved}");
 }
 
+/// A save to a running program whose crate macro boxes a frame of the
+/// crate's generic type by the path to its trait's provided method, as
+/// M1's edit1's `column![container(..)]` boxes a `Container` by
+/// `$crate::core::Widget::_boxed(..)`, runs the provided method from its
+/// source at the frame (D1144.5): the runner holds no instance of it, so
+/// the save prepares no other native build. The output after the save is
+/// `cargo run`'s of the saved text.
+#[test]
+#[ignore = "no impl header lists `held` as left to the trait (`ImplHeader::defaulted` is empty for every `Shown` impl), so the template isn't taken"]
+fn a_crate_macro_boxing_a_from_source_frame_runs_the_provided_method_from_source() {
+    const WAITING: &str = "waiting";
+    let saved_text = CROSSING.read("variants/tinted_held.rs");
+    let call = "events::held!(events::framed(Label(\"held\".into())))";
+    assert!(saved_text.contains(call), "{saved_text}");
+    // The running program shows the frame already, so the runner knows
+    // the trait at the frame's opened module, as M1's base boxes iced's
+    // widgets through `column!`.
+    let before = saved_text.replace(
+        call,
+        "events::shown!(events::framed(Label(\"held\".into())))",
+    );
+    let root = CROSSING.lease(&[("src/main.rs", &before)]);
+    let stop = root.join("stop");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_STOP", stop.clone()),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line == WAITING);
+    let heard = run.seen.len();
+
+    fs::write(root.join("src/main.rs"), &saved_text).unwrap();
+    run.until(|line| line == WAITING);
+    let lines = &run.seen[heard..];
+    let saved = lines
+        .iter()
+        .filter(|line| !line.starts_with("stderr: ") && *line != WAITING)
+        .fold(String::new(), |text, line| text + line.as_str() + "\n");
+    let uncovered = lines
+        .iter()
+        .filter(|line| line.contains("not covered") || line.contains("preparing again"))
+        .collect::<Vec<_>>();
+    fs::write(&stop, "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let _ = fs::remove_file(&stop);
+    assert!(uncovered.is_empty(), "{}", run.seen.join("\n"));
+    let cargo = cargo_printed(&root);
+    assert_eq!(
+        saved,
+        cargo.replace("waiting\n", ""),
+        "{}",
+        run.seen.join("\n")
+    );
+    assert!(saved.contains("(#held#)"), "{saved}");
+}
+
 /// A crate's generic type at the program's arguments is the program's own
 /// type, read from the crate's source, as rustc compiles it in the
 /// program's crate: the check opens `events::framed`, whose
