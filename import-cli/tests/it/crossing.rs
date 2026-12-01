@@ -4010,6 +4010,71 @@ fn a_crate_modules_generic_code_runs_from_its_source_with_no_instance_built() {
     assert!(saved.contains("warm 1 #1e0fa2 @9\nshaded 9"), "{saved}");
 }
 
+/// A save to a running program that first calls a crate's generic helper
+/// whose module no seed opened, inside the crate's macro, as M1's edit1
+/// first calls iced's `container(..)` inside `column![..]`, grows what runs from source once and takes effect: its
+/// rounds converge, each one growing the inclusion set, building the
+/// runner or refusing, and none repeats its own verdict. The save changes
+/// one item and leaves `main`, whose records it keeps. The output after
+/// the save is `cargo run`'s of the saved text.
+#[test]
+fn a_save_that_first_calls_a_generic_helper_of_an_unopened_module_converges() {
+    const WAITING: &str = "waiting";
+    let saved_text = CROSSING.read("variants/tinted_framed.rs");
+    let call = "events::shown!(events::framed(Label(\"framed\".into())))";
+    assert!(saved_text.contains(call), "{saved_text}");
+    let before = saved_text.replace(call, "\"unframed\".to_owned()");
+    let root = CROSSING.lease(&[("src/main.rs", &before)]);
+    let stop = root.join("stop");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_STOP", stop.clone()),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line == WAITING);
+    let heard = run.seen.len();
+
+    fs::write(root.join("src/main.rs"), &saved_text).unwrap();
+    // Each round's verdicts, as it prints them before the next round's
+    // load reads its seeds.
+    let rounds = std::cell::RefCell::new((Vec::<Vec<String>>::new(), Vec::<String>::new()));
+    run.until_unless(
+        |line| line == WAITING,
+        |line| {
+            let (done, round) = &mut *rounds.borrow_mut();
+            if line.contains("run from source next round") {
+                round.push(line.to_owned());
+            } else if line.contains(" seeds include ") && !round.is_empty() {
+                let verdicts = std::mem::take(round);
+                if done.contains(&verdicts) {
+                    return true;
+                }
+                done.push(verdicts);
+            }
+            false
+        },
+    );
+    let saved = run.seen[heard..]
+        .iter()
+        .filter(|line| !line.starts_with("stderr: ") && *line != WAITING)
+        .fold(String::new(), |text, line| text + line.as_str() + "\n");
+    fs::write(&stop, "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let _ = fs::remove_file(&stop);
+    let cargo = cargo_printed(&root);
+    assert_eq!(
+        saved,
+        cargo.replace("waiting\n", ""),
+        "{}",
+        run.seen.join("\n")
+    );
+    assert!(saved.contains("framed"), "{saved}");
+}
+
 /// A crate's generic type at the program's arguments is the program's own
 /// type, read from the crate's source, as rustc compiles it in the
 /// program's crate: the check opens `events::framed`, whose

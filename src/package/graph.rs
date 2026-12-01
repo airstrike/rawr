@@ -514,7 +514,10 @@ impl Package {
                         .map_or(super::crate_source::Origin::Other, |root| {
                             super::crate_source::Origin::Module(root.kept.clone())
                         }),
-                    _ => super::crate_source::Origin::Program(source.path().to_path_buf()),
+                    _ => super::crate_source::Origin::Program(
+                        source.path().to_path_buf(),
+                        source.text().len(),
+                    ),
                 }
             })
             .collect()

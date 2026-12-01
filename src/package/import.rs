@@ -1208,15 +1208,20 @@ struct Records {
 impl Records {
     /// What a failure at `span` of the source at `source` of `sources` is
     /// kept by: the program item there, or the crate module run from
-    /// source there.
+    /// source there. A place in a macro's expansion, laid out past the
+    /// file's lines, is its outermost call's in the file, as `column![..]`
+    /// holds iced's `container(..)`.
     fn cause(
         &self,
         sources: &[diagnostic::Source],
         source: usize,
         span: crate::Span,
     ) -> Option<super::crate_source::Cause> {
-        let text = sources.get(source)?.text();
-        let start = span.start();
+        let diagnostic = sources.get(source)?;
+        let text = diagnostic.text();
+        let start = diagnostic
+            .expansion_at(span.start())
+            .map_or(span.start(), |expansion| expansion.call.start());
         let at = crate::diagnostic::offset(
             text,
             start.line().unwrap_or(1),

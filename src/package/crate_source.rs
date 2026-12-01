@@ -697,8 +697,10 @@ fn module_cause<'c>(cause: &'c str, build: Option<&str>) -> Option<&'c str> {
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Origin {
-    /// A program source, by its path: the item at the failure's place.
-    Program(std::path::PathBuf),
+    /// A program source, by its path and the length of the file's own
+    /// text, which the expansions of its macro calls are laid out after:
+    /// the item at the failure's place.
+    Program(std::path::PathBuf, usize),
     /// A source of a crate module run from source, by the program's path
     /// to the module.
     Module(Box<[ImmutableString]>),
@@ -708,10 +710,14 @@ pub(crate) enum Origin {
 
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 impl Origin {
-    /// The cause of a failure at byte `at` of `text`, the source's text.
+    /// The cause of a failure at byte `at` of `text`, the source's text
+    /// with its expansions, at a place of the file's own text: a place in
+    /// an expansion is its call's, as a diagnostic reports it.
     pub(crate) fn cause(&self, text: &str, at: usize) -> Option<Cause> {
         match self {
-            Self::Program(path) => program_item(path, text, at).map(Cause::Item),
+            Self::Program(path, file) => {
+                program_item(path, text.get(..*file)?, at).map(Cause::Item)
+            }
             Self::Module(path) => Some(Cause::Module(path.clone())),
             Self::Other => None,
         }
@@ -1154,6 +1160,25 @@ mod records_tests {
             ["events|canvas|canvas", "events|pen|Pen"]
         );
         let _ = std::fs::remove_dir_all(&rawr);
+    }
+
+    /// A failure in a program source is kept by an item of the file's own
+    /// text, never by the expansions laid out after it: the key is one of
+    /// the program's items, whose records its seeds read (D1140).
+    #[test]
+    fn a_program_failure_is_kept_by_an_item_of_the_files_own_text() {
+        let main = Path::new("/p/src/main.rs");
+        let file = "fn view() -> String { shown!(framed(Label)) }\n";
+        let laid = format!("{file}\nShown::shown(&framed(Label))");
+        let items = program_items([(main, file)].into_iter());
+        let origin = super::Origin::Program(main.to_path_buf(), file.len());
+        // In the item, and in the expansion past the file.
+        for at in [file.find("framed").unwrap(), laid.rfind("framed").unwrap()] {
+            let Some(Cause::Item(key)) = origin.cause(&laid, at) else {
+                panic!("no item at {at}");
+            };
+            assert!(items.contains(&key), "{key} at {at}");
+        }
     }
 }
 

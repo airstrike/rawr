@@ -9,6 +9,15 @@ pub use crate::edges::edged;
 // LocalBoxStream};`: rustc lets it stand, and so does rawr.
 pub use parts::tally::{LocalPinned, Pinned};
 
+/// What `$cell` shows, as a macro whose expansion holds its argument, as
+/// iced's `column![..]` holds the program's `container(..)`.
+#[macro_export]
+macro_rules! shown {
+    ($cell:expr) => {
+        $crate::framed::Shown::shown(&$cell)
+    };
+}
+
 /// What a cell knows of itself whatever it shows.
 pub trait Meta {
     /// Whether the cell shows nothing, which the crate's concrete code
