@@ -1332,6 +1332,67 @@ impl<'a> Parser<'a> {
             self.splice_tokens(tokens);
             return self.parse_closure(Token::Pipe, span(start, member_span.end()), false);
         }
+        // `<T as Trait>::f` as a value of a function without `self`, as a
+        // generic body's `State::default` reads at `State = i64` once its
+        // parameter's path is qualified through the bound: the closure
+        // `|a, ..| <T as Trait>::f(a, ..)`, its `T` named by a parameter
+        // of the body's own that stands for the written type.
+        if function.receiver.is_none()
+            && !function.body.constant
+            && turbofish.is_none()
+            && explicit.is_none()
+            && !matches!(self.peek(), Token::LeftParen | Token::Unit)
+            && let Some(self_ty) = &self_ty
+        {
+            let arity = function.parameters.len();
+            let at = member_span.start();
+            let written: ImmutableString =
+                format!("__rawr_qualified_self_{}", self.trait_parameters.len()).into();
+            self.trait_parameters
+                .insert(written.clone(), self.inference.resolve(self_ty));
+            let parameter = |index: usize| {
+                Token::Identifier(Box::new(format!("__rawr_argument_{index}").into()))
+            };
+            let arguments = |tokens: &mut Vec<(Token, Position)>| {
+                for index in 0..arity {
+                    if index > 0 {
+                        tokens.push((Token::Comma, at));
+                    }
+                    tokens.push((parameter(index), at));
+                }
+            };
+            let mut tokens = Vec::new();
+            if arity == 0 {
+                tokens.push((Token::Or, at));
+            } else {
+                tokens.push((Token::Pipe, at));
+                arguments(&mut tokens);
+                tokens.push((Token::Pipe, at));
+            }
+            tokens.extend([
+                (Token::LessThan, at),
+                (Token::Identifier(Box::new(written.as_str().into())), at),
+                (Token::As, at),
+                (
+                    Token::Identifier(Box::new(trait_name.as_str().into())),
+                    trait_span.start(),
+                ),
+                (Token::GreaterThan, at),
+                (Token::DoubleColon, at),
+                (Token::Identifier(Box::new(member.as_str().into())), at),
+            ]);
+            if arity == 0 {
+                tokens.push((Token::Unit, at));
+            } else {
+                tokens.push((Token::LeftParen, at));
+                arguments(&mut tokens);
+                tokens.push((Token::RightParen, at));
+            }
+            self.splice_tokens(tokens);
+            let mut value = self.parse_primary()?;
+            value.span = span(start, member_span.end());
+            return Ok(value);
+        }
         // `Trait::f(&mut x, ..)` of a `&mut self` function: the receiver
         // is the place `x`, which the call changes as `x.f(..)` does.
         let mut lent = false;

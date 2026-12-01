@@ -9378,6 +9378,26 @@ fn language_a_qualified_default_named_as_a_value() {
     assert_eq!(value, 4);
 }
 
+/// `<T as Trait>::f` named as a value, of a program trait's function
+/// without `self`, is the closure that calls it at `T`, with its inputs.
+#[test]
+fn language_a_qualified_trait_function_without_self_named_as_a_value() {
+    let value = run(r#"
+        trait Make { fn make() -> Self; fn scaled(by: i64) -> Self; }
+        impl Make for i64 {
+            fn make() -> Self { 7 }
+            fn scaled(by: i64) -> Self { 10 * by }
+        }
+        fn boot<T>(make: impl Fn() -> T) -> T { make() }
+        pub fn run() -> i64 {
+            let scaled = <i64 as Make>::scaled;
+            boot(<i64 as Make>::make) + scaled(3)
+        }
+        run()
+    "#);
+    assert_eq!(value, 37);
+}
+
 #[test]
 fn language_block_like_statement_as_a_method_receiver() {
     let value = run_string(
