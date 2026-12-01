@@ -795,12 +795,26 @@ impl Parser<'_> {
                         .get(&(owner, name.as_str().into()))
                         .is_some_and(|definitions| super::traits::for_references(definitions))
                 });
-            if !inherent && !referent_impl {
-                continue;
-            }
             let Some(declaring) = self.declaring_bound(generic, name, text) else {
                 continue;
             };
+            // A bound written by its trait's path, `impl m::UpdateFn<S,
+            // M>`, gives its method whether or not the trait is in scope,
+            // as rustc finds it through the bound; the instance's probe
+            // finds only those in scope.
+            let trait_name = declaring
+                .split_once('<')
+                .map_or(declaring.as_str(), |(name, _)| name);
+            let pathed = generic.written_traits.iter().any(|(written, at)| {
+                written == trait_name
+                    && super::source_span(text, *at)
+                        .split('<')
+                        .next()
+                        .is_some_and(|path| path.contains("::"))
+            });
+            if !inherent && !referent_impl && !pathed {
+                continue;
+            }
             if member == 0
                 || receiver >= member - 1
                 || !matches!(tokens[member - 1].0, Token::Period)
@@ -834,16 +848,25 @@ impl Parser<'_> {
                 _ => continue,
             };
             let at = tokens[member].1;
-            let mut written = vec![
-                (Token::LessThan, at),
-                (
-                    Token::Identifier(Box::new(call.parameter.as_str().into())),
-                    at,
-                ),
-                (Token::As, at),
-            ];
-            written.extend(lexed(engine, &declaring, at));
-            written.push((Token::GreaterThan, at));
+            // Only out of scope, the trait selects the method, by the name
+            // rawr knows its traits by, with its `Self` the receiver's type
+            // as rustc infers it: the instance's parameter may be a
+            // function item where its local is the function's pointer.
+            let mut written = if inherent || referent_impl {
+                let mut written = vec![
+                    (Token::LessThan, at),
+                    (
+                        Token::Identifier(Box::new(call.parameter.as_str().into())),
+                        at,
+                    ),
+                    (Token::As, at),
+                ];
+                written.extend(lexed(engine, &declaring, at));
+                written.push((Token::GreaterThan, at));
+                written
+            } else {
+                lexed(engine, trait_name, at)
+            };
             written.push((Token::DoubleColon, at));
             written.push(tokens[member].clone());
             written.push((Token::LeftParen, at));

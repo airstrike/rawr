@@ -2598,6 +2598,48 @@ fn language_traits_as_generic_bounds() {
     rejected("fn f<T: Missing>(x: T) -> i64 { 0 } pub fn run() -> i64 { 0 } run()");
 }
 
+/// A method of a trait a bound names through a module's path, `update:
+/// impl m::UpdateFn<State, Message>`, called on a function item that
+/// fills it through the trait's blanket impl over `Fn`, as `iced::run`
+/// calls `update.update(&mut state, message)`: rustc finds the method by
+/// the bound, so its trait needs no `use`.
+#[test]
+fn language_a_module_paths_trait_bound_gives_its_method_to_a_function_item() {
+    let value = run(r#"
+        mod m {
+            pub trait UpdateFn<State, Message> {
+                fn update(&self, state: &mut State, message: Message);
+            }
+            impl<T, State, Message> UpdateFn<State, Message> for T
+            where
+                T: Fn(&mut State, Message),
+            {
+                fn update(&self, state: &mut State, message: Message) {
+                    self(state, message)
+                }
+            }
+        }
+        fn fold<State: Default, Message>(
+            update: impl m::UpdateFn<State, Message>,
+            messages: Vec<Message>,
+        ) -> State {
+            let mut state = State::default();
+            for message in messages {
+                update.update(&mut state, message);
+            }
+            state
+        }
+        fn bump(value: &mut i64, by: i64) {
+            *value += by;
+        }
+        pub fn run() -> i64 {
+            fold(bump, vec![4, 5])
+        }
+        run()
+    "#);
+    assert_eq!(value, 9);
+}
+
 #[test]
 fn language_hand_written_std_trait_impls() {
     let value = run_string(

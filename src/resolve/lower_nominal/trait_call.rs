@@ -1333,7 +1333,9 @@ impl<'a> Parser<'a> {
         let (mut arguments, end) = if function.body.constant {
             (Vec::new(), text_end(member_span.start(), &member))
         } else {
-            self.parse_call_arguments("qualified trait function arguments")?
+            // `<T as Tr>::update(&update, &mut state, m)` lends its `&mut`
+            // arguments, as `update.update(&mut state, m)` does.
+            self.parse_borrowing_arguments("qualified trait function arguments")?
         };
         let call = span(start, end);
         let missing = |this: &Self, ty: &Ty| Error::MissingCapability {
