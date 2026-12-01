@@ -136,6 +136,22 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
     let reexported = of_uses(&program, &[tally], || None, |_| false, |_| false);
     assert_eq!(names(&reexported), ["tallied"]);
     assert_eq!(&*reexported[0].module, ["parts", "tally"]);
+    // A trait's provided member over its `Self`, as `column!`'s
+    // `$crate::core::Widget::_boxed`, is the trait's own member, read from
+    // the root of the crate a macro's `$crate` names, and the runner
+    // holding none of it at a type runs it from source (D1144.5).
+    let held = |path: &str| called(path, &[Type::Builtin(Builtin::U8)]);
+    let provided = of_uses(
+        &program,
+        &[
+            held("events::framed::Shown::__rawr_self::held"),
+            held("events::__rawr_crate_events_0123456789abcdef::framed::Shown::__rawr_self::held"),
+        ],
+        || None,
+        |_| false,
+        |_| false,
+    );
+    assert_eq!(names(&provided), ["Shown::held", "Shown::held"]);
     let _ = std::fs::remove_dir_all(&root);
 }
 

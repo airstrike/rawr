@@ -281,6 +281,30 @@ impl Crates {
         self.graph.dependency_named(self.root, name)
     }
 
+    /// Where a path through a macro's `$crate` starts, and the rest of it:
+    /// `iced::__rawr_crate_iced_widget_<id>::core::Widget` is
+    /// `core::Widget` from the root of `iced_widget`, the crate the macro
+    /// came from, which the dependency the path starts at depends on, as
+    /// rustc resolves `$crate`. `None` for any other path.
+    pub(crate) fn macro_crate<'p>(&self, path: &'p [String]) -> Option<(ModuleId, &'p [String])> {
+        let [through, segment, rest @ ..] = path else {
+            return None;
+        };
+        let (name, id) = segment
+            .strip_prefix(rawr_import::api::ledger::CRATE_SEGMENT)?
+            .rsplit_once('_')?;
+        if id.len() != 16 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let dependency = self.program_dependency(through)?;
+        let package = if through == name {
+            dependency
+        } else {
+            self.graph.dependency_named(dependency, name)?
+        };
+        Some((self.root_of(package), rest))
+    }
+
     /// Whether `package` is the program's own.
     pub(crate) fn is_program(&self, package: usize) -> bool {
         package == self.root

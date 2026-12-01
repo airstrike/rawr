@@ -160,7 +160,7 @@ pub(crate) fn of_uses(
     let verbose = std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1");
     let mut instances = Vec::new();
     for using in generic {
-        let path = using.path.split("::").map(String::from).collect::<Vec<_>>();
+        let path = item_path(using);
         let item = configuration.item(&path, namespace(&using.selector));
         let reason = if crosses(using) {
             Some("crosses a program impl no stand-in carries")
@@ -210,6 +210,17 @@ pub(crate) fn of_uses(
     instances
 }
 
+/// The path of the crate item `using` names, by its segments: a trait's
+/// member over its `Self` (`Widget::__rawr_self::_boxed`) is the trait's
+/// own member, as rustc writes it, and a provided one runs from source
+/// (D1144.5).
+fn item_path(using: &ImportedUse) -> Vec<String> {
+    rawr_import::surface::member::written(&using.path)
+        .split("::")
+        .map(String::from)
+        .collect()
+}
+
 /// The first crate generic use of `uses` that `covered` doesn't give and
 /// whose item can't run from source, by its path and types: a use a
 /// runner built from the prepared set alone can't run (D1121.7's test
@@ -228,7 +239,7 @@ pub(crate) fn outside(
     let configuration = program.configuration(store())?;
     uncovered
         .find(|using| {
-            let path = using.path.split("::").map(String::from).collect::<Vec<_>>();
+            let path = item_path(using);
             !configuration
                 .item(&path, namespace(&using.selector))
                 .is_some_and(|item| item.from_source)

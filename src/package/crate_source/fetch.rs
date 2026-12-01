@@ -106,8 +106,11 @@ impl Configuration {
     }
 
     fn find(&self, path: &[String], namespace: Namespace) -> Option<Fetched> {
-        let root = self.crates.program_root()?;
-        match self.crates.resolve(root, path, namespace)? {
+        let (from, path) = match self.crates.macro_crate(path) {
+            Some(found) => found,
+            None => (self.crates.program_root()?, path),
+        };
+        match self.crates.resolve(from, path, namespace)? {
             Resolved::Module(_) => None,
             Resolved::Item(item) => self.of_item(item),
             Resolved::Member(owner, member) => self.of_member(owner, &member),
