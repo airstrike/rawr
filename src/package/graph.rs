@@ -2500,11 +2500,20 @@ impl<'a> Builder<'a> {
                 None,
             )?;
         }
-        // One line per crate and rule, in verbose mode: a crate's types
-        // are imported by many of its modules, each of which would name
-        // the same impls again.
+        // One line per crate and rule, in verbose mode, once a process: a
+        // crate's types are imported by many of its modules, each of which
+        // would name the same impls again, and every load of the program
+        // finds them again.
+        static REPORTED: std::sync::Mutex<std::collections::BTreeSet<(ImmutableString, &str)>> =
+            std::sync::Mutex::new(std::collections::BTreeSet::new());
         if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+            let mut reported = REPORTED
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for ((krate, rule), (count, first)) in &unbound {
+                if !reported.insert((krate.clone(), *rule)) {
+                    continue;
+                }
                 eprintln!(
                     "rawr: {count} impls of `{krate}`'s types have no binding where a module \
                      imports them, as {first}: {rule}"
