@@ -802,6 +802,7 @@ impl<'a> Resolver<'a> {
                     // import of a crate's macro alone binds the macro
                     // namespace, beside the declaration.
                     if let Some(previous) = self.tables.declaration(&address)
+                        && !matches!(previous.target, Target::Module)
                         && !self.macro_only_import(context, &path)
                     {
                         let (namespace, kind) = match previous.target {
@@ -1219,7 +1220,13 @@ impl<'a> Resolver<'a> {
 
                 let mut active = BTreeSet::new();
                 match self
-                    .resolve_path(&unit.context, path, call.path_span, &mut active)
+                    .resolve_path_in(
+                        &unit.context,
+                        path,
+                        item::Namespace::Value,
+                        call.path_span,
+                        &mut active,
+                    )
                     .map_err(|failure| self.not_in_module(&unit.context, &call, failure))
                     .map_err(|failure| {
                         self.missing_segment(
@@ -2798,7 +2805,9 @@ impl<'a> Resolver<'a> {
                 // the same parent, holds: `iced::widget::container` is the
                 // module `container` and `helpers`'s generic `container`.
                 let beside = match &target {
-                    Target::Module if !module_only => self.crate_source_beside(context, &path),
+                    Target::Module if !module_only => self
+                        .crate_source_beside(context, &path)
+                        .or_else(|| self.function_beside(context, &path)),
                     _ => None,
                 };
                 let import = match target {
@@ -3621,6 +3630,28 @@ impl<'a> Resolver<'a> {
             .collect();
         match self.resolve_path(context, &beside, Span::NONE, &mut BTreeSet::new()) {
             Ok(Target::Item(key)) => Some((key, beside.join("::").into())),
+            _ => None,
+        }
+    }
+
+    /// The function a module of this crate re-exports beside its child
+    /// module of the function's name, when `path` names that module: `use
+    /// crate::ui::button;` after `ui`'s `pub mod button; pub use
+    /// button::button;` imports both, as rustc binds each namespace.
+    fn function_beside(
+        &self,
+        context: &Context,
+        path: &[ImmutableString],
+    ) -> Option<(crate::item::Key, ImmutableString)> {
+        let target = self.resolve_path_in(
+            context,
+            path,
+            item::Namespace::Value,
+            Span::NONE,
+            &mut BTreeSet::new(),
+        );
+        match target {
+            Ok(Target::Item(key)) => Some((key, path.join("::").into())),
             _ => None,
         }
     }
@@ -4548,11 +4579,26 @@ impl<'a> Resolver<'a> {
         reference: Span,
         active: &mut BTreeSet<Address>,
     ) -> Result<Target, Failure> {
+        self.resolve_path_in(context, path, item::Namespace::Both, reference, active)
+    }
+
+    /// The item `path` names in `namespace`: of a module and a re-export of
+    /// a function of its name (`mod button;` beside `pub use
+    /// button::button;`), a value path such as a call names the function,
+    /// as does any path from where the module is private.
+    fn resolve_path_in(
+        &self,
+        context: &Context,
+        path: &[ImmutableString],
+        namespace: item::Namespace,
+        reference: Span,
+        active: &mut BTreeSet<Address>,
+    ) -> Result<Target, Failure> {
         if let Some(spelled) = self.crate_source_spelled(context, path) {
             return self.resolve_any_path(context, &spelled, reference, active);
         }
         if let Some(mapped) = self.crate_source_path(context, path) {
-            return self.resolve_path(context, &mapped, reference, active);
+            return self.resolve_path_in(context, &mapped, namespace, reference, active);
         }
         let path = through_self(path);
         let Some(first) = path.first() else {
@@ -4592,7 +4638,7 @@ impl<'a> Resolver<'a> {
                 .chain(&path[1..])
                 .cloned()
                 .collect::<Vec<_>>();
-            return self.resolve_path(&alias.context, &expanded, reference, active);
+            return self.resolve_path_in(&alias.context, &expanded, namespace, reference, active);
         } else {
             return Err(self.unknown_import(context, path, reference));
         };
@@ -4612,7 +4658,15 @@ impl<'a> Resolver<'a> {
             name: name.clone(),
         };
 
-        if let Some(declaration) = self.tables.declaration(&address) {
+        let beside = |declaration: &Declaration| {
+            matches!(declaration.target, Target::Module)
+                && self.tables.export(&address).is_some()
+                && (namespace == item::Namespace::Value
+                    || !self.reaches(&declaration.reach, context))
+        };
+        if let Some(declaration) = self.tables.declaration(&address)
+            && !beside(declaration)
+        {
             self.validate_visibility(context, &address, declaration, reference)?;
             return Ok(declaration.target.clone());
         }

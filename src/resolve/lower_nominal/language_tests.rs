@@ -15592,6 +15592,52 @@ fn language_a_module_and_a_function_of_one_name_import_together() {
     }
 }
 
+/// A module re-exports a function of its child module's name beside the
+/// child, as iced's widget module does with `pub use button::{button,
+/// Press};` after `mod button;`: the function binds the value namespace and
+/// the module the type namespace, so it is no E0255. A call through the
+/// parent, or a `use` of the name from another module, reaches the function
+/// whether the child is private or public; rustc prints 42 6 6 for both.
+#[test]
+fn language_a_function_re_exported_beside_its_module_binds_the_value_namespace() {
+    for visibility in ["", "pub "] {
+        let program = format!(
+            r#"mod ui {{
+    {visibility}mod button {{
+        pub struct Press(pub i64);
+
+        pub fn button(n: i64) -> Press {{
+            Press(n * 2)
+        }}
+    }}
+
+    pub use button::{{button, Press}};
+
+    pub fn local() -> i64 {{
+        button(1).0 + button::button(2).0
+    }}
+}}
+
+mod other {{
+    use crate::ui::button;
+
+    pub fn twice() -> i64 {{
+        button(3).0
+    }}
+}}
+
+use ui::Press;
+
+pub fn main() -> i64 {{
+    let pressed: Press = ui::button(21);
+    pressed.0 * 100 + ui::local() * 10 + other::twice()
+}}
+main()"#
+        );
+        assert_eq!(run(&program), 4266, "{visibility}mod button");
+    }
+}
+
 /// The program's own unit struct, named by any path in the value
 /// namespace, is its value, and an uncalled tuple struct is its
 /// constructor as a function, as rustc reads `parts::badge::Secondary`,
