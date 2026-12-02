@@ -27,15 +27,30 @@ type StructConstruction = (
     nominal::census::Token,
 );
 
-type Definitions = std::collections::HashMap<type_def::Identity, Definition, ahash::RandomState>;
+type Definitions =
+    std::collections::HashMap<type_def::Identity, crate::Shared<Definition>, ahash::RandomState>;
+
+/// Each script type's definition by the address of its schema's parts,
+/// which the model's own definitions keep alive: a schema a lowering of
+/// this generation names is the model's own, so finding its definition
+/// hashes one address and compares no path. A schema of another
+/// generation is never found here, and is looked up by its identity.
+type BySchema = std::collections::HashMap<usize, crate::Shared<Definition>, ahash::RandomState>;
+
+/// Each script type's definition by the id its program's types name it by.
+type ById = std::collections::HashMap<type_def::Id, crate::Shared<Definition>, ahash::RandomState>;
 
 /// The immutable nominal runtime model paired with one executable generation.
 #[derive(Clone)]
 pub(crate) struct Model {
     generation: GenerationId,
-    /// Each script type's definition, by its identity: hashed, as every
-    /// call's entry check and every construction looks one up.
+    /// Each script type's definition, by its identity.
     definitions: Definitions,
+    /// The same definitions by their schemas, which every call's entry
+    /// check and every construction looks one up by.
+    by_schema: BySchema,
+    /// The same definitions by their ids, which a member's type names.
+    by_id: ById,
     /// The type of each parameter of each function of a script's trait
     /// impls, by its owner's path and member (`Arc::Program<Message>::draw`),
     /// where it has a runtime type: what a native value native code gives
@@ -104,6 +119,8 @@ pub(crate) fn associated_path(owner: &str, name: &str) -> String {
 
 #[derive(Clone)]
 struct Definition {
+    /// The id its program names it by.
+    id: type_def::Id,
     /// The type's name and its members' names, which a derived `Debug`
     /// writes.
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
@@ -165,6 +182,8 @@ impl Model {
             .map(|definition| (definition.id(), definition))
             .collect();
         let mut runtime = Definitions::default();
+        let mut by_schema = BySchema::default();
+        let mut by_id = ById::default();
 
         for shell in program.items() {
             let names = match &shell.kind {
@@ -241,18 +260,19 @@ impl Model {
             };
             let identity = type_def::Identity::Script(definition.key().clone());
             let census = nominal::census::Entry::of(&identity);
-            runtime.insert(
-                identity,
-                Definition {
-                    names,
-                    generics,
-                    schema: definition.schema().clone(),
-                    capabilities: definition.capabilities(),
-                    shape,
-                    default_variant,
-                    census,
-                },
-            );
+            let entry = crate::Shared::new(Definition {
+                id: definition.id(),
+                names,
+                generics,
+                schema: definition.schema().clone(),
+                capabilities: definition.capabilities(),
+                shape,
+                default_variant,
+                census,
+            });
+            by_schema.insert(entry.schema.address(), entry.clone());
+            by_id.insert(definition.id(), entry.clone());
+            runtime.insert(identity, entry);
         }
 
         // The script types in definition order, which names no type, for a
@@ -342,6 +362,8 @@ impl Model {
         let mut model = Self {
             generation,
             definitions: runtime,
+            by_schema,
+            by_id,
             members: BTreeMap::new(),
             inputs: BTreeMap::new(),
             associated,
@@ -613,6 +635,15 @@ impl Model {
         format!("{value:?}")
     }
 
+    /// The id this generation's program names the type of `schema` by,
+    /// when `schema` is this generation's own: the type of a value it
+    /// made, found by one address.
+    pub(crate) fn id_of(&self, schema: &schema::Fingerprint) -> Option<type_def::Id> {
+        self.by_schema
+            .get(&schema.address())
+            .map(|definition| definition.id)
+    }
+
     pub(crate) fn schema(&self, identity: &type_def::Identity) -> Option<&schema::Fingerprint> {
         self.definitions
             .get(identity)
@@ -683,6 +714,7 @@ impl Model {
                         .eq(segments)
             })
             .min_by_key(|(identity, _)| *identity)
+            .map(|(identity, definition)| (identity, &**definition))
     }
 
     pub(crate) fn materialize_default(
@@ -871,6 +903,15 @@ impl Model {
         identity: &type_def::Identity,
         schema: &schema::Fingerprint,
     ) -> Result<&Definition, construction::Error> {
+        if let Some(definition) = self.by_schema.get(&schema.address()) {
+            // A schema's parts name its type, so the model's own schema is
+            // its own type's.
+            debug_assert!(self
+                .definitions
+                .get(identity)
+                .is_some_and(|known| crate::Shared::ptr_eq(known, definition)));
+            return Ok(definition);
+        }
         let Some(definition) = self.definitions.get(identity) else {
             return Err(construction::Error::UnknownTarget {
                 target: identity.clone(),
@@ -1052,15 +1093,20 @@ impl Model {
         let type_ref::Type::Path(path) = expected else {
             return matches_simple_type(value, expected);
         };
-        let type_ref::Target::Script { identity, .. } = &path.target else {
+        let type_ref::Target::Script {
+            definition,
+            identity,
+        } = &path.target
+        else {
             return matches_simple_type(value, expected);
         };
-        let definition =
-            self.definitions
-                .get(identity)
-                .ok_or_else(|| construction::Error::UnknownTarget {
-                    target: identity.clone(),
-                })?;
+        let definition = self
+            .by_id
+            .get(definition)
+            .or_else(|| self.definitions.get(identity))
+            .ok_or_else(|| construction::Error::UnknownTarget {
+                target: identity.clone(),
+            })?;
         self.validate_nominal(value, identity, definition, reach, shared)
     }
 
@@ -1338,6 +1384,11 @@ impl Construction {
                 current: model.generation,
             });
         }
+        if self.schema.is(expected_schema) {
+            // A schema's parts name its type.
+            model.definition(expected_identity, expected_schema)?;
+            return Ok(());
+        }
         if &self.identity != expected_identity {
             return Err(construction::Error::TargetMismatch {
                 expected: expected_identity.clone(),
@@ -1388,6 +1439,11 @@ fn validate_identity_schema(
     expected_identity: &type_def::Identity,
     expected: &Definition,
 ) -> Result<(), construction::Error> {
+    // A schema's parts name its type: the definition's own schema is its
+    // type's, in its representation.
+    if actual_schema.is(&expected.schema) {
+        return Ok(());
+    }
     if actual_identity != expected_identity {
         return Err(construction::Error::TargetMismatch {
             expected: expected_identity.clone(),
@@ -1804,6 +1860,66 @@ mod tests {
             changed_model.validate_value(&value, &outer_identity, outer.schema()),
             Err(construction::Error::Member { .. })
         ));
+    }
+
+    /// A save that changes a struct's fields makes a new model, which
+    /// finds no definition by the old schema: a construction and a
+    /// method's entry check against the new one.
+    #[test]
+    fn a_saved_struct_is_checked_against_its_new_schema() {
+        let program = resolve("struct State { value: i64 }");
+        let model = Model::new(GenerationId::issue(), &program);
+        let state = struct_definition(&program, "State").0;
+        let state_identity = identity(state);
+        let fields = || vec![Dynamic::from(1_i64)].into_boxed_slice();
+        let proof = model
+            .prove_struct(&state_identity, state.schema(), fields())
+            .unwrap();
+        let old: Dynamic =
+            nominal::Struct::construct(&model, &state_identity, state.schema(), proof)
+                .unwrap()
+                .into();
+        assert!(model
+            .validate_entry(&old, &state_identity, state.schema())
+            .is_ok());
+
+        let saved = resolve("struct State { value: i64, ready: bool }");
+        let saved_model = Model::new(GenerationId::issue(), &saved);
+        let new_state = struct_definition(&saved, "State").0;
+        assert!(matches!(
+            saved_model.prove_struct(&state_identity, state.schema(), fields()),
+            Err(construction::Error::SchemaMismatch { .. })
+        ));
+        assert!(matches!(
+            saved_model.validate_entry(&old, &state_identity, new_state.schema()),
+            Err(construction::Error::SchemaMismatch { .. })
+        ));
+        let proof = saved_model
+            .prove_struct(
+                &state_identity,
+                new_state.schema(),
+                vec![Dynamic::from(1_i64), Dynamic::from(true)].into_boxed_slice(),
+            )
+            .unwrap();
+        let new: Dynamic =
+            nominal::Struct::construct(&saved_model, &state_identity, new_state.schema(), proof)
+                .unwrap()
+                .into();
+        assert!(saved_model
+            .validate_entry(&new, &state_identity, new_state.schema())
+            .is_ok());
+        assert!(matches!(
+            model.validate_entry(&new, &state_identity, state.schema()),
+            Err(construction::Error::SchemaMismatch { .. })
+        ));
+
+        // A save that keeps the fields keeps the old value valid (D553.6).
+        let kept = resolve("#[derive(Clone)] struct State { value: i64 }");
+        let kept_model = Model::new(GenerationId::issue(), &kept);
+        let kept_state = struct_definition(&kept, "State").0;
+        assert!(kept_model
+            .validate_entry(&old, &state_identity, kept_state.schema())
+            .is_ok());
     }
 
     #[test]

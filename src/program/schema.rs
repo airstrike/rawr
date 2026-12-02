@@ -32,6 +32,18 @@ impl Fingerprint {
     fn new(authority: Box<[Part]>, atoms: Box<[Atom]>) -> Self {
         Self(crate::Shared::new(Parts { authority, atoms }))
     }
+
+    /// Whether `other` is a clone of this very fingerprint, which compares
+    /// no part. Its parts name its type, so it is also that type's.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        crate::Shared::ptr_eq(&self.0, &other.0)
+    }
+
+    /// The address of its parts, which every clone of it shares while one
+    /// lives.
+    pub(crate) fn address(&self) -> usize {
+        crate::Shared::as_ptr(&self.0) as usize
+    }
 }
 
 /// Every stable nominal identity paired with its exact compiler schema proof.

@@ -1717,17 +1717,22 @@ impl PreludeOp {
                 let value = args[0].read_lock::<Dynamic>().ok_or_else(|| {
                     invariant("the value whose type a dispatcher reads is held for writing")
                 })?;
-                let identity = match &value.0 {
-                    Union::Struct(value, ..) => value.identity(),
-                    Union::Enum(value, ..) => value.identity(),
+                let (identity, schema) = match &value.0 {
+                    Union::Struct(value, ..) => (value.identity(), value.schema()),
+                    Union::Enum(value, ..) => (value.identity(), value.schema()),
                     _ => return Ok(builtin_type_key(&value).unwrap_or(-1).into()),
                 };
+                // A value this generation made is found by its schema.
                 let index = models
-                    .by_identity
-                    .get(identity)
-                    .and_then(|nominal| {
-                        crate::INT::try_from(nominal.definition().id().number()).ok()
+                    .runtime
+                    .id_of(schema)
+                    .or_else(|| {
+                        models
+                            .by_identity
+                            .get(identity)
+                            .map(|nominal| nominal.definition().id())
                     })
+                    .and_then(|id| crate::INT::try_from(id.number()).ok())
                     .unwrap_or(-1);
                 return Ok(index.into());
             }

@@ -199,4 +199,36 @@ mod tests {
         let ran = engine.call_fn::<i64>(&mut Scope::new(), &first, "run", ());
         assert_eq!(ran.unwrap(), 1);
     }
+
+    /// A save that changes a struct's fields: the next construction and
+    /// method call check against the new schema, not one an earlier
+    /// generation's calls found.
+    #[test]
+    fn a_save_that_changes_a_structs_fields_is_checked_against_them() {
+        let engine = Engine::new();
+        let first = engine
+            .compile(
+                "struct Size { width: i64 } \
+                 impl Size { fn area(&self) -> i64 { self.width } } \
+                 fn run() -> i64 { Size { width: 3 }.area() }",
+            )
+            .unwrap();
+        for _ in 0..3 {
+            let ran = engine.call_fn::<i64>(&mut Scope::new(), &first, "run", ());
+            assert_eq!(ran.unwrap(), 3);
+        }
+        let saved = first.merge(
+            &engine
+                .compile(
+                    "struct Size { width: i64, height: i64 } \
+                     impl Size { fn area(&self) -> i64 { self.width * self.height } } \
+                     fn run() -> i64 { Size { width: 3, height: 4 }.area() }",
+                )
+                .unwrap(),
+        );
+        for _ in 0..3 {
+            let ran = engine.call_fn::<i64>(&mut Scope::new(), &saved, "run", ());
+            assert_eq!(ran.unwrap(), 12);
+        }
+    }
 }
