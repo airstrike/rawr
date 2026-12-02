@@ -344,7 +344,11 @@ impl<'a> Parser<'a> {
     /// function written `-> impl Trait` gave is known by that function's
     /// bound, and the body's written output fixes its arguments, as rustc
     /// proves the opaque output's bound: `glyph(name)` in `fn new_icon<M>()
-    /// -> impl Widget<M>` is a `glyph::<M>` (#1633).
+    /// -> impl Widget<M>` is a `glyph::<M>` (#1633). A tail whose own
+    /// arguments are open is fixed by the trait's defaults and the crate's
+    /// impls (D604), as `Column<Element<Message, _, _>>` of `column![..]`
+    /// for `-> impl Widget<Message>` takes the default theme and renderer:
+    /// the calls of the column's children take their instances at them.
     #[cfg(feature = "rust-import")]
     pub(super) fn settle_collected_tail(&mut self, written: Option<&type_ref::Type>) {
         let Some(written) = written else {
@@ -354,7 +358,7 @@ impl<'a> Parser<'a> {
         if self.collecting_instances
             && self.revealing.is_none()
             && self.last_expression.is_some()
-            && matches!(self.inference.resolve(&tail), Ty::Infer(_))
+            && contains_inference(&self.inference.resolve(&tail))
         {
             let _ = self.fix_opaque(written, &tail);
         }
