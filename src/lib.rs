@@ -171,6 +171,10 @@ pub mod packages;
 /// Parsed Rawr compilation units.
 pub mod parse;
 mod parser;
+/// Grown pieces loaded into a runner on a floor (D1149).
+#[cfg(all(feature = "rust-import", unix, not(target_arch = "wasm32")))]
+#[doc(hidden)]
+pub mod piece;
 /// Typed native places and ownership-preserving sequence operations.
 pub mod place;
 /// `?play`'s runner: prepared once, each snippet in a fork of it.
