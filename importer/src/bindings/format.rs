@@ -274,9 +274,45 @@ fn lease(root: &Path) -> Option<home::Held> {
 fn retire(directory: &Path, keep: &Path, base: Base) {
     runtime::prune(&directory.join(DIRECTORY), &[keep], Duration::ZERO);
     legacy(directory, &base.legacy());
+    // Only a build that classifies writes the versions that supersede.
+    #[cfg(feature = "rustc-driver")]
+    retire_versions(
+        &keep.join(CLASSIFIED),
+        &crate::classify::records::versions(),
+    );
     if matches!(base, Base::Home) {
         home::prune(&keep.join(INVENTORIES), ENTRY_IDLE);
         prune_versions(&keep.join(CLASSIFIED), ENTRY_IDLE);
+    }
+}
+
+/// Remove each classification or facade version under `classified` other
+/// than `current`, whole, once no reader or writer holds one of its
+/// entries' guards (D986). This rawr writes only `current`'s entries, which
+/// supersede theirs; a version with a held entry stays for a later open.
+#[cfg(feature = "rustc-driver")]
+fn retire_versions(classified: &Path, current: &[String]) {
+    let Ok(versions) = fs::read_dir(classified) else {
+        return;
+    };
+    for version in versions.flatten() {
+        let name = version.file_name().to_string_lossy().into_owned();
+        let path = version.path();
+        if name.starts_with(".retired-") {
+            // An earlier removal stopped partway.
+            let _ = fs::remove_dir_all(&path);
+            continue;
+        }
+        if name.starts_with('.') || current.contains(&name) {
+            continue;
+        }
+        let Some(_guards) = vacant(&path) else {
+            continue;
+        };
+        let retired = classified.join(format!(".retired-{name}-{}", std::process::id()));
+        if fs::rename(&path, &retired).is_ok() {
+            let _ = fs::remove_dir_all(&retired);
+        }
     }
 }
 
@@ -603,6 +639,65 @@ mod tests {
         assert_eq!(formats(&rawr), ["73"]);
         assert!(!rawr.join("inventories").exists());
         fs::remove_dir_all(rawr.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    /// Opening the current format removes each classification and facade
+    /// version other than this rawr's, however recently it was used. It
+    /// keeps the current ones, and a version one of whose entries a reader
+    /// holds while the reader holds it (D986).
+    #[cfg(feature = "rustc-driver")]
+    #[test]
+    fn opening_a_format_removes_its_superseded_classification_versions() {
+        if !home::alone(
+            "bindings::format::tests::opening_a_format_removes_its_superseded_classification_versions",
+        ) {
+            return;
+        }
+        let home = scratch("versions");
+        let current = format(&home, 73, 0, &[]);
+        let classified = current.join(super::CLASSIFIED);
+        let versions = crate::classify::records::versions();
+        for version in versions
+            .iter()
+            .map(String::as_str)
+            .chain(["1-2-3-3", "facade-1-4"])
+        {
+            home::publish(
+                &classified.join(version),
+                "crate",
+                &[("records.json", b"{}")],
+            )
+            .unwrap();
+        }
+        home::publish(
+            &classified.join("0-2-3-3"),
+            "held",
+            &[("records.json", b"{}")],
+        )
+        .unwrap();
+        let held = home::hold(&classified.join("0-2-3-3"), "held").unwrap();
+
+        super::retire(&home, &current, Base::Home);
+        let left = names(&classified);
+        let mut expected = versions.to_vec();
+        expected.push("0-2-3-3".to_owned());
+        expected.sort();
+        assert_eq!(
+            left, expected,
+            "only the current versions and a held one stay"
+        );
+        assert!(classified
+            .join(&versions[0])
+            .join("crate/records.json")
+            .is_file());
+
+        drop(held);
+        super::retire(&home, &current, Base::Home);
+        assert!(
+            !classified.join("0-2-3-3").exists(),
+            "a version let go goes"
+        );
+        fs::remove_dir_all(home).unwrap();
     }
 
     /// A format that an installed rawr uses stays however long it has gone

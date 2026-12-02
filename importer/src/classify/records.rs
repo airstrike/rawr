@@ -23,8 +23,10 @@
 //! An entry is a stack of layers, each the records one classification
 //! found anew, newest last. Publishing adds a layer and links the others
 //! unchanged, so it writes only what changed (#2224); a layer no larger
-//! than the one added is joined into it first, so each layer is larger
-//! than the one after it, and an entry holds a logarithmic number of them.
+//! than twice the one added is joined into it first, so each layer is more
+//! than twice the one after it, and an entry holds a logarithmic number of
+//! them. A join keeps each item's newest records, so what a later
+//! classification supersedes goes as its layer joins (D986).
 //! An entry is a cache: one that can't be read is a miss, and publishing
 //! is best effort. A part that could not be published, as when a reader
 //! held its entry, is published with the next one of that entry.
@@ -263,6 +265,12 @@ enum Entry {
     Crate { key: Box<str>, shared: bool },
     /// What no crate keeps, in the project's Rawr directory.
     Project,
+}
+
+/// The directories of this rawr's classification and facade versions under
+/// a classified directory: any other is an older or another rawr's.
+pub(crate) fn versions() -> [String; 2] {
+    [Kind::Records.version(), Kind::Facade.version()]
 }
 
 impl Kind {
@@ -735,9 +743,17 @@ fn encode<T: Serialize>(kind: Kind, contents: &T) -> io::Result<Vec<u8>> {
     })?)
 }
 
+/// How many times larger than the layer after it each layer of an entry
+/// is: a layer no larger than this many times the one added is joined into
+/// it.
+const FANOUT: u64 = 2;
+
 /// Publish `part` as a new layer of `key`'s entry of `kind` under
 /// `directory`, its other layers linked as they are. The newest layers no
-/// larger than it are joined into it first.
+/// larger than [`FANOUT`] times it are joined into it first, so each layer
+/// is more than twice the one after it and the entry holds a logarithmic
+/// number of them. A join keeps an item's newest records alone
+/// (`Items::with`), so the records a part supersedes go when it is joined.
 fn publish<T: Layer>(directory: &Path, key: &str, kind: Kind, part: &T) -> io::Result<()> {
     let added = encode(kind, part)?;
     home::extend(directory, key, |entry| {
@@ -746,7 +762,7 @@ fn publish<T: Layer>(directory: &Path, key: &str, kind: Kind, part: &T) -> io::R
         let mut joined: Option<T> = None;
         let mut bytes = added;
         while let Some((_, name, length)) = layers.last()
-            && *length <= bytes.len() as u64
+            && *length <= FANOUT * bytes.len() as u64
         {
             if let Some(earlier) = read_layer::<T>(&entry.join(name), kind, None) {
                 let both = earlier.with(joined.as_ref().unwrap_or(part));
@@ -1031,6 +1047,45 @@ mod tests {
             named(&[("a", &large), ("b", "new"), ("c", "more")]),
             "the entry reads as its parts joined, the later ones first"
         );
+        std::fs::remove_dir_all(&directory).expect("the scratch directory goes");
+    }
+
+    /// Parts each a little smaller than the one before, as a classification
+    /// of the same items under other reads gives, never pile up: each layer
+    /// is more than twice the one after it, so the entry holds a
+    /// logarithmic number of layers, and it reads as every part joined.
+    #[test]
+    fn parts_of_falling_size_join_into_a_logarithmic_stack() {
+        if !crate::extract::engine::home::alone(
+            "classify::records::tests::parts_of_falling_size_join_into_a_logarithmic_stack",
+        ) {
+            return;
+        }
+        let directory = scratch("falling");
+        let parts = 16;
+        for part in 0..parts {
+            let value = "x".repeat(4096 - 64 * part);
+            super::publish(
+                &directory,
+                "crate",
+                Kind::Records,
+                &named(&[(&format!("item-{part}"), &value)]),
+            )
+            .unwrap();
+        }
+        let lengths = super::layers(&directory.join("crate"), Kind::Records)
+            .into_iter()
+            .map(|(_, _, length)| length)
+            .collect::<Vec<_>>();
+        assert!(
+            lengths
+                .windows(2)
+                .all(|pair| pair[0] > super::FANOUT * pair[1]),
+            "each layer is more than twice the one after it: {lengths:?}"
+        );
+        let read: Named =
+            super::read(&directory, "crate", Kind::Records, &Wanted::default()).unwrap();
+        assert_eq!(read.0.len(), parts, "the entry reads as every part joined");
         std::fs::remove_dir_all(&directory).expect("the scratch directory goes");
     }
 
