@@ -1981,6 +1981,23 @@ impl<'a> Parser<'a> {
             {
                 return self.expand_crate_macro(&binding.qualified, name_span);
             }
+            // `row![..]` after `use iced::widget::row;` where the facades
+            // hold the crate's `row!` beside the module the import binds,
+            // as a runner's do: the import binds every namespace the name
+            // has, so the call is the macro the facades hold.
+            if matches!(binding.target, item::Import::Module)
+                && let Some(macros) = self.models.host.overloads(&binding.qualified).map(|items| {
+                    items
+                        .iter()
+                        .filter(|item| item.kind().is_macro())
+                        .cloned()
+                        .collect::<Box<[_]>>()
+                })
+                && !macros.is_empty()
+            {
+                let owner = self.models.item_owner(&binding.qualified).cloned();
+                return self.parse_host_macro(macros, owner, name_span);
+            }
             let (item::Import::Item {
                 definitions: items,
                 owner,
