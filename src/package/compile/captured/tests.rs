@@ -304,3 +304,147 @@ fn an_uncovered_use_names_its_types_by_path() {
          crt::Frame<u32>, &mut <definition 7f7f7f7f>]"
     );
 }
+
+#[derive(Clone)]
+struct Square;
+#[derive(Clone)]
+struct Boxed;
+
+/// The `shapes` crate's facade: its trait `Shape<M>`, whose method
+/// `boxed` over `Self` a program's type calls, and `impl<M> Shape<M> for
+/// Square`, a native instance of it at each `M` a call fixes.
+fn shapes_facade() -> host::facade::Definition {
+    let identity = [0x61; 32];
+    let own = rawr_import::classify::representability::signature::argument_impl_name(0);
+    let mut builder =
+        host::facade::Builder::new("shapes", host::facade::Abi::new(1).unwrap()).unwrap();
+    builder.type_::<Square>("Square", &[], &[]).unwrap();
+    builder.type_::<Boxed>("Boxed", &["M"], &[]).unwrap();
+    builder
+        .module("Shape")
+        .unwrap()
+        .module("Shape::__rawr_self")
+        .unwrap()
+        .trait_header(
+            "Shape",
+            identity,
+            Box::from(["M".into()]),
+            Box::from([None]),
+            None,
+            None,
+            Box::default(),
+            Box::default(),
+        )
+        .unwrap()
+        .impl_header(host::facade::ImplHeader {
+            parameters: Box::from(["M".into()]),
+            trait_identity: identity,
+            arguments: Box::from([host::type_ref::Type::parameter("M").unwrap()]),
+            self_type: host::type_ref::Type::registered("Square").unwrap(),
+            bounds: Box::default(),
+            projections: Box::default(),
+            associated: Box::default(),
+            defaulted: Box::default(),
+        })
+        .unwrap();
+    let boxed = |own: Option<&str>| {
+        let mut signature = host::signature::Builder::new();
+        signature.type_parameter("M", &[]).unwrap();
+        if let Some(own) = own {
+            signature.type_parameter(own, &[]).unwrap();
+            signature.parameter(host::type_ref::Type::parameter(own).unwrap());
+        }
+        signature.output(
+            host::type_ref::Type::applied("Boxed", [host::type_ref::Type::parameter("M").unwrap()])
+                .unwrap(),
+        );
+        signature.finish()
+    };
+    builder
+        .item(
+            host::item::Definition::function("Shape::__rawr_self::boxed", boxed(Some(&own)))
+                .unwrap()
+                .imported(Selector::Function {
+                    item: Definition::authenticated([0x62; 32]),
+                }),
+        )
+        .unwrap()
+        .item(
+            host::item::Definition::method(
+                "Square::boxed",
+                crate::receiver::Mode::Owned,
+                boxed(None),
+            )
+            .unwrap()
+            .imported(Selector::Function {
+                item: Definition::authenticated([0x63; 32]),
+            })
+            .implementing(Some(identity)),
+        )
+        .unwrap();
+    let mut allocation = host::TestImportAllocation::default();
+    builder
+        .finish_imported(Box::default(), &mut allocation)
+        .unwrap()
+        .0
+}
+
+/// A save that edits a body binds no crate trait instance again: the
+/// instance a call of a trait's method over `Self` fixes, `Shape<Message>`
+/// here, is read from the cell the start made, and lowering after reveal
+/// reads it too (D1152.1).
+#[test]
+fn a_body_edit_binds_no_trait_instance_again() {
+    let mut engine = Engine::new();
+    engine.register_host_facade(shapes_facade()).unwrap();
+    let source = |label: &str| {
+        format!(
+            r#"
+#[derive(Clone)] enum Message {{ Tick }}
+#[derive(Clone)] struct Circle;
+impl shapes::Shape<Message> for Circle {{}}
+fn shown() -> shapes::Boxed<Message> {{ let _ = "{label}"; shapes::Shape::boxed(Circle) }}
+pub fn main() {{ let _ = shown(); }}
+"#
+        )
+    };
+    let mut cache = package::import::resident::Cache::new();
+    let compile = |label: &str, cache: &mut package::import::resident::Cache| {
+        let mut allocation = host::TestImportAllocation::default();
+        let output = Output::transform_plain(
+            &engine,
+            &snapshot(&source(label)),
+            &mut allocation,
+            Some(cache),
+        )
+        .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
+        let mut paths = output
+            .imported
+            .uses
+            .iter()
+            .map(|used| (used.path.to_string(), used.types.clone()))
+            .collect::<Vec<_>>();
+        paths.sort();
+        paths
+    };
+    let before = cache.instances_bound();
+    let started = compile("Foo", &mut cache);
+    assert!(
+        started
+            .iter()
+            .any(|(path, _)| path == "shapes::Square::boxed"),
+        "the instance binds Square's member: {started:?}"
+    );
+    let bound = cache.instances_bound() - before;
+    assert_eq!(bound, 1, "the start binds Shape<Message> once");
+    assert_eq!(
+        compile("Bar", &mut cache),
+        started,
+        "the save binds the same uses"
+    );
+    assert_eq!(
+        cache.instances_bound() - before,
+        bound,
+        "the save binds no instance again"
+    );
+}

@@ -99,7 +99,7 @@ impl Parser<'_> {
                 .map(|ty| ImmutableString::from(ty.name(&self.models).to_string()))
                 .collect::<Box<[_]>>();
             if self.demand_bound.insert((identity, None, names.clone())) {
-                self.bind_trait_instance(identity, &given, None, span, true);
+                self.bind_trait_cell(identity, &given, span);
             }
             let member = Some(ImmutableString::from(path.as_str()));
             if !self
@@ -118,7 +118,7 @@ impl Parser<'_> {
             // `Message`s are two types.
             let bound = (identity, given.into_boxed_slice());
             if !self.exact_bound.contains(&bound) {
-                self.bind_trait_instance(bound.0, &bound.1, None, span, true);
+                self.bind_trait_cell(bound.0, &bound.1, span);
                 self.exact_bound.push(bound);
             }
         }
@@ -273,6 +273,79 @@ impl Parser<'_> {
                 })
                 .collect(),
         )
+    }
+
+    /// Binds each member of every native impl of the crate trait
+    /// `identity` at the trait arguments `given`, as `bind_trait_instance`
+    /// does, from the instance's cell (D1152.1): the uses it made the first
+    /// time, kept by the trait and the arguments' types as the runner
+    /// holds them, while the runner's registry is the one they were bound
+    /// against. A save that edits a body, and lowering after reveal in one
+    /// save, bind no instance again.
+    fn bind_trait_cell(&mut self, identity: [u8; 32], given: &[Ty], span: Span) {
+        let Some(key) = self.trait_cell_key(identity, given) else {
+            self.bind_trait_instance(identity, given, None, span, true);
+            return;
+        };
+        let registry = crate::Shared::downgrade(&self.models.host);
+        let kept = CELLS.with_borrow_mut(|cells| {
+            if !std::sync::Weak::ptr_eq(&cells.registry, &registry) {
+                cells.registry = registry;
+                cells.by.clear();
+            }
+            cells.by.get(&key).cloned()
+        });
+        let cell = kept.unwrap_or_else(|| {
+            let before = std::mem::take(&mut self.demand_bound);
+            self.binding = Some(Vec::new());
+            self.bind_trait_instance(identity, given, None, span, true);
+            let uses = self.binding.take().unwrap_or_default();
+            let inherent = std::mem::replace(&mut self.demand_bound, before);
+            let cell = std::rc::Rc::new(Cell {
+                uses: uses.into_boxed_slice(),
+                inherent,
+            });
+            CELLS.with_borrow_mut(|cells| {
+                cells.made += 1;
+                cells.by.insert(key, cell.clone());
+            });
+            cell
+        });
+        self.demand_bound.extend(cell.inherent.iter().cloned());
+        let Some(context) = self.imported.as_mut() else {
+            return;
+        };
+        for binding in &cell.uses {
+            use_member(
+                context,
+                binding.path.clone(),
+                binding.selector.clone(),
+                binding.types.clone(),
+                binding.application,
+                span,
+            );
+        }
+    }
+
+    /// The key of the instance of the crate trait `identity` at `given`:
+    /// the arguments as the runner holds them, so two modules' `Message`s
+    /// are two keys, and whether the trait is the crate's here, which a
+    /// program trait of its name shadows. `None` without an imported
+    /// lowering under way, which binds nothing a cell could keep.
+    fn trait_cell_key(&mut self, identity: [u8; 32], given: &[Ty]) -> Option<Key> {
+        let native = self
+            .models
+            .host
+            .trait_name(&identity)
+            .is_some_and(|name| self.models.native_trait(&name));
+        let context = self.imported.as_mut()?;
+        let types = given
+            .iter()
+            .map(|ty| {
+                imported_surface_type(&self.inference, &self.models, ty, Span::NONE, context).ok()
+            })
+            .collect::<Option<Box<[_]>>>()?;
+        Some((identity, types, native))
     }
 
     /// Binds each member of every native impl of the crate trait
@@ -948,31 +1021,54 @@ impl Parser<'_> {
         }
         let path: ImmutableString = member.path().into();
         let surface = surface.into_boxed_slice();
-        if context.uses.iter().any(|used| {
-            used.selector == selector
-                && used.types == surface
-                && (used.path == path || crate_item(&selector).is_some())
-        }) {
-            return;
+        let application = member.application().copied();
+        if let Some(binding) = &mut self.binding {
+            binding.push(Binding {
+                path: path.clone(),
+                selector: selector.clone(),
+                types: surface.clone(),
+                application,
+            });
         }
-        context.uses.push(ImportedUse {
-            source: context.source,
-            path,
-            selector,
-            types: surface,
-            open: false,
-            beyond_class: false,
-            unlent: false,
-            constants: Box::default(),
-            functions: Box::default(),
-            mappers: Box::default(),
-            callable: false,
-            slots: Box::default(),
-            fillers: Box::default(),
-            application: member.application().copied(),
-            span,
-        });
+        use_member(context, path, selector, surface, application, span);
     }
+}
+
+/// The use of the member at `path` that `selector` calls at the surface
+/// `types` among the body's uses once: a use of the item it defines at the
+/// same types is that use, whichever path spells either.
+fn use_member(
+    context: &mut super::host_call::ImportedContext<'_>,
+    path: ImmutableString,
+    selector: rawr_import::surface::identity::Selector,
+    types: Box<[rawr_import::classify::representability::convert::Type]>,
+    application: Option<[u8; 32]>,
+    span: Span,
+) {
+    if context.uses.iter().any(|used| {
+        used.selector == selector
+            && used.types == types
+            && (used.path == path || crate_item(&selector).is_some())
+    }) {
+        return;
+    }
+    context.uses.push(ImportedUse {
+        source: context.source,
+        path,
+        selector,
+        types,
+        open: false,
+        beyond_class: false,
+        unlent: false,
+        constants: Box::default(),
+        functions: Box::default(),
+        mappers: Box::default(),
+        callable: false,
+        slots: Box::default(),
+        fillers: Box::default(),
+        application,
+        span,
+    });
 }
 
 /// The crate traits a body's calls bound the exact native instances of,
@@ -983,6 +1079,49 @@ pub(super) type Bound = Vec<([u8; 32], Box<[Ty]>)>;
 /// that implement it there, by the trait and its arguments' names
 /// (`Parser::filling`).
 pub(super) type Fillings = BTreeMap<([u8; 32], Box<[ImmutableString]>), std::rc::Rc<[Ty]>>;
+
+/// One use of a native member a trait instance binds (`bind_member`),
+/// without the body and the place that first asked for it.
+pub(super) struct Binding {
+    path: ImmutableString,
+    selector: rawr_import::surface::identity::Selector,
+    types: Box<[rawr_import::classify::representability::convert::Type]>,
+    application: Option<[u8; 32]>,
+}
+
+/// What binding one crate trait instance did (`Parser::bind_trait_cell`):
+/// the uses it made and the self types whose inherent members it bound.
+struct Cell {
+    uses: Box<[Binding]>,
+    inherent: super::demand::Bound,
+}
+
+/// A cell's key: the trait's identity, its arguments as the runner holds
+/// them, and whether the trait is the crate's (`Parser::trait_cell_key`).
+type Key = (
+    [u8; 32],
+    Box<[rawr_import::classify::representability::convert::Type]>,
+    bool,
+);
+
+/// The cells a thread's compiles made, against the registry they read.
+#[derive(Default)]
+struct Cells {
+    registry: std::sync::Weak<crate::host::Registry>,
+    by: BTreeMap<Key, std::rc::Rc<Cell>>,
+    /// How many cells were made, rather than read.
+    made: usize,
+}
+
+thread_local! {
+    static CELLS: std::cell::RefCell<Cells> = std::cell::RefCell::default();
+}
+
+/// How many crate trait instances this thread's compiles bound rather than
+/// reading their cells (D1152.1).
+pub(crate) fn instances_bound() -> usize {
+    CELLS.with_borrow(|cells| cells.made)
+}
 
 /// An impl header at an instance (`exact_instance`).
 struct Exact {

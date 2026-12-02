@@ -218,6 +218,8 @@ pub(crate) use entry::Output;
 use entry::{
     expand_imported_variants, trait_objects, use_blocks, Filled, Hidden, Lowered, Witnessed,
 };
+#[cfg(feature = "rust-import")]
+pub(crate) use exact::instances_bound;
 use expr::ParsedExpr;
 use format::PANIC_MACROS;
 use from_str::{parse_text, ParseError};
@@ -977,6 +979,10 @@ struct Parser<'a> {
     /// names (`exact.rs::filling`): computed once per instance.
     #[cfg(feature = "rust-import")]
     fillings: exact::Fillings,
+    /// The uses `bind_member` makes while a trait instance's cell is made,
+    /// which the cell keeps (`exact::Cell`).
+    #[cfg(feature = "rust-import")]
+    binding: Option<Vec<exact::Binding>>,
     /// The crate trait each call of the generic read on a parameter
     /// selects through the parameter's bound, by the method's position:
     /// `self.content.size()` of `W: Widget<..>` is `Widget`'s.
@@ -1393,6 +1399,8 @@ impl<'a> Parser<'a> {
             exact_bound: Vec::new(),
             #[cfg(feature = "rust-import")]
             fillings: BTreeMap::new(),
+            #[cfg(feature = "rust-import")]
+            binding: None,
             selections: Vec::new(),
             generic_crate_bounds: BTreeMap::new(),
             reaches_host: false,

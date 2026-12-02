@@ -274,6 +274,13 @@ impl Cache {
         self.lowerings.walks_made()
     }
 
+    /// How many crate trait instances the compiles on this thread bound
+    /// rather than reading the cells an earlier compile made (D1152.1).
+    #[must_use]
+    pub fn instances_bound(&self) -> usize {
+        crate::resolve::lower_nominal::instances_bound()
+    }
+
     /// How many sources' bodies its compiles read again to reveal what
     /// their calls instantiate, rather than reusing an earlier compile's
     /// reading (#1646).
