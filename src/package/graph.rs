@@ -2,6 +2,7 @@
 
 #[cfg(feature = "rust-import")]
 mod item_macro;
+mod made;
 #[cfg(test)]
 mod tests;
 
@@ -118,6 +119,7 @@ pub struct Package {
 }
 
 /// The file of a crate module a program names (`crate_source`).
+#[derive(Clone)]
 struct CrateModule {
     file: PathBuf,
     /// The program's path to the root module of the crate that defines it.
@@ -1979,6 +1981,7 @@ impl<'a> Builder<'a> {
     /// no path dependency of the package, or whose file is missing, is left
     /// to the crate's native build.
     fn load_crate_sources(&mut self, package: Id) -> Result<(), Error> {
+        made::begin();
         let mut opened = Vec::new();
         let finding = std::time::Instant::now();
         // Those its checks found too (D1120.2), kept in a Cargo package's
@@ -2131,10 +2134,26 @@ impl<'a> Builder<'a> {
         // Each prepared module's items, by its file and its path in its
         // crate, which a kept module of it shares whatever path the
         // program reaches it by.
+        // Each module's file, found once while the package's dependencies
+        // are as they were: a module found later may add one of them.
+        let mut files = BTreeMap::<Box<[ImmutableString]>, Option<CrateModule>>::new();
+        let dependencies = |builder: &Self| {
+            builder.packages[package.0]
+                .rust
+                .as_ref()
+                .map_or(0, |config| config.dependencies.len())
+        };
+        let found_with = dependencies(self);
         let mut prepared_at = BTreeMap::new();
         for (path, names) in &prepared.modules {
-            if let Some(found) = self.crate_module_file(package, path) {
-                prepared_at.insert((found.file, found.module), (path.clone(), names.clone()));
+            let found = files
+                .entry(path.clone())
+                .or_insert_with(|| self.crate_module_file(package, path));
+            if let Some(found) = found {
+                prepared_at.insert(
+                    (found.file.clone(), found.module.clone()),
+                    (path.clone(), names.clone()),
+                );
             }
         }
         // The names each kept module's program module includes from
@@ -2144,9 +2163,12 @@ impl<'a> Builder<'a> {
         // (D1130.1).
         let mut included_at = BTreeMap::<_, std::collections::BTreeSet<String>>::new();
         for (path, names) in included {
-            if let Some(found) = self.crate_module_file(package, &path) {
+            let found = files
+                .entry(path.clone())
+                .or_insert_with(|| self.crate_module_file(package, &path));
+            if let Some(found) = found {
                 included_at
-                    .entry((found.file, found.module))
+                    .entry((found.file.clone(), found.module.clone()))
                     .or_default()
                     .extend(names);
             }
@@ -2154,7 +2176,11 @@ impl<'a> Builder<'a> {
         let mut places = Vec::new();
         let mut names = std::collections::BTreeSet::new();
         for (index, path) in modules.into_iter().enumerate() {
-            let Some(found) = self.crate_module_file(package, &path) else {
+            let found = match files.get(&path) {
+                Some(found) if dependencies(self) == found_with => found.clone(),
+                _ => self.crate_module_file(package, &path),
+            };
+            let Some(found) = found else {
                 continue;
             };
             let place = (found.file.clone(), found.module.clone());
@@ -2208,40 +2234,14 @@ impl<'a> Builder<'a> {
                 }
                 continue;
             };
-            // The crate's items as its own features select them. The file
-            // stays a reload input with its text on disk.
-            let selected = match &found.features {
-                Some(features) => super::polyglot::cfg_resolved(
-                    &text,
-                    &crate::project::cargo::features::Enabled::of_names(
-                        features.iter().map(String::as_str),
-                    ),
-                ),
-                None => text.clone(),
-            };
-            // A crate root's inner attributes are its crate's, which the
-            // crate's native build reads: its program module holds items.
-            let selected = if found.module.is_empty() && found.inline.is_none() {
-                super::polyglot::without_inner_attributes(&selected)
-            } else {
-                selected
-            };
-            // An inline module is its own items alone, at their places in
-            // the file it shares with its parent.
-            let selected = match &found.inline {
-                Some(inline) => {
-                    let mut own = String::with_capacity(selected.len());
-                    for (at, character) in selected.char_indices() {
-                        if inline.contains(&at) || matches!(character, '\n' | '\r') {
-                            own.push(character);
-                        } else {
-                            own.push_str(&" ".repeat(character.len_utf8()));
-                        }
-                    }
-                    own
-                }
-                None => selected,
-            };
+            // The crate's items as its own features select them, kept by
+            // what selects them (`made`). The file stays a reload input
+            // with its text on disk.
+            let selecting = made::Key::new("selected")
+                .text(&text)
+                .debug(&(&found.features, found.module.is_empty(), &found.inline))
+                .finish();
+            let selected = made::selected(selecting, || made::selected_text(&text, &found));
             if let Some(config) = self.packages[package.0].rust.as_mut() {
                 // The module's crate, and each crate its text starts a
                 // path at by a dependency of its own, by the program's
@@ -2279,7 +2279,7 @@ impl<'a> Builder<'a> {
                 path,
                 found,
                 text,
-                selected,
+                (selecting, selected),
                 (from_source, bound, at, refusing, reached),
             ));
         }
@@ -2298,25 +2298,15 @@ impl<'a> Builder<'a> {
             let package = &self.packages[package.0];
             (package.name.clone(), package.root.clone())
         };
-        let unreached = |_: &str| false;
         // The impls of the types the opened modules bind that have no
         // binding, by the crate that defines each type and the rule.
         let mut unbound = std::collections::BTreeMap::<_, (usize, String)>::new();
-        for (path, found, text, selected, (kept, bound, at, refusing, included)) in opened {
-            let included = |name: &str| included.contains(name);
-            let reached: &dyn Fn(&str) -> bool = if kept { &included } else { &unreached };
-            // A private type native code holds crosses as its wrapper at
-            // `T`, `&T` and `&mut T` alone: a from-source item's other use
-            // of it is refused with its reason (D1143.1).
-            if kept {
-                let tokens = super::polyglot::placed(&selected);
-                let items = super::polyglot::module_items(&selected, &tokens);
-                if let Some(refusal) =
-                    super::crate_source::private::Refusal::of(&tokens, &items, &included)
-                {
-                    return Err(self.held_private_type(&found.file, &selected, &refusal));
-                }
-            }
+        // What every module's text reads of the refusals: an import any
+        // module refused is gone from each.
+        let refused = made::Key::new("refused").debug(&prepared.refused).finish();
+        for (path, found, text, (selecting, selected), (kept, bound, at, refusing, included)) in
+            opened
+        {
             let imported = found
                 .imported
                 .iter()
@@ -2344,9 +2334,6 @@ impl<'a> Builder<'a> {
                     *count += 1;
                 }
             }
-            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-            let names = bound.clone();
-            let bound = |name: &str| bound.contains(name);
             // The module's generic impls at the instances the
             // configuration fixes (D1130.2).
             let instances = at
@@ -2391,87 +2378,29 @@ impl<'a> Builder<'a> {
             let registry = copied.then_some(registry.as_slice());
             #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
             let registry = None;
-            // What the module re-exports, which its prepared form leaves
-            // out but both forms demand (D1122.2), refused or not: a
-            // refusal of one changes no demand, so the runner a start
-            // built still covers a save.
-            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-            let reexports = super::crate_source::generic::reexports(&selected);
-            // An import rawr's check refused is gone from both forms: a
-            // sysroot crate's from every module, as it names the same in
-            // each.
-            let selected =
-                super::crate_source::generic::without_refused_imports(&selected, &|import| {
-                    prepared.refused_anywhere(import)
-                        || refusing
-                            .as_ref()
-                            .is_some_and(|module| prepared.refused(module, import))
-                });
-            let selected = if kept {
-                selected
-            } else {
-                super::crate_source::generic::without_reexports(&selected)
-            };
-            let generic = super::crate_source::generic::text(
-                &selected,
-                nameable.then_some(&*path),
-                registry,
+            let inputs = made::ModuleText {
+                selected: &selected,
+                kept,
+                included: &included,
+                bound: &bound,
+                refusing: refusing.as_deref(),
+                prepared: &prepared,
+                imported: &imported,
+                instances: &instances,
                 bindings,
-                &imported,
-                reached,
-                &bound,
-                &instances,
-            );
-            let generic = if kept {
-                generic
-            } else {
-                super::crate_source::generic::without_unused_imports(&generic)
+                path: nameable.then_some(&*path),
+                own: &path,
+                registry,
+                root: found.module.is_empty(),
             };
-            // What the module demands below its globs, read from its
-            // prepared form, so a module run from source demands what the
-            // runner a start prepared it in covers.
-            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-            let demand = match bindings {
-                super::crate_source::generic::Bindings::Written => {
-                    let own;
-                    let form = if kept {
-                        own = super::crate_source::generic::without_unused_imports(
-                            &super::crate_source::generic::text(
-                                &super::crate_source::generic::without_reexports(&selected),
-                                nameable.then_some(&*path),
-                                registry,
-                                bindings,
-                                &imported,
-                                &unreached,
-                                &bound,
-                                &instances,
-                            ),
-                        );
-                        &own
-                    } else {
-                        &generic
-                    };
-                    // A body run from source reaches its module's forwarders
-                    // through the registry glob by names no text writes, as a
-                    // private struct's literal, so both forms demand each.
-                    let forwarders = super::crate_source::bound::forwarder_names(&selected);
-                    // Each prepared impl member through its type at the
-                    // module's own path, so the demand reads that one name
-                    // of it (D1127.2).
-                    let members = super::crate_source::bound::impl_members(
-                        &selected,
-                        names.iter().map(String::as_str),
-                    );
-                    super::rust::CrateModuleDemand::of(
-                        form,
-                        names.iter().chain(&forwarders).map(String::as_str),
-                        &path,
-                        members,
-                        (&reexports.0, &reexports.1),
-                        found.module.is_empty(),
-                    )
-                }
-                super::crate_source::generic::Bindings::Left => Default::default(),
+            let making = made::Key::new("made")
+                .digest(&selecting)
+                .digest(&refused)
+                .debug(&inputs)
+                .finish();
+            let made = match made::made(making, || inputs.make()) {
+                Ok(made) => made,
+                Err(refusal) => return Err(self.held_private_type(&file, &selected, &refusal)),
             };
             self.packages[package.0]
                 .crate_sources
@@ -2489,7 +2418,7 @@ impl<'a> Builder<'a> {
                     binds: at.is_some(),
                     bound: refusing,
                     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-                    demand,
+                    demand: made.demand.clone(),
                     externs: found.externs.into_boxed_slice(),
                     children: found.children.into_boxed_slice(),
                     ancestors: found.ancestors.into_boxed_slice(),
@@ -2503,7 +2432,7 @@ impl<'a> Builder<'a> {
                 Box::new([super::crate_source::name(&path)]),
                 file.clone(),
                 file,
-                generic,
+                made.generic.clone(),
                 None,
             )?;
         }

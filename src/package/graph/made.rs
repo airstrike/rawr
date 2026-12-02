@@ -1,0 +1,333 @@
+//! Each crate module's program text, kept by what it is made from
+//! (D1152.2). A runner loads its program again on each save, and the
+//! program module of each crate module it opens is a pure function of the
+//! module's file text, the features its crate is built with, and what the
+//! prepared set and the records include of it: a save to the program's own
+//! sources changes none of them, so its load makes no module's text again.
+//!
+//! The text a module's crate selects (`selected`) is kept by the file's
+//! text and what selects it; the program module made from it (`made`) by
+//! that and everything else its making reads. A thread keeps them, as it
+//! keeps the crates' package graph (`crate_source::located`), and forgets
+//! what no load used for a few loads.
+
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+
+use sha2::{Digest as _, Sha256};
+
+use crate::package::crate_source::{bound, generic, private::Refusal, Prepared};
+use crate::ImmutableString;
+
+/// How many loads an entry no load used outlives.
+const KEPT_LOADS: u64 = 4;
+
+/// What a crate module's program module is: its text, and what it demands
+/// below its globs.
+pub(super) struct Made {
+    pub(super) generic: String,
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(super) demand: crate::package::rust::CrateModuleDemand,
+}
+
+/// What a crate module's program module is made from, beside the text
+/// its crate selects and the prepared set's refusals, which its key
+/// writes by their own digests. Its `Debug` writes the rest of its key.
+pub(super) struct ModuleText<'a> {
+    pub(super) selected: &'a str,
+    /// Whether its generic items run from source, rather than staying
+    /// native as a prepared module's do.
+    pub(super) kept: bool,
+    /// The names an instance includes from source.
+    pub(super) included: &'a BTreeSet<String>,
+    /// The prepared items it binds.
+    pub(super) bound: &'a BTreeSet<String>,
+    /// The module whose refusals it keeps.
+    pub(super) refusing: Option<&'a [ImmutableString]>,
+    pub(super) prepared: &'a Prepared,
+    /// The derives of the types it names from elsewhere that it binds.
+    pub(super) imported: &'a [bound::Derived],
+    pub(super) instances: &'a bound::Instances,
+    pub(super) bindings: generic::Bindings,
+    /// The program's path to it, when the program can name it.
+    pub(super) path: Option<&'a [ImmutableString]>,
+    /// The program's path it stands for.
+    pub(super) own: &'a [ImmutableString],
+    /// Its forwarders' module in its crate's canonical copy.
+    pub(super) registry: Option<&'a [ImmutableString]>,
+    /// Whether it is its crate's root.
+    pub(super) root: bool,
+}
+
+impl std::fmt::Debug for ModuleText<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            selected: _,
+            kept,
+            included,
+            bound,
+            refusing,
+            prepared: _,
+            imported,
+            instances,
+            bindings,
+            path,
+            own,
+            registry,
+            root,
+        } = self;
+        write!(
+            formatter,
+            "{kept:?}|{included:?}|{bound:?}|{refusing:?}|{imported:?}|{instances:?}|\
+             {bindings:?}|{path:?}|{own:?}|{registry:?}|{root:?}"
+        )
+    }
+}
+
+impl ModuleText<'_> {
+    /// The program module, or the refusal of a private type native code
+    /// holds that a from-source item uses otherwise (D1143.1).
+    pub(super) fn make(&self) -> Result<Made, Refusal> {
+        let included = |name: &str| self.included.contains(name);
+        let unreached = |_: &str| false;
+        let reached: &dyn Fn(&str) -> bool = if self.kept { &included } else { &unreached };
+        // A private type native code holds crosses as its wrapper at `T`,
+        // `&T` and `&mut T` alone: a from-source item's other use of it is
+        // refused with its reason (D1143.1).
+        if self.kept {
+            let tokens = crate::package::polyglot::placed(self.selected);
+            let items = crate::package::polyglot::module_items(self.selected, &tokens);
+            if let Some(refusal) = Refusal::of(&tokens, &items, &included) {
+                return Err(refusal);
+            }
+        }
+        let bound = |name: &str| self.bound.contains(name);
+        // What the module re-exports, which its prepared form leaves out
+        // but both forms demand (D1122.2), refused or not: a refusal of one
+        // changes no demand, so the runner a start built still covers a
+        // save.
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        let reexports = generic::reexports(self.selected);
+        // An import rawr's check refused is gone from both forms: a
+        // sysroot crate's from every module, as it names the same in each.
+        let selected = generic::without_refused_imports(self.selected, &|import| {
+            self.prepared.refused_anywhere(import)
+                || self
+                    .refusing
+                    .is_some_and(|module| self.prepared.refused(module, import))
+        });
+        let selected = if self.kept {
+            selected
+        } else {
+            generic::without_reexports(&selected)
+        };
+        let text = |text: &str, reached: &dyn Fn(&str) -> bool| {
+            generic::text(
+                text,
+                self.path,
+                self.registry,
+                self.bindings,
+                self.imported,
+                reached,
+                &bound,
+                self.instances,
+            )
+        };
+        let made = text(&selected, reached);
+        let made = if self.kept {
+            made
+        } else {
+            generic::without_unused_imports(&made)
+        };
+        // What the module demands below its globs, read from its prepared
+        // form, so a module run from source demands what the runner a start
+        // prepared it in covers.
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        let demand = match self.bindings {
+            generic::Bindings::Written => {
+                let own;
+                let form = if self.kept {
+                    own = generic::without_unused_imports(&text(
+                        &generic::without_reexports(&selected),
+                        &unreached,
+                    ));
+                    &own
+                } else {
+                    &made
+                };
+                // A body run from source reaches its module's forwarders
+                // through the registry glob by names no text writes, as a
+                // private struct's literal, so both forms demand each.
+                let forwarders = bound::forwarder_names(&selected);
+                // Each prepared impl member through its type at the
+                // module's own path, so the demand reads that one name of
+                // it (D1127.2).
+                let members = bound::impl_members(&selected, self.bound.iter().map(String::as_str));
+                crate::package::rust::CrateModuleDemand::of(
+                    form,
+                    self.bound.iter().chain(&forwarders).map(String::as_str),
+                    self.own,
+                    members,
+                    (&reexports.0, &reexports.1),
+                    self.root,
+                )
+            }
+            generic::Bindings::Left => Default::default(),
+        };
+        Ok(Made {
+            generic: made,
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            demand,
+        })
+    }
+}
+
+/// The text of the module `found` whose file holds `text`: the crate's
+/// items as its own features select them, a crate root's without its inner
+/// attributes, which are its crate's, and an inline module's own items
+/// alone, at their places in the file it shares with its parent.
+pub(super) fn selected_text(text: &str, found: &super::CrateModule) -> String {
+    let selected = match &found.features {
+        Some(features) => crate::package::polyglot::cfg_resolved(
+            text,
+            &crate::project::cargo::features::Enabled::of_names(
+                features.iter().map(String::as_str),
+            ),
+        ),
+        None => text.to_owned(),
+    };
+    // A crate root's inner attributes are its crate's, which the crate's
+    // native build reads: its program module holds items.
+    let selected = if found.module.is_empty() && found.inline.is_none() {
+        crate::package::polyglot::without_inner_attributes(&selected)
+    } else {
+        selected
+    };
+    let Some(inline) = &found.inline else {
+        return selected;
+    };
+    let mut own = String::with_capacity(selected.len());
+    for (at, character) in selected.char_indices() {
+        if inline.contains(&at) || matches!(character, '\n' | '\r') {
+            own.push(character);
+        } else {
+            own.extend(std::iter::repeat_n(' ', character.len_utf8()));
+        }
+    }
+    own
+}
+
+/// The digest of what a value is made from.
+pub(super) struct Key(Sha256);
+
+impl Key {
+    /// A key of the kind `kind`.
+    pub(super) fn new(kind: &str) -> Self {
+        let mut digest = Sha256::new();
+        digest.update(b"rawr.crate-module/v1|");
+        digest.update(kind.as_bytes());
+        Self(digest)
+    }
+
+    /// Write `text`, framed by its length.
+    pub(super) fn text(mut self, text: &str) -> Self {
+        self.0.update(text.len().to_le_bytes());
+        self.0.update(text.as_bytes());
+        self
+    }
+
+    /// Write a digest.
+    pub(super) fn digest(mut self, digest: &[u8; 32]) -> Self {
+        self.0.update(digest);
+        self
+    }
+
+    /// Write `value` by its `Debug`, framed by its length.
+    pub(super) fn debug(self, value: &dyn std::fmt::Debug) -> Self {
+        self.text(&format!("{value:?}"))
+    }
+
+    pub(super) fn finish(self) -> [u8; 32] {
+        self.0.finalize().into()
+    }
+}
+
+/// Values by the digest of what each was made from, each with the last
+/// load that used it.
+struct Kept<V> {
+    load: u64,
+    entries: HashMap<[u8; 32], (Rc<V>, u64)>,
+    /// How many it made rather than reusing.
+    made: usize,
+}
+
+impl<V> Kept<V> {
+    fn new() -> Self {
+        Self {
+            load: 0,
+            entries: HashMap::new(),
+            made: 0,
+        }
+    }
+
+    fn begin(&mut self) {
+        self.load += 1;
+        let load = self.load;
+        self.entries
+            .retain(|_, (_, used)| *used + KEPT_LOADS > load);
+    }
+
+    fn find(&mut self, key: &[u8; 32]) -> Option<Rc<V>> {
+        let load = self.load;
+        let (value, used) = self.entries.get_mut(key)?;
+        *used = load;
+        Some(Rc::clone(value))
+    }
+
+    fn keep(&mut self, key: [u8; 32], value: V) -> Rc<V> {
+        let value = Rc::new(value);
+        self.entries.insert(key, (Rc::clone(&value), self.load));
+        self.made += 1;
+        value
+    }
+}
+
+thread_local! {
+    static SELECTED: RefCell<Kept<String>> = RefCell::new(Kept::new());
+    static MADE: RefCell<Kept<Made>> = RefCell::new(Kept::new());
+}
+
+/// A load of crate modules begins: what no recent load used is forgotten.
+pub(super) fn begin() {
+    SELECTED.with_borrow_mut(Kept::begin);
+    MADE.with_borrow_mut(Kept::begin);
+}
+
+/// The text kept at `key`, else `select`'s.
+pub(super) fn selected(key: [u8; 32], select: impl FnOnce() -> String) -> Rc<String> {
+    if let Some(found) = SELECTED.with_borrow_mut(|kept| kept.find(&key)) {
+        return found;
+    }
+    let selected = select();
+    SELECTED.with_borrow_mut(|kept| kept.keep(key, selected))
+}
+
+/// The program module kept at `key`, else `make`'s; a failure is not kept.
+pub(super) fn made<E>(
+    key: [u8; 32],
+    make: impl FnOnce() -> Result<Made, E>,
+) -> Result<Rc<Made>, E> {
+    if let Some(found) = MADE.with_borrow_mut(|kept| kept.find(&key)) {
+        return Ok(found);
+    }
+    let made = make()?;
+    Ok(MADE.with_borrow_mut(|kept| kept.keep(key, made)))
+}
+
+/// How many program modules this thread made so far, rather than reusing
+/// one an earlier load made.
+#[cfg(test)]
+pub(super) fn made_count() -> usize {
+    MADE.with_borrow(|kept| kept.made)
+}

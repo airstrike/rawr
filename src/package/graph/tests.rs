@@ -284,3 +284,81 @@ fn a_spelled_path_goes_through_its_longest_spelled_prefix() {
     );
     assert_eq!(super::respelled(&spellings, &path("w::other")), None);
 }
+
+/// A load after a save to the program's own sources makes no crate
+/// module's program text again: each is kept by what it is made from, and
+/// the save changed none of it (D1152.2). An edit to the crate's module
+/// makes its text again.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+#[test]
+fn a_body_edit_makes_no_crate_modules_text_again() {
+    use crate::package::crate_source::{keep_in, program_item, program_items, Cause};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/graph-tests")
+        .join(format!("crate-module-text-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let main = "// rawr\nfn helper() -> (i32, i32) { parts::shapes::twice(1) }\n\
+                fn main() { println!(\"{:?}\", helper()); }\n";
+    let files = [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nparts = { path = \"parts\" }\n\n[workspace]\n",
+        ),
+        ("src/main.rs", main),
+        (
+            "parts/Cargo.toml",
+            "[package]\nname = \"parts\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("parts/src/lib.rs", "pub mod shapes;\n"),
+        (
+            "parts/src/shapes.rs",
+            "pub fn twice<T: Clone>(value: T) -> (T, T) { (value.clone(), value) }\n",
+        ),
+    ];
+    for (path, text) in files {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+    let root = fs::canonicalize(root).unwrap();
+    let entry = root.join("src/main.rs");
+    // A check found that `helper`'s call runs `twice` from source.
+    let rawr = rawr_import::location::rawr_directory_here(&root);
+    let helper = program_item(&entry, main, main.find("twice").unwrap()).unwrap();
+    let shapes = ["parts", "shapes"].map(ImmutableString::from);
+    assert!(keep_in(
+        &rawr,
+        &program_items([(entry.as_path(), main)].into_iter()),
+        &Cause::Item(helper),
+        &[(shapes.into(), "parts|shapes|twice".to_owned())],
+    ));
+    let load = || {
+        let mut answers = crate::project::cargo::Answers::new();
+        let target = project::Target::discover(&root, &mut answers).unwrap();
+        let graph = Graph::load(&Engine::new(), &target, &mut answers).unwrap();
+        graph.entry_package().crate_source_roots.len()
+    };
+    let started = super::made::made_count();
+    assert_eq!(load(), 1, "the load opens `shapes`");
+    let made = super::made::made_count() - started;
+    assert_eq!(made, 1, "the start makes `shapes`' text");
+    fs::write(&entry, main.replace("{:?}", "helper: {:?}")).unwrap();
+    assert_eq!(load(), 1);
+    assert_eq!(
+        super::made::made_count() - started,
+        made,
+        "the save makes no module's text again"
+    );
+    let shapes = root.join("parts/src/shapes.rs");
+    let text = fs::read_to_string(&shapes).unwrap();
+    fs::write(&shapes, format!("{text}pub fn thrice() {{}}\n")).unwrap();
+    assert_eq!(load(), 1);
+    assert_eq!(
+        super::made::made_count() - started,
+        made + 1,
+        "an edit to the module makes its text again"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

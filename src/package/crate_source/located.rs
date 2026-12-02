@@ -139,6 +139,13 @@ pub(crate) struct Graph {
     /// What each crate module a program names brings into scope
     /// ([`imported`]), by the program's path to it.
     imported: RefCell<BTreeMap<Vec<ImmutableString>, Vec<super::bound::Derived>>>,
+    /// Each crate module a program names, found ([`locate`]), by the
+    /// program's path to it, as `imported` is.
+    located: RefCell<BTreeMap<Vec<ImmutableString>, Option<Located>>>,
+    /// The crates each package names by a dependency of its own, with the
+    /// program's names for them ([`externs`]), by the package's id: Cargo's
+    /// view of the graph alone, which a new graph reads again.
+    externs: RefCell<BTreeMap<String, Externs>>,
     /// What each type a crate module imports gives, in its defining
     /// module's words, by that module and the type's name: read once
     /// however many modules import it (`bound::written_derived`).
@@ -320,49 +327,64 @@ struct Import {
 /// can't describe the graph offline or the path names no module.
 pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Located> {
     let graph = Graph::current(manifest)?;
-    let named = graph
-        .index(&graph.root)
-        .zip(path.first())
-        .is_some_and(|(root, first)| graph.dependency(root, first).is_some());
-    let module = graph.module(path)?;
-    let direct = graph
-        .index(&graph.root)
-        .and_then(|root| graph.node(root))
-        .and_then(|node| {
-            node.dependencies
-                .iter()
-                .find(|edge| graph.index(&edge.package) == Some(module.package))
+    if let Some(found) = graph.located.borrow().get(path) {
+        return found.clone();
+    }
+    let found = graph.locate(path);
+    graph
+        .located
+        .borrow_mut()
+        .insert(path.to_vec(), found.clone());
+    found
+}
+
+impl Graph {
+    /// [`locate`] of the module at `path`, before it is remembered.
+    fn locate(&self, path: &[ImmutableString]) -> Option<Located> {
+        let named = self
+            .index(&self.root)
+            .zip(path.first())
+            .is_some_and(|(root, first)| self.dependency(root, first).is_some());
+        let module = self.module(path)?;
+        let direct = self
+            .index(&self.root)
+            .and_then(|root| self.node(root))
+            .and_then(|node| {
+                node.dependencies
+                    .iter()
+                    .find(|edge| self.index(&edge.package) == Some(module.package))
+            })
+            .map(|edge| ImmutableString::from(edge.name.as_str()));
+        let package = self.packages[module.package].clone();
+        let siblings: Vec<Package> = self
+            .packages
+            .iter()
+            .filter(|other| other.source.is_some() && other.source == package.source)
+            .cloned()
+            .collect();
+        let mount: Option<Box<[ImmutableString]>> = self
+            .globbed_privately(&module)
+            .then(|| path[..path.len() - 1].into());
+        // A module globbed into its parent is named where the parent is, which
+        // may be private too, as arboard's `mod platform;` holding `mod osx;
+        // pub use osx::*;` is.
+        let nameable = self.nameable(mount.as_deref().unwrap_or(path));
+        Some(Located {
+            children: self.child_routes(&module),
+            ancestors: self.ancestor_routes(&module),
+            features: self.features(module.package).to_vec(),
+            nameable,
+            mount,
+            named,
+            direct,
+            // Only an inline module's text starts past its file's start.
+            inline: (module.offset > 0).then(|| module.offset..module.offset + module.text.len()),
+            file: module.file,
+            package,
+            module: module.path.into_boxed_slice(),
+            siblings,
         })
-        .map(|edge| ImmutableString::from(edge.name.as_str()));
-    let package = graph.packages[module.package].clone();
-    let siblings: Vec<Package> = graph
-        .packages
-        .iter()
-        .filter(|other| other.source.is_some() && other.source == package.source)
-        .cloned()
-        .collect();
-    let mount: Option<Box<[ImmutableString]>> = graph
-        .globbed_privately(&module)
-        .then(|| path[..path.len() - 1].into());
-    // A module globbed into its parent is named where the parent is, which
-    // may be private too, as arboard's `mod platform;` holding `mod osx;
-    // pub use osx::*;` is.
-    let nameable = graph.nameable(mount.as_deref().unwrap_or(path));
-    Some(Located {
-        children: graph.child_routes(&module),
-        ancestors: graph.ancestor_routes(&module),
-        features: graph.features(module.package).to_vec(),
-        nameable,
-        mount,
-        named,
-        direct,
-        // Only an inline module's text starts past its file's start.
-        inline: (module.offset > 0).then(|| module.offset..module.offset + module.text.len()),
-        file: module.file,
-        package,
-        module: module.path.into_boxed_slice(),
-        siblings,
-    })
+    }
 }
 
 /// The program's package graph whose manifest is `manifest`, as Cargo
@@ -555,39 +577,56 @@ impl Graph {
 /// harfrust's `use read_fonts::tables::aat::*;` is
 /// `__rawr_source_read_fonts::tables::aat` to a program that names
 /// read-fonts by no dependency of its own.
-pub(crate) fn externs(
-    manifest: &Path,
-    id: &str,
-) -> (Vec<(ImmutableString, ImmutableString)>, Vec<Dependency>) {
+pub(crate) fn externs(manifest: &Path, id: &str) -> Externs {
     let Some(graph) = Graph::current(manifest) else {
         return Default::default();
     };
-    let (Some(root), Some(package)) = (graph.root_package(), graph.index_of(id)) else {
-        return Default::default();
-    };
-    let direct = graph
-        .dependencies_of(root)
-        .map(|(name, index)| (index, ImmutableString::from(name)))
-        .collect::<BTreeMap<_, _>>();
-    let mut externs = Vec::new();
-    let mut hidden = Vec::new();
-    for (name, index) in graph.dependencies_of(package) {
-        let alias = match direct.get(&index) {
-            Some(alias) => alias.clone(),
-            None => {
-                let Some((library, _)) = graph.library(index) else {
-                    continue;
-                };
-                let alias = hidden_name(library);
-                hidden.extend(hidden_dependency(graph.package(index), alias.clone()));
-                alias
-            }
-        };
-        externs.push((ImmutableString::from(name), alias));
+    if let Some(found) = graph.externs.borrow().get(id) {
+        return found.clone();
     }
-    externs.sort();
-    externs.dedup();
-    (externs, hidden)
+    let found = graph.externs_of(id);
+    graph
+        .externs
+        .borrow_mut()
+        .insert(id.to_owned(), found.clone());
+    found
+}
+
+/// The crates a package names by a dependency of its own, each with the
+/// program's name for it, and the program's hidden dependencies on those
+/// it has none of its own on ([`externs`]).
+pub(crate) type Externs = (Vec<(ImmutableString, ImmutableString)>, Vec<Dependency>);
+
+impl Graph {
+    /// [`externs`] of the package `id`, before it is remembered.
+    fn externs_of(&self, id: &str) -> Externs {
+        let (Some(root), Some(package)) = (self.root_package(), self.index_of(id)) else {
+            return Default::default();
+        };
+        let direct = self
+            .dependencies_of(root)
+            .map(|(name, index)| (index, ImmutableString::from(name)))
+            .collect::<BTreeMap<_, _>>();
+        let mut externs = Vec::new();
+        let mut hidden = Vec::new();
+        for (name, index) in self.dependencies_of(package) {
+            let alias = match direct.get(&index) {
+                Some(alias) => alias.clone(),
+                None => {
+                    let Some((library, _)) = self.library(index) else {
+                        continue;
+                    };
+                    let alias = hidden_name(library);
+                    hidden.extend(hidden_dependency(self.package(index), alias.clone()));
+                    alias
+                }
+            };
+            externs.push((ImmutableString::from(name), alias));
+        }
+        externs.sort();
+        externs.dedup();
+        (externs, hidden)
+    }
 }
 
 /// The program's dependency `alias` on `package`, at its source and
@@ -827,6 +866,8 @@ impl Graph {
             definitions: RefCell::new(BTreeMap::new()),
             homes: RefCell::new(BTreeMap::new()),
             imported: RefCell::new(BTreeMap::new()),
+            located: RefCell::new(BTreeMap::new()),
+            externs: RefCell::new(BTreeMap::new()),
             written: RefCell::new(BTreeMap::new()),
             stamps,
             checksums,
@@ -907,6 +948,7 @@ impl Graph {
             .any(|package| Some(*package) != self.root_package())
         {
             self.imported.borrow_mut().clear();
+            self.located.borrow_mut().clear();
         }
     }
 
