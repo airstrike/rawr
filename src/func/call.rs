@@ -650,12 +650,12 @@ impl Engine {
                     return Ok((Dynamic::UNIT, false));
                 }
 
-                let mut empty_scope;
+                let mut pooled;
                 let scope = if let Some(scope) = _scope {
                     scope
                 } else {
-                    empty_scope = Scope::new();
-                    &mut empty_scope
+                    pooled = super::scopes::Pooled::take();
+                    &mut *pooled
                 };
 
                 let orig_source = mem::replace(&mut global.source, source);

@@ -54,6 +54,8 @@ pub(super) enum Op {
     ThisArm { by_ref: usize },
     /// A dot or index chain, its operands on top.
     Chain(Box<Chain>),
+    /// A method call on a local or `this`, its arguments on top.
+    Method(Box<Method>),
     /// The error the tree-walker gives when `this` is not bound.
     ThisBound(Position),
     /// Pop a `bool` and go on at the target when it is false.
@@ -153,6 +155,18 @@ pub(super) struct Chain {
     pub(super) fields: Option<Fields>,
     /// The assignment through the chain, its new value under the operands.
     pub(super) assign: Option<OpAssignment>,
+}
+
+/// A method call on a local or `this`: the chain `x.m(..)` whose walk is
+/// the call alone.
+pub(super) struct Method {
+    pub(super) root: Root,
+    pub(super) call: FnCallExpr,
+    pub(super) pos: Position,
+    /// Where `this` is, for the error when it is not bound.
+    pub(super) this_pos: Position,
+    /// Whether an argument lends a place (`__rawr_lend`).
+    pub(super) loans: bool,
 }
 
 /// The fields a chain reaches below its root.

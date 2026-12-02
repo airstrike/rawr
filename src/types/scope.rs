@@ -174,6 +174,15 @@ impl Scope<'_> {
             dummy: PhantomData,
         }
     }
+    /// This scope, its lifetime freed: its entries own what they hold.
+    pub(crate) fn detached(self) -> Scope<'static> {
+        Scope {
+            values: self.values,
+            names: self.names,
+            aliases: self.aliases,
+            dummy: PhantomData,
+        }
+    }
     /// Create a new [`Scope`] with a particular capacity.
     ///
     /// # Example

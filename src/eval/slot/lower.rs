@@ -7,7 +7,7 @@
 //! a debugger and `inspect` find every local where they always have.
 
 use super::code::{
-    Assign, Call, Case, Chain, Code, Fields, First, For, Next, Op, Operator, Root, Unwind,
+    Assign, Call, Case, Chain, Code, Fields, First, For, Method, Next, Op, Operator, Root, Unwind,
 };
 use crate::ast::{
     ASTFlags, BinaryExpr, Expr, FlowControl, FnCallExpr, ScriptFuncDef, Stmt, StmtBlock,
@@ -792,6 +792,25 @@ impl Lower {
             Expr::Variable(..) => Some(Root::Local(self.variable(lhs)?)),
             _ => None,
         };
+        if let (Some(root), Expr::Dot(..), Expr::MethodCall(m, pos), None) =
+            (root, expr, rhs, assign)
+        {
+            for arg in &m.args {
+                self.call_arg(arg)?;
+            }
+            self.emit(Op::Method(Box::new(Method {
+                root,
+                call: (**m).clone(),
+                pos: *pos,
+                this_pos: lhs.position(),
+                loans: m
+                    .args
+                    .iter()
+                    .any(|arg| crate::func::call::lent_local(arg).is_some()),
+            })));
+            self.values = before + 1;
+            return Ok(());
+        }
         if let (Some(root), Some(slots)) = (root, fields(expr)) {
             self.emit(Op::Chain(Box::new(Chain {
                 expr: expr.clone(),

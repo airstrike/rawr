@@ -6,7 +6,9 @@
 //! operators or `exec_fn_call`, a chain through `walk_chain`. `Dynamic`
 //! stays the value at every boundary.
 
-use super::code::{Call, Case, Chain, Code, Fields, First, For, Next, Op, Operator, Root, Unwind};
+use super::code::{
+    Call, Case, Chain, Code, Fields, First, For, Method, Next, Op, Operator, Root, Unwind,
+};
 use crate::eval::{Caches, GlobalRuntimeState, Target};
 use crate::func::get_builtin_binary_op_fn;
 use crate::types::dynamic::{AccessMode, Union};
@@ -204,6 +206,10 @@ impl Engine {
                     if frame.this.as_deref().is_some_and(|this| !this.is_shared()) {
                         pc = *by_ref;
                     }
+                }
+                Op::Method(method) => {
+                    let value = self.method_at(global, caches, frame, method)?;
+                    frame.values.push(value);
                 }
                 Op::Chain(chain) => {
                     if let Some(value) = self.chain_at(global, caches, frame, chain)? {
@@ -483,6 +489,57 @@ impl Engine {
         drop(loaned);
         if *loans {
             Self::end_loans(frame.scope, frame.this.as_deref_mut(), expr.args.iter());
+        }
+        result
+    }
+
+    /// `x.m(..)` of a local or `this`, as the chain's walk calls it.
+    fn method_at(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        frame: &mut Frame,
+        method: &Method,
+    ) -> RawrResult {
+        let Method {
+            root,
+            call,
+            pos,
+            this_pos,
+            loans,
+        } = method;
+        let at = frame.values.len() - call.args.len();
+        let mut call_args: FnArgsVec<Dynamic> = frame.values.drain(at..).collect();
+        let mut target = match root {
+            Root::Local(slot) => Target::try_from(frame.scope.get_mut_by_index(frame.base + slot))?,
+            Root::This => {
+                let this = frame
+                    .this
+                    .as_deref_mut()
+                    .ok_or(ERR::ErrorUnboundThis(*this_pos))?;
+                Target::try_from(this)?
+            }
+        };
+        let first_pos = call
+            .args
+            .first()
+            .map_or(crate::Position::NONE, crate::ast::Expr::position);
+        let result = self
+            .make_method_call(
+                global,
+                caches,
+                &call.name,
+                call.hashes,
+                Some(&call.site),
+                &mut target,
+                &mut call_args,
+                first_pos,
+                *pos,
+            )
+            .map(|(value, ..)| value);
+        drop(target);
+        if *loans {
+            Self::end_loans(frame.scope, frame.this.as_deref_mut(), call.args.iter());
         }
         result
     }
