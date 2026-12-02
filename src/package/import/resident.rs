@@ -266,6 +266,14 @@ impl Cache {
         self.lowerings.bodies_lowered()
     }
 
+    /// How many times its compiles walked the program's declarations for
+    /// what each source reads of the program, rather than reusing an
+    /// earlier compile's walks (D1152.2).
+    #[must_use]
+    pub fn walks_made(&self) -> usize {
+        self.lowerings.walks_made()
+    }
+
     /// How many sources' bodies its compiles read again to reveal what
     /// their calls instantiate, rather than reusing an earlier compile's
     /// reading (#1646).

@@ -183,8 +183,10 @@ impl Interface {
             .iter()
             .map(|script| (script.source, &script.namespace))
             .collect::<BTreeMap<_, _>>();
-        let key = declarations.key(program, &outlines, native, drops);
+        let key = declarations.key(program, &outlines, &scopes, native, drops);
+        let walks = &mut remembered.walks_made;
         let walked = remembered.walks.get_or_make(engine, disk, &key, || {
+            *walks += 1;
             Some(declarations.walked(&outlines, &scopes, &namespaces, drops))
         })?;
         let mut sources = BTreeMap::new();
@@ -215,13 +217,13 @@ impl Interface {
             let resolved: [u8; 32] = written.0.finalize().into();
             let mut lowering = Sha256::new();
             lowering.update(every);
-            lowering_walk.write(&mut lowering);
+            declarations.read(lowering_walk, Reader::Lowering, &mut lowering);
             lowering.update(resolved);
             lowering.update(calls.get(&Some(source)).unwrap_or(&[0; 32]));
             sources.insert(source, lowering.finalize().into());
             let mut reading = Sha256::new();
             reading.update(every_revealed);
-            reveal_walk.write(&mut reading);
+            declarations.read(reveal_walk, Reader::Reveal, &mut reading);
             reading.update(resolved);
             revealed.insert(source, reading.finalize().into());
         }
@@ -643,24 +645,10 @@ impl By {
 }
 
 impl Declaration {
-    /// Write what a walk reads of it into `digest` (`Declarations::key`).
+    /// Write what a walk reads of it into `digest` (`Declarations::key`):
+    /// its source and the names it writes, not its digests, which a walk's
+    /// reading sums (`Declarations::read`).
     fn write(&self, digest: &mut Sha256) {
-        let Digest {
-            lowering,
-            revealed,
-            outside,
-            lowered,
-        } = &self.digest;
-        digest.update(lowering);
-        for read in [revealed, outside, lowered] {
-            match read {
-                Some(read) => {
-                    digest.update([1]);
-                    digest.update(read);
-                }
-                None => digest.update([0]),
-            }
-        }
         match self.source {
             Some(source) => {
                 digest.update([1]);
@@ -1000,37 +988,42 @@ impl<'p> Declarations<'p> {
                     scopes,
                     mentioned: &outline.mentioned,
                 };
-                let lowering = self.reached(
-                    start,
-                    &mut walk,
-                    Reader::Lowering,
-                    (!drops).then_some(&outside),
-                );
-                let reveal = self.reached(start, &mut walk, Reader::Reveal, Some(&outside));
+                let lowering = self.reached(start, &mut walk, (!drops).then_some(&outside));
+                let reveal = self.reached(start, &mut walk, Some(&outside));
                 (lowering, reveal)
             })
             .collect()
     }
 
-    /// What `walked` reads, and so what its walks are made from: each
-    /// source's outline, which holds the names it writes and its imports,
-    /// each source's module, the crates a path may start with, each
-    /// declared name with the declarations that declare it and which
-    /// texts reach them, and each declaration's digests, source and the
-    /// names it writes. Programs whose keys are equal walk the same.
+    /// What `walked` reads, and so what its walks are made from: the
+    /// names each source's outline writes and its imports (`Outline::
+    /// names`), the names each source's own items declare, each source's
+    /// module, the crates a path may start with, each declared name with
+    /// the declarations that declare it and which texts reach them, and
+    /// each declaration's source and the names it writes. Programs whose
+    /// keys are equal walk the same. A declaration's digests aren't in it:
+    /// what a walk reached is read with the digests as they are now
+    /// (`read`), so a save that edits a body walks nothing again (D1152.2).
     fn key(
         &self,
         program: &Program,
         outlines: &Outlines,
+        scopes: &Scopes<'_>,
         native: &Native,
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v1");
+        written.0.update(b"rawr.lowering.walks/v2");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
-        for outline in &outlines.sources {
-            written.0.update(outline.key);
+        for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
+            written.0.update(outline.names);
+            let mut declared = names.declared.iter().collect::<Vec<_>>();
+            declared.sort_unstable();
+            written.0.update(declared.len().to_le_bytes());
+            for name in declared {
+                framed(&mut written.0, name);
+            }
         }
         // A namespace's, a prelude's and a name's `Debug` can't fail to
         // write.
@@ -1061,18 +1054,13 @@ impl<'p> Declarations<'p> {
         written.0.finalize().into()
     }
 
-    /// The declarations `start` reaches: how many, and their digests summed
-    /// lane by lane, which no order of the walk changes. The walk touches
-    /// only what it reaches, and no digest is digested again (#1850).
-    /// Reveal's reading of a body reads each as `Digest::revealed`. A
-    /// struct a source `outside` says the text's module doesn't see the
-    /// private items of `reader` reads as `Digest::outside` or
-    /// `Digest::lowered`.
+    /// The declarations `start` reaches, each with whether `outside` says
+    /// the text's module doesn't see its private items. The walk touches
+    /// only what it reaches (#1850).
     fn reached(
         &self,
         start: Start<'_, '_>,
         walk: &mut Walk,
-        reader: Reader,
         outside: Option<&dyn Fn(source::Id) -> bool>,
     ) -> Reached {
         let Start {
@@ -1080,8 +1068,7 @@ impl<'p> Declarations<'p> {
             scopes,
             mentioned,
         } = start;
-        let mut sum = [0_u64; 4];
-        let mut count = 0_u64;
+        let mut found = Vec::new();
         for (name, head) in mentioned {
             if let Some(&number) = self.names.get(name.as_ref()) {
                 walk.see(number, scopes.reach(source, name, head).by(source));
@@ -1096,29 +1083,47 @@ impl<'p> Declarations<'p> {
                 }
                 walk.reached[index] = true;
                 walk.found.push(index);
-                count += 1;
                 let declaration = &self.declarations[index];
-                let found = declaration.digest;
                 let unseen = outside.is_some_and(|outside| declaration.source.is_some_and(outside));
-                let read = match reader {
-                    Reader::Lowering => found.lowered.filter(|_| unseen).unwrap_or(found.lowering),
-                    Reader::Reveal => found
-                        .outside
-                        .filter(|_| unseen)
-                        .or(found.revealed)
-                        .unwrap_or(found.lowering),
-                };
-                let (lanes, _) = read.as_chunks::<8>();
-                for (lane, bytes) in sum.iter_mut().zip(lanes) {
-                    *lane = lane.wrapping_add(u64::from_le_bytes(*bytes));
-                }
-                for &(written, by) in &self.declarations[index].writes {
+                found.push(Reached::entry(index, unseen));
+                for &(written, by) in &declaration.writes {
                     walk.see(written, by);
                 }
             }
         }
         walk.clear();
-        Reached { count, sum }
+        found.sort_unstable();
+        Reached(found.into())
+    }
+
+    /// Write what `reached`, a walk's, reads of the declarations as they
+    /// are now into `digest`: how many, and their digests summed lane by
+    /// lane, which no order of the walk changes. Reveal's reading of a
+    /// body reads each as `Digest::revealed`. A struct the walk's source
+    /// doesn't see the private items of reads as `Digest::outside` or, for
+    /// `Reader::Lowering`, `Digest::lowered`.
+    fn read(&self, reached: &Reached, reader: Reader, digest: &mut Sha256) {
+        let mut sum = [0_u64; 4];
+        for &entry in reached.0.iter() {
+            let (index, unseen) = Reached::split(entry);
+            let found = self.declarations[index].digest;
+            let read = match reader {
+                Reader::Lowering => found.lowered.filter(|_| unseen).unwrap_or(found.lowering),
+                Reader::Reveal => found
+                    .outside
+                    .filter(|_| unseen)
+                    .or(found.revealed)
+                    .unwrap_or(found.lowering),
+            };
+            let (lanes, _) = read.as_chunks::<8>();
+            for (lane, bytes) in sum.iter_mut().zip(lanes) {
+                *lane = lane.wrapping_add(u64::from_le_bytes(*bytes));
+            }
+        }
+        digest.update((reached.0.len() as u64).to_le_bytes());
+        for lane in sum {
+            digest.update(lane.to_le_bytes());
+        }
     }
 }
 
@@ -1131,21 +1136,20 @@ struct Start<'s, 'p> {
     mentioned: &'s [(Box<str>, Head)],
 }
 
-/// What one walk reached: how many declarations, and their digests summed
-/// lane by lane.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-struct Reached {
-    count: u64,
-    sum: [u64; 4],
-}
+/// What one walk reached: each declaration by its number, doubled, plus
+/// one when the walk's source doesn't see its private items, in order.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+struct Reached(Box<[u64]>);
 
 impl Reached {
-    /// Write it into `digest`.
-    fn write(self, digest: &mut Sha256) {
-        digest.update(self.count.to_le_bytes());
-        for lane in self.sum {
-            digest.update(lane.to_le_bytes());
-        }
+    /// The entry of the declaration `index`, `unseen` or not.
+    fn entry(index: usize, unseen: bool) -> u64 {
+        (index as u64) << 1 | u64::from(unseen)
+    }
+
+    /// The declaration's index and whether it is unseen, of `entry`.
+    const fn split(entry: u64) -> (usize, bool) {
+        ((entry >> 1) as usize, entry & 1 == 1)
     }
 }
 
@@ -1163,6 +1167,9 @@ pub(super) struct Remembered {
     digests: Memo<Digest>,
     instanced: Memo<[u8; 32]>,
     walks: Memo<Walked>,
+    /// How many times its interfaces walked the declarations rather than
+    /// reusing an earlier interface's walks.
+    walks_made: usize,
 }
 
 impl Remembered {
@@ -1173,7 +1180,13 @@ impl Remembered {
             digests: Memo::new(disk::Kind::Digests),
             instanced: Memo::new(disk::Kind::Instances),
             walks: Memo::new(disk::Kind::Walks),
+            walks_made: 0,
         }
+    }
+
+    /// How many times its interfaces walked the declarations so far.
+    pub(super) const fn walks_made(&self) -> usize {
+        self.walks_made
     }
 
     /// A compile begins: what the one before kept is what it reuses.
@@ -1196,7 +1209,7 @@ impl Remembered {
 /// unmarked after it, so the next walk marks only what it reaches.
 struct Walk {
     /// Each declared name the walk saw, by its number, with how.
-    seen: HashSet<(usize, By)>,
+    seen: HashSet<(usize, By), ahash::RandomState>,
     /// Whether it reached each declaration, by its number.
     reached: Vec<bool>,
     /// The names it has yet to follow.
@@ -1208,7 +1221,7 @@ struct Walk {
 impl Walk {
     fn new(declarations: &Declarations<'_>) -> Self {
         Self {
-            seen: HashSet::new(),
+            seen: HashSet::default(),
             reached: vec![false; declarations.declarations.len()],
             next: Vec::new(),
             found: Vec::new(),
@@ -2046,6 +2059,11 @@ impl std::io::Write for Written {
 pub(super) struct Outline {
     /// What it is the outline of: its text and bodies (`outlines`).
     key: [u8; 32],
+    /// What a walk over the declarations reads of it (`Declarations::
+    /// key`): the names it mentions, its imports, its glob imports and the
+    /// modules it declares, which a save that edits a body without a new
+    /// name keeps.
+    names: [u8; 32],
     tokens: [u8; 32],
     places: Places,
     /// Each name its tokens write, with where it starts and the path it is
@@ -2146,8 +2164,16 @@ impl Outline {
         }
         mentioned.sort_unstable();
         mentioned.dedup();
+        let mut names = Written(Sha256::new());
+        // A name's and a head's `Debug` can't fail to write.
+        let _ = write!(
+            names,
+            "{mentioned:?}|{:?}|{:?}|{:?}",
+            paths.imports, paths.globs, paths.modules
+        );
         Self {
             key,
+            names: names.0.finalize().into(),
             tokens: written.0.finalize().into(),
             places: Places::new(starts),
             identifiers: identifiers.into(),

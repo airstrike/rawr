@@ -148,6 +148,34 @@ fn a_body_edit_lowers_only_that_body() {
     );
 }
 
+/// A save that edits one function's body, its length too, walks none of
+/// the program's declarations again: what each source reads of the
+/// program is read from the walks the compile before made (D1152.2).
+#[test]
+fn a_body_edit_walks_no_declaration_again() {
+    let engine = compiler();
+    let mut cache = package::import::resident::Cache::new();
+    let compile = |label: &str, cache: &mut package::import::resident::Cache| {
+        let mut allocation = host::TestImportAllocation::default();
+        Output::transform_plain(
+            &engine,
+            &snapshot(&source(label)),
+            &mut allocation,
+            Some(cache),
+        )
+        .unwrap_or_else(|_| panic!("the fixture compiles"));
+    };
+    compile("Foo", &mut cache);
+    let started = cache.walks_made();
+    assert!(started >= 1, "the start walks the declarations: {started}");
+    compile("Foo again", &mut cache);
+    assert_eq!(
+        cache.walks_made(),
+        started,
+        "the save reads each walk the start made"
+    );
+}
+
 #[test]
 fn snapshot_pass_retains_candidate_and_native_uses_together() {
     let engine = compiler();

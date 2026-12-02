@@ -417,6 +417,12 @@ impl Lowerings {
         self.bodies_lowered
     }
 
+    /// How many times this compiler's interfaces walked the program's
+    /// declarations so far, rather than reusing an earlier walk (D1152.2).
+    pub(crate) fn walks_made(&self) -> usize {
+        self.remembered.walks_made()
+    }
+
     /// How many sources' bodies this compiler's reveals read so far.
     pub(crate) fn revealed(&self) -> usize {
         self.revealed
