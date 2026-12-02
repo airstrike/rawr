@@ -118,6 +118,25 @@ pub(crate) fn reexports(text: &str) -> (String, String) {
 /// ([`text`]): what follows it is rawr's, never the module's.
 const APPENDED: &str = "\n// rawr: the module's own globs and bindings follow\n";
 
+/// Whether byte `at` of `text`, a program module's text, is in one of the
+/// crate module's own items other than a `use`: a body the program runs
+/// from source, as `text()`'s literal of a native `Text` with private
+/// fields, which no binding holds. Its failure is the check's to settle by
+/// what runs from source (D1120.2), not a binding's to refuse (D1120.4).
+#[cfg_attr(
+    not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+    allow(dead_code, reason = "only a Cargo package's check refuses bindings")
+)]
+pub(crate) fn in_own_item(text: &str, at: usize) -> bool {
+    if text.rfind(APPENDED).is_some_and(|start| at >= start) {
+        return false;
+    }
+    let tokens = super::super::polyglot::placed(text);
+    super::super::polyglot::module_items(text, &tokens)
+        .into_iter()
+        .any(|item| item.keyword != "use" && item.bytes.contains(&at))
+}
+
 /// The name a prepared module's `use` that rawr's check refused is kept
 /// by (D1120.4), an import it can't resolve that no binding's text holds,
 /// as glam's `use core::arch::aarch64::*;`: `use` and its tree, written
@@ -391,6 +410,11 @@ mod tests {
         );
         let glob = appended.rfind("use crate").expect("the appended glob");
         assert_eq!(super::refused_import(&appended, glob + 4), None);
+        // A failure in the module's own struct is in no import, and in no
+        // binding either, so it refuses neither.
+        assert!(super::in_own_item(text, 50));
+        assert!(!super::in_own_item(text, 10));
+        assert!(!super::in_own_item(&appended, glob + 4));
         let kept =
             super::without_refused_imports(text, &|name| name == "use core::arch::aarch64::*;");
         assert_eq!(kept.len(), text.len());

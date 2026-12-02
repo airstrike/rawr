@@ -1872,6 +1872,20 @@ pub mod widgets {
 
     pub use crate::widgets_row as row;
 
+    /// What a row holds beside its children, as iced's `row` module holds
+    /// `Row` and `Wrapping`: `use widgets::row;` binds the module, the
+    /// function `row` and the macro `row!`, as rustc's import binds each
+    /// namespace the name has.
+    pub mod row {
+        /// The space between a row's children.
+        pub const SPACING: u16 = 4;
+    }
+
+    /// A row of `children`, as iced's `helpers::row` beside its `row!`.
+    pub fn row<W>(children: impl IntoIterator<Item = W>) -> Row<W> {
+        Row::with_children(children)
+    }
+
     /// The view logic of a program: any `Fn(&State)` that gives a widget.
     pub trait ViewFn<'a, State, Message, Theme, Renderer> {
         /// The widget showing the state.

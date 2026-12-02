@@ -1612,6 +1612,9 @@ fn bound_items<'b>(
     );
     let items = match super::crate_source::bound::bound_item(text, at) {
         Some(item) => vec![item.to_owned()],
+        // A failure in a body the module runs from source refuses no
+        // binding that merely writes the name it fails at.
+        None if super::crate_source::generic::in_own_item(text, at) => return None,
         None => {
             // A type a `use` names that resolves to nothing rawr can name,
             // as an alias of std's `Iterator` object no header declares,

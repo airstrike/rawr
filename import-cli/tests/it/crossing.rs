@@ -4142,7 +4142,7 @@ fn a_crate_macro_boxing_a_from_source_frame_runs_the_provided_method_from_source
 /// (D1144.5), each round reading what the last kept (D1140.2), and the
 /// text and buttons the running build holds stay native.
 #[test]
-#[ignore = "the runner's round stops at `text()`'s literal of the generic `Text` and prepares; the check then refuses `Text::size`'s binding, and the saved view's `text(..).size(50)` leaves its `boxed` calls' theme and renderer open"]
+#[ignore = "the runner's rounds grow `Text` and `Element::new` from source and prepare at an unheld `events::__rawr_registry::widgets::element` import; the check refuses no binding now, but leaves the `boxed` call's `__RawrSelf`, `Theme` and `Renderer` open at `text(self.value).size(50)`"]
 fn a_save_that_boxes_a_container_by_the_elements_constructor_takes_effect() {
     let text = CROSSING.read("variants/counter.rs");
     let imports = "use events::widgets::{button, column, text, Widget};";
@@ -4181,6 +4181,88 @@ fn a_save_that_boxes_a_container_by_the_elements_constructor_takes_effect() {
     let status = run.child.wait().unwrap();
     assert!(status.success(), "{}", run.seen.join("\n"));
     assert!(uncovered.is_empty(), "{}", uncovered.join("\n"));
+}
+
+/// M1's edit1 in the fixture: a save that adds `container(text(..))
+/// .padding(20)` to a `column![..]` of text and a button. `column!` boxes
+/// the container by `Widget::boxed`, whose provided body calls the generic
+/// `Element::new(self)` at the container the save makes, and the check
+/// names each instance it reaches (D1144.5), so the save takes effect.
+#[test]
+#[ignore = "the runner's round grows `Element::new` (`widgets::element`) from source at the boxed text, and the check then reads that module's `Element` as a from-source type beside the native `Element` the container's `boxed` gives: `column![..]`'s array mismatches (one representation per instance, D1120.2)"]
+fn a_save_that_adds_a_container_to_a_boxed_column_takes_effect() {
+    let text = CROSSING.read("variants/tinted_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            container(text(\"framed\")).padding(20),"),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("container 20"),
+        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+}
+
+/// M1's row save in the fixture: `row![..]` after `use
+/// events::widgets::row;`, which binds the module `row` and the macro
+/// `row!`, as rustc's import binds each namespace a name has. The runner
+/// and the check each read the call as the crate's macro, so the save
+/// takes effect.
+#[test]
+fn a_save_that_calls_a_macro_its_module_import_binds_takes_effect() {
+    let text = CROSSING.read("variants/tinted_boxed.rs");
+    let shown = "button(\"Press\").on_press(Message::Press),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text
+        .replace(
+            "use events::widgets::{button, column, container, text, Widget};",
+            "use events::widgets::{button, column, container, row, text, Widget};",
+        )
+        .replace(shown, &format!("row![text(\"left\"), {shown}],"));
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("left@"),
+        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+    );
+    let macros = run.seen[heard..]
+        .iter()
+        .filter(|line| line.contains("not a macro"))
+        .cloned()
+        .collect::<Vec<_>>();
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    assert!(macros.is_empty(), "{}", macros.join("\n"));
 }
 
 /// A crate's generic type at the program's arguments is the program's own
