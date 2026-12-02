@@ -208,6 +208,21 @@ pub(crate) fn normalize(path: PathBuf) -> Result<PathBuf, Error> {
     Ok(normalized)
 }
 
+/// Why a load of a snapshot failed at a path the program reads that the
+/// snapshot doesn't hold. A save's snapshot read again with no load of the
+/// program (D1152.1) lacks a file its edit made the program read, as a new
+/// `mod`'s, so the save loads the program instead.
+#[derive(Debug)]
+pub(crate) struct Absent;
+
+impl std::fmt::Display for Absent {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("path is absent from the immutable Rawr snapshot")
+    }
+}
+
+impl std::error::Error for Absent {}
+
 /// Invalid snapshot structure.
 #[derive(Debug)]
 pub enum Error {

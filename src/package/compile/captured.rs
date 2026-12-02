@@ -242,17 +242,29 @@ fn lower<A: host::ImportAllocation, T>(
 ) -> Result<Lowered<T>, Error> {
     // A compile lent no cache keeps what Cargo answers for itself alone.
     let mut answers = crate::project::cargo::Answers::new();
-    let (mut graph, mut cache) = match reuse {
+    let began = std::time::Instant::now();
+    let (loaded, mut cache) = match reuse {
         Reuse::Fresh => (
-            package::Graph::load_snapshot(engine, snapshot, &mut answers)?,
+            package::Graph::load_snapshot(engine, snapshot, &mut answers),
             None,
         ),
-        Reuse::Kept(cache) => (cache.load_snapshot(engine, snapshot)?, Some(cache)),
+        Reuse::Kept(cache) => (cache.load_snapshot(engine, snapshot), Some(cache)),
         Reuse::Read(parses) => (
-            package::Graph::load_snapshot_reading(engine, snapshot, parses, &mut answers)?,
+            package::Graph::load_snapshot_reading(engine, snapshot, parses, &mut answers),
             None,
         ),
     };
+    // A file the snapshot lacks is one a save's edit made the program read,
+    // which a load of the program supplies, as it answers a native miss
+    // (D1152.1).
+    let mut graph = loaded.map_err(|error| {
+        if error.absent_from_snapshot() {
+            Error::NativeMiss(error)
+        } else {
+            Error::Source(error)
+        }
+    })?;
+    let load = began.elapsed();
     let expanded = graph.expand_crate_macros(&engine.host_registry);
     let sources = graph.diagnostic_sources();
     let read = read(&graph);
@@ -261,6 +273,7 @@ fn lower<A: host::ImportAllocation, T>(
     #[cfg(not(target_arch = "wasm32"))]
     let bindings = graph.entry_package().crate_source_bindings(graph.sources());
     let native = resolve::native::Capture::from_graph(&graph, allocation)?;
+    let mut resolved = load;
     let program = expanded
         .and_then(|()| {
             let kept = cache
@@ -268,6 +281,7 @@ fn lower<A: host::ImportAllocation, T>(
                 .map(package::import::resident::Cache::lowerings);
             resolve::lower_nominal::kept::resolve(engine, graph, native.clone(), kept)
         })
+        .inspect(|_| resolved = began.elapsed())
         .map_err(|failure| {
             // A crate derive whose item changed, or a crate macro's
             // call an edit made, is expanded by preparation, as a
@@ -390,6 +404,17 @@ fn lower<A: host::ImportAllocation, T>(
             }
         }
     })?;
+    // Under `RAWR_VERBOSE=1`, how long each step of the compile took, which
+    // the save-path probe reads (`benches/savepath`).
+    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+        let lowered = began.elapsed();
+        eprintln!(
+            "rawr runner: the compile's steps took: load {:.2} s, resolve {:.2} s, lower {:.2} s",
+            load.as_secs_f64(),
+            (resolved - load).as_secs_f64(),
+            (lowered - resolved).as_secs_f64(),
+        );
+    }
     Ok(Lowered {
         executable,
         imported,

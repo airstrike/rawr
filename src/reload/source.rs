@@ -106,7 +106,7 @@ pub enum Error {
     },
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct File {
     path: PathBuf,
     contents: Box<[u8]>,
@@ -114,7 +114,7 @@ struct File {
 }
 
 /// How a snapshot holds a file.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum Held {
     /// Its contents, which a save changes: the file must still hold them
     /// when the generation is admitted.
@@ -567,6 +567,61 @@ impl Snapshot {
             #[cfg(feature = "rust-import")]
             features: graph.entry_package().features.clone(),
         }
+    }
+
+    /// This snapshot as its files are on disk now, when a save changed
+    /// only the texts of files `editable` takes: what a save sends that
+    /// loads no program (D1152.1). `None` when another file it reads
+    /// changed, the records it carries among them, or one can't be read,
+    /// so the save loads the program. So does an edit to what a load
+    /// decides from a source's text alone: whether a file is marked, and
+    /// `main`'s async entry (D513.4). A program whose crate root is native
+    /// always loads, since what its native code sees of the marked modules
+    /// is a load's (D501). A file it names by digest is the running
+    /// build's, which a save never writes.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub fn reread(&self, editable: impl Fn(&Path) -> bool) -> Option<Self> {
+        let decided = |text: &str| {
+            (
+                crate::project::marker::is_marked(text),
+                package::entry::attribute(text),
+            )
+        };
+        let mut files = Vec::with_capacity(self.files.len());
+        for file in self.files.iter() {
+            if matches!(file.held, Held::Named(_)) {
+                files.push(file.clone());
+                continue;
+            }
+            let contents = fs::read(&file.path).ok()?;
+            if file.path == self.entry
+                && !std::str::from_utf8(&contents).is_ok_and(crate::project::marker::is_marked)
+            {
+                return None;
+            }
+            if *contents == *file.contents {
+                files.push(file.clone());
+            } else if file.held == Held::Read
+                && editable(&file.path)
+                && decided(std::str::from_utf8(&file.contents).ok()?)
+                    == decided(std::str::from_utf8(&contents).ok()?)
+            {
+                files.push(File {
+                    path: file.path.clone(),
+                    contents: contents.into(),
+                    held: Held::Read,
+                });
+            } else {
+                return None;
+            }
+        }
+        Some(Self {
+            inputs: Arc::clone(&self.inputs),
+            files: files.into(),
+            entry: self.entry.clone(),
+            features: self.features.clone(),
+        })
     }
 
     /// Borrow the exact canonical identities covered by this snapshot.
@@ -1100,6 +1155,49 @@ mod tests {
         }
         assert_ne!(without, digests[0]);
         assert_ne!(digests[0], digests[1]);
+    }
+
+    /// A save that changes a source's text alone is the last snapshot with
+    /// that text, read with no load of the program; a save to the manifest
+    /// is not (D1152.1).
+    #[test]
+    fn a_reread_takes_a_source_edit_and_leaves_a_manifest_edit_to_a_load() {
+        let root = std::env::temp_dir().join(format!(
+            "rawr-reread-snapshot-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        fs::write(root.join("Cargo.toml"), "[package]\nname = \"reread\"\n").unwrap();
+        fs::write(root.join("src/main.rs"), "// rawr\npub fn main() {}\n").unwrap();
+        let mut answers = crate::project::cargo::Answers::new();
+        let target = crate::project::Target::discover(&root, &mut answers).unwrap();
+        let graph =
+            crate::package::Graph::load(&crate::Engine::new(), &target, &mut answers).unwrap();
+        let source = super::Graph::from_package(&graph);
+        let snapshot = Snapshot::from_graph(&source);
+        let main = fs::canonicalize(root.join("src/main.rs")).unwrap();
+        let editable = |path: &std::path::Path| path == main;
+
+        let unchanged = snapshot.reread(editable).unwrap();
+        assert_eq!(unchanged.files, snapshot.files);
+
+        let edited = "// rawr\npub fn main() { let _ = 1; }\n";
+        fs::write(&main, edited).unwrap();
+        let reread = snapshot.reread(editable).unwrap();
+        reread.revalidate().unwrap();
+        let file = reread.files.iter().find(|file| file.path == main).unwrap();
+        assert_eq!(&*file.contents, edited.as_bytes());
+
+        fs::write(root.join("Cargo.toml"), "[package]\nname = \"reread\"\n\n").unwrap();
+        assert!(snapshot.reread(editable).is_none());
     }
 
     #[test]

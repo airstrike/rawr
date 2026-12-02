@@ -492,6 +492,18 @@ impl Error {
         }
     }
 
+    /// Whether this is a load's failure at a path its snapshot doesn't hold
+    /// (`snapshot::Absent`): a save's snapshot that loaded no program lacks
+    /// a file its edit made the program read (D1152.1).
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn absent_from_snapshot(&self) -> bool {
+        matches!(&self.kind, Kind::Resource { source, .. }
+            if source.kind() == io::ErrorKind::NotFound
+                && source
+                    .get_ref()
+                    .is_some_and(|inner| inner.is::<super::snapshot::Absent>()))
+    }
+
     /// This failure as the error of compiling one in-memory file whose
     /// inline modules make its graph: every source of that graph keeps the
     /// file's positions, so the error's position is the file's. A module

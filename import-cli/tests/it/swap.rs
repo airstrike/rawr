@@ -6,7 +6,7 @@
 //! program runs. Build the driver first, as for `islands`.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::support::{copy, start, Scratch};
 
@@ -90,6 +90,48 @@ fn a_marked_main_in_a_native_loop_takes_a_body_edit_at_its_next_call() {
         "{}",
         run.seen.join("\n")
     );
+
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+}
+
+/// A save that changes only the program's own source compiles the last
+/// swapped save's snapshot with the source's new text: the owner loads no
+/// program for it, and the native loop's next call runs the new body
+/// (D1152.1).
+#[test]
+fn a_body_edit_after_a_swap_reaches_the_runner_with_no_load_of_the_program() {
+    let root = crate::support::fresh("marked-ticker-reread");
+    copy(Path::new(FIXTURE), &root);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("TICKER_STOP", root.join("stop")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| parse(line).is_some_and(|(tick, _)| tick >= 3));
+
+    // The first save loads the program, and the next starts from it. A
+    // save's count of loads may come before or after its new body runs.
+    let loads = |run: &mut crate::support::Run, count: &str| {
+        let line = format!("loaded the program {count} times");
+        if !run.seen.iter().any(|seen| seen.contains(&line)) {
+            run.until(|seen| seen.contains(&line));
+        }
+    };
+    edit(&main, "Scale { factor: 1 }", "Scale { factor: 100 }");
+    run.until(|line| parse(line).is_some_and(|(tick, value)| value == tick * 100));
+    loads(&mut run, "1");
+    run.seen.clear();
+    edit(&main, "Scale { factor: 100 }", "Scale { factor: 200 }");
+    run.until(|line| parse(line).is_some_and(|(tick, value)| value == tick * 200));
+    loads(&mut run, "0");
+    let seen = run.seen.join("\n");
+    assert!(!seen.contains("restarting"), "{seen}");
+    assert!(!seen.contains("preparing again"), "{seen}");
 
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();

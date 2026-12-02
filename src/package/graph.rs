@@ -2197,6 +2197,15 @@ impl<'a> Builder<'a> {
             };
             places.push(place);
             let Ok(text) = self.read_to_string(&found.file) else {
+                // A snapshot holds each module its check opened, so one it
+                // lacks is a module a save's edit opens (D1152.1).
+                if self.snapshot.is_some() {
+                    return Err(self.input_error(
+                        "read crate module",
+                        found.file,
+                        io::ErrorKind::NotFound,
+                    ));
+                }
                 continue;
             };
             // The crate's items as its own features select them. The file
@@ -3986,7 +3995,7 @@ impl<'a> Builder<'a> {
     }
 
     fn input_error(&self, action: &str, path: PathBuf, kind: io::ErrorKind) -> Error {
-        let source = io::Error::new(kind, "path is absent from the immutable Rawr snapshot");
+        let source = io::Error::new(kind, super::snapshot::Absent);
         Error::resource(
             self.evidence.clone(),
             error::resource_message(action, path, &source),

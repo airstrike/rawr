@@ -7,6 +7,7 @@ use rawr::reload::source;
 use rawr_cli::color;
 use rawr_import::{process::resident, supervisor::snapshot::attempt::Scope};
 
+mod reread;
 #[cfg(test)]
 mod tests;
 
@@ -213,6 +214,9 @@ struct Native {
     proof: rawr_import::input::fingerprint::Fingerprint,
     inputs: source::Inputs,
     joined: Option<Joined>,
+    /// The last save swapped in against this build, which a save that
+    /// changes only the program's sources starts from (D1152.1).
+    saved: Option<reread::Saved>,
 }
 
 /// The marked sources of one save joined with the native inputs, and the
@@ -241,9 +245,46 @@ impl Watched {
                 proof,
                 inputs: native_inputs(project, watch()?),
                 joined: None,
+                saved: None,
             });
         }
         Ok(self.0.as_mut().expect("derived above"))
+    }
+
+    /// The last save swapped in against the build `proof` names.
+    fn saved(
+        &self,
+        proof: &rawr_import::input::fingerprint::Fingerprint,
+    ) -> Option<&reread::Saved> {
+        self.0
+            .as_ref()
+            .filter(|native| native.proof == *proof)?
+            .saved
+            .as_ref()
+    }
+
+    /// Keep `saved`, swapped in against the build `proof` names.
+    fn keep(&mut self, proof: &rawr_import::input::fingerprint::Fingerprint, saved: reread::Saved) {
+        if let Some(native) = self.0.as_mut().filter(|native| native.proof == *proof) {
+            native.saved = Some(saved);
+        }
+    }
+
+    /// Keep `snapshot`, the last save's read again and swapped in against
+    /// the build `proof` names.
+    fn keep_snapshot(
+        &mut self,
+        proof: &rawr_import::input::fingerprint::Fingerprint,
+        snapshot: source::Snapshot,
+    ) {
+        if let Some(saved) = self
+            .0
+            .as_mut()
+            .filter(|native| native.proof == *proof)
+            .and_then(|native| native.saved.as_mut())
+        {
+            saved.set_snapshot(snapshot);
+        }
     }
 }
 
@@ -468,6 +509,28 @@ pub(super) fn attempt(
 ) -> Result<Attempt, rawr::diagnostic::Report> {
     let native_change = adapter.resident_change(native_baseline);
     let native_current = native_change.is_none();
+    // A save that changes only the program's sources compiles the last
+    // swapped save's snapshot with their texts, and loads no program
+    // (D1152.1).
+    let started = match started {
+        Some(started) if native_current && !refresh_required => {
+            match reread::attempt(
+                lane,
+                adapter,
+                watch_request,
+                native_baseline,
+                started,
+                revision,
+                watched,
+                scope,
+                diagnostic,
+            )? {
+                reread::Reread::Settled(attempt) => return Ok(attempt),
+                reread::Reread::Load(started) => started,
+            }
+        }
+        started => started,
+    };
     let capture = (|| {
         let mut load = || {
             rawr::package::Graph::load_with_cells(parser, target, cells, answers)
@@ -512,15 +575,25 @@ pub(super) fn attempt(
             .join(source::Inputs::from_graph(&graph))
             .map_err(|error| super::framework(error, diagnostic.clone()))?;
         let observation = Arc::clone(&joined.observation);
+        let inputs = Arc::clone(&joined.inputs);
         // Register before the initial source check; this preserves complete
         // current+staged watch coverage throughout candidate work.
         let staged = adapter
-            .prepare_inputs(Arc::clone(&joined.inputs))
+            .prepare_inputs(Arc::clone(&inputs))
             .map_err(|error| super::framework(error, diagnostic.clone()))?;
         let freshness = scope
             .observe(&bytes)
             .map_err(|error| super::framework(error, diagnostic.clone()))?;
-        Ok((bytes, freshness, observation, staged, reason, loaded))
+        let saved = reread::Saved::new(snapshot, &loaded, inputs, Arc::clone(&observation));
+        Ok((
+            bytes,
+            freshness,
+            observation,
+            staged,
+            reason,
+            loaded,
+            (proof, saved),
+        ))
     })();
     let captured = match capture {
         Ok(captured) => captured,
@@ -533,7 +606,7 @@ pub(super) fn attempt(
             return Err(error);
         }
     };
-    let (bytes, freshness, observation, staged, reason, loaded) = captured;
+    let (bytes, freshness, observation, staged, reason, loaded, (proof, saved)) = captured;
     if !adapter.is_current(watch_request) {
         lane.cancel_compile(started)
             .map_err(|error| super::framework(error, diagnostic.clone()))?;
@@ -577,6 +650,7 @@ pub(super) fn attempt(
                     color::label(color::Level::Warning)
                 ));
             }
+            watched.keep(&proof, saved);
             Ok(Attempt::Swapped(Respawn {
                 snapshot: bytes,
                 observation,
