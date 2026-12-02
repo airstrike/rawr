@@ -370,6 +370,29 @@ impl Scope<'_> {
         self.values.push(value);
         self
     }
+    /// Push a call's parameters as writable entries, each by its name and
+    /// the argument taken out of `values`, with room made once for all of
+    /// them.
+    pub(crate) fn push_parameters(
+        &mut self,
+        names: &[ImmutableString],
+        values: &mut [&mut Dynamic],
+    ) {
+        let count = names.len().min(values.len());
+        let room = if self.is_empty() {
+            count.max(MIN_SCOPE_ENTRIES)
+        } else {
+            count
+        };
+        self.names.reserve(room);
+        self.values.reserve(room);
+        self.names.extend(names[..count].iter().cloned());
+        self.values.extend(values[..count].iter_mut().map(|value| {
+            let mut value = value.take();
+            value.set_access_mode(AccessMode::ReadWrite);
+            value
+        }));
+    }
     /// Remove the last entry from the [`Scope`].
     ///
     /// # Panics

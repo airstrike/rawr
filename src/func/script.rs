@@ -70,13 +70,7 @@ impl Engine {
 
         // Put arguments into scope as variables, each taken out of the
         // call's arguments, by the parameter's own name.
-        for (name, value) in fn_def.params.iter().zip(args.iter_mut()) {
-            scope.push_entry(
-                name.clone(),
-                crate::types::dynamic::AccessMode::ReadWrite,
-                value.take(),
-            );
-        }
+        scope.push_parameters(&fn_def.params, args);
 
         // Push a new call stack frame. Its bindings stay where the call
         // keeps them: the scope from here, and the receiver (#511, #513),

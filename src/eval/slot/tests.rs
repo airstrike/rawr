@@ -337,3 +337,19 @@ fn reading_a_field_of_a_copy_leaves_both_copies_whole() {
     );
     assert_eq!(value, 22 * 10000 + 9 * 100 + 49 + 20 + 7 * 1000);
 }
+
+/// A call's parameters bind in order, each its own writable local, past
+/// the room a fresh scope starts with.
+#[test]
+fn many_parameters_bind_in_order_and_can_change() {
+    let (value, _) = engines(
+        r#"
+        fn digits(mut a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, mut j: i64) -> i64 {
+            a += 0; j *= 1;
+            ((((((((a * 10 + b) * 10 + c) * 10 + d) * 10 + e) * 10 + f) * 10 + g) * 10 + h) * 10 + i) * 10 + j
+        }
+        pub fn run() -> i64 { digits(1, 2, 3, 4, 5, 6, 7, 8, 9, 0) }
+        "#,
+    );
+    assert_eq!(value, 1_234_567_890);
+}

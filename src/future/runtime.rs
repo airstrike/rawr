@@ -1269,13 +1269,14 @@ pub(crate) fn frame(
     if level == 0 {
         return None;
     }
-    let owner = owns();
     let (called_by_program, called_by_main, crate_call, outermost_crate) =
         FRAMES.with_borrow_mut(|frames| {
             let by_crate = frames.kinds.last() == Some(&true);
             let called = (
                 !by_crate,
-                frames.kinds.is_empty() && owner,
+                // Whether this thread owns the program matters only for
+                // a call `main`'s own frame makes.
+                frames.kinds.is_empty() && owns(),
                 // A call from a crate frame into the program while no
                 // program frame is live but `main`'s (D1141.1).
                 by_crate && !function.crate_frame && frames.program == 0,
@@ -1296,7 +1297,7 @@ pub(crate) fn frame(
     }
     // Another thread's outermost crate frame runs in its own generation,
     // and one that outlives a save is a long-lived loop (D1141.4).
-    let other = (outermost_crate && !owner).then(|| Other::enter(&function.name));
+    let other = (outermost_crate && !owns()).then(|| Other::enter(&function.name));
     let held = arguments
         .iter()
         .filter(|_| function.crate_frame && called_by_program)
