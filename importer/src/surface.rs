@@ -127,6 +127,9 @@ pub struct SnapshotBuilder {
     /// Whether the named files are framed, which they are after the
     /// features and before the first file.
     named: bool,
+    /// Whether the carried files are framed, which they are after the
+    /// named files and before the first file.
+    carried: bool,
     files: usize,
     previous: Option<Box<str>>,
     items: usize,
@@ -387,6 +390,7 @@ impl Snapshot {
             entry: false,
             features: false,
             named: false,
+            carried: false,
             files: 0,
             previous: None,
             items: 0,
@@ -429,7 +433,7 @@ impl SnapshotBuilder {
             actual: usize::MAX,
         })?;
         let mut digest = self.digest.clone();
-        digest.update(b"rawr.snapshot.entry/v3");
+        digest.update(b"rawr.snapshot.entry/v4");
         digest.update(path_length.to_le_bytes());
         digest.update(path.as_bytes());
         self.digest = digest;
@@ -484,7 +488,7 @@ impl SnapshotBuilder {
         if !self.features {
             self.features([])?;
         }
-        if self.named || self.files != 0 {
+        if self.named || self.carried || self.files != 0 {
             return Err(Error::SnapshotOrder);
         }
         let files = files.into_iter().collect::<Vec<_>>();
@@ -525,14 +529,71 @@ impl SnapshotBuilder {
         Ok(())
     }
 
+    /// Bind the files carried as inputs no save changes, after the named
+    /// files and before any file: their count, then each one's path and
+    /// contents, in canonical path order. Their bound contents are the
+    /// input, whatever the file holds later. A snapshot that binds none
+    /// has none.
+    #[doc(hidden)]
+    pub fn carried<'a>(
+        &mut self,
+        files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+    ) -> Result<(), Error> {
+        if !self.entry {
+            return Err(Error::MissingEntry);
+        }
+        if !self.named {
+            self.named([])?;
+        }
+        if self.carried || self.files != 0 {
+            return Err(Error::SnapshotOrder);
+        }
+        let files = files.into_iter().collect::<Vec<_>>();
+        if files.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+            return Err(Error::SnapshotOrder);
+        }
+        let overflow = Error::Limit {
+            resource: "snapshot retained bytes",
+            limit: self.byte_limit,
+            actual: usize::MAX,
+        };
+        let bytes = files
+            .iter()
+            .try_fold(self.bytes, |bytes, (path, contents)| {
+                bytes.checked_add(path.len())?.checked_add(contents.len())
+            })
+            .ok_or(overflow)?;
+        let items = self.items.checked_add(files.len()).ok_or(Error::Limit {
+            resource: "snapshot retained items",
+            limit: self.item_limit,
+            actual: usize::MAX,
+        })?;
+        let count = u64::try_from(files.len()).map_err(|_| Error::SnapshotOrder)?;
+        let mut digest = self.digest.clone();
+        digest.update(count.to_le_bytes());
+        for (path, contents) in files {
+            let path_length = u64::try_from(path.len()).map_err(|_| Error::SnapshotOrder)?;
+            let length = u64::try_from(contents.len()).map_err(|_| Error::SnapshotOrder)?;
+            digest.update(path_length.to_le_bytes());
+            digest.update(path.as_bytes());
+            digest.update(length.to_le_bytes());
+            digest.update(contents);
+        }
+        self.digest = digest;
+        self.carried = true;
+        self.items = items;
+        self.bytes = bytes;
+        Ok(())
+    }
+
     /// Retain one exact canonical path and its already-captured bytes.
     #[doc(hidden)]
     pub fn file(&mut self, path: &str, contents: &[u8]) -> Result<(), Error> {
         if !self.entry {
             return Err(Error::MissingEntry);
         }
-        if !self.named {
-            self.named([])?;
+        if !self.carried {
+            self.carried([])?;
         }
         if self
             .previous

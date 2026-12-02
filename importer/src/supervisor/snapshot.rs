@@ -13,7 +13,7 @@ mod freshness;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use freshness::Freshness;
 
-const ENTRY_DOMAIN: &[u8] = b"rawr.snapshot.entry/v3";
+const ENTRY_DOMAIN: &[u8] = b"rawr.snapshot.entry/v4";
 const KEY_BYTES: usize = 64;
 
 /// Owned exact snapshot frames whose digest equals one sealed snapshot.
@@ -33,6 +33,9 @@ pub struct Capture {
     /// Whether the named files are framed, which they are after the
     /// features and before the first file.
     named: bool,
+    /// Whether the carried files are framed, which they are after the
+    /// named files and before the first file.
+    carried: bool,
     files: usize,
     previous: Option<Range<usize>>,
     items: usize,
@@ -64,6 +67,7 @@ impl Bytes {
             entry: false,
             features: false,
             named: false,
+            carried: false,
             files: 0,
             previous: None,
             items: 0,
@@ -161,7 +165,7 @@ impl Capture {
         if !self.features {
             self.features([])?;
         }
-        if self.named || self.files != 0 {
+        if self.named || self.carried || self.files != 0 {
             return Err(Error::Order);
         }
         let files = files.into_iter().collect::<Vec<_>>();
@@ -203,13 +207,73 @@ impl Capture {
         Ok(())
     }
 
-    /// Frame one canonically ordered file without cloning its contents.
-    pub fn file(&mut self, path: &str, contents: &[u8]) -> Result<(), Error> {
+    /// Frame the files carried as inputs no save changes, after the named
+    /// files and before any file: their count, then each one's path and
+    /// contents, in canonical path order. Their framed contents are the
+    /// input, whatever the file holds later, so freshness never reads them
+    /// again: a check's records of what runs from source (D1140), which a
+    /// runner's round may grow while a save is prepared. A capture that
+    /// frames none has none.
+    pub fn carried<'a>(
+        &mut self,
+        files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+    ) -> Result<(), Error> {
         if !self.entry {
             return Err(Error::MissingEntry);
         }
         if !self.named {
             self.named([])?;
+        }
+        // The named files count among the files; a framed file follows.
+        if self.carried || self.previous.is_some() {
+            return Err(Error::Order);
+        }
+        let files = files.into_iter().collect::<Vec<_>>();
+        if files.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+            return Err(Error::Order);
+        }
+        let oversized = Error::Oversized {
+            limit: frame_limit(),
+            actual: usize::MAX,
+        };
+        let Some(retained) = files.iter().try_fold(0_usize, |bytes, (path, contents)| {
+            bytes.checked_add(path.len())?.checked_add(contents.len())
+        }) else {
+            return Err(oversized);
+        };
+        // The count's length, and each path's length and the contents'.
+        let additional = files
+            .len()
+            .checked_mul(16)
+            .and_then(|lengths| lengths.checked_add(8))
+            .and_then(|lengths| lengths.checked_add(retained))
+            .ok_or(oversized)?;
+        let charge = self.charged(files.len(), retained)?;
+        self.reserve(additional)?;
+        push_length(&mut self.framed, files.len())?;
+        for (path, contents) in &files {
+            push_length(&mut self.framed, path.len())?;
+            self.framed.extend_from_slice(path.as_bytes());
+            push_length(&mut self.framed, contents.len())?;
+            self.framed.extend_from_slice(contents);
+        }
+        (self.items, self.bytes) = charge;
+        self.files = self.files.checked_add(files.len()).ok_or(Error::Limit {
+            resource: "snapshot source inputs",
+            limit: self.item_limit,
+            actual: usize::MAX,
+        })?;
+        self.carried = true;
+        Ok(())
+    }
+
+    /// Frame one canonically ordered file without cloning its contents.
+    pub fn file(&mut self, path: &str, contents: &[u8]) -> Result<(), Error> {
+        if !self.entry {
+            return Err(Error::MissingEntry);
+        }
+        if !self.carried {
+            self.carried([])?;
         }
         if self.previous.as_ref().is_some_and(|range| {
             self.framed
@@ -315,9 +379,13 @@ fn validate(framed: &[u8]) -> Result<(), Error> {
     let entry = take_string(&mut cursor)?;
     take_features(&mut cursor)?;
     let named = take_named(&mut cursor)?;
+    let carried = take_carried(&mut cursor)?;
     let mut items = 1_usize;
     let mut retained = entry.len();
-    let mut files = named.len();
+    let mut files = named
+        .len()
+        .checked_add(carried.len())
+        .ok_or(Error::Malformed)?;
     let mut previous: Option<&str> = None;
     while !cursor.is_empty() {
         let path = take_string(&mut cursor)?;
@@ -368,6 +436,25 @@ pub(super) fn take_named<'a>(cursor: &mut &'a [u8]) -> Result<Vec<NamedFile<'a>>
             length,
             digest: digest.try_into().map_err(|_| Error::Malformed)?,
         });
+    }
+    Ok(files)
+}
+
+/// The files carried as inputs no save changes, each by its path and
+/// contents, framed after the named files, in canonical path order.
+pub(super) fn take_carried<'a>(cursor: &mut &'a [u8]) -> Result<Vec<(&'a str, &'a [u8])>, Error> {
+    let count = take_length(cursor)?;
+    // Each takes at least its two lengths.
+    if count > cursor.len() / 16 {
+        return Err(Error::Malformed);
+    }
+    let mut files: Vec<(&'a str, &'a [u8])> = Vec::new();
+    for _ in 0..count {
+        let path = take_string(cursor)?;
+        if files.last().is_some_and(|(prior, _)| *prior >= path) {
+            return Err(Error::Order);
+        }
+        files.push((path, take_bytes(cursor)?));
     }
     Ok(files)
 }

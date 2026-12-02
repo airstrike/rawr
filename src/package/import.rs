@@ -118,6 +118,11 @@ pub enum Error {
         /// How many instances the round found.
         count: usize,
     },
+    /// The records of what runs from source changed after the snapshot
+    /// being checked read them (D1140), as a runner's round grows them:
+    /// the next round reads them.
+    #[error("the records of what runs from source changed; check it again")]
+    RecordsChanged,
     /// rawr's check refused prepared items' bindings in crate modules'
     /// program modules (D1120.4): the next check binds them no more.
     #[error("rawr's check refused {count} prepared items; check it again")]
@@ -261,6 +266,9 @@ impl crate::Engine {
         let current_snapshot = crate::reload::source::Snapshot::from_graph(&current_source);
         if let Some(path) = snapshot.changed_in(&current_snapshot) {
             return Err(super::Error::import(Error::SnapshotMismatch { path }));
+        }
+        if snapshot.carried_changed_in(&current_snapshot) {
+            return Err(super::Error::import(Error::RecordsChanged));
         }
         took("loading");
         // The program's own items as loaded, before any expansion, and what

@@ -5451,7 +5451,7 @@ fn snapshot_bytes<'a>(input: &mut &'a [u8], limit: usize) -> std::io::Result<&'a
 }
 
 fn decode_snapshot(mut input: &[u8]) -> std::io::Result<__rawr_internal::package::snapshot::Snapshot> {
-    let domain = b"rawr.snapshot.entry/v3";
+    let domain = b"rawr.snapshot.entry/v4";
     if !input.starts_with(domain) { return Err(std::io::Error::other("snapshot entry")); }
     input = &input[domain.len()..];
     let entry = std::str::from_utf8(snapshot_bytes(&mut input, 1024 * 1024)?)
@@ -5485,6 +5485,20 @@ fn decode_snapshot(mut input: &[u8]) -> std::io::Result<__rawr_internal::package
         let contents = __rawr_internal::package::snapshot::read_named(&path, length, &digest)?;
         files.try_reserve_exact(1).map_err(|_| std::io::Error::other("snapshot allocation"))?;
         files.push((path, contents));
+    }
+    // The files carried as inputs no save changes, with their contents: the
+    // records of what runs from source the check read.
+    if input.len() < 8 { return Err(std::io::Error::other("snapshot carried files")); }
+    let count = u64::from_le_bytes(input[..8].try_into().map_err(|_| std::io::Error::other("snapshot carried files"))?);
+    input = &input[8..];
+    if count > (input.len() / 16) as u64 { return Err(std::io::Error::other("snapshot carried files")); }
+    for _ in 0..count {
+        let path = std::str::from_utf8(snapshot_bytes(&mut input, 1024 * 1024)?)
+            .map_err(|_| std::io::Error::other("snapshot path UTF-8"))?;
+        let contents = std::str::from_utf8(snapshot_bytes(&mut input, 8 * 1024 * 1024)?)
+            .map_err(|_| std::io::Error::other("snapshot carried UTF-8"))?;
+        files.try_reserve_exact(1).map_err(|_| std::io::Error::other("snapshot allocation"))?;
+        files.push((std::path::PathBuf::from(path), Box::<str>::from(contents)));
     }
     let mut previous: Option<&[u8]> = None;
     while !input.is_empty() {

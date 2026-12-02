@@ -31,8 +31,11 @@ impl super::Bytes {
         super::take_string_field(&mut cursor).map_err(malformed)?;
         super::take_features(&mut cursor).map_err(malformed)?;
         // A named file is checked against its framed length and digest.
-        let mut files = super::take_named(&mut cursor)
-            .map_err(malformed)?
+        let named = super::take_named(&mut cursor).map_err(malformed)?;
+        // A carried file's framed contents are the input whatever the file
+        // holds now: no save changes it, so it is never read again.
+        super::take_carried(&mut cursor).map_err(malformed)?;
+        let mut files = named
             .into_iter()
             .map(|named| Source {
                 path: PathBuf::from(named.path),
@@ -198,6 +201,44 @@ mod tests {
             std::os::unix::fs::symlink(root.join("other.rs"), root.join("main.rs")).unwrap();
             assert!(matches!(freshness.revalidate(), Err(Error::Shape(_))));
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A carried file's framed contents are the input, so a later write
+    /// to it, as a runner's round growing the records of what runs from
+    /// source, is no save: the snapshot stays fresh, while a source's
+    /// drift still isn't.
+    #[test]
+    fn a_carried_files_later_write_leaves_the_snapshot_fresh() {
+        let root = std::env::temp_dir().join(format!(
+            "rawr-snapshot-freshness-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        fs::create_dir(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let (main, records) = (root.join("main.rs"), root.join("records"));
+        fs::write(&main, b"source").unwrap();
+        fs::write(&records, b"read").unwrap();
+        let limits = crate::limits::Limits::standard();
+        let (main_path, records_path) = (main.to_str().unwrap(), records.to_str().unwrap());
+        let mut snapshot = crate::surface::Snapshot::builder(&limits);
+        snapshot.entry(main_path).unwrap();
+        snapshot.carried([(records_path, &b"read"[..])]).unwrap();
+        snapshot.file(main_path, b"source").unwrap();
+        let snapshot = snapshot.seal().unwrap();
+        let mut bytes = super::super::Bytes::capture(&limits);
+        bytes.entry(main_path).unwrap();
+        bytes.carried([(records_path, &b"read"[..])]).unwrap();
+        bytes.file(main_path, b"source").unwrap();
+        let freshness = bytes.bind(snapshot).unwrap().freshness().unwrap();
+        fs::write(&records, b"grown since").unwrap();
+        freshness.revalidate().unwrap();
+        fs::write(&main, b"edited").unwrap();
+        assert!(matches!(
+            freshness.revalidate(),
+            Err(Error::SourceChanged(path)) if path == main
+        ));
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -110,10 +110,33 @@ pub enum Error {
 struct File {
     path: PathBuf,
     contents: Box<[u8]>,
-    /// The contents' SHA-256 when the snapshot names the file instead of
-    /// carrying it: a crate module file, which is on disk where its readers
-    /// read it.
-    named: Option<[u8; 32]>,
+    held: Held,
+}
+
+/// How a snapshot holds a file.
+#[derive(Debug, Eq, PartialEq)]
+enum Held {
+    /// Its contents, which a save changes: the file must still hold them
+    /// when the generation is admitted.
+    Read,
+    /// Its contents' SHA-256, instead of carrying them: a crate module
+    /// file, which is on disk where its readers read it.
+    Named([u8; 32]),
+    /// Its contents as an input no save changes: the records of what runs
+    /// from source the check read (D1140), which a runner's round may grow
+    /// while a save is prepared. The generation is of these contents,
+    /// whatever the file holds later.
+    Carried,
+}
+
+impl File {
+    #[cfg(feature = "rust-import")]
+    const fn named(&self) -> Option<&[u8; 32]> {
+        match &self.held {
+            Held::Named(digest) => Some(digest),
+            Held::Read | Held::Carried => None,
+        }
+    }
 }
 
 impl Graph {
@@ -480,10 +503,12 @@ impl Snapshot {
                     .map(|(path, text)| File {
                         path: path.clone(),
                         contents: text.as_bytes().into(),
-                        named: package.crate_modules.contains(path).then(|| {
+                        held: if package.crate_modules.contains(path) {
                             use sha2::Digest as _;
-                            sha2::Sha256::digest(text.as_bytes()).into()
-                        }),
+                            Held::Named(sha2::Sha256::digest(text.as_bytes()).into())
+                        } else {
+                            Held::Read
+                        },
                     })
                     // The check's refusals decide which crate items it binds
                     // (D1120.4), so a check of other refusals is another
@@ -491,17 +516,17 @@ impl Snapshot {
                     .chain(package.refused.iter().map(|(path, text)| File {
                         path: path.clone(),
                         contents: text.as_bytes().into(),
-                        named: Some({
+                        held: {
                             use sha2::Digest as _;
-                            sha2::Sha256::digest(text.as_bytes()).into()
-                        }),
+                            Held::Named(sha2::Sha256::digest(text.as_bytes()).into())
+                        },
                     }))
                     // The records the check read decide what runs from
-                    // source, and a later check may change the file.
+                    // source, and a later round may change the file.
                     .chain(package.records.iter().map(|(path, text)| File {
                         path: path.clone(),
                         contents: text.as_bytes().into(),
-                        named: None,
+                        held: Held::Carried,
                     }))
             })
             .collect::<Vec<_>>();
@@ -510,7 +535,7 @@ impl Snapshot {
         files.extend(graph.sources.iter().map(|source| File {
             path: source.path.clone(),
             contents: source.file_text().as_bytes().into(),
-            named: None,
+            held: Held::Read,
         }));
         // What rustc's kept expansions of the program's crate macro calls
         // were expanded against (#2156): a call's expansion is program code
@@ -522,7 +547,7 @@ impl Snapshot {
                 |(path, contents)| File {
                     path,
                     contents: contents.into(),
-                    named: None,
+                    held: Held::Read,
                 },
             ),
         );
@@ -574,7 +599,12 @@ impl Snapshot {
                 .map(|named| named.ok_or(rawr_import::surface::Error::NonUtf8Path))
                 .collect::<Result<Vec<_>, _>>()?,
         )?;
-        for file in self.files.iter().filter(|file| file.named.is_none()) {
+        builder.carried(
+            self.carried()
+                .map(|carried| carried.ok_or(rawr_import::surface::Error::NonUtf8Path))
+                .collect::<Result<Vec<_>, _>>()?,
+        )?;
+        for file in self.files.iter().filter(|file| file.held == Held::Read) {
             builder.file(
                 file.path
                     .to_str()
@@ -607,7 +637,12 @@ impl Snapshot {
                 .map(|named| named.ok_or(rawr_import::supervisor::snapshot::Error::Malformed))
                 .collect::<Result<Vec<_>, _>>()?,
         )?;
-        for file in self.files.iter().filter(|file| file.named.is_none()) {
+        capture.carried(
+            self.carried()
+                .map(|carried| carried.ok_or(rawr_import::supervisor::snapshot::Error::Malformed))
+                .collect::<Result<Vec<_>, _>>()?,
+        )?;
+        for file in self.files.iter().filter(|file| file.held == Held::Read) {
             capture.file(
                 file.path
                     .to_str()
@@ -623,7 +658,7 @@ impl Snapshot {
     #[cfg(feature = "rust-import")]
     fn named(&self) -> impl Iterator<Item = Option<rawr_import::surface::Named<'_>>> {
         self.files.iter().filter_map(|file| {
-            let digest = file.named.as_ref()?;
+            let digest = file.named()?;
             Some(file.path.to_str().map(|path| rawr_import::surface::Named {
                 path,
                 length: file.contents.len(),
@@ -632,17 +667,30 @@ impl Snapshot {
         })
     }
 
+    /// The files the snapshot carries as inputs no save changes, with
+    /// their contents, in path order, each `None` when its path isn't
+    /// UTF-8.
+    #[cfg(feature = "rust-import")]
+    fn carried(&self) -> impl Iterator<Item = Option<(&str, &[u8])>> {
+        self.files
+            .iter()
+            .filter(|file| file.held == Held::Carried)
+            .map(|file| file.path.to_str().map(|path| (path, &*file.contents)))
+    }
+
     /// The file `current`, the program as it is on disk now, holds
     /// otherwise than this snapshot: the first one edited, added or
     /// removed, or the entry when only it or the features moved. `None`
-    /// when the two match exactly.
+    /// when the two match exactly. A carried file is no save's
+    /// ([`Self::carried_changed_in`]).
     #[cfg(feature = "rust-import")]
     pub(crate) fn changed_in(&self, current: &Self) -> Option<PathBuf> {
         if self.entry != current.entry || self.features != current.features {
             return Some(current.entry.clone());
         }
-        let mut snapshotted = self.files.iter();
-        let mut now = current.files.iter();
+        let saved = |file: &&File| file.held != Held::Carried;
+        let mut snapshotted = self.files.iter().filter(saved);
+        let mut now = current.files.iter().filter(saved);
         loop {
             match (snapshotted.next(), now.next()) {
                 (None, None) => return None,
@@ -652,12 +700,25 @@ impl Snapshot {
         }
     }
 
-    /// Re-read every exact source and manifest and reject any content drift.
+    /// Whether `current` carries other files than this snapshot does: a
+    /// round grew the records of what runs from source since this
+    /// snapshot was read, which a check of this snapshot doesn't read.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn carried_changed_in(&self, current: &Self) -> bool {
+        let carried = |file: &&File| file.held == Held::Carried;
+        self.files
+            .iter()
+            .filter(carried)
+            .ne(current.files.iter().filter(carried))
+    }
+
+    /// Re-read every exact source and manifest and reject any content
+    /// drift. A carried file is the snapshot's whatever it holds now.
     ///
     /// This authority-free check is also used by initial native bootstrap
     /// after its watcher has registered the compiled graph.
     pub fn revalidate(&self) -> Result<(), Error> {
-        for file in self.files.iter() {
+        for file in self.files.iter().filter(|file| file.held != Held::Carried) {
             let contents = fs::read(&file.path).map_err(|source| Error::Read {
                 path: file.path.clone(),
                 source,
@@ -758,7 +819,7 @@ impl Source {
 
 #[cfg(all(test, feature = "rust-import", unix))]
 mod tests {
-    use super::{File, Inputs, Snapshot};
+    use super::{File, Held, Inputs, Snapshot};
     use std::ffi::OsString;
     use std::fs;
     use std::os::unix::ffi::OsStringExt as _;
@@ -1068,7 +1129,7 @@ mod tests {
                 Box::from([File {
                     path: invalid,
                     contents: Box::default(),
-                    named: None,
+                    held: Held::Read,
                 }]),
             )
             .imported(&limits),

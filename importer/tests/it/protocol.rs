@@ -146,9 +146,10 @@ fn snapshot_transport_binds_exact_frames_and_rejects_drift_or_bad_shape() {
 }
 
 fn snapshot_frames(files: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut bytes = Vec::from(b"rawr.snapshot.entry/v3".as_slice());
+    let mut bytes = Vec::from(b"rawr.snapshot.entry/v4".as_slice());
     push(&mut bytes, b"application.rs");
-    // No features and no named files.
+    // No features, no named files and no carried files.
+    bytes.extend_from_slice(&0_u64.to_le_bytes());
     bytes.extend_from_slice(&0_u64.to_le_bytes());
     bytes.extend_from_slice(&0_u64.to_le_bytes());
     for (path, contents) in files {

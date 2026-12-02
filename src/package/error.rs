@@ -250,6 +250,7 @@ impl Error {
             self.kind,
             Kind::Import(
                 super::import::Error::CrateSourcesGrew { .. }
+                    | super::import::Error::RecordsChanged
                     | super::import::Error::PreparedRefused { .. }
             )
         )
