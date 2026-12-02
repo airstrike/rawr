@@ -80,6 +80,7 @@ impl<'a> Parser<'a> {
             let expected = instantiate(&Ty::from_resolved(&parameter.ty), &substitution);
             self.coerce_argument(&parameter.ty, &expected, argument)?;
             self.move_local(argument)?;
+            self.lend_argument(&parameter.ty, &expected, argument);
         }
         let output = instantiate(
             &function.output.as_ref().map_or(Ty::Unit, Ty::from_resolved),
@@ -1775,6 +1776,7 @@ impl<'a> Parser<'a> {
             let expected = instantiate(&Ty::from_resolved(&parameter.ty), &substitution);
             self.coerce_argument(&parameter.ty, &expected, argument)?;
             self.move_local(argument)?;
+            self.lend_argument(&parameter.ty, &expected, argument);
         }
         let output = instantiate(
             &function.output.as_ref().map_or(Ty::Unit, Ty::from_resolved),

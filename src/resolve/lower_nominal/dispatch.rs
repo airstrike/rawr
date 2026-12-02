@@ -148,6 +148,7 @@ pub(super) fn write_trait_dispatchers(
                 .map(|index| format!("__rawr_parameter_{index}"))
                 .collect::<Vec<_>>()
                 .join(", ");
+            let passed = passed_parameters(function);
             // A generic trait has one dispatcher per instance.
             if !declared.generics.is_empty() {
                 write_instance_dispatchers(
@@ -155,14 +156,14 @@ pub(super) fn write_trait_dispatchers(
                     models,
                     (trait_name, *source, declared),
                     function,
-                    &parameters,
+                    (&parameters, &passed),
                     (&type_index, &object_key, arms),
                     ops,
                 );
                 continue;
             }
             let mut text = format!(
-                "__rawr_private fn {}({parameters}) {{\nlet __rawr_type = {type_index}(self);\n",
+                "__rawr_private fn {}({parameters}) {{\nlet __rawr_type = self.{type_index}();\n",
                 trait_dispatcher_name(trait_name, &function.name.text)
             );
             // A blanket impl (`impl<T: Bound> Trait for T`) runs for a
@@ -186,7 +187,7 @@ pub(super) fn write_trait_dispatchers(
                     .filter(|arm| arm.of(trait_name, &function.name.text, None, &owner_key(*owner)))
                     .collect::<Vec<_>>();
                 if !owner_arms.is_empty() {
-                    write_keyed(&mut text, *owner, &object_key, &owner_arms, &parameters);
+                    write_keyed(&mut text, *owner, &object_key, &owner_arms, &passed);
                 }
                 if self_types(models, implemented.iter().copied()) > 1
                     && owner.builtin_code() != Some(crate::resolve::BLANKET_OWNER)
@@ -204,7 +205,7 @@ pub(super) fn write_trait_dispatchers(
                         "if __rawr_type == {} {{ return self.{}({}); }}",
                         owner_key(*owner),
                         method_name(definition),
-                        unknown_witnesses(&parameters, definition, models)
+                        unknown_witnesses(&passed, definition, models)
                     );
                 }
             }
@@ -215,7 +216,7 @@ pub(super) fn write_trait_dispatchers(
                     format!(
                         "return self.{}({});",
                         method_name(blanket),
-                        unknown_witnesses(&parameters, blanket, models)
+                        unknown_witnesses(&passed, blanket, models)
                     )
                 }
                 (true, "Clone") => "return self;".to_string(),
@@ -258,14 +259,33 @@ pub(super) fn write_trait_dispatchers(
     }
 }
 
+/// The arguments a dispatcher of `function` passes the impl it runs: each
+/// parameter, a `&` one as it came (`KEYWORD_PASS`), so a place the caller
+/// lent reaches the impl as the place, not a copy.
+fn passed_parameters(function: &item::Function) -> String {
+    function
+        .parameters
+        .iter()
+        .enumerate()
+        .map(|(index, parameter)| match parameter.ty {
+            type_ref::Type::Reference { mutable: false, .. } => {
+                format!("{}(__rawr_parameter_{index})", crate::engine::KEYWORD_PASS)
+            }
+            _ => format!("__rawr_parameter_{index}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The arms of a dispatcher by runtime type for `owner`'s values keyed as
-/// trait objects (`trait_object.rs`), which `object_key` reads the key of.
+/// trait objects (`trait_object.rs`), which `object_key` reads the key of,
+/// each passing the impl `arguments`.
 fn write_keyed(
     text: &mut String,
     owner: type_def::Id,
     object_key: &str,
     arms: &[&trait_object::Arm],
-    parameters: &str,
+    arguments: &str,
 ) {
     // A slice, an array and a tuple are each an array at run time, and
     // their objects' keys tell them apart.
@@ -275,10 +295,10 @@ fn write_keyed(
     };
     let _ = writeln!(
         text,
-        "if __rawr_type == {runtime} {{\nlet __rawr_key = {object_key}(self);"
+        "if __rawr_type == {runtime} {{\nlet __rawr_key = self.{object_key}();"
     );
     for arm in arms {
-        text.push_str(&arm.text(parameters));
+        text.push_str(&arm.text(arguments));
     }
     text.push_str("}\n");
 }
@@ -386,7 +406,7 @@ pub(super) fn write_instance_dispatchers(
     models: &Models,
     (trait_name, source, declared): (&ImmutableString, crate::program::source::Id, &item::Trait),
     function: &item::Function,
-    parameters: &str,
+    (parameters, passed): (&str, &str),
     (type_index, object_key, arms): (&str, &str, &BTreeSet<trait_object::Arm>),
     ops: &mut Vec<ExecutableOp>,
 ) {
@@ -418,7 +438,7 @@ pub(super) fn write_instance_dispatchers(
             FALLBACK_INSTANCE
         };
         let mut text = format!(
-            "__rawr_private fn {}({parameters}) {{\nlet __rawr_type = {type_index}(self);\n",
+            "__rawr_private fn {}({parameters}) {{\nlet __rawr_type = self.{type_index}();\n",
             instance_dispatcher_name(trait_name, &function.name.text, index)
         );
         let mut blanket = None;
@@ -460,7 +480,7 @@ pub(super) fn write_instance_dispatchers(
             if instance.is_none() || owner_arms.is_empty() || !keyed.insert(*owner) {
                 continue;
             }
-            write_keyed(&mut text, *owner, object_key, &owner_arms, parameters);
+            write_keyed(&mut text, *owner, object_key, &owner_arms, passed);
         }
         for owner in &untold {
             write_untold(&mut text, *owner, trait_name, &function.name.text);
@@ -487,13 +507,13 @@ pub(super) fn write_instance_dispatchers(
             }
             let _ = writeln!(
                 text,
-                "if __rawr_type == {} {{ return self.{}({parameters}); }}",
+                "if __rawr_type == {} {{ return self.{}({passed}); }}",
                 owner_key(*owner),
                 method_name(definition)
             );
         }
         if let Some(blanket) = blanket {
-            let _ = writeln!(text, "return self.{}({parameters});", method_name(blanket));
+            let _ = writeln!(text, "return self.{}({passed});", method_name(blanket));
         }
         // Rust's own operator impls on builtins: the runtime's operator.
         if let Some((symbol, ..)) = models
@@ -625,7 +645,7 @@ pub(super) fn write_into_dispatchers(
         };
         let target = Ty::from_resolved(target);
         let mut text = format!(
-            "__rawr_private fn {}() {{\nlet __rawr_type = {type_index}(self);\n",
+            "__rawr_private fn {}() {{\nlet __rawr_type = self.{type_index}();\n",
             instance_dispatcher_name("Into", "into", index)
         );
         for conversion in models.conversions_into(&target) {

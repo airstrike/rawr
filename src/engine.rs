@@ -67,6 +67,11 @@ pub const KEYWORD_REF: &str = "__rawr_ref";
 /// makes it, and the parameter is its shared handle: the same value, not a
 /// copy. Once the call ends, a local nothing else holds is plain again.
 pub const KEYWORD_LEND: &str = "__rawr_lend";
+/// `__rawr_pass(p)`: a trait dispatcher's `&` parameter `p` passed on to
+/// the impl it runs as it came. A place the caller lent
+/// ([`KEYWORD_LEND`]) stays its shared handle, so the impl reads the
+/// caller's place, not a copy. Any other value is passed as a copy.
+pub const KEYWORD_PASS: &str = "__rawr_pass";
 /// `__rawr_in_held_h`: the place a closure reaches through what it captured
 /// where it was made: the local `h` holds the shared handle of the place's
 /// local ([`KEYWORD_SHARE`]), and `h` followed by [`HELD_STEPS`] the place's

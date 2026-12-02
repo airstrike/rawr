@@ -96,11 +96,11 @@ impl Arm {
             && self.owner == owner
     }
 
-    /// The arm's line in a dispatcher whose parameters are `parameters`
-    /// and whose value's key is in `__rawr_key`.
-    pub(super) fn text(&self, parameters: &str) -> String {
-        let arguments = std::iter::once(parameters)
-            .filter(|parameters| !parameters.is_empty())
+    /// The arm's line in a dispatcher that passes the impl `passed` and
+    /// whose value's key is in `__rawr_key`.
+    pub(super) fn text(&self, passed: &str) -> String {
+        let arguments = std::iter::once(passed)
+            .filter(|passed| !passed.is_empty())
             .chain(self.witnesses.iter().map(String::as_str))
             .collect::<Vec<_>>()
             .join(", ");
@@ -147,7 +147,11 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
             value.set_tag(key as Tag);
             Ok(value)
         }
-        PreludeOp::ObjectKey => Ok(Dynamic::from(INT::from(args[0].tag()))),
+        // A receiver lent where it is is read through its handle.
+        PreludeOp::ObjectKey => args[0]
+            .read_lock::<Dynamic>()
+            .map(|value| Dynamic::from(INT::from(value.tag())))
+            .ok_or_else(|| invariant("the value whose key a dispatcher reads is held for writing")),
         _ => Err(invariant("not a trait object operation")),
     }
 }

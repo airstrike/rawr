@@ -1141,6 +1141,13 @@ impl Engine {
                 return self.lend(global, caches, scope, this_ptr, first_arg.unwrap());
             }
 
+            // Handle __rawr_pass(p) read as a value: a copy, as any read.
+            crate::engine::KEYWORD_PASS if num_args == 1 => {
+                let arg = first_arg.unwrap();
+                let (value, ..) = self.get_arg_value(global, caches, scope, this_ptr, arg)?;
+                return Ok(value.flatten());
+            }
+
             // Handle __rawr_drop(value): the value drops at once.
             crate::engine::KEYWORD_DROP if num_args == 1 => {
                 let arg = first_arg.unwrap();
@@ -1573,7 +1580,8 @@ impl Engine {
     }
 
     /// A call's argument: a lent local's shared handle as it is
-    /// (`KEYWORD_LEND`), any other value flattened.
+    /// (`KEYWORD_LEND`), a passed one's as it came (`KEYWORD_PASS`), any
+    /// other value flattened.
     pub(crate) fn call_arg(
         &self,
         global: &mut GlobalRuntimeState,
@@ -1584,6 +1592,10 @@ impl Engine {
     ) -> RawrResult {
         if let Some(lent) = lent_local(expr) {
             return self.lend(global, caches, scope, this_ptr, lent);
+        }
+        if let Some(passed) = passed_local(expr) {
+            let (value, ..) = self.get_arg_value(global, caches, scope, this_ptr, passed)?;
+            return Ok(value);
         }
         let (value, ..) = self.get_arg_value(global, caches, scope, this_ptr, expr)?;
         Ok(value.flatten())
@@ -2064,6 +2076,18 @@ pub(crate) fn lent_local(expr: &Expr) -> Option<&Expr> {
     match expr {
         Expr::FnCall(call, ..)
             if call.name == crate::engine::KEYWORD_LEND && call.args.len() == 1 =>
+        {
+            call.args.first()
+        }
+        _ => None,
+    }
+}
+
+/// The parameter that `expr` passes on, when it is `__rawr_pass(p)`.
+fn passed_local(expr: &Expr) -> Option<&Expr> {
+    match expr {
+        Expr::FnCall(call, ..)
+            if call.name == crate::engine::KEYWORD_PASS && call.args.len() == 1 =>
         {
             call.args.first()
         }

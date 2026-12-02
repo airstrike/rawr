@@ -678,6 +678,7 @@ impl PreludeOp {
             | Self::PathGet
             | Self::GenericDebug
             | Self::ValueClone
+            | Self::TypeIndex
             | Self::ObjectKey
             | Self::SequenceContains
             | Self::CountedGet
@@ -1712,10 +1713,14 @@ impl PreludeOp {
                 return Err(invariant("an enum cast operand has an unknown variant"));
             }
             Self::TypeIndex => {
-                let identity = match &args[0].0 {
+                // A receiver lent where it is is read through its handle.
+                let value = args[0].read_lock::<Dynamic>().ok_or_else(|| {
+                    invariant("the value whose type a dispatcher reads is held for writing")
+                })?;
+                let identity = match &value.0 {
                     Union::Struct(value, ..) => value.identity(),
                     Union::Enum(value, ..) => value.identity(),
-                    _ => return Ok(builtin_type_key(args[0]).unwrap_or(-1).into()),
+                    _ => return Ok(builtin_type_key(&value).unwrap_or(-1).into()),
                 };
                 let index = models
                     .by_identity
@@ -2907,7 +2912,11 @@ impl ExecutableOp {
                 Ok(value.clone())
             }
             Self::Validate { definition } => {
-                validate_dynamic(args[0], definition, models)?;
+                let identity = type_def::Identity::Script(definition.key().clone());
+                models
+                    .runtime
+                    .validate_entry(args[0], &identity, definition.schema())
+                    .map_err(construction_invariant)?;
                 Ok(Dynamic::UNIT)
             }
             Self::MatchSubject {

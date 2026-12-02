@@ -471,7 +471,35 @@ impl Model {
         schema: &schema::Fingerprint,
     ) -> Result<(), construction::Error> {
         let definition = self.definition(identity, schema)?;
-        self.validate_nominal(value, identity, definition, &mut BTreeSet::new())
+        self.validate_nominal(
+            value,
+            identity,
+            definition,
+            Reach::Whole,
+            &mut BTreeSet::new(),
+        )
+    }
+
+    /// Validate `value`'s own representation as the script type `identity`:
+    /// its identity, its schema and how many members it holds, which a
+    /// call checks of a receiver or parameter where it enters, since the
+    /// body reads its fields where they are. Each member is checked where
+    /// it enters a call in turn, so the check costs the same whatever the
+    /// value holds.
+    pub(crate) fn validate_entry(
+        &self,
+        value: &Dynamic,
+        identity: &type_def::Identity,
+        schema: &schema::Fingerprint,
+    ) -> Result<(), construction::Error> {
+        let definition = self.definition(identity, schema)?;
+        self.validate_nominal(
+            value,
+            identity,
+            definition,
+            Reach::Own,
+            &mut BTreeSet::new(),
+        )
     }
 
     /// Validate `value` as the script type `identity` given `arguments`:
@@ -872,14 +900,7 @@ impl Model {
         expected: &[type_ref::Type],
         shared: &mut BTreeSet<usize>,
     ) -> Result<(), construction::Error> {
-        if members.len() != expected.len() {
-            return Err(construction::Error::InvalidArity {
-                target: identity.clone(),
-                variant: variant.map(Into::into),
-                expected: expected.len(),
-                actual: members.len(),
-            });
-        }
+        validate_arity(identity, variant, members, expected)?;
         for (index, (value, ty)) in members.iter().zip(expected).enumerate() {
             self.validate_type(value, ty, shared).map_err(|source| {
                 construction::Error::Member {
@@ -1018,7 +1039,7 @@ impl Model {
                 .ok_or_else(|| construction::Error::UnknownTarget {
                     target: identity.clone(),
                 })?;
-        self.validate_nominal(value, identity, definition, shared)
+        self.validate_nominal(value, identity, definition, Reach::Whole, shared)
     }
 
     fn validate_nominal(
@@ -1026,6 +1047,7 @@ impl Model {
         value: &Dynamic,
         identity: &type_def::Identity,
         definition: &Definition,
+        reach: Reach,
         shared: &mut BTreeSet<usize>,
     ) -> Result<(), construction::Error> {
         if let Union::Shared(cell, ..) = &value.0 {
@@ -1036,7 +1058,7 @@ impl Model {
                 });
             }
             let guard = crate::func::shared_read(cell);
-            let result = self.validate_nominal(&guard, identity, definition, shared);
+            let result = self.validate_nominal(&guard, identity, definition, reach, shared);
             shared.remove(&address);
             return result;
         }
@@ -1044,7 +1066,16 @@ impl Model {
         match (&value.0, &definition.shape) {
             (Union::Struct(value, ..), Shape::Struct(fields)) => {
                 validate_identity_schema(value.identity(), value.schema(), identity, definition)?;
-                self.validate_members_with_shared(identity, None, value.fields(), fields, shared)
+                match reach {
+                    Reach::Whole => self.validate_members_with_shared(
+                        identity,
+                        None,
+                        value.fields(),
+                        fields,
+                        shared,
+                    ),
+                    Reach::Own => validate_arity(identity, None, value.fields(), fields),
+                }
             }
             (Union::Enum(value, ..), Shape::Enum(variants)) => {
                 validate_identity_schema(value.identity(), value.schema(), identity, definition)?;
@@ -1054,13 +1085,17 @@ impl Model {
                         variant: value.variant().name().into(),
                     });
                 };
-                self.validate_members_with_shared(
-                    identity,
-                    Some(value.variant().name()),
-                    value.payload(),
-                    payload,
-                    shared,
-                )
+                let variant = Some(value.variant().name());
+                match reach {
+                    Reach::Whole => self.validate_members_with_shared(
+                        identity,
+                        variant,
+                        value.payload(),
+                        payload,
+                        shared,
+                    ),
+                    Reach::Own => validate_arity(identity, variant, value.payload(), payload),
+                }
             }
             (Union::Struct(..), Shape::Enum(_)) => Err(construction::Error::KindMismatch {
                 target: identity.clone(),
@@ -1293,6 +1328,34 @@ impl Construction {
         model.definition(expected_identity, expected_schema)?;
         Ok(())
     }
+}
+
+/// How much of a value a validation reaches.
+#[derive(Clone, Copy)]
+enum Reach {
+    /// The value and every member below it.
+    Whole,
+    /// The value's own identity, schema and arity.
+    Own,
+}
+
+/// Whether `members` are as many as the `expected` types of `identity`'s
+/// fields, or of its `variant`'s payload.
+fn validate_arity(
+    identity: &type_def::Identity,
+    variant: Option<&str>,
+    members: &[Dynamic],
+    expected: &[type_ref::Type],
+) -> Result<(), construction::Error> {
+    if members.len() != expected.len() {
+        return Err(construction::Error::InvalidArity {
+            target: identity.clone(),
+            variant: variant.map(Into::into),
+            expected: expected.len(),
+            actual: members.len(),
+        });
+    }
+    Ok(())
 }
 
 fn validate_identity_schema(

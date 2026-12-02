@@ -506,6 +506,70 @@ fn structs_passed_by_reference_are_lent() {
     }
 }
 
+/// Traits over `STATE`'s structs, for
+/// `structs_passed_by_reference_through_traits_are_lent`: a widget-shaped
+/// `Measure` whose impls pass the state on through a generic bound, a
+/// trait object and a boxed one, and a `Count` the state itself
+/// implements.
+const MEASURES: &str = "trait Measure { fn measure(&mut self, state: &State) -> i64; }
+    struct Leaf;
+    impl Measure for Leaf {
+        fn measure(&mut self, state: &State) -> i64 { view(state) + state.count() }
+    }
+    struct Group<W> { children: Vec<W> }
+    impl<W: Measure> Measure for Group<W> {
+        fn measure(&mut self, state: &State) -> i64 {
+            let mut sum = 0;
+            for child in self.children.iter_mut() { sum += child.measure(state); }
+            sum
+        }
+    }
+    struct Boxed { inner: Box<dyn Measure> }
+    impl Measure for Boxed {
+        fn measure(&mut self, state: &State) -> i64 { self.inner.measure(state) }
+    }
+    fn through<M: Measure>(m: &mut M, state: &State) -> i64 { m.measure(state) }
+    fn object(m: &mut dyn Measure, state: &State) -> i64 { m.measure(state) }
+    trait Count { fn count(&self) -> i64; }
+    impl Count for State { fn count(&self) -> i64 { self.count } }
+    fn counted<C: Count>(c: &C) -> i64 { c.count() }";
+
+/// A struct passed by `&` to a trait's method through a generic bound, a
+/// `&mut dyn` and a `Box<dyn>`, and passed on from there, is lent, and so
+/// is the receiver of a trait's method reached through a bound: a
+/// thousand calls copy no `Tally`. Before, each trait call copied the
+/// struct, once per level, and each dispatch copied its receiver.
+#[test]
+fn structs_passed_by_reference_through_traits_are_lent() {
+    let tree = "Group { children: vec![
+        Boxed { inner: Box::new(Leaf) },
+        Boxed { inner: Box::new(Group { children: vec![Leaf, Leaf] }) },
+    ] }";
+    for (work, expected) in [
+        (
+            format!("s.count = n; let mut g = {tree}; sum += through(&mut g, &s);"),
+            3297000,
+        ),
+        (
+            format!("s.count = n; let mut g = {tree}; sum += object(&mut g, &s);"),
+            3297000,
+        ),
+        ("s.count = n; sum += counted(&s);".to_string(), 499500),
+    ] {
+        let items = format!("{STATE}\n{MEASURES}");
+        let run = copies_with(
+            &items,
+            &format!(
+                "let mut s = State {{ inner: Inner {{ items: filled(), count: 0 }}, items: filled(), count: 0 }};
+                let mut sum = 0;
+                for n in 0..1000 {{ {work} }}
+                sum"
+            ),
+        );
+        assert_eq!(run, (expected, 0), "{work}");
+    }
+}
+
 /// A local, or a field of one, passed to a `&mut` parameter after the
 /// first moves in and back out of the call: a thousand calls copy no
 /// `Tally` (T248). Before, each copied the value in, out of the callee
