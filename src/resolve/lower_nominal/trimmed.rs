@@ -180,15 +180,19 @@ pub(super) fn glob_names(program: &Program) -> BTreeSet<ImmutableString> {
             if globbed.is_empty() {
                 continue;
             }
-            let key = (Box::from(program.source.text_at(*source)), globbed);
+            let key = Globbed {
+                text: Box::from(program.source.text_at(*source)),
+                names: globbed,
+            };
             let written = match found.remove_entry(&key) {
                 Some((key, written)) => kept.entry(key).or_insert(written),
                 None => {
-                    let (text, globbed) = &key;
-                    let words: BTreeSet<&str> = text
+                    let words: BTreeSet<&str> = key
+                        .text
                         .split(|character: char| !(character.is_alphanumeric() || character == '_'))
                         .collect();
-                    let written = globbed
+                    let written = key
+                        .names
                         .iter()
                         .filter(|name| words.contains(name.as_str()))
                         .cloned()
@@ -205,4 +209,8 @@ pub(super) fn glob_names(program: &Program) -> BTreeSet<ImmutableString> {
 
 /// A source's text and the names its glob imports of std's modules bring
 /// in (`glob_names`).
-type Globbed = (Box<str>, Box<[ImmutableString]>);
+#[derive(Eq, Hash, PartialEq)]
+struct Globbed {
+    text: Box<str>,
+    names: Box<[ImmutableString]>,
+}

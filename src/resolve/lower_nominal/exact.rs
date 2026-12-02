@@ -345,7 +345,11 @@ impl Parser<'_> {
                 imported_surface_type(&self.inference, &self.models, ty, Span::NONE, context).ok()
             })
             .collect::<Option<Box<[_]>>>()?;
-        Some((identity, types, native))
+        Some(Key {
+            identity,
+            arguments: types,
+            native,
+        })
     }
 
     /// Binds each member of every native impl of the crate trait
@@ -1096,13 +1100,17 @@ struct Cell {
     inherent: super::demand::Bound,
 }
 
-/// A cell's key: the trait's identity, its arguments as the runner holds
-/// them, and whether the trait is the crate's (`Parser::trait_cell_key`).
-type Key = (
-    [u8; 32],
-    Box<[rawr_import::classify::representability::convert::Type]>,
-    bool,
-);
+/// A cell's key (`Parser::trait_cell_key`).
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+struct Key {
+    /// The trait's identity.
+    identity: [u8; 32],
+    /// Its arguments as the runner holds them.
+    arguments: Box<[rawr_import::classify::representability::convert::Type]>,
+    /// Whether the trait is the crate's, which a program trait of its name
+    /// shadows.
+    native: bool,
+}
 
 /// The cells a thread's compiles made, against the registry they read.
 #[derive(Default)]
