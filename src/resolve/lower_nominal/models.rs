@@ -1714,9 +1714,13 @@ impl Models {
     /// Whether the model builds `ty`'s `Default` once, when the program is
     /// compiled. A type with its own `impl Default` and an imported Rust
     /// type run code for it, and so does a struct deriving `Default` with
-    /// such a field (`application::default_runs_code` reads the same).
+    /// such a field (`application::default_runs_code` reads the same). So
+    /// does one with a field of a generic struct's instance, as `size:
+    /// Size<f32>`: the struct's fields name its parameters, whose defaults
+    /// are its arguments'.
     pub(super) fn default_folds(&self, ty: &Ty, visiting: &mut Vec<type_def::Id>) -> bool {
         match ty {
+            Ty::Param(..) => false,
             Ty::Boxed(inner) | Ty::Reverse(inner) => self.default_folds(inner, visiting),
             // A cell is made where its default is used, so copies share
             // no cell, and so is a pointer, so each is an allocation.

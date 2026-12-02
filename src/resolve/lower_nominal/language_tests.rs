@@ -12596,6 +12596,34 @@ fn language_a_mut_borrow_of_a_deref_box_place_lends_its_value() {
     assert_eq!(value, 10162);
 }
 
+/// A derived `Default` of a struct with a field of a generic struct's
+/// instance, as iced's layout node's `size: Size<f32>`, is each field's
+/// default at the instance's arguments, called directly or through a
+/// generic `T::default()`. rustc prints the same text.
+#[test]
+fn language_a_derived_default_with_a_generic_structs_instance_field() {
+    let value = run_string(
+        r#"
+        #[derive(Debug, Clone, Copy, PartialEq, Default)]
+        struct Size<T = f32> { width: T, height: T }
+        #[derive(Debug, Default)]
+        struct Node { size: Size<f32>, count: Size<i64>, children: Vec<Node> }
+        fn made<T: Default>() -> T { T::default() }
+        pub fn run() -> String {
+            let node = Node::default();
+            let generic: Node = made();
+            format!("{node:?} {}", generic.count.width)
+        }
+        run()
+    "#,
+    );
+    assert_eq!(
+        value,
+        "Node { size: Size { width: 0.0, height: 0.0 }, count: Size { width: 0, height: 0 }, \
+         children: [] } 0"
+    );
+}
+
 #[test]
 fn language_circle_std_debug_specs_reach_each_leaf() {
     // A `{:?}` width, precision, sign or `x?` applies to each number
