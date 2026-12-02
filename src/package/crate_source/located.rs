@@ -195,6 +195,7 @@ thread_local! {
 /// A load of crate modules under way: each graph's files are stamped once
 /// in it, not on each module it locates (D1152.2). Outside one, each call
 /// stamps them.
+#[must_use = "a load lasts while its guard is held"]
 pub(crate) struct Load(Option<u64>);
 
 impl Load {

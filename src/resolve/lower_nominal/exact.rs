@@ -279,9 +279,9 @@ impl Parser<'_> {
     /// `identity` at the trait arguments `given`, as `bind_trait_instance`
     /// does, from the instance's cell (D1152.1): the uses it made the first
     /// time, kept by the trait and the arguments' types as the runner
-    /// holds them, while the runner's registry is the one they were bound
-    /// against. A save that edits a body, and lowering after reveal in one
-    /// save, bind no instance again.
+    /// holds them, while the runner's registry and the program's marked
+    /// types are the ones they were bound against. A save that edits a
+    /// body, and lowering after reveal in one save, bind no instance again.
     fn bind_trait_cell(&mut self, identity: [u8; 32], given: &[Ty], span: Span) {
         let Some(key) = self.trait_cell_key(identity, given) else {
             self.bind_trait_instance(identity, given, None, span, true);
@@ -289,8 +289,13 @@ impl Parser<'_> {
         };
         let registry = crate::Shared::downgrade(&self.models.host);
         let kept = CELLS.with_borrow_mut(|cells| {
-            if !std::sync::Weak::ptr_eq(&cells.registry, &registry) {
+            // A crate type the program marks is its mirror where an impl
+            // header names it, so the cells hold while the marks do.
+            if !std::sync::Weak::ptr_eq(&cells.registry, &registry)
+                || cells.mirrors != self.models.mirrors
+            {
                 cells.registry = registry;
+                cells.mirrors.clone_from(&self.models.mirrors);
                 cells.by.clear();
             }
             cells.by.get(&key).cloned()
@@ -1112,10 +1117,13 @@ struct Key {
     native: bool,
 }
 
-/// The cells a thread's compiles made, against the registry they read.
+/// The cells a thread's compiles made, against the registry and the marks
+/// they read.
 #[derive(Default)]
 struct Cells {
     registry: std::sync::Weak<crate::host::Registry>,
+    /// The crate types the program marked, which it holds as its mirrors.
+    mirrors: std::collections::BTreeSet<Box<[ImmutableString]>>,
     by: BTreeMap<Key, std::rc::Rc<Cell>>,
     /// How many cells were made, rather than read.
     made: usize,
