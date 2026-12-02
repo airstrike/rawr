@@ -4234,6 +4234,46 @@ fn a_save_that_adds_a_container_to_a_boxed_column_takes_effect() {
     assert!(opened.is_empty(), "{opened:#?}");
 }
 
+/// M1's edit2 in the fixture: a save that changes the text `view` shows,
+/// where a crate entry point run from source hands `update` and `view` to
+/// a native builder whose loop calls them, as iced's `run` hands them to
+/// its `application`. The builder holds the entry point's closures, which
+/// capture the program's function values. The next view after the save
+/// shows the new text (D553.5).
+#[test]
+fn a_save_to_the_view_a_native_loop_holds_through_a_from_source_entry_takes_effect() {
+    let text = CROSSING.read("variants/launched_looped.rs");
+    let shown = "_ => \"many\",";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("3 view many"));
+    fs::write(
+        root.join("src/main.rs"),
+        text.replace(shown, "_ => \"lots\","),
+    )
+    .unwrap();
+    run.until_unless(
+        |line| line.contains(" view lots"),
+        |line| {
+            line.contains("keeps running")
+                || line.contains("restarting")
+                || line.starts_with("200 view ")
+        },
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+}
+
 /// M1's row save in the fixture: `row![..]` after `use
 /// events::widgets::row;`, which binds the module `row` and the macro
 /// `row!`, as rustc's import binds each namespace a name has. The runner

@@ -96,6 +96,12 @@ impl Engine {
         // Merge in encapsulated environment, if any
         let orig_fn_resolution_caches_len = caches.fn_resolution_caches_len();
 
+        // A function value made in a generation a save replaced runs with
+        // the current one's libraries (D553.5).
+        #[cfg(feature = "rust-import")]
+        let followed = _env.and_then(crate::island::followed);
+        #[cfg(feature = "rust-import")]
+        let _env = followed.as_ref().or(_env);
         if let Some(EncapsulatedEnviron { lib, imports }) = _env {
             imports
                 .iter()

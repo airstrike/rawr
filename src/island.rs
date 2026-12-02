@@ -2164,14 +2164,85 @@ fn replaced(running: &Current, next: &Current) {
             .libraries()
             .map(Clone::clone)
     };
+    let to = libraries(next);
+    succeed(&libraries(running), &to);
     let from = MOVED
         .take()
         .map_or_else(|| libraries(running), |moved| moved.from);
     MOVED.set(Some(Moved {
         from,
-        to: libraries(next),
+        to,
         runtime: next.bootstrap.catalog().runtime().clone(),
     }));
+}
+
+/// A library a replaced generation ran with, which a value may still
+/// hold, and the library at its place in the generation current now.
+struct Succession {
+    replaced: std::sync::Weak<crate::Module>,
+    current: crate::SharedModule,
+}
+
+thread_local! {
+    /// The libraries of every replaced generation a value still holds.
+    static SUCCEEDED: RefCell<Vec<Succession>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Note that `to` replaces `from`, library by library: a library that led
+/// to one of `from` leads to `to`'s now. A library no value holds any
+/// more is forgotten.
+fn succeed(from: &[crate::SharedModule; 2], to: &[crate::SharedModule; 2]) {
+    SUCCEEDED.with_borrow_mut(|succeeded| {
+        succeeded.retain(|succession| succession.replaced.strong_count() > 0);
+        for succession in succeeded.iter_mut() {
+            if let Some(at) = from
+                .iter()
+                .position(|from| crate::Shared::ptr_eq(from, &succession.current))
+            {
+                succession.current = to[at].clone();
+            }
+        }
+        succeeded.extend(from.iter().zip(to).map(|(from, to)| Succession {
+            replaced: crate::Shared::downgrade(from),
+            current: to.clone(),
+        }));
+    });
+}
+
+/// `env`, a function value's environment, with each library of a replaced
+/// generation in it taken by the current one's at its place: a function
+/// value a crate frame or native code holds, as iced's loop holds the
+/// program's `view`, calls the new code at its next call (D553.5), as a
+/// marked `main`'s own frame does ([`follow`]). Its own body is the same,
+/// for an anonymous function's name is its body's hash. `None` when `env`
+/// holds no replaced library.
+pub(crate) fn followed(
+    env: &crate::ast::EncapsulatedEnviron,
+) -> Option<crate::ast::EncapsulatedEnviron> {
+    SUCCEEDED.with_borrow(|succeeded| {
+        if succeeded.is_empty() {
+            return None;
+        }
+        let current = |library: &crate::SharedModule| {
+            succeeded
+                .iter()
+                .find(|succession| {
+                    std::ptr::eq(succession.replaced.as_ptr(), crate::Shared::as_ptr(library))
+                })
+                .map(|succession| succession.current.clone())
+        };
+        if !env.lib.iter().any(|library| current(library).is_some()) {
+            return None;
+        }
+        Some(crate::ast::EncapsulatedEnviron {
+            lib: env
+                .lib
+                .iter()
+                .map(|library| current(library).unwrap_or_else(|| library.clone()))
+                .collect(),
+            imports: env.imports.clone(),
+        })
+    })
 }
 
 /// Rewrite each live value of `changed`, the script types `next` changed
