@@ -1982,6 +1982,8 @@ impl<'a> Builder<'a> {
     /// to the crate's native build.
     fn load_crate_sources(&mut self, package: Id) -> Result<(), Error> {
         made::begin();
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        let _load = super::crate_source::located::Load::begin();
         let mut opened = Vec::new();
         let finding = std::time::Instant::now();
         // Those its checks found too (D1120.2), kept in a Cargo package's
@@ -2173,7 +2175,7 @@ impl<'a> Builder<'a> {
                     .extend(names);
             }
         }
-        let mut places = Vec::new();
+        let mut places = std::collections::BTreeSet::new();
         let mut names = std::collections::BTreeSet::new();
         for (index, path) in modules.into_iter().enumerate() {
             let found = match files.get(&path) {
@@ -2221,7 +2223,7 @@ impl<'a> Builder<'a> {
                 Some((at, bound)) => (Some(at.clone()), bound.clone()),
                 None => (None, std::collections::BTreeSet::new()),
             };
-            places.push(place);
+            places.insert(place);
             let Ok(text) = self.read_to_string(&found.file) else {
                 // A snapshot holds each module its check opened, so one it
                 // lacks is a module a save's edit opens (D1152.1).
@@ -2508,10 +2510,10 @@ impl<'a> Builder<'a> {
                 (None, true, Vec::new(), Vec::new(), Default::default()),
                 |(located, externs)| {
                     (
-                        located.mount,
+                        located.mount.clone(),
                         located.nameable,
-                        located.children,
-                        located.ancestors,
+                        located.children.clone(),
+                        located.ancestors.clone(),
                         externs,
                     )
                 },
@@ -2585,20 +2587,20 @@ impl<'a> Builder<'a> {
             super::crate_source::located::externs(&manifest, &located.package.id);
         Some(CrateModule {
             dependency: located.dependency(),
-            file: located.file,
+            file: located.file.clone(),
             root: Box::new([alias]),
-            module: located.module,
-            features: Some(located.features),
+            module: located.module.clone(),
+            features: Some(located.features.clone()),
             imported: super::crate_source::located::imported(&manifest, path),
             externs,
             extern_dependencies,
             mount,
             hidden,
             spelled,
-            inline: located.inline,
+            inline: located.inline.clone(),
             nameable: located.nameable,
-            children: located.children,
-            ancestors: located.ancestors,
+            children: located.children.clone(),
+            ancestors: located.ancestors.clone(),
         })
     }
 
@@ -2907,12 +2909,13 @@ impl<'a> Builder<'a> {
             .take()
             .filter(|_| *features == crate::project::cargo::features::Enabled::default());
         // A module that may call the macros of the modules around it is
-        // parsed with them, which its cell, keyed by its text, doesn't hold.
-        let cells = self.cells.filter(|_| self.inherited.is_empty());
+        // parsed with them, and its cell is kept by their texts with its
+        // own (D1152.2).
+        let inherited = &self.inherited_text;
+        let cells = self.cells;
         let read = || {
             self.parses
-                .filter(|_| self.inherited.is_empty())
-                .and_then(|parses| parses.get(&canonical, source.text(), features))
+                .and_then(|parses| parses.get(&canonical, source.text(), features, inherited))
         };
         let parse = || {
             crate::parser::item::inheriting(&self.inherited, || {
@@ -2922,14 +2925,16 @@ impl<'a> Builder<'a> {
         };
         let parsed = match (entry.or_else(read), cells) {
             (Some(parsed), _) => parsed,
-            (None, Some(cells)) => match cells.get(&canonical, source.text(), features) {
-                Some(parsed) => parsed,
-                None => {
-                    let parsed = parse()?;
-                    cells.parsed(&canonical, source.text(), features, &parsed);
-                    parsed
+            (None, Some(cells)) => {
+                match cells.get(&canonical, source.text(), features, inherited) {
+                    Some(parsed) => parsed,
+                    None => {
+                        let parsed = parse()?;
+                        cells.parsed(&canonical, source.text(), features, inherited, &parsed);
+                        parsed
+                    }
                 }
-            },
+            }
             (None, None) => parse()?,
         };
         // The items of the macro calls among the items are on lines laid

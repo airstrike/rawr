@@ -923,7 +923,7 @@ fn opened_crates(
             trees.push(Tree {
                 root,
                 source,
-                packages: located.siblings,
+                packages: located.siblings.clone(),
             });
         }
     }

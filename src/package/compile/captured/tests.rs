@@ -448,3 +448,48 @@ pub fn main() {{ let _ = shown(); }}
         "the save binds no instance again"
     );
 }
+
+/// A save that edits one module parses only that module: a module parsed
+/// with the macros its parent defines before its `mod` item is kept by
+/// their texts with its own, and the save keeps both (D1152.2).
+#[test]
+fn a_module_that_inherits_macros_is_parsed_once() {
+    let engine = compiler();
+    let root = std::path::Path::new("/inherits");
+    let snapshot = |label: &str| {
+        package::snapshot::Snapshot::new(
+            root.join("src/main.rs"),
+            vec![
+                (
+                    root.join("Cargo.toml"),
+                    "[package]\nname = \"inherits\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+                        .into(),
+                ),
+                (
+                    root.join("src/main.rs"),
+                    format!(
+                        "// rawr\nmacro_rules! seven {{ () => {{ 7 }} }}\n\
+                         mod child;\n\
+                         pub fn main() {{ let _ = \"{label}\"; let _ = child::value(); }}\n"
+                    )
+                    .into(),
+                ),
+                (
+                    root.join("src/child.rs"),
+                    "// rawr\npub fn value() -> i64 { seven!() }\n".into(),
+                ),
+            ],
+        )
+        .unwrap()
+    };
+    let mut cache = package::import::resident::Cache::new();
+    let mut compile = |label: &str| {
+        let mut allocation = host::TestImportAllocation::default();
+        Output::transform_plain(&engine, &snapshot(label), &mut allocation, Some(&mut cache))
+            .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
+        cache.parsed()
+    };
+    let started = compile("Foo");
+    assert_eq!(started, 2, "the start parses both modules");
+    assert_eq!(compile("Bar") - started, 1, "the save parses only main");
+}

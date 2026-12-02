@@ -96,10 +96,17 @@ pub struct Counts {
 
 impl Parses {
     /// The unit parsed from exactly `text` at `path` with `features`
-    /// enabled, when these parses hold it.
-    pub(crate) fn get(&self, path: &Path, text: &str, features: &Enabled) -> Option<parse::Unit> {
+    /// enabled and the program's macros `inherited` in scope, when these
+    /// parses hold it.
+    pub(crate) fn get(
+        &self,
+        path: &Path,
+        text: &str,
+        features: &Enabled,
+        inherited: &[ImmutableString],
+    ) -> Option<parse::Unit> {
         let (held, unit) = self.0.get(path)?;
-        (*held == digest(text, features)).then(|| parse::Unit::clone(unit))
+        (*held == inheriting(digest(text, features), inherited)).then(|| parse::Unit::clone(unit))
     }
 }
 
@@ -188,16 +195,23 @@ impl Cells {
 
     /// The unit parsed earlier from exactly `text` at `path` with
     /// `features` enabled, if a cell of this build holds it.
-    pub(crate) fn get(&self, path: &Path, text: &str, features: &Enabled) -> Option<parse::Unit> {
+    pub(crate) fn get(
+        &self,
+        path: &Path,
+        text: &str,
+        features: &Enabled,
+        inherited: &[ImmutableString],
+    ) -> Option<parse::Unit> {
         let text_digest = digest(text, features);
         if let Some(memory) = &self.memory
             && let Some((held, unit)) = memory.borrow().get(path)
-            && *held == text_digest
+            && *held == inheriting(text_digest, inherited)
         {
             self.kept.borrow_mut().insert(path.to_path_buf());
             return Some(parse::Unit::clone(unit));
         }
-        if !self.on_disk {
+        // A file's cell holds its parse with no macro around it.
+        if !self.on_disk || !inherited.is_empty() {
             return None;
         }
         let bytes = fs::read(self.path(path)).ok()?;
@@ -217,9 +231,16 @@ impl Cells {
 
     /// Count one source parsed by a load through these cells, and remember
     /// its parse when these cells remember.
-    pub(crate) fn parsed(&self, path: &Path, text: &str, features: &Enabled, unit: &parse::Unit) {
+    pub(crate) fn parsed(
+        &self,
+        path: &Path,
+        text: &str,
+        features: &Enabled,
+        inherited: &[ImmutableString],
+        unit: &parse::Unit,
+    ) {
         self.parsed.set(self.parsed.get() + 1);
-        self.hold(path, digest(text, features), unit);
+        self.hold(path, inheriting(digest(text, features), inherited), unit);
     }
 
     /// Whether a cell stamped `stamp` holds a parse this build reads: one
@@ -276,6 +297,23 @@ impl Cells {
         put_all(unit.calls(), &mut writer);
         Some(writer.0)
     }
+}
+
+/// What a parse with the program's macros `inherited` in scope, the
+/// text of each, was computed from: `digest`'s, with them (D1152.2). A
+/// module whose parent defines macros before its `mod` item parses with
+/// them, and a save that keeps them and its text keeps its parse.
+fn inheriting(digest: [u8; 32], inherited: &[ImmutableString]) -> [u8; 32] {
+    if inherited.is_empty() {
+        return digest;
+    }
+    let mut inheriting = Sha256::new();
+    inheriting.update(digest);
+    for text in inherited {
+        inheriting.update(text.len().to_le_bytes());
+        inheriting.update(text.as_bytes());
+    }
+    inheriting.finalize().into()
 }
 
 /// What a parse was computed from: the text, and the features and target

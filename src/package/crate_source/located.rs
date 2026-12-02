@@ -125,6 +125,8 @@ pub(crate) struct Graph {
     /// and never change, so only these are stamped again
     /// ([`Graph::keep_current_texts`]).
     changing: RefCell<Vec<(PathBuf, usize)>>,
+    /// The load its files were last stamped in (`Load`).
+    stamped: std::cell::Cell<Option<u64>>,
     /// Each name looked up in a module so far: what it names, `None` while
     /// the lookup is under way, so a cycle of globs ends.
     children: RefCell<BTreeMap<Lookup, Option<Module>>>,
@@ -141,7 +143,7 @@ pub(crate) struct Graph {
     imported: RefCell<BTreeMap<Vec<ImmutableString>, Vec<super::bound::Derived>>>,
     /// Each crate module a program names, found ([`locate`]), by the
     /// program's path to it, as `imported` is.
-    located: RefCell<BTreeMap<Vec<ImmutableString>, Option<Located>>>,
+    located: RefCell<BTreeMap<Vec<ImmutableString>, Option<Rc<Located>>>>,
     /// The crates each package names by a dependency of its own, with the
     /// program's names for them ([`externs`]), by the package's id: Cargo's
     /// view of the graph alone, which a new graph reads again.
@@ -184,6 +186,30 @@ thread_local! {
     /// manifest: one `cargo metadata` and one read of each module for as
     /// long as the files they come from hold what they held.
     static GRAPHS: RefCell<BTreeMap<PathBuf, Rc<Graph>>> = const { RefCell::new(BTreeMap::new()) };
+
+    /// The load of crate modules under way on this thread, by its number,
+    /// during which a graph whose files were stamped is current (`Load`).
+    static LOAD: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// A load of crate modules under way: each graph's files are stamped once
+/// in it, not on each module it locates (D1152.2). Outside one, each call
+/// stamps them.
+pub(crate) struct Load(Option<u64>);
+
+impl Load {
+    /// A load begins.
+    pub(crate) fn begin() -> Self {
+        static LOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let load = LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(LOAD.replace(Some(load)))
+    }
+}
+
+impl Drop for Load {
+    fn drop(&mut self) {
+        LOAD.set(self.0);
+    }
 }
 
 /// What a module's text declares: its items' names, its `mod` items and
@@ -325,12 +351,12 @@ struct Import {
 /// The crate module at `path`, the program's path to it from a dependency's
 /// name, in the program whose manifest is `manifest`. `None` when Cargo
 /// can't describe the graph offline or the path names no module.
-pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Located> {
+pub(crate) fn locate(manifest: &Path, path: &[ImmutableString]) -> Option<Rc<Located>> {
     let graph = Graph::current(manifest)?;
     if let Some(found) = graph.located.borrow().get(path) {
         return found.clone();
     }
-    let found = graph.locate(path);
+    let found = graph.locate(path).map(Rc::new);
     graph
         .located
         .borrow_mut()
@@ -861,6 +887,7 @@ impl Graph {
             root: json["resolve"]["root"].as_str()?.to_owned(),
             texts: RefCell::new(BTreeMap::new()),
             changing: RefCell::new(Vec::new()),
+            stamped: std::cell::Cell::new(LOAD.get()),
             children: RefCell::new(BTreeMap::new()),
             parsed: RefCell::new(BTreeMap::new()),
             definitions: RefCell::new(BTreeMap::new()),
@@ -880,10 +907,18 @@ impl Graph {
     /// files changed; else read anew.
     fn current(manifest: &Path) -> Option<Rc<Self>> {
         let kept = GRAPHS.with_borrow(|graphs| graphs.get(manifest).cloned());
+        let load = LOAD.get();
+        if let Some(graph) = &kept
+            && load.is_some()
+            && graph.stamped.get() == load
+        {
+            return kept;
+        }
         if let Some(graph) = kept
             && graph.stamps.iter().all(|(file, was)| stamp(file) == *was)
         {
             graph.keep_current_texts();
+            graph.stamped.set(load);
             return Some(graph);
         }
         let graph = Rc::new(Self::read(manifest)?);
