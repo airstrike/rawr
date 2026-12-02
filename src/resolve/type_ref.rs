@@ -2440,7 +2440,7 @@ impl Type {
     /// reference's lifetime (`resolve`).
     pub(crate) fn is_str(&self) -> bool {
         matches!(self, Type::Path(path)
-            if path.target == Target::Builtin
+            if matches!(path.target, Target::Builtin)
                 && path.name.as_str() == "String"
                 && matches!(*path.arguments, [Argument::Lifetime(_)]))
     }
@@ -2450,7 +2450,7 @@ impl Type {
         let Type::Path(path) = self else {
             return None;
         };
-        if path.target != Target::Builtin || path.name.as_str() != "Option" {
+        if !matches!(path.target, Target::Builtin) || path.name.as_str() != "Option" {
             return None;
         }
         path.arguments.iter().find_map(|argument| match argument {
@@ -2493,7 +2493,7 @@ impl Type {
         let Type::Path(path) = self else {
             return None;
         };
-        if path.target != Target::Builtin || path.name.as_str() != name {
+        if !matches!(path.target, Target::Builtin) || path.name.as_str() != name {
             return None;
         }
         path.arguments.iter().find_map(|argument| match argument {
@@ -2507,7 +2507,7 @@ impl Type {
         let Type::Path(path) = self else {
             return None;
         };
-        if path.target != Target::Builtin {
+        if !matches!(path.target, Target::Builtin) {
             return None;
         }
         let length = item::type_ref::array_length(&path.name)?;
@@ -2537,7 +2537,9 @@ impl Type {
         let Type::Path(path) = self else {
             return None;
         };
-        if path.target != Target::Builtin || !matches!(path.name.as_str(), "Weak" | "SyncWeak") {
+        if !matches!(path.target, Target::Builtin)
+            || !matches!(path.name.as_str(), "Weak" | "SyncWeak")
+        {
             return None;
         }
         path.arguments.iter().find_map(|argument| match argument {
@@ -2551,7 +2553,9 @@ impl Type {
         let Type::Path(path) = self else {
             return None;
         };
-        if path.target != Target::Builtin || !matches!(path.name.as_str(), "Box" | "Rc" | "Arc") {
+        if !matches!(path.target, Target::Builtin)
+            || !matches!(path.name.as_str(), "Box" | "Rc" | "Arc")
+        {
             return None;
         }
         path.arguments.iter().find_map(|argument| match argument {
@@ -2566,7 +2570,7 @@ impl Type {
         let Type::Path(path) = self else {
             return None;
         };
-        if path.target != Target::Builtin
+        if !matches!(path.target, Target::Builtin)
             || !matches!(
                 path.name.as_str(),
                 "JoinHandle" | "LocalKey" | super::MPSC_SENDER | super::MPSC_RECEIVER
@@ -2586,7 +2590,7 @@ impl Type {
         let Type::Path(path) = self else {
             return None;
         };
-        if path.target != Target::Builtin
+        if !matches!(path.target, Target::Builtin)
             || !matches!(path.name.as_str(), "RefCell" | "Cell" | "Mutex")
         {
             return None;
@@ -2607,7 +2611,7 @@ impl Type {
         let Type::Path(path) = self else {
             return None;
         };
-        if path.target != Target::Builtin || path.name.as_str() != "Reverse" {
+        if !matches!(path.target, Target::Builtin) || path.name.as_str() != "Reverse" {
             return None;
         }
         path.arguments.iter().find_map(|argument| match argument {
@@ -2642,7 +2646,7 @@ impl Type {
             item::type_ref::INTO_ITER_TYPE => true,
             _ => return None,
         };
-        if path.target != Target::Builtin {
+        if !matches!(path.target, Target::Builtin) {
             return None;
         }
         path.arguments.iter().find_map(|argument| match argument {
@@ -2657,7 +2661,7 @@ impl Type {
         let Type::Path(path) = self else {
             return None;
         };
-        if path.target != Target::Builtin
+        if !matches!(path.target, Target::Builtin)
             || !matches!(
                 path.name.as_str(),
                 "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet"
@@ -2683,7 +2687,7 @@ impl Type {
         let Type::Path(path) = self else {
             return None;
         };
-        if path.target != Target::Builtin {
+        if !matches!(path.target, Target::Builtin) {
             return None;
         }
         path.name.as_str().strip_prefix(OPAQUE_PREFIX)
@@ -2711,7 +2715,7 @@ impl Type {
         let Type::Path(path) = self else {
             return None;
         };
-        if path.target != Target::Builtin {
+        if !matches!(path.target, Target::Builtin) {
             return None;
         }
         path.name.as_str().strip_prefix(DYN_PREFIX)
@@ -2797,7 +2801,7 @@ impl Type {
     /// `fn(..)` or `Fn(..)`, not `FnMut` or `FnOnce`.
     pub(crate) fn is_shared_call_fn(&self) -> bool {
         matches!(self, Type::Path(path)
-        if path.target == Target::Builtin
+        if matches!(path.target, Target::Builtin)
             && matches!(
                 path.name.as_str(),
                 item::type_ref::FN_TYPE | item::type_ref::FN_POINTER_TYPE
@@ -2810,7 +2814,7 @@ impl Type {
         self.pointer_element().is_some_and(|(pointer, element)| {
             pointer == "Box"
                 && matches!(element, Type::Path(path)
-                if path.target == Target::Builtin
+                if matches!(path.target, Target::Builtin)
                     && matches!(
                         path.name.as_str(),
                         item::type_ref::FN_MUT_TYPE | item::type_ref::FN_ONCE_TYPE
@@ -2823,7 +2827,7 @@ impl Type {
         let Type::Path(path) = self else {
             return None;
         };
-        if path.target != Target::Builtin || !item::type_ref::is_fn_type(&path.name) {
+        if !matches!(path.target, Target::Builtin) || !item::type_ref::is_fn_type(&path.name) {
             return None;
         }
         let mut types = path
@@ -2843,7 +2847,7 @@ impl Type {
         let Type::Path(path) = self else {
             return None;
         };
-        if path.target != Target::Builtin || path.name.as_str() != "Result" {
+        if !matches!(path.target, Target::Builtin) || path.name.as_str() != "Result" {
             return None;
         }
         let mut types = path.arguments.iter().filter_map(|argument| match argument {
