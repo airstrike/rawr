@@ -4134,15 +4134,16 @@ fn a_crate_macro_boxing_a_from_source_frame_runs_the_provided_method_from_source
 }
 
 /// A save to a running counter that adds a padded container of text to its
-/// `column![..]`, as M1's edit1 does, takes effect with no other native
-/// build. `column!` boxes each widget by `$crate::widgets::Widget::boxed`,
-/// whose provided body calls the generic `Element::new(self)`, as iced's
-/// `Widget::_boxed` does. The container at the program's `Message` is the
-/// program's own type, so `boxed` and `Element::new` run from source at it
-/// (D1144.5), each round reading what the last kept (D1140.2), and the
-/// text and buttons the running build holds stay native.
+/// `column![..]`, as M1's edit1 does, takes effect. `column!` boxes each
+/// widget by `$crate::widgets::Widget::boxed`, whose provided body calls
+/// the generic `Element::new(self)`, as iced's `Widget::_boxed` does. The
+/// container is a crate type the program uses first, so it runs from
+/// source from birth. `text("framed")` is a new instance of `text`, whose
+/// body builds the resident `Text` with its private fields: it can't run
+/// from source, so it is the build's miss, and no round opens `Element`'s
+/// module for it (D1152.5). The miss prepares while no piece supplies it
+/// (D1149.5, D1152.4).
 #[test]
-#[ignore = "`text(\"framed\")` is a new instance of `text`, whose body builds the resident `Text` with its private fields, so the round that runs it from source fails and grows the body's native callees, `Element::new` among them, which opens `Element`'s module (D1152.5)"]
 fn a_save_that_boxes_a_container_by_the_elements_constructor_takes_effect() {
     let text = CROSSING.read("variants/counter.rs");
     let imports = "use events::widgets::{button, column, text, Widget};";
@@ -4172,15 +4173,17 @@ fn a_save_that_boxes_a_container_by_the_elements_constructor_takes_effect() {
         );
     fs::write(&main, saved).unwrap();
     run.until(|line| line.contains(" view ") && line.contains("container 2"));
-    let uncovered = run.seen[heard..]
-        .iter()
-        .filter(|line| line.contains("not covered") || line.contains("preparing again"))
-        .cloned()
-        .collect::<Vec<_>>();
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
     assert!(status.success(), "{}", run.seen.join("\n"));
-    assert!(uncovered.is_empty(), "{}", uncovered.join("\n"));
+    let opened = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("element::Element::new at") && line.ends_with(": not in the runner")
+                || line.contains("widgets::element` at")
+        })
+        .collect::<Vec<_>>();
+    assert!(opened.is_empty(), "{opened:#?}");
 }
 
 /// M1's edit1 in the fixture: a save that adds `container(text(..))

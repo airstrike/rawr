@@ -1206,6 +1206,14 @@ impl Rounds {
         ) {
             return None;
         }
+        // A body that builds a native struct it can't write a literal of,
+        // as `text()` builds the resident `Text`, can't run from source:
+        // the type is resident (D1152.5), so the instance is the build's
+        // miss, and its native callees never run from source for it, which
+        // would open a resident type's module, as `Element::new`'s.
+        if matches!(error, crate::resolve::Error::InvalidConstruction { .. }) {
+            return None;
+        }
         let failed = unincluded_miss(&self.unincluded, error)
             .or_else(|| failed_natives(&self.natives, sources, source, error))?;
         let cause = self.records.cause(sources, source, error.primary_span())?;
