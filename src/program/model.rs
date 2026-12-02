@@ -981,6 +981,18 @@ impl Model {
         if value.is_unit() {
             return Ok(());
         }
+        // A number, a `bool`, a `char` or a `String`, which a struct's
+        // fields hold most, is checked by its value's kind alone.
+        if let Some(matches) = scalar_matches(value, expected) {
+            return if matches {
+                Ok(())
+            } else {
+                Err(construction::Error::ValueType {
+                    expected: type_name(expected),
+                    actual: value.type_name().into(),
+                })
+            };
+        }
         if let Some(element) = expected.option_element() {
             return match crate::option::read(value) {
                 Some(Some(inner)) => self.validate_type(&inner, element, reach, shared),
@@ -1460,6 +1472,28 @@ fn validate_identity_schema(
     Ok(())
 }
 
+/// Whether `value` is of the scalar type `expected` names, as
+/// `nominal::matches_type` decides it: `None` when `expected` is no
+/// builtin scalar.
+fn scalar_matches(value: &Dynamic, expected: &type_ref::Type) -> Option<bool> {
+    let type_ref::Type::Path(path) = expected else {
+        return None;
+    };
+    if !matches!(path.target, type_ref::Target::Builtin) || !path.arguments.is_empty() {
+        return None;
+    }
+    Some(match path.name.as_str() {
+        "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize" => {
+            value.is_int()
+        }
+        "f32" | "f64" => value.is_float(),
+        "bool" => value.is_bool(),
+        "char" => value.is_char(),
+        "String" => value.is_string(),
+        _ => return None,
+    })
+}
+
 fn matches_simple_type(
     value: &Dynamic,
     expected: &type_ref::Type,
@@ -1920,6 +1954,58 @@ mod tests {
         assert!(kept_model
             .validate_entry(&old, &state_identity, kept_state.schema())
             .is_ok());
+    }
+
+    /// A scalar field is checked by its value's kind: a number of the
+    /// other kind, or a `String` where a `bool` is, is refused.
+    #[test]
+    fn a_scalar_field_is_checked_by_its_values_kind() {
+        let program = resolve("struct Sample { width: f32, count: u8, on: bool, name: String }");
+        let model = Model::new(GenerationId::issue(), &program);
+        let sample = struct_definition(&program, "Sample").0;
+        let sample_identity = identity(sample);
+        let prove = |fields: Vec<Dynamic>| {
+            model.prove_struct(&sample_identity, sample.schema(), fields.into_boxed_slice())
+        };
+        let text = || Dynamic::from(crate::ImmutableString::from("a"));
+        assert!(prove(vec![
+            Dynamic::from_float(1.5),
+            Dynamic::from(3_i64),
+            Dynamic::from(true),
+            text()
+        ])
+        .is_ok());
+        for fields in [
+            vec![
+                Dynamic::from(1_i64),
+                Dynamic::from(3_i64),
+                Dynamic::from(true),
+                text(),
+            ],
+            vec![
+                Dynamic::from_float(1.5),
+                Dynamic::from_float(3.0),
+                Dynamic::from(true),
+                text(),
+            ],
+            vec![
+                Dynamic::from_float(1.5),
+                Dynamic::from(3_i64),
+                text(),
+                text(),
+            ],
+            vec![
+                Dynamic::from_float(1.5),
+                Dynamic::from(3_i64),
+                Dynamic::from(true),
+                Dynamic::from(true),
+            ],
+        ] {
+            assert!(matches!(
+                prove(fields),
+                Err(construction::Error::Member { .. })
+            ));
+        }
     }
 
     #[test]
