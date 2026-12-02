@@ -267,6 +267,11 @@ impl Outside {
         }
     }
 
+    /// What the lowering read outside the program.
+    pub(super) fn reads(&self) -> &[Read] {
+        &self.reads
+    }
+
     /// Whether each of its reads reads the same again, from `models`.
     fn holds(&self, models: &Models) -> bool {
         self.reads.iter().all(|read| read.holds(models))
@@ -351,6 +356,13 @@ pub(crate) struct Lowerings {
     /// How many sources this compiler's compiles lowered rather than
     /// reusing what an earlier compile lowered.
     lowered: usize,
+    /// Each body's lowering, by its key (`Session::body_key`), which a
+    /// part lowered again reuses for each body whose own text and reads
+    /// are as they were (D1152.2).
+    bodies: BTreeMap<[u8; 32], Kept>,
+    /// How many bodies this compiler's compiles lowered rather than
+    /// reusing what an earlier compile lowered.
+    bodies_lowered: usize,
     /// How many sources' bodies this compiler's reveals read rather than
     /// reusing what an earlier reveal read.
     revealed: usize,
@@ -377,6 +389,8 @@ impl Lowerings {
             remembered: Remembered::new(),
             native: None,
             lowered: 0,
+            bodies: BTreeMap::new(),
+            bodies_lowered: 0,
             revealed: 0,
             checks: BTreeMap::new(),
             checked: 0,
@@ -395,6 +409,12 @@ impl Lowerings {
     /// How many sources this compiler's compiles lowered so far.
     pub(crate) fn lowered(&self) -> usize {
         self.lowered
+    }
+
+    /// How many bodies this compiler's compiles lowered so far, rather
+    /// than reusing an earlier compile's lowering of the body.
+    pub(crate) fn bodies_lowered(&self) -> usize {
+        self.bodies_lowered
     }
 
     /// How many sources' bodies this compiler's reveals read so far.
@@ -730,6 +750,9 @@ pub(super) struct Session<'e> {
     /// Whether this is the compiler's first compile, which reads what an
     /// earlier runner kept on disk (#1638).
     first: bool,
+    earlier_bodies: BTreeMap<[u8; 32], Kept>,
+    bodies: BTreeMap<[u8; 32], Kept>,
+    bodies_lowered: usize,
 }
 
 /// The key `part` of `source` is kept under (`Session::key`).
@@ -764,6 +787,7 @@ impl<'e> Session<'e> {
         optimization_level: crate::OptimizationLevel,
     ) -> Self {
         let earlier = std::mem::take(&mut lowerings.kept);
+        let earlier_bodies = std::mem::take(&mut lowerings.bodies);
         let interface = scope
             .is_none_or(Scope::is_empty)
             .then(|| interface(engine, lowerings, program, models))
@@ -777,6 +801,9 @@ impl<'e> Session<'e> {
             earlier,
             kept: BTreeMap::new(),
             lowered: BTreeSet::new(),
+            earlier_bodies,
+            bodies: BTreeMap::new(),
+            bodies_lowered: 0,
         }
     }
 
@@ -878,10 +905,88 @@ impl<'e> Session<'e> {
         }
     }
 
+    /// The key of `body`, one of the bodies of `part` of `source` whose
+    /// key is `part_key` (`Session::key`), lowered with its ops and
+    /// patterns numbered from `numbered`, at the instance `instance` when
+    /// it is one: what the part's key writes, but for the other bodies'
+    /// texts. So a body whose own text, place and
+    /// numbering are as they were, in a part whose text outside its
+    /// bodies is as it was, keeps its lowering when another body of the
+    /// part changes (D1152.2). `None` when nothing is kept.
+    pub(super) fn body_key(
+        &self,
+        part_key: Option<Key<'_>>,
+        outline: &[u8; 32],
+        body: super::entry::Body<'_>,
+        text: &str,
+        numbered: (usize, usize),
+        instance: Option<&crate::item::Key>,
+    ) -> Option<[u8; 32]> {
+        let part_key = part_key?;
+        let interface = self.interface.as_ref()?;
+        let mut written = Written(Sha256::new());
+        written.0.update(b"rawr.lowering.body/v1");
+        written.0.update(interface.of(part_key.source));
+        // A level's `Debug` can't fail to write.
+        let _ = write!(written, "{:?}", self.level);
+        written.0.update([u8::from(part_key.part == Part::Script)]);
+        written.0.update(part_key.source.index().to_le_bytes());
+        written.0.update(outline);
+        written.0.update(numbered.0.to_le_bytes());
+        written.0.update(numbered.1.to_le_bytes());
+        body.write_key(&mut written);
+        // A key's `Debug` can't fail to write.
+        let _ = write!(written, "{instance:?}");
+        framed(&mut written.0, text);
+        Some(written.0.finalize().into())
+    }
+
+    /// What the earlier compile kept of a body under `key`, when each of
+    /// its reads outside the program reads the same and the runner
+    /// admitted each adapter it calls (`Session::reuse`).
+    pub(super) fn reuse_body(&mut self, key: [u8; 32], models: &Models) -> Option<&Kept> {
+        let kept = self
+            .earlier_bodies
+            .remove(&key)
+            .filter(|kept| kept.outside.holds(models) && kept.admitted(&models.host))?;
+        kept.outside.name(&mut self.lowerings.named);
+        Some(self.bodies.entry(key).or_insert(kept))
+    }
+
+    /// Keep what a body lowered to under `key`.
+    pub(super) fn keep_body(
+        &mut self,
+        key: Option<[u8; 32]>,
+        lowered: &Lowered,
+        uses: &[ImportedUse],
+        dependencies: &BTreeSet<host::facade::Dependency>,
+        outside: Outside,
+    ) {
+        self.bodies_lowered += 1;
+        let Some(key) = key else {
+            return;
+        };
+        let lowered = std::slice::from_ref(lowered);
+        self.bodies.insert(
+            key,
+            Kept {
+                key,
+                lowered: lowered.to_vec().into_boxed_slice(),
+                uses: uses.to_vec().into_boxed_slice(),
+                dependencies: dependencies.clone(),
+                adapters: adapters(lowered),
+                applications: applications(lowered),
+                outside,
+                parsed: None,
+            },
+        );
+    }
+
     /// The compile succeeded: what the earlier one kept and this one
     /// didn't reuse is gone, and what its interfaces made is on disk.
     pub(super) fn succeeded(&mut self) {
         self.earlier.clear();
+        self.earlier_bodies.clear();
         store_interfaces(self.engine, self.lowerings);
     }
 }
@@ -892,6 +997,10 @@ impl Drop for Session<'_> {
         kept.append(&mut self.kept);
         self.lowerings.kept = kept;
         self.lowerings.lowered += self.lowered.len();
+        let mut bodies = std::mem::take(&mut self.earlier_bodies);
+        bodies.append(&mut self.bodies);
+        self.lowerings.bodies = bodies;
+        self.lowerings.bodies_lowered += self.bodies_lowered;
     }
 }
 

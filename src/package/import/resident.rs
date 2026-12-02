@@ -259,6 +259,13 @@ impl Cache {
         self.lowerings.lowered()
     }
 
+    /// How many bodies its compiles lowered so far, rather than reusing
+    /// an earlier compile's lowering of the body (D1152.2).
+    #[must_use]
+    pub fn bodies_lowered(&self) -> usize {
+        self.lowerings.bodies_lowered()
+    }
+
     /// How many sources' bodies its compiles read again to reveal what
     /// their calls instantiate, rather than reusing an earlier compile's
     /// reading (#1646).

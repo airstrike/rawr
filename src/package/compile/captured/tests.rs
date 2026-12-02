@@ -120,6 +120,34 @@ pub(crate) fn native_snapshot(source: &str) -> package::snapshot::Snapshot {
     .unwrap()
 }
 
+/// A save that edits one function's body lowers that body alone: the
+/// runner's cache keeps every other body of the source, whose own text,
+/// place and numbering are as they were (D1152.2).
+#[test]
+fn a_body_edit_lowers_only_that_body() {
+    let engine = compiler();
+    let mut cache = package::import::resident::Cache::new();
+    let compile = |label: &str, cache: &mut package::import::resident::Cache| {
+        let mut allocation = host::TestImportAllocation::default();
+        Output::transform_plain(
+            &engine,
+            &snapshot(&source(label)),
+            &mut allocation,
+            Some(cache),
+        )
+        .unwrap_or_else(|_| panic!("the fixture compiles"));
+    };
+    compile("Foo", &mut cache);
+    let started = cache.bodies_lowered();
+    assert!(started >= 3, "the start lowers each body: {started}");
+    compile("Bar", &mut cache);
+    assert_eq!(
+        cache.bodies_lowered() - started,
+        1,
+        "the save lowers only view, whose body changed"
+    );
+}
+
 #[test]
 fn snapshot_pass_retains_candidate_and_native_uses_together() {
     let engine = compiler();

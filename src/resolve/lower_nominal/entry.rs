@@ -144,6 +144,21 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// Where the body's text is in its source; `None` for a script's,
+    /// which is its source's whole text.
+    #[cfg(feature = "rust-import")]
+    fn span(&self) -> Option<Span> {
+        match self {
+            Self::Function(_, definition) | Self::Instance(_, definition, ..) => {
+                Some(definition.body.span)
+            }
+            Self::Method(definition) | Self::MethodInstance(definition, ..) => {
+                Some(definition.body())
+            }
+            Self::Script(_) => None,
+        }
+    }
+
     /// The source the body is in.
     fn source(&self) -> crate::program::source::Id {
         match self {
@@ -521,39 +536,117 @@ fn lower_part(
             }
             return Ok(());
         }
-        let mut recording = kept::Recording {
-            inner: &mut *imported.allocation,
-            charges: Vec::new(),
-        };
+        let mut charges = Vec::new();
         let mut uses = Vec::new();
         let mut dependencies = BTreeSet::new();
         let mut lowerings = Vec::new();
         // What this part reads outside the program is kept with it.
         let mut reads = Vec::new();
-        {
-            let mut context = ImportedContext {
-                native: imported.native,
-                allocation: &mut recording,
-                failure: &mut *imported.failure,
-                source: unit.source,
-                uses: &mut uses,
-                dependencies: &mut dependencies,
-                reads: &mut reads,
+        // The part's text but its bodies', which each body's key writes
+        // with its own text (D1152.2).
+        // A script's part is its one body, its source's whole text, which
+        // the part's key writes.
+        let outline = session
+            .as_ref()
+            .is_some_and(|(_, part)| *part == kept::Part::Bodies)
+            .then(|| outline(unit.program.source.text_at(unit.source), bodies));
+        for body in bodies {
+            let text = body.text(unit.program);
+            let instance = match body {
+                Body::Instance(_, _, demand, _) | Body::MethodInstance(_, demand, _) => {
+                    Some(demand.key(unit.models))
+                }
+                _ => None,
             };
-            for body in bodies {
-                let text = body.text(unit.program);
-                let lowered = lower_body(
-                    unit,
-                    &counts,
-                    *body,
-                    &text,
-                    Some(context.for_source(unit.source)),
-                )?;
+            let body_key =
+                session
+                    .as_ref()
+                    .zip(outline.as_ref())
+                    .and_then(|((session, _), outline)| {
+                        session.body_key(
+                            key,
+                            outline,
+                            *body,
+                            &text,
+                            (counts.ops, counts.patterns),
+                            instance.as_ref(),
+                        )
+                    });
+            // A body whose own text and reads are as they were keeps its
+            // lowering, charged again and its reads named again.
+            let reused = match (session.as_mut(), body_key) {
+                (Some((session, _)), Some(body_key)) => session
+                    .reuse_body(body_key, unit.models)
+                    .and_then(|reused| {
+                        let renewed = reused.lowered.first()?.renewed(unit.models)?;
+                        Some((
+                            renewed,
+                            reused.outside.charges.to_vec(),
+                            reused.outside.reads().to_vec(),
+                            reused.uses.to_vec(),
+                            reused.dependencies.clone(),
+                        ))
+                    }),
+                _ => None,
+            };
+            if let Some((lowered, kept_charges, kept_reads, mut kept_uses, mut kept_dependencies)) =
+                reused
+            {
+                for &(items, bytes) in &kept_charges {
+                    imported
+                        .retain_checked(items, bytes)
+                        .map_err(|error| LoweringFailure::original(unit.source, error.into()))?;
+                }
+                charges.extend(kept_charges);
+                uses.append(&mut kept_uses);
+                dependencies.append(&mut kept_dependencies);
+                reads.extend(kept_reads);
                 if key.is_some() {
                     lowerings.push(lowered.clone());
                 }
                 assembly.place(unit, &mut counts, *body, lowered);
+                continue;
             }
+            let mut recording = kept::Recording {
+                inner: &mut *imported.allocation,
+                charges: Vec::new(),
+            };
+            let mut own_uses = Vec::new();
+            let mut own_dependencies = BTreeSet::new();
+            let mut own_reads = Vec::new();
+            let lowered = lower_body(
+                unit,
+                &counts,
+                *body,
+                &text,
+                Some(ImportedContext {
+                    native: imported.native,
+                    allocation: &mut recording,
+                    failure: &mut *imported.failure,
+                    source: unit.source,
+                    uses: &mut own_uses,
+                    dependencies: &mut own_dependencies,
+                    reads: &mut own_reads,
+                }),
+            )?;
+            let own_charges = recording.charges;
+            if let (Some((session, _)), Some(_)) = (session.as_mut(), &outline) {
+                session.keep_body(
+                    body_key,
+                    &lowered,
+                    &own_uses,
+                    &own_dependencies,
+                    kept::Outside::new(own_charges.clone(), own_reads.clone()),
+                );
+            }
+            charges.extend(own_charges);
+            uses.append(&mut own_uses);
+            dependencies.append(&mut own_dependencies);
+            reads.append(&mut own_reads);
+            if key.is_some() {
+                lowerings.push(lowered.clone());
+            }
+            assembly.place(unit, &mut counts, *body, lowered);
         }
         if let Some((session, _)) = session {
             session.keep(
@@ -562,7 +655,7 @@ fn lower_part(
                 &lowerings,
                 &uses,
                 &dependencies,
-                kept::Outside::new(recording.charges, reads),
+                kept::Outside::new(charges, reads),
             );
         }
         imported.uses.append(&mut uses);
@@ -582,6 +675,43 @@ fn lower_part(
         assembly.place(unit, &mut counts, *body, lowered);
     }
     Ok(())
+}
+
+/// The digest of `source`, the text of a part whose bodies are `bodies`,
+/// but for each body's text: what a body's lowering reads of its part
+/// beside its own text (`kept::Session::body_key`). Each body's text is
+/// left out whole, its line breaks among it, so a body that grows moves
+/// the bodies after it, whose places their keys write.
+#[cfg(feature = "rust-import")]
+fn outline(source: &str, bodies: &[Body<'_>]) -> [u8; 32] {
+    use sha2::Digest as _;
+    let mut spans = bodies.iter().filter_map(Body::span).collect::<Vec<_>>();
+    spans.sort_by_key(|span| span.start());
+    let mut digest = sha2::Sha256::new();
+    digest.update(b"rawr.lowering.outline/v1");
+    let mut line = 1_u16;
+    let mut column = 0_u16;
+    let mut spans = spans.into_iter().peekable();
+    let mut kept = String::with_capacity(source.len());
+    for character in source.chars() {
+        if character == '\n' {
+            line = line.saturating_add(1);
+            column = 0;
+        } else {
+            column = column.saturating_add(1);
+        }
+        let position = Position::new(line, column);
+        while spans.next_if(|span| span.end() <= position).is_some() {}
+        if spans
+            .peek()
+            .is_some_and(|span| span.start() <= position && position < span.end())
+        {
+            continue;
+        }
+        kept.push(character);
+    }
+    super::interface::framed(&mut digest, &kept);
+    digest.finalize().into()
 }
 
 /// Lower one body from `text`, its ops and patterns numbered after
