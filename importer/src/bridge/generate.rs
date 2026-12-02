@@ -30485,9 +30485,14 @@ fn concrete_type(ty: &convert::Type) -> Option<String> {
                 named.get_or_insert_with(|| krate.to_owned());
             });
             // Every program type the runner holds by its proxy is the one
-            // class (D1125.1), whatever its arguments.
-            let Some(named) = mirror else {
-                return Some(CLASS.to_owned());
+            // class (D1125.1), whatever its arguments. A mirror is its own
+            // type (#1249): one no native signature names is its alias at
+            // its script path (`render_mirror`), which implements the
+            // native traits the marked type does, as `&dyn Page` takes it.
+            let named = match (holder, mirror) {
+                (convert::Holder::Proxy, _) => return Some(CLASS.to_owned()),
+                (convert::Holder::Mirror, Some(named)) => named,
+                (convert::Holder::Mirror, None) => format!("crate::{path}"),
             };
             if arguments.is_empty() {
                 named
@@ -31395,6 +31400,27 @@ mod tests {
         let _ = super::runner_lock(
             b"version = 4\n\n[[package]]\nname = \"other\"\nversion = \"0.1.0\"\n",
             &[],
+        );
+    }
+
+    /// A marked type's mirror is its own type, never the class (#1249): one
+    /// no native signature names is its alias at its script path, which
+    /// implements the native traits the marked type does, so a `&BadgePage`
+    /// coerces to the `&dyn Page` a native function takes.
+    #[test]
+    fn a_mirror_no_native_signature_names_is_its_alias_not_the_class() {
+        use crate::classify::representability::convert::{Holder, Type};
+        let ty = Type::Borrowed {
+            mutable: false,
+            ty: Box::new(Type::Script {
+                path: "app::component::badge::BadgePage".into(),
+                arguments: Box::default(),
+                holder: Holder::Mirror,
+            }),
+        };
+        assert_eq!(
+            super::concrete_type(&ty).as_deref(),
+            Some("&crate::component::badge::BadgePage")
         );
     }
 
