@@ -68,6 +68,30 @@ impl<'a> Parser<'a> {
             );
             return Ok(self.operator_expr(source, ty, span(value.span.start(), end)));
         }
+        // `a.total_cmp(&b)`: IEEE 754's total order, which puts `-0.0`
+        // before `0.0` and each NaN at its sign's end.
+        if let (Ty::Float(_), "total_cmp") = (&number, member.as_str()) {
+            let (mut arguments, end) = self.parse_call_arguments("number method arguments")?;
+            let [argument] = arguments.as_mut_slice() else {
+                return Err(Error::argument_count(
+                    Callee::Method,
+                    crate::resolve::Qualified(&number.name(&self.models), &member).to_string(),
+                    1,
+                    arguments.len(),
+                    span(member_span.start(), end),
+                ));
+            };
+            let other = Ty::Reference {
+                mutable: false,
+                target: Box::new(number.clone()),
+            };
+            self.coerce_expr(&other, argument)?;
+            let source = self.prelude_op(
+                PreludeOp::FloatTotalCmp,
+                [value.rendered_source(), argument.rendered_source()],
+            );
+            return Ok(self.operator_expr(source, Ty::Ordering, span(value.span.start(), end)));
+        }
         if let Ty::Float(_) = number
             && let Some((_, function)) = FLOAT_BINARY_METHODS
                 .iter()

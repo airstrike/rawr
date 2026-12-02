@@ -12491,6 +12491,37 @@ fn language_vec_reserve_makes_room_capacity_reads_back() {
     assert_eq!(value, "10 1 31 31 [1, 2, 3]");
 }
 
+/// `f64::total_cmp` and `f32::total_cmp` order by IEEE 754's total order,
+/// through a borrowed receiver and as a sort's comparator: rustc prints
+/// `Less Greater Equal [NaN, -inf, -0.0, 0.0, 1.0, 3.0, NaN] Equal Less`.
+#[test]
+fn language_float_total_cmp_orders_every_value() {
+    let value = run_string(
+        r#"
+        pub fn run() -> String {
+            let (a, b) = (1.5f64, 2.5f64);
+            let borrowed = &a;
+            let mut v = vec![3.0f64, f64::NAN, -0.0, 0.0, -f64::NAN, 1.0, f64::NEG_INFINITY];
+            v.sort_by(|a, b| a.total_cmp(b));
+            format!(
+                "{:?} {:?} {:?} {:?} {:?} {:?}",
+                borrowed.total_cmp(&b),
+                b.total_cmp(&a),
+                a.total_cmp(&a),
+                v,
+                1.0f32.total_cmp(&1.0),
+                (-0.0f32).total_cmp(&0.0),
+            )
+        }
+        run()
+    "#,
+    );
+    assert_eq!(
+        value,
+        "Less Greater Equal [NaN, -inf, -0.0, 0.0, 1.0, 3.0, NaN] Equal Less"
+    );
+}
+
 #[test]
 fn language_circle_std_debug_specs_reach_each_leaf() {
     // A `{:?}` width, precision, sign or `x?` applies to each number

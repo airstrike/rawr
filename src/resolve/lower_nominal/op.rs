@@ -193,6 +193,9 @@ pub(super) enum PreludeOp {
     /// `a.partial_cmp(&b)` by the runtime values (`compare_value`): an
     /// `Option` of `Ordering`'s discriminant.
     Compare,
+    /// `a.total_cmp(&b)` of two floats: `Ordering`'s discriminant in IEEE
+    /// 754's total order.
+    FloatTotalCmp,
     /// The runtime type key of a value: a script type's id's number, by
     /// its key, a builtin's witness code (`builtin_type_key`), else `-1`.
     /// What a trait dispatcher selects the impl by.
@@ -519,6 +522,7 @@ impl PreludeOp {
             Self::FormatSpecDisplay => "format.spec-display",
             Self::FormatPart => "format.part",
             Self::Compare => "generic.partial-cmp",
+            Self::FloatTotalCmp => "float.total-cmp",
             Self::TypeIndex => "generic.type-index",
             Self::Discriminant => "enum.discriminant",
             Self::IntFromBool => "from.i64-bool",
@@ -766,6 +770,7 @@ impl PreludeOp {
             Self::ReverseInner => vec![TypeId::of::<std::cmp::Reverse<Dynamic>>()],
             Self::CowValue => vec![TypeId::of::<cow::Value>()],
             Self::IntFromBool | Self::FloatFromBool => vec![TypeId::of::<bool>()],
+            Self::FloatTotalCmp => vec![TypeId::of::<Dynamic>(); 2],
             Self::FloatFromInt => vec![TypeId::of::<crate::INT>()],
             Self::StringFromChar | Self::IntFromChar => vec![TypeId::of::<char>()],
             Self::CharFromByte => vec![TypeId::of::<crate::INT>()],
@@ -1104,6 +1109,17 @@ impl PreludeOp {
                     Some(ordering) => crate::option::some((ordering as crate::INT).into()),
                     None => crate::option::none(),
                 })
+            }
+            Self::FloatTotalCmp => {
+                // `&f64` operands, either of them a stored referent.
+                let float = |value: &Dynamic| {
+                    crate::Engine::stored_referent(value)
+                        .unwrap_or_else(|| value.clone())
+                        .as_float()
+                        .map_err(|_| invariant("a `total_cmp` operand is not a float"))
+                };
+                let ordering = float(args[0])?.total_cmp(&float(args[1])?);
+                return Ok((ordering as crate::INT).into());
             }
             Self::IntFromBool => {
                 return Ok(crate::INT::from(args[0].as_bool().unwrap_or(false)).into())
