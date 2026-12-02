@@ -568,6 +568,9 @@ mod tests {
         ));
     }
 
+    /// A construction checks its fields' own identity and schema
+    /// (D1151.1), so it doesn't walk into the cycle. A whole-value check
+    /// does, and rejects it without recursing forever.
     #[test]
     fn recursive_shared_value_cycles_are_rejected_without_recursing_forever() {
         let (model, definition, _) = struct_model("struct Loop { next: Box<Loop> }", "Loop");
@@ -582,15 +585,20 @@ mod tests {
         let cycle = shared.clone();
         shared.write_lock::<Struct>().unwrap().fields_mut()[0] = cycle;
 
-        let error = match model.prove_struct(
-            &identity,
-            definition.schema(),
-            vec![shared].into_boxed_slice(),
-        ) {
-            Ok(_) => panic!("recursive cycle unexpectedly produced a construction proof"),
-            Err(error) => error,
-        };
+        let proof = model
+            .prove_struct(
+                &identity,
+                definition.schema(),
+                vec![shared].into_boxed_slice(),
+            )
+            .expect("a construction checks only its field's own schema");
+        let value: Dynamic = Struct::construct(&model, &identity, definition.schema(), proof)
+            .expect("the proof is this model's")
+            .into();
 
+        let error = model
+            .validate_value(&value, &identity, definition.schema())
+            .expect_err("a whole-value check walks into the cycle");
         assert!(contains_cycle(&error));
     }
 
