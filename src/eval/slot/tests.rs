@@ -279,3 +279,34 @@ fn a_lent_or_moved_field_is_reached_by_its_locals_slot() {
         "{chosen:?}"
     );
 }
+
+/// A call's arguments stay on the slot stack while the call takes them:
+/// a captured local passed first by value, a receiver's method with
+/// arguments, and nested calls each get their own, in order.
+#[test]
+fn a_calls_arguments_are_taken_in_order_from_the_stack() {
+    let (value, chosen) = engines(
+        r#"
+        pub struct Acc { pub n: i64 }
+        impl Acc {
+            pub fn add(&mut self, a: i64, b: i64) -> i64 { self.n = self.n * 100 + a * 10 + b; self.n }
+        }
+        fn digits(a: i64, b: i64, c: i64) -> i64 { a * 100 + b * 10 + c }
+        pub fn run() -> i64 {
+            let x = 1;
+            let next = || x + 1;
+            let mut acc = Acc { n: 0 };
+            let first = digits(x, next(), digits(0, 0, 3));
+            let second = acc.add(digits(0, 0, 4), 5) + acc.add(6, x);
+            first * 1_000_000 + second
+        }
+        "#,
+    );
+    assert_eq!(value, 123 * 1_000_000 + 45 + 4561);
+    assert!(
+        chosen
+            .iter()
+            .any(|(name, choice)| name == "run" && choice.contains("slot")),
+        "{chosen:?}"
+    );
+}

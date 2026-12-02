@@ -616,26 +616,32 @@ impl Engine {
             loans,
             ..
         } = call;
+        // The arguments stay on the stack while the call takes them.
         let at = frame.values.len() - values;
         let mut loaned = None;
         let mut copy = Dynamic::UNIT;
-        let mut arg_values: FnArgsVec<Dynamic> = frame.values.drain(at..).collect();
-        let mut args: FnArgsVec<&mut Dynamic> = FnArgsVec::new();
-        let mut is_ref_mut = false;
+        let Frame {
+            scope,
+            this,
+            base,
+            values: stack,
+            ..
+        } = &mut *frame;
+        let mut by_ref: Option<&mut Dynamic> = None;
         match first {
             First::Value => {}
-            First::This => {
-                is_ref_mut = true;
-                args.push(frame.this.as_deref_mut().expect("a plain receiver"));
-            }
+            First::This => by_ref = Some(this.as_deref_mut().expect("a plain receiver")),
             First::Local(..) | First::Place(..) => {
                 let (target, held) = match first {
                     First::Local(slot) => {
-                        let local = frame.scope.get_mut_by_index(frame.base + slot);
+                        let local = scope.get_mut_by_index(*base + slot);
                         (Target::try_from(local)?, false)
                     }
                     First::Place(expr) => {
-                        let target = Self::place(frame, expr)?;
+                        let crate::ast::Expr::Variable(v, ..) = &**expr else {
+                            unreachable!("a variable");
+                        };
+                        let target = Self::search_place(scope, this.as_deref_mut(), &v.1, expr)?;
                         let held = crate::func::call::held_place(expr, &target);
                         (target, held)
                     }
@@ -643,19 +649,19 @@ impl Engine {
                 };
                 if held
                     || matches!(target, Target::SharedValue { .. })
-                        && !arg_values.iter().any(Dynamic::is_fnptr)
+                        && !stack[at..].iter().any(Dynamic::is_fnptr)
                 {
-                    is_ref_mut = true;
-                    args.push(loaned.insert(target).as_mut());
+                    by_ref = Some(loaned.insert(target).as_mut());
                 } else if target.is_shared() || target.is_temp_value() {
-                    arg_values.insert(0, target.take_or_clone().flatten());
+                    stack.insert(at, target.take_or_clone().flatten());
                 } else {
-                    is_ref_mut = true;
-                    args.push(target.take_ref().expect("a plain local"));
+                    by_ref = Some(target.take_ref().expect("a plain local"));
                 }
             }
         }
-        args.extend(arg_values.iter_mut());
+        let is_ref_mut = by_ref.is_some();
+        let mut args: FnArgsVec<&mut Dynamic> =
+            by_ref.into_iter().chain(stack[at..].iter_mut()).collect();
         // A script function the site resolved to is entered directly, its
         // first argument a copy where it is passed by reference, as
         // `exec_fn_call` passes it.
@@ -703,6 +709,7 @@ impl Engine {
         };
         drop(args);
         drop(loaned);
+        frame.values.truncate(at);
         Self::end_slot_loans(frame, loans, &expr.args);
         result
     }
@@ -805,13 +812,20 @@ impl Engine {
             loans,
             ..
         } = method;
+        // The arguments stay on the stack while the call takes them.
         let at = frame.values.len() - call.args.len();
-        let mut call_args: FnArgsVec<Dynamic> = frame.values.drain(at..).collect();
+        let Frame {
+            scope,
+            this,
+            base,
+            values: stack,
+            ..
+        } = &mut *frame;
+        let call_args = &mut stack[at..];
         let mut target = match root {
-            Root::Local(slot) => Target::try_from(frame.scope.get_mut_by_index(frame.base + slot))?,
+            Root::Local(slot) => Target::try_from(scope.get_mut_by_index(*base + slot))?,
             Root::This => {
-                let this = frame
-                    .this
+                let this = this
                     .as_deref_mut()
                     .ok_or(ERR::ErrorUnboundThis(*this_pos))?;
                 Target::try_from(this)?
@@ -890,7 +904,7 @@ impl Engine {
                     call.hashes,
                     Some(&call.site),
                     &mut target,
-                    &mut call_args,
+                    call_args,
                     first_pos,
                     *pos,
                 )
@@ -898,6 +912,7 @@ impl Engine {
             }
         };
         drop(target);
+        frame.values.truncate(at);
         Self::end_slot_loans(frame, loans, &call.args);
         result
     }
