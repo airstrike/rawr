@@ -235,9 +235,14 @@ impl Graph {
             // A glob is the program's path its module's own resolves to:
             // `use backend_dispatch::*;` is the child the module declares,
             // and `use super::*;` its parent (`crate_source_seed`).
+            // A glob of a crate's root, as a module of a path crate behind
+            // another ends with (`pub use __rawr_source_rawr_reload::*;`),
+            // is a declared crate's path too.
+            let globbed =
+                |path: &[&str]| path.first().is_some_and(|first| self.rust_declares(first));
             let globs = demand.globs.iter().filter_map(|glob| {
                 let written = glob.split("::").collect::<Vec<_>>();
-                if declared(&written) {
+                if globbed(&written) {
                     return Some(glob.clone());
                 }
                 let written = written.into_iter().map(str::to_owned).collect::<Vec<_>>();
@@ -251,8 +256,11 @@ impl Graph {
             for glob in globs {
                 // The glob's module itself, which rustc resolves the glob
                 // to though no name below it is used, as a module whose
-                // every binding was refused (D1120.4).
-                paths.push(Demanded::new(glob.clone(), Level::Headers));
+                // every binding was refused (D1120.4). A crate's root is
+                // reached through the names below it, never whole.
+                if glob.contains("::") {
+                    paths.push(Demanded::new(glob.clone(), Level::Headers));
+                }
                 paths.extend(
                     demand
                         .names
