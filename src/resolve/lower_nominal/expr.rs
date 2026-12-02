@@ -1953,8 +1953,15 @@ impl<'a> Parser<'a> {
             };
             // `dec!(1.5)` after `use rust_decimal_macros::dec;`: rustc's
             // expansion of the macro the name is bound to (#2149).
+            // `row![..]` after `use iced::widget::row;`, which binds the
+            // module `row`: rustc's import binds every namespace the name
+            // has, so the call is the crate's macro `row!`, which the
+            // retained facades hold no item of, and rustc expands it.
             #[cfg(feature = "rust-import")]
-            if binding.target == item::Import::CrateMacro {
+            if binding.target == item::Import::CrateMacro
+                || matches!(binding.target, item::Import::Module)
+                    && self.crate_macro(&binding.qualified)
+            {
                 return self.expand_crate_macro(&binding.qualified, name_span);
             }
             let (item::Import::Item {
