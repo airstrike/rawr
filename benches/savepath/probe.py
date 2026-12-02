@@ -25,10 +25,12 @@ Each save reports, from the moment the file is written:
   event came: the time the screenshot after that click returned. iced
   builds its view again only after a message (D1152.6), so the click is
   what shows the edit until iced's reload hook lands.
+- `changed`, whether the edited region drew anew: the window below the
+  button, which every edit changes and the click's new count never does.
 All times are seconds, unverified until the root takes them on a quiet
 machine with a release build.
 """
-import base64, hashlib, json, os, re, shutil, subprocess, sys, time
+import base64, hashlib, json, os, re, shutil, struct, subprocess, sys, time, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -38,8 +40,10 @@ EDITS = [
     (".padding(30)", ".padding(20)"),
     ('text("framed again")', 'text("framed")'),
 ]
-# The button is the column's first widget, so no edit moves it.
+# The button is the column's first widget, so no edit moves it. Every
+# edit is below it, from EDITED down, in the window's points.
 BUTTON = (14, 44)
+EDITED = 64
 
 project, out = sys.argv[1], sys.argv[2]
 saves = int(sys.argv[3]) if len(sys.argv) > 3 else len(EDITS)
@@ -91,14 +95,39 @@ def call(tool, **arguments):
     return reply, text
 
 
+def region(data, top):
+    """The digest of an 8-bit, non-interlaced PNG's rows from `top` down,
+    each still filtered: a filtered row is its encoder's function of its
+    pixels and the row above's, so two screenshots by the same encoder
+    give the same digest exactly when the region and the row above it
+    are the same."""
+    width, height, depth, kind = struct.unpack(">IIBB", data[16:26])
+    if depth != 8:
+        raise SystemExit(f"a screenshot of depth {depth}")
+    stride = width * {0: 1, 2: 3, 4: 2, 6: 4}[kind] + 1
+    packed, at = b"", 8
+    for _ in range(len(data)):
+        if at >= len(data):
+            break
+        length, chunk = struct.unpack(">I4s", data[at:at + 8])
+        if chunk == b"IDAT":
+            packed += data[at + 8:at + 8 + length]
+        at += 12 + length
+    return hashlib.sha256(zlib.decompress(packed)[min(top, height) * stride:]).hexdigest()
+
+
 def shot(name):
-    reply, _ = call("screenshot")
+    """The digest of the screenshot's edited region, below the button."""
+    reply, text = call("screenshot")
+    points = re.search(r"([\d.]+) × ([\d.]+) points", text)
     for item in reply.get("result", {}).get("content", []):
         if item.get("type") == "image":
             data = base64.b64decode(item["data"])
             with open(f"{out}/{name}.png", "wb") as file:
                 file.write(data)
-            return hashlib.sha256(data).hexdigest()
+            width = struct.unpack(">I", data[16:20])[0]
+            scale = width / float(points.group(1)) if points else 1.0
+            return region(data, int(EDITED * scale))
     return None
 
 
