@@ -353,3 +353,18 @@ fn many_parameters_bind_in_order_and_can_change() {
     );
     assert_eq!(value, 1_234_567_890);
 }
+
+/// Each frame keeps its own operands while the calls its arguments make
+/// run, recursion included.
+#[test]
+fn operands_survive_the_calls_between_them() {
+    let (value, _) = engines(
+        r#"
+        fn pair(a: i64, b: i64) -> i64 { a * 100 + b }
+        fn depth(n: i64) -> i64 { if n == 0 { 0 } else { pair(n, depth(n - 1) % 100) % 10000 } }
+        pub fn run() -> i64 { pair(depth(3), pair(depth(2), 7)) }
+        "#,
+    );
+    let depth = |n: i64| (1..=n).fold(0, |acc, n| (n * 100 + acc % 100) % 10000);
+    assert_eq!(value, depth(3) * 100 + depth(2) * 100 + 7);
+}

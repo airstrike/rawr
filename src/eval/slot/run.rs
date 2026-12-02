@@ -32,9 +32,60 @@ struct Frame<'f, 's, 't> {
     this: Option<&'t mut Dynamic>,
     /// Where the function's first parameter is in the scope.
     base: usize,
-    values: SmallVec<[Dynamic; 16]>,
+    values: Operands,
     iterations: SmallVec<[Iteration; 2]>,
     blocks: SmallVec<[Saved; 8]>,
+}
+
+/// How many ended frames' operand stacks a thread keeps.
+const KEPT_OPERANDS: usize = 64;
+
+std::thread_local! {
+    static KEPT: std::cell::RefCell<Vec<Vec<Dynamic>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A frame's operand stack: one an ended frame left on this thread, or a
+/// new one, given back empty when the frame ends. A push or a pop is then
+/// a plain vector's, and a call allocates no stack of its own.
+struct Operands(Vec<Dynamic>);
+
+impl Operands {
+    fn take() -> Self {
+        let kept = KEPT
+            .try_with(|kept| kept.try_borrow_mut().ok()?.pop())
+            .ok()
+            .flatten();
+        Self(kept.unwrap_or_else(|| Vec::with_capacity(16)))
+    }
+}
+
+impl std::ops::Deref for Operands {
+    type Target = Vec<Dynamic>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Operands {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for Operands {
+    fn drop(&mut self) {
+        let mut values = std::mem::take(&mut self.0);
+        values.clear();
+        let _ = KEPT.try_with(|kept| {
+            if let Ok(mut kept) = kept.try_borrow_mut()
+                && kept.len() < KEPT_OPERANDS
+            {
+                kept.push(values);
+            }
+        });
+    }
 }
 
 /// A running `for` loop.
@@ -96,7 +147,7 @@ impl Engine {
             scope,
             this: this_ptr,
             base,
-            values: SmallVec::new(),
+            values: Operands::take(),
             iterations: SmallVec::new(),
             blocks: SmallVec::new(),
         };
