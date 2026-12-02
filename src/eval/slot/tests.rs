@@ -310,3 +310,30 @@ fn a_calls_arguments_are_taken_in_order_from_the_stack() {
         "{chosen:?}"
     );
 }
+
+/// A field read through a copy's shared fields gives the field, and a
+/// later write to one copy leaves the other as it was.
+#[test]
+fn reading_a_field_of_a_copy_leaves_both_copies_whole() {
+    let (value, _) = engines(
+        r#"
+        #[derive(Clone, Copy)]
+        pub struct Size { pub width: i64, pub height: i64 }
+        #[derive(Clone, Copy)]
+        pub struct Limits { pub min: Size, pub max: Size }
+        impl Limits {
+            pub fn span(&self) -> i64 { self.max.width - self.min.width }
+        }
+        pub fn run() -> i64 {
+            let limits = Limits { min: Size { width: 1, height: 2 }, max: Size { width: 10, height: 20 } };
+            let mut copy = limits;
+            let read = copy.max.height + limits.min.height;
+            copy.max.width = 50;
+            let mut whole = copy.max;
+            whole.height = 7;
+            read * 10000 + limits.span() * 100 + copy.span() + copy.max.height + whole.height * 1000
+        }
+        "#,
+    );
+    assert_eq!(value, 22 * 10000 + 9 * 100 + 49 + 20 + 7 * 1000);
+}

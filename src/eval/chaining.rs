@@ -1320,6 +1320,18 @@ impl Engine {
                         if let Some(place) = crate::place::get(obj) {
                             return place.element(idx_val).map(|value| (value, false));
                         }
+                        // A struct's field is read through the fields its
+                        // copies share, so reading it copies none of them.
+                        if let Union::Struct(value, ..) = &obj.0
+                            && let Some(field) = idx_val
+                                .as_int()
+                                .ok()
+                                .and_then(|index| usize::try_from(index).ok())
+                                .and_then(|slot| value.fields().get(slot))
+                        {
+                            self.track_operation(global, Position::NONE)?;
+                            return Ok((field.clone(), false));
+                        }
                         self.get_indexed_mut(
                             global, caches, new_scope, this_ptr, obj, idx_val, pos, op_pos, false,
                             true,

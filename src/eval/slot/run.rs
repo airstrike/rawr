@@ -997,21 +997,37 @@ impl Engine {
         let Some(mut place) = root else {
             return Ok(Reached::Walk(new_val));
         };
+        let Some((value, op)) = new_val else {
+            // A read changes nothing, so it reaches the field through each
+            // struct's shared fields: a struct whose fields another copy
+            // shares is not copied to be read.
+            let mut place: &Dynamic = place;
+            for &slot in &fields.slots {
+                let Union::Struct(value, ..) = &place.0 else {
+                    return Ok(Reached::Walk(None));
+                };
+                let Some(field) = value.fields().get(slot) else {
+                    return Ok(Reached::Walk(None));
+                };
+                place = field;
+            }
+            if place.is_shared() {
+                return Ok(Reached::Walk(None));
+            }
+            return Ok(Reached::Done(Some(place.clone())));
+        };
         for &slot in &fields.slots {
-            let Union::Struct(value, ..) = &mut place.0 else {
-                return Ok(Reached::Walk(new_val));
+            let Union::Struct(changed, ..) = &mut place.0 else {
+                return Ok(Reached::Walk(Some((value, op))));
             };
-            let Some(field) = value.fields_mut().get_mut(slot) else {
-                return Ok(Reached::Walk(new_val));
+            let Some(field) = changed.fields_mut().get_mut(slot) else {
+                return Ok(Reached::Walk(Some((value, op))));
             };
             place = field;
         }
         if place.is_shared() {
-            return Ok(Reached::Walk(new_val));
+            return Ok(Reached::Walk(Some((value, op))));
         }
-        let Some((value, op)) = new_val else {
-            return Ok(Reached::Done(Some(place.clone())));
-        };
         let (crate::ast::Expr::Index(x, ..) | crate::ast::Expr::Dot(x, ..)) = expr else {
             unreachable!("a chain");
         };
