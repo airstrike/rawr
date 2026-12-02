@@ -195,11 +195,13 @@ impl Output {
 }
 
 /// Whether `error` is an unresolved `use` of a path into a crate the
-/// package declares, at which the retained facades hold nothing, as `use
+/// package declares, at which the retained facades hold no item, as `use
 /// iced::widget::container` that a save adds back after the running build
 /// was prepared without it: the build's miss, which preparation answers,
 /// wherever the use is reported, as in a crate macro's expansion that
-/// names the imported name.
+/// names the imported name. The facades may hold a module of the name, as
+/// iced's `container` module, whose `Style` the build holds, beside the
+/// function `container` it doesn't.
 fn unheld_import(
     native: &resolve::native::Capture,
     host: &host::Registry,
@@ -207,7 +209,12 @@ fn unheld_import(
     error: &resolve::Error,
 ) -> bool {
     match error {
-        resolve::Error::UnknownImport { path, .. } => native.at(source).missing_binding(host, path),
+        resolve::Error::UnknownImport { path, .. } => {
+            let site = native.at(source);
+            site.missing_binding(host, path)
+                || site.declared_binding(path)
+                    && matches!(host.entry(path), Some(host::Entry::Module))
+        }
         resolve::Error::UnknownImports { imports } => imports
             .iter()
             .any(|import| unheld_import(native, host, source, import)),

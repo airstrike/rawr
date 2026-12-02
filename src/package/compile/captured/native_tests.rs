@@ -263,6 +263,13 @@ fn an_unheld_crate_import_reported_anywhere_requests_preparation() {
         source,
         &import("native::new_function")
     ));
+    // A module of the name is all the facades hold there.
+    assert!(super::unheld_import(
+        &native,
+        &engine.host_registry,
+        source,
+        &import("native::panel")
+    ));
     assert!(!super::unheld_import(
         &native,
         &engine.host_registry,

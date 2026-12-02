@@ -64,7 +64,8 @@ pub(crate) fn compiler() -> Engine {
     engine
 }
 
-/// The `native` crate's facade: its imported `fn echo<T>(value: T) -> T`.
+/// The `native` crate's facade: its imported `fn echo<T>(value: T) -> T`
+/// and its module `panel`.
 pub(crate) fn native_facade() -> host::facade::Definition {
     let mut native =
         host::facade::Builder::new("native", host::facade::Abi::new(1).unwrap()).unwrap();
@@ -81,6 +82,7 @@ pub(crate) fn native_facade() -> host::facade::Definition {
                 }),
         )
         .unwrap();
+    native.module("panel").unwrap();
     native.finish().unwrap()
 }
 
