@@ -6,6 +6,7 @@ mod eval_context;
 mod expr;
 mod global_state;
 pub(crate) mod machine;
+pub(crate) mod site;
 pub(crate) mod stack;
 mod stmt;
 mod target;
@@ -27,6 +28,7 @@ pub use debugger::{
 #[cfg(feature = "debugging")]
 pub(crate) use debugger::{Chained, FrameBindings, Held};
 pub use eval_context::{EvalContext, EvalContextFrameGuard};
+pub(crate) use site::Site;
 
 pub use global_state::GlobalRuntimeState;
 pub use target::calc_offset_len;

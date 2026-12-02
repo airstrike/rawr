@@ -147,7 +147,7 @@ impl Engine {
         let args = &mut [target, idx];
 
         self.exec_native_fn_call(
-            global, caches, FN_IDX_GET, None, hash, args, true, false, false, pos,
+            global, caches, FN_IDX_GET, None, hash, None, args, true, false, false, pos,
         )
         .map(|(r, ..)| r)
     }
@@ -170,7 +170,7 @@ impl Engine {
         let args = &mut [target, idx, new_val];
 
         self.exec_native_fn_call(
-            global, caches, FN_IDX_SET, None, hash, args, is_ref_mut, false, false, pos,
+            global, caches, FN_IDX_SET, None, hash, None, args, is_ref_mut, false, false, pos,
         )
     }
 
@@ -1318,7 +1318,11 @@ impl Engine {
                         defer! { global if Some(reset) => move |g| g.debugger_mut().reset_status(reset) }
 
                         let crate::ast::FnCallExpr {
-                            name, hashes, args, ..
+                            name,
+                            hashes,
+                            args,
+                            site,
+                            ..
                         } = &**x;
 
                         // Truncate the index values upon exit
@@ -1336,7 +1340,15 @@ impl Engine {
                             target,
                         );
                         let result = self.make_method_call(
-                            global, caches, name, *hashes, target, call_args, arg1_pos, *pos,
+                            global,
+                            caches,
+                            name,
+                            *hashes,
+                            Some(site),
+                            target,
+                            call_args,
+                            arg1_pos,
+                            *pos,
                         );
                         #[cfg(feature = "debugging")]
                         self.unlend_bindings(global);
@@ -1418,8 +1430,8 @@ impl Engine {
 
                             let (mut orig_val, ..) = self
                                 .exec_native_fn_call(
-                                    global, caches, getter, None, *hash_get, args, is_ref_mut,
-                                    false, false, *pos,
+                                    global, caches, getter, None, *hash_get, None, args,
+                                    is_ref_mut, false, false, *pos,
                                 )
                                 .or_else(|err| match *err {
                                     // Try an indexer if property does not exist
@@ -1454,7 +1466,7 @@ impl Engine {
                         let args = &mut [target.as_mut(), &mut new_val];
 
                         self.exec_native_fn_call(
-                            global, caches, setter, None, *hash_set, args, is_ref_mut, false,
+                            global, caches, setter, None, *hash_set, None, args, is_ref_mut, false,
                             false, *pos,
                         )
                         .or_else(|err| match *err {
@@ -1483,7 +1495,7 @@ impl Engine {
                         let args = &mut [target.as_mut()];
 
                         self.exec_native_fn_call(
-                            global, caches, getter, None, *hash_get, args, is_ref_mut, false,
+                            global, caches, getter, None, *hash_get, None, args, is_ref_mut, false,
                             false, *pos,
                         )
                         .map_or_else(
@@ -1558,7 +1570,11 @@ impl Engine {
                                 defer! { global if Some(reset) => move |g| g.debugger_mut().reset_status(reset) }
 
                                 let crate::ast::FnCallExpr {
-                                    name, hashes, args, ..
+                                    name,
+                                    hashes,
+                                    args,
+                                    site,
+                                    ..
                                 } = &**x;
 
                                 // Truncate the index values upon exit
@@ -1570,7 +1586,15 @@ impl Engine {
                                 #[cfg(feature = "debugging")]
                                 self.lend_chain_call(global, lent, s.as_deref_mut(), _tp, target);
                                 let result = self.make_method_call(
-                                    global, caches, name, *hashes, target, call_args, arg1_pos, pos,
+                                    global,
+                                    caches,
+                                    name,
+                                    *hashes,
+                                    Some(site),
+                                    target,
+                                    call_args,
+                                    arg1_pos,
+                                    pos,
                                 );
                                 #[cfg(feature = "debugging")]
                                 self.unlend_bindings(global);
@@ -1604,8 +1628,8 @@ impl Engine {
                                 // Assume getters are always pure
                                 let (mut val, ..) = self
                                     .exec_native_fn_call(
-                                        global, caches, getter, None, *hash_get, args, is_ref_mut,
-                                        false, false, pos,
+                                        global, caches, getter, None, *hash_get, None, args,
+                                        is_ref_mut, false, false, pos,
                                     )
                                     .or_else(|err| match *err {
                                         // Try an indexer if property does not exist
@@ -1641,7 +1665,7 @@ impl Engine {
                                     // The return value is thrown away and not used.
                                     let _ = self
                                         .exec_native_fn_call(
-                                            global, caches, setter, None, *hash_set, args,
+                                            global, caches, setter, None, *hash_set, None, args,
                                             is_ref_mut, false, false, pos,
                                         )
                                         .or_else(|err| match *err {
@@ -1689,7 +1713,11 @@ impl Engine {
                                     defer! { global if Some(reset) => move |g| g.debugger_mut().reset_status(reset) }
 
                                     let crate::ast::FnCallExpr {
-                                        name, hashes, args, ..
+                                        name,
+                                        hashes,
+                                        args,
+                                        site,
+                                        ..
                                     } = &**f;
 
                                     // Truncate the index values upon exit
@@ -1707,7 +1735,15 @@ impl Engine {
                                         target,
                                     );
                                     let result = self.make_method_call(
-                                        global, caches, name, *hashes, target, call_args, pos1, pos,
+                                        global,
+                                        caches,
+                                        name,
+                                        *hashes,
+                                        Some(site),
+                                        target,
+                                        call_args,
+                                        pos1,
+                                        pos,
                                     );
                                     #[cfg(feature = "debugging")]
                                     self.unlend_bindings(global);

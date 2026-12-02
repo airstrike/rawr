@@ -278,6 +278,7 @@ impl Engine {
             Some(&lhs),
             &[rhs],
             FnCallHashes::from_native_only(calc_fn_hash(None, op, 2)),
+            None,
             false,
             Position::NONE,
         )?
@@ -359,6 +360,7 @@ impl Engine {
             name,
             op_token.as_ref(),
             hashes,
+            None,
             args,
             is_ref_mut,
             is_method_call,

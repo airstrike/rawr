@@ -135,6 +135,7 @@ impl<'a> OptimizerState<'a> {
                 fn_name,
                 op_token,
                 calc_fn_hash(None, fn_name, arg_values.len()),
+                None,
                 &mut arg_values.iter_mut().collect::<FnArgsVec<_>>(),
                 false,
                 false,

@@ -144,6 +144,8 @@ pub struct FnCallExpr {
     pub capture_parent_scope: bool,
     /// Is this function call a native operator?
     pub op_token: Option<Token>,
+    /// What the call resolved to where it last ran (`eval::site`).
+    pub(crate) site: crate::eval::Site,
 }
 
 impl fmt::Debug for FnCallExpr {

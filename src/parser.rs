@@ -762,6 +762,7 @@ impl Engine {
                     name: self.get_interned_string(id),
                     capture_parent_scope,
                     op_token: None,
+                    site: crate::eval::Site::default(),
                     namespace,
                     hashes,
                     args,
@@ -819,6 +820,7 @@ impl Engine {
                         name: self.get_interned_string(id),
                         capture_parent_scope,
                         op_token: None,
+                        site: crate::eval::Site::default(),
                         namespace,
                         hashes,
                         args,
@@ -1954,6 +1956,7 @@ impl Engine {
                         hashes: FnCallHashes::from_native_only(calc_fn_hash(None, "-", 1)),
                         args: IntoIterator::into_iter([expr]).collect(),
                         op_token: Some(token),
+                        site: crate::eval::Site::default(),
                         capture_parent_scope: false,
                     }
                     .into_fn_call_expr(pos)),
@@ -1975,6 +1978,7 @@ impl Engine {
                         hashes: FnCallHashes::from_native_only(calc_fn_hash(None, "+", 1)),
                         args: IntoIterator::into_iter([expr]).collect(),
                         op_token: Some(token),
+                        site: crate::eval::Site::default(),
                         capture_parent_scope: false,
                     }
                     .into_fn_call_expr(pos)),
@@ -1994,6 +1998,7 @@ impl Engine {
                         IntoIterator::into_iter([expr]).collect()
                     },
                     op_token: Some(token),
+                    site: crate::eval::Site::default(),
                     capture_parent_scope: false,
                 }
                 .into_fn_call_expr(pos))
@@ -2332,6 +2337,7 @@ impl Engine {
                 hashes: FnCallHashes::from_native_only(hash),
                 args: IntoIterator::into_iter([root, rhs]).collect(),
                 op_token: native_only.then(|| op_token.clone()),
+                site: crate::eval::Site::default(),
                 capture_parent_scope: false,
             };
 
@@ -3207,6 +3213,7 @@ impl Engine {
             )),
             args,
             op_token: None,
+            site: crate::eval::Site::default(),
             capture_parent_scope: false,
         }
         .into_fn_call_expr(pos);

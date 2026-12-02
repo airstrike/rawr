@@ -6,7 +6,7 @@ use crate::ast::{Expr, FnCallExpr, FnCallHashes};
 use crate::engine::{KEYWORD_FN_PTR_CALL, KEYWORD_FN_PTR_CURRY};
 #[cfg(feature = "internals")]
 use crate::eval::EvalContext;
-use crate::eval::{Caches, FnResolutionCacheEntry, GlobalRuntimeState};
+use crate::eval::{site, Caches, FnResolutionCacheEntry, GlobalRuntimeState, Site};
 use crate::tokenizer::{is_valid_function_name, Token};
 use crate::types::{dynamic::Union, fn_ptr::FnPtrType};
 use crate::{
@@ -321,6 +321,7 @@ impl Engine {
         name: &str,
         op_token: Option<&Token>,
         hash: u64,
+        site: Option<&Site>,
         args: &mut FnCallArgs,
         is_ref_mut: bool,
         by_value: bool,
@@ -329,10 +330,39 @@ impl Engine {
     ) -> RawrResultOf<(Dynamic, bool)> {
         self.track_operation(global, pos)?;
 
-        // Check if function access already in the cache
+        // What the call's site resolved to for arguments of these types in
+        // this generation, or the evaluation's cache.
         let local_entry = &mut None;
-        let a = Some(&mut *args);
-        let func = self.resolve_fn(global, caches, local_entry, op_token, hash, a, true);
+        let kept;
+        let func = match site {
+            Some(site) => {
+                let types = args
+                    .iter()
+                    .map(|arg| arg.type_id())
+                    .collect::<FnArgsVec<_>>();
+                let seen = site::Seen {
+                    engine: self,
+                    lib: &global.lib,
+                    imports: global.num_imports(),
+                };
+                kept = match site.native(seen, &types) {
+                    Some(entry) => entry,
+                    None => {
+                        let a = Some(&mut *args);
+                        let resolved = self
+                            .resolve_fn(global, caches, local_entry, op_token, hash, a, true)
+                            .cloned();
+                        site.keep_native(seen, types, resolved.clone());
+                        resolved
+                    }
+                };
+                kept.as_ref()
+            }
+            None => {
+                let a = Some(&mut *args);
+                self.resolve_fn(global, caches, local_entry, op_token, hash, a, true)
+            }
+        };
 
         if let Some(FnResolutionCacheEntry { func, source }) = func {
             debug_assert!(func.is_native());
@@ -541,6 +571,7 @@ impl Engine {
         fn_name: &str,
         op_token: Option<&Token>,
         hashes: FnCallHashes,
+        site: Option<&Site>,
         args: &mut FnCallArgs,
         is_ref_mut: bool,
         _is_method_call: bool,
@@ -561,21 +592,53 @@ impl Engine {
         // Script-defined function call?
         if !hashes.is_native_only() {
             let hash = hashes.script();
-            let local_entry = &mut None;
-            let mut resolved = None;
+            // A method call resolves by its receiver's type.
+            let receiver = (_is_method_call && !args.is_empty()).then(|| args[0].type_id());
+            let seen = site::Seen {
+                engine: self,
+                lib: &global.lib,
+                imports: global.num_imports(),
+            };
+            let resolved = match site.and_then(|site| site.script(seen, receiver)) {
+                Some(entry) => entry,
+                None => {
+                    let local_entry = &mut None;
+                    let mut resolved = None;
 
-            if _is_method_call && !args.is_empty() {
-                let typed_hash =
-                    crate::calc_typed_method_hash(hash, self.map_type_name(args[0].type_name()));
-                resolved =
-                    self.resolve_fn(global, caches, local_entry, None, typed_hash, None, false);
-            }
+                    if _is_method_call && !args.is_empty() {
+                        let typed_hash = crate::calc_typed_method_hash(
+                            hash,
+                            self.map_type_name(args[0].type_name()),
+                        );
+                        resolved = self.resolve_fn(
+                            global,
+                            caches,
+                            local_entry,
+                            None,
+                            typed_hash,
+                            None,
+                            false,
+                        );
+                    }
 
-            if resolved.is_none() {
-                resolved = self.resolve_fn(global, caches, local_entry, None, hash, None, false);
-            }
+                    if resolved.is_none() {
+                        resolved =
+                            self.resolve_fn(global, caches, local_entry, None, hash, None, false);
+                    }
+                    let resolved = resolved.cloned();
+                    if let Some(site) = site {
+                        let seen = site::Seen {
+                            engine: self,
+                            lib: &global.lib,
+                            imports: global.num_imports(),
+                        };
+                        site.keep_script(seen, receiver, resolved.clone());
+                    }
+                    resolved
+                }
+            };
 
-            if let Some(FnResolutionCacheEntry { func, source }) = resolved.cloned() {
+            if let Some(FnResolutionCacheEntry { func, source }) = resolved {
                 let RawrFunc::Script { fn_def, env } = func else {
                     unreachable!("Script function expected");
                 };
@@ -634,6 +697,7 @@ impl Engine {
             fn_name,
             op_token,
             hash,
+            site,
             args,
             is_ref_mut,
             !_is_method_call,
@@ -703,11 +767,13 @@ impl Engine {
         caches: &mut Caches,
         fn_name: &str,
         mut hash: FnCallHashes,
+        site: Option<&Site>,
         target: &mut crate::eval::Target,
         call_args: &mut [Dynamic],
         first_arg_pos: Position,
         pos: Position,
     ) -> RawrResultOf<(Dynamic, bool)> {
+        let named = hash;
         let (result, updated) = match fn_name {
             // Handle fn_ptr.call(...)
             KEYWORD_FN_PTR_CALL if target.as_ref().is_fnptr() => {
@@ -762,8 +828,8 @@ impl Engine {
 
                         // Map it to name(args) in function-call style
                         self.exec_fn_call(
-                            global, caches, None, fn_name, None, new_hash, &mut args, false, false,
-                            pos,
+                            global, caches, None, fn_name, None, new_hash, None, &mut args, false,
+                            false, pos,
                         )
                     }
                 }
@@ -859,8 +925,8 @@ impl Engine {
 
                         // Map it to name(args) in function-call style
                         self.exec_fn_call(
-                            global, caches, None, &name, None, new_hash, args, is_ref_mut, true,
-                            pos,
+                            global, caches, None, &name, None, new_hash, None, args, is_ref_mut,
+                            true, pos,
                         )
                     }
                 }
@@ -963,8 +1029,11 @@ impl Engine {
                             .chain(call_args.iter_mut())
                             .collect::<FnArgsVec<_>>();
 
+                        // A function a map's `Fn` names is another than the call's.
+                        let site = site.filter(|_| hash == named);
                         self.exec_fn_call(
-                            global, caches, None, fn_name, None, hash, args, is_ref_mut, true, pos,
+                            global, caches, None, fn_name, None, hash, site, args, is_ref_mut,
+                            true, pos,
                         )
                     }
                     _ => unreachable!(),
@@ -992,9 +1061,11 @@ impl Engine {
         first_arg: Option<&Expr>,
         args_expr: &[Expr],
         hashes: FnCallHashes,
+        site: Option<&Site>,
         capture_scope: bool,
         pos: Position,
     ) -> RawrResult {
+        let named = hashes;
         let mut first_arg = first_arg;
         let mut args_expr = args_expr;
         let mut num_args = usize::from(first_arg.is_some()) + args_expr.len();
@@ -1384,11 +1455,13 @@ impl Engine {
                 None,
             );
             let scope = Some(scope);
+            // A call `call` or `curry` redirected names another function.
+            let site = site.filter(|_| hashes == named);
 
             let result = self
                 .exec_fn_call(
-                    global, caches, scope, fn_name, op_token, hashes, &mut args, is_ref_mut, false,
-                    pos,
+                    global, caches, scope, fn_name, op_token, hashes, site, &mut args, is_ref_mut,
+                    false, pos,
                 )
                 .map(|(v, ..)| v);
             #[cfg(feature = "debugging")]
@@ -1536,9 +1609,11 @@ impl Engine {
 
         #[cfg(feature = "debugging")]
         self.lend_bindings(global, lent.0, lent.1, lent.2);
+        let site = site.filter(|_| hashes == named);
         let result = self
             .exec_fn_call(
-                global, caches, None, fn_name, op_token, hashes, &mut args, is_ref_mut, false, pos,
+                global, caches, None, fn_name, op_token, hashes, site, &mut args, is_ref_mut,
+                false, pos,
             )
             .map(|(v, ..)| v);
         #[cfg(feature = "debugging")]
@@ -1956,7 +2031,8 @@ impl Engine {
                 );
                 let result = self
                     .exec_fn_call(
-                        global, caches, None, name, op_token, *hashes, operand, false, false, pos,
+                        global, caches, None, name, op_token, *hashes, None, operand, false, false,
+                        pos,
                     )
                     .map(|(v, ..)| v);
                 #[cfg(feature = "debugging")]
@@ -2012,6 +2088,7 @@ impl Engine {
                     name,
                     Some(op_token),
                     *hashes,
+                    Some(&expr.site),
                     operands,
                     false,
                     false,
@@ -2039,8 +2116,18 @@ impl Engine {
         );
 
         self.make_function_call(
-            global, caches, scope, this_ptr, name, op_token, first_arg, rest_args, *hashes,
-            *capture, pos,
+            global,
+            caches,
+            scope,
+            this_ptr,
+            name,
+            op_token,
+            first_arg,
+            rest_args,
+            *hashes,
+            Some(&expr.site),
+            *capture,
+            pos,
         )
     }
 }
