@@ -100,9 +100,9 @@ pub enum Union {
     TimeStamp(Box<Instant>, Tag, AccessMode),
 
     /// A first-class Rawr struct value.
-    Struct(Box<nominal::Struct>, Tag, AccessMode),
+    Struct(nominal::Struct, Tag, AccessMode),
     /// A first-class Rawr enum value.
-    Enum(Box<nominal::Enum>, Tag, AccessMode),
+    Enum(nominal::Enum, Tag, AccessMode),
 
     /// Any type as a trait object.
     ///
@@ -1414,13 +1414,13 @@ impl Dynamic {
         }
         if TypeId::of::<T>() == TypeId::of::<nominal::Struct>() {
             return match self.0 {
-                Union::Struct(value, ..) => Ok(reify! { *value => !!! T }),
+                Union::Struct(value, ..) => Ok(reify! { value => !!! T }),
                 _ => Err(self),
             };
         }
         if TypeId::of::<T>() == TypeId::of::<nominal::Enum>() {
             return match self.0 {
-                Union::Enum(value, ..) => Ok(reify! { *value => !!! T }),
+                Union::Enum(value, ..) => Ok(reify! { value => !!! T }),
                 _ => Err(self),
             };
         }
@@ -1731,13 +1731,13 @@ impl Dynamic {
         }
         if TypeId::of::<T>() == TypeId::of::<nominal::Struct>() {
             return match self.0 {
-                Union::Struct(ref value, ..) => value.as_ref().as_any().downcast_ref::<T>(),
+                Union::Struct(ref value, ..) => value.as_any().downcast_ref::<T>(),
                 _ => None,
             };
         }
         if TypeId::of::<T>() == TypeId::of::<nominal::Enum>() {
             return match self.0 {
-                Union::Enum(ref value, ..) => value.as_ref().as_any().downcast_ref::<T>(),
+                Union::Enum(ref value, ..) => value.as_any().downcast_ref::<T>(),
                 _ => None,
             };
         }
@@ -1840,13 +1840,13 @@ impl Dynamic {
         }
         if TypeId::of::<T>() == TypeId::of::<nominal::Struct>() {
             return match self.0 {
-                Union::Struct(ref mut value, ..) => value.as_mut().as_any_mut().downcast_mut::<T>(),
+                Union::Struct(ref mut value, ..) => value.as_any_mut().downcast_mut::<T>(),
                 _ => None,
             };
         }
         if TypeId::of::<T>() == TypeId::of::<nominal::Enum>() {
             return match self.0 {
-                Union::Enum(ref mut value, ..) => value.as_mut().as_any_mut().downcast_mut::<T>(),
+                Union::Enum(ref mut value, ..) => value.as_any_mut().downcast_mut::<T>(),
                 _ => None,
             };
         }
@@ -2589,13 +2589,13 @@ impl Dynamic {
 
 impl From<nominal::Struct> for Dynamic {
     fn from(value: nominal::Struct) -> Self {
-        Self(Union::Struct(value.into(), DEFAULT_TAG_VALUE, ReadWrite))
+        Self(Union::Struct(value, DEFAULT_TAG_VALUE, ReadWrite))
     }
 }
 
 impl From<nominal::Enum> for Dynamic {
     fn from(value: nominal::Enum) -> Self {
-        Self(Union::Enum(value.into(), DEFAULT_TAG_VALUE, ReadWrite))
+        Self(Union::Enum(value, DEFAULT_TAG_VALUE, ReadWrite))
     }
 }
 

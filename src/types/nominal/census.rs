@@ -1,32 +1,28 @@
 //! Which script types the process holds a value of (#1746). Each value of
-//! a script type holds its type's [`Token`], and every generation of the
-//! process gives the values it makes the same token, so a save that
-//! removes a type or changes its fields asks one count whether anything
-//! still holds a value of it: the program's state, a value native code
-//! holds as a handle, a pending task or a captured closure. The
-//! count is kept where values are made and dropped, so a save walks no
-//! value to learn that. A save that rewrites the live values of a type
-//! whose fields changed checks that its walk found as many as the count
-//! says live (#2026).
+//! a script type counts itself in its type's [`Entry`] while it lives,
+//! and every generation of the process counts the values it makes in the
+//! same entry, so a save that removes a type or changes its fields asks
+//! one count whether anything still holds a value of it: the program's
+//! state, a value native code holds as a handle, a pending task or a
+//! captured closure. The count is kept where values are made and
+//! dropped, so a save walks no value to learn that. A save that rewrites
+//! the live values of a type whose fields changed checks that its walk
+//! found as many as the count says live (#2026).
 
 use crate::type_def;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-/// What a value of one script type holds while it lives: a reference its
-/// type's count counts.
+/// The count of one script type's live values, which every model of the
+/// process shares and each value adds itself to.
 #[derive(Clone)]
-pub(crate) struct Token(Arc<()>);
-
-/// A script type's token as a model keeps it to give each value it makes.
-/// A model holds this, never the token itself, so only values count.
-#[derive(Clone)]
-pub(crate) struct Entry(Arc<Token>);
+pub(crate) struct Entry(Arc<AtomicUsize>);
 
 type Entries = HashMap<type_def::Identity, Entry>;
 
 /// Each script type's entry, by its identity, for the process's life: a
-/// type keeps its token whatever generation makes its values.
+/// type keeps its count whatever generation makes its values.
 static ENTRIES: std::sync::LazyLock<std::sync::Mutex<Entries>> =
     std::sync::LazyLock::new(std::sync::Mutex::default);
 
@@ -42,17 +38,27 @@ impl Entry {
     /// The entry of the script type `identity`, which every model of the
     /// process shares.
     pub(crate) fn of(identity: &type_def::Identity) -> Self {
-        with_entries(|entries| {
-            entries
-                .entry(identity.clone())
-                .or_insert_with(|| Self(Arc::new(Token(Arc::new(())))))
-                .clone()
-        })
+        with_entries(|entries| entries.entry(identity.clone()).or_default().clone())
     }
 
-    /// The token a new value of this type holds.
-    pub(crate) fn token(&self) -> Token {
-        (*self.0).clone()
+    /// Counts a new value of this type.
+    pub(crate) fn enter(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts a value of this type gone.
+    pub(crate) fn leave(&self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+
+    fn live(&self) -> usize {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+impl Default for Entry {
+    fn default() -> Self {
+        Self(Arc::new(AtomicUsize::new(0)))
     }
 }
 
@@ -86,12 +92,7 @@ pub(crate) fn holds(identity: &type_def::Identity) -> bool {
 /// How many values of the script type `identity` live in this process.
 #[must_use]
 pub(crate) fn count(identity: &type_def::Identity) -> usize {
-    let held = with_entries(|entries| {
-        entries
-            .get(identity)
-            // The entry's own token is the one reference that is no value's.
-            .map_or(0, |entry| Arc::strong_count(&(entry.0).0) - 1)
-    });
+    let held = with_entries(|entries| entries.get(identity).map_or(0, Entry::live));
     let aside = ASIDE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -106,7 +107,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_type_is_held_while_a_value_holds_its_token() {
+    fn a_type_is_held_while_a_value_counts_in_its_entry() {
         let identity = type_def::Identity::Script(type_def::Key::new(
             "census".into(),
             Box::default(),
@@ -116,14 +117,12 @@ mod tests {
         let entry = Entry::of(&identity);
         let again = Entry::of(&identity);
         assert!(!holds(&identity));
-        let value = entry.token();
-        let copy = value.clone();
+        entry.enter();
+        again.enter();
         assert!(holds(&identity));
-        drop(value);
+        entry.leave();
         assert!(holds(&identity));
-        drop(copy);
-        assert!(!holds(&identity));
-        drop(again.token());
+        again.leave();
         assert!(!holds(&identity));
     }
 }

@@ -464,7 +464,7 @@ impl Migration<'_> {
                     ..
                 },
             ) => {
-                let mut old = (*old).into_fields().into_vec();
+                let mut old = old.into_fields().into_vec();
                 let mut made = defaults
                     .made
                     .get_mut(&identity)
@@ -496,7 +496,7 @@ impl Migration<'_> {
                 )
             }
             (Union::Enum(old, ..), Layout::Enum { .. }) => {
-                let (variant, payload) = (*old).into_variant();
+                let (variant, payload) = old.into_variant();
                 let proof = self
                     .model
                     .prove_enum(&identity, &plan.new, &variant, payload)

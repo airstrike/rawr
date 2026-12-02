@@ -12,20 +12,9 @@ pub(crate) mod island;
 #[cfg(feature = "rust-import")]
 pub(crate) mod migration;
 
-type EnumConstruction = (
-    type_def::Identity,
-    schema::Fingerprint,
-    nominal::variant::Id,
-    Box<[Dynamic]>,
-    nominal::census::Token,
-);
+type EnumConstruction = (nominal::Kind, nominal::variant::Id, Box<[Dynamic]>);
 
-type StructConstruction = (
-    type_def::Identity,
-    schema::Fingerprint,
-    Box<[Dynamic]>,
-    nominal::census::Token,
-);
+type StructConstruction = (nominal::Kind, Box<[Dynamic]>);
 
 type Definitions =
     std::collections::HashMap<type_def::Identity, crate::Shared<Definition>, ahash::RandomState>;
@@ -132,9 +121,9 @@ struct Definition {
     shape: Shape,
     /// An enum's `#[default]` variant, which a derived `Default` builds.
     default_variant: Option<nominal::variant::Id>,
-    /// What counts the type's live values, which each value it makes
-    /// holds (#1746).
-    census: nominal::census::Entry,
+    /// The type as each value it makes holds it, with the count of its
+    /// live values (#1746).
+    kind: nominal::Kind,
 }
 
 #[derive(Clone)]
@@ -162,11 +151,9 @@ enum Shape {
 /// cloneable and can only be consumed once by a nominal constructor.
 pub(crate) struct Construction {
     generation: GenerationId,
-    identity: type_def::Identity,
-    schema: schema::Fingerprint,
+    kind: nominal::Kind,
     target: Target,
     members: Box<[Dynamic]>,
-    census: nominal::census::Token,
 }
 
 enum Target {
@@ -260,6 +247,7 @@ impl Model {
             };
             let identity = type_def::Identity::Script(definition.key().clone());
             let census = nominal::census::Entry::of(&identity);
+            let kind = nominal::Kind::new(identity.clone(), definition.schema().clone(), census);
             let entry = crate::Shared::new(Definition {
                 id: definition.id(),
                 names,
@@ -268,7 +256,7 @@ impl Model {
                 capabilities: definition.capabilities(),
                 shape,
                 default_variant,
-                census,
+                kind,
             });
             by_schema.insert(entry.schema.address(), entry.clone());
             by_id.insert(definition.id(), entry.clone());
@@ -450,11 +438,9 @@ impl Model {
         self.validate_members(identity, None, &members, fields)?;
         Ok(Construction {
             generation: self.generation,
-            identity: identity.clone(),
-            schema: schema.clone(),
+            kind: definition.kind.clone(),
             target: Target::Struct,
             members,
-            census: definition.census.token(),
         })
     }
 
@@ -482,11 +468,9 @@ impl Model {
         self.validate_members(identity, Some(variant.name()), &members, payload)?;
         Ok(Construction {
             generation: self.generation,
-            identity: identity.clone(),
-            schema: schema.clone(),
+            kind: definition.kind.clone(),
             target: Target::Enum(variant.clone()),
             members,
-            census: definition.census.token(),
         })
     }
 
@@ -1345,12 +1329,12 @@ impl Construction {
         self.verify(model, expected_identity, expected_schema)?;
         if !matches!(self.target, Target::Struct) {
             return Err(construction::Error::KindMismatch {
-                target: self.identity,
+                target: self.kind.identity().clone(),
                 expected: construction::Kind::Struct,
                 actual: construction::Kind::Enum,
             });
         }
-        Ok((self.identity, self.schema, self.members, self.census))
+        Ok((self.kind, self.members))
     }
 
     pub(crate) fn into_enum(
@@ -1363,25 +1347,19 @@ impl Construction {
         self.verify(model, expected_identity, expected_schema)?;
         let Target::Enum(actual_variant) = self.target else {
             return Err(construction::Error::KindMismatch {
-                target: self.identity,
+                target: self.kind.identity().clone(),
                 expected: construction::Kind::Enum,
                 actual: construction::Kind::Struct,
             });
         };
         if &actual_variant != expected_variant {
             return Err(construction::Error::VariantMismatch {
-                target: self.identity,
+                target: self.kind.identity().clone(),
                 expected: expected_variant.name().into(),
                 actual: actual_variant.name().into(),
             });
         }
-        Ok((
-            self.identity,
-            self.schema,
-            actual_variant,
-            self.members,
-            self.census,
-        ))
+        Ok((self.kind, actual_variant, self.members))
     }
 
     fn verify(
@@ -1396,20 +1374,20 @@ impl Construction {
                 current: model.generation,
             });
         }
-        if self.schema.is(expected_schema) {
+        if self.kind.schema().is(expected_schema) {
             // A schema's parts name its type.
             model.definition(expected_identity, expected_schema)?;
             return Ok(());
         }
-        if &self.identity != expected_identity {
+        if self.kind.identity() != expected_identity {
             return Err(construction::Error::TargetMismatch {
                 expected: expected_identity.clone(),
-                actual: self.identity.clone(),
+                actual: self.kind.identity().clone(),
             });
         }
-        if &self.schema != expected_schema {
+        if self.kind.schema() != expected_schema {
             return Err(construction::Error::SchemaMismatch {
-                target: self.identity.clone(),
+                target: self.kind.identity().clone(),
             });
         }
         model.definition(expected_identity, expected_schema)?;

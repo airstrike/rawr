@@ -9,32 +9,89 @@ use crate::types::dynamic::Union;
 use crate::{program, type_def, Dynamic};
 use std::fmt;
 
-/// An ordered runtime value of a resolved Rawr struct type.
+/// A script type as its values hold it: its identity, its schema and the
+/// count of its live values, made once per definition and shared by every
+/// value of it, so a value holds its type by one reference.
 #[derive(Clone)]
-pub(crate) struct Struct {
+pub(crate) struct Kind(crate::Shared<KindParts>);
+
+struct KindParts {
     identity: type_def::Identity,
     schema: program::schema::Fingerprint,
-    /// Shared by the value's copies while none of them changes a field
-    /// (`fields_mut`), so a copy of a struct, as each pass of a `Copy`
-    /// struct by value makes, copies no field.
-    fields: crate::Shared<[Dynamic]>,
-    /// Counts this value while it lives (#1746).
-    #[allow(dead_code)]
-    census: census::Token,
+    census: census::Entry,
 }
 
-/// An ordered runtime value of a resolved Rawr enum variant.
+impl Kind {
+    pub(crate) fn new(
+        identity: type_def::Identity,
+        schema: program::schema::Fingerprint,
+        census: census::Entry,
+    ) -> Self {
+        Self(crate::Shared::new(KindParts {
+            identity,
+            schema,
+            census,
+        }))
+    }
+
+    pub(crate) fn identity(&self) -> &type_def::Identity {
+        &self.0.identity
+    }
+
+    pub(crate) fn schema(&self) -> &program::schema::Fingerprint {
+        &self.0.schema
+    }
+}
+
+/// An ordered runtime value of a resolved Rawr struct type.
+///
+/// Its copies share its type and fields while none of them changes a field
+/// (`fields_mut`), so a copy of a struct, as each pass of a `Copy` struct
+/// by value makes, allocates nothing and copies no field. Each copy counts
+/// in its type's census while it lives (#1746).
+pub(crate) struct Struct(crate::Shared<StructBody>);
+
 #[derive(Clone)]
-pub(crate) struct Enum {
-    identity: type_def::Identity,
-    schema: program::schema::Fingerprint,
+struct StructBody {
+    kind: Kind,
+    fields: Box<[Dynamic]>,
+}
+
+/// An ordered runtime value of a resolved Rawr enum variant, whose copies
+/// share its type and payload as a struct's do.
+pub(crate) struct Enum(crate::Shared<EnumBody>);
+
+#[derive(Clone)]
+struct EnumBody {
+    kind: Kind,
     variant: variant::Id,
-    /// Shared by the value's copies while none of them changes a member,
-    /// as a struct's fields are.
-    payload: crate::Shared<[Dynamic]>,
-    /// Counts this value while it lives (#1746).
-    #[allow(dead_code)]
-    census: census::Token,
+    payload: Box<[Dynamic]>,
+}
+
+impl Clone for Struct {
+    fn clone(&self) -> Self {
+        self.0.kind.0.census.enter();
+        Self(crate::Shared::clone(&self.0))
+    }
+}
+
+impl Drop for Struct {
+    fn drop(&mut self) {
+        self.0.kind.0.census.leave();
+    }
+}
+
+impl Clone for Enum {
+    fn clone(&self) -> Self {
+        self.0.kind.0.census.enter();
+        Self(crate::Shared::clone(&self.0))
+    }
+}
+
+impl Drop for Enum {
+    fn drop(&mut self) {
+        self.0.kind.0.census.leave();
+    }
 }
 
 impl fmt::Display for Struct {
@@ -57,41 +114,40 @@ impl Struct {
         schema: &program::schema::Fingerprint,
         proof: program::model::Construction,
     ) -> Result<Self, program::construction::Error> {
-        let (identity, schema, fields, census) = proof.into_struct(model, identity, schema)?;
-        Ok(Self {
-            identity,
-            schema,
-            fields: fields.into(),
-            census,
-        })
+        let (kind, fields) = proof.into_struct(model, identity, schema)?;
+        kind.0.census.enter();
+        Ok(Self(crate::Shared::new(StructBody { kind, fields })))
     }
 
-    pub(crate) const fn identity(&self) -> &type_def::Identity {
-        &self.identity
+    pub(crate) fn identity(&self) -> &type_def::Identity {
+        self.0.kind.identity()
     }
 
-    pub(crate) const fn schema(&self) -> &program::schema::Fingerprint {
-        &self.schema
+    pub(crate) fn schema(&self) -> &program::schema::Fingerprint {
+        self.0.kind.schema()
     }
 
     pub(crate) fn fields(&self) -> &[Dynamic] {
-        &self.fields
+        &self.0.fields
     }
 
     /// Its fields to change: its own, copied first where another copy of
     /// the value shares them.
     pub(crate) fn fields_mut(&mut self) -> &mut [Dynamic] {
-        unshared(&mut self.fields)
+        &mut crate::Shared::make_mut(&mut self.0).fields
     }
 
     /// Its fields, as a save that changed its type's fields takes them to
     /// make the new value from (#2026).
-    pub(crate) fn into_fields(self) -> Box<[Dynamic]> {
-        owned(self.fields)
+    pub(crate) fn into_fields(mut self) -> Box<[Dynamic]> {
+        match crate::Shared::get_mut(&mut self.0) {
+            Some(own) => std::mem::take(&mut own.fields),
+            None => self.0.fields.clone(),
+        }
     }
 
     fn identity_name(&self) -> IdentityName<'_> {
-        IdentityName(&self.identity)
+        IdentityName(self.identity())
     }
 }
 
@@ -101,7 +157,7 @@ impl fmt::Display for Enum {
             formatter,
             "<Rawr enum {}::{}>",
             self.identity_name(),
-            self.variant
+            self.variant()
         )
     }
 }
@@ -121,64 +177,48 @@ impl Enum {
         variant: &variant::Id,
         proof: program::model::Construction,
     ) -> Result<Self, program::construction::Error> {
-        let (identity, schema, variant, payload, census) =
-            proof.into_enum(model, identity, schema, variant)?;
-        Ok(Self {
-            identity,
-            schema,
+        let (kind, variant, payload) = proof.into_enum(model, identity, schema, variant)?;
+        kind.0.census.enter();
+        Ok(Self(crate::Shared::new(EnumBody {
+            kind,
             variant,
-            payload: payload.into(),
-            census,
-        })
+            payload,
+        })))
     }
 
-    pub(crate) const fn identity(&self) -> &type_def::Identity {
-        &self.identity
+    pub(crate) fn identity(&self) -> &type_def::Identity {
+        self.0.kind.identity()
     }
 
-    pub(crate) const fn schema(&self) -> &program::schema::Fingerprint {
-        &self.schema
+    pub(crate) fn schema(&self) -> &program::schema::Fingerprint {
+        self.0.kind.schema()
     }
 
-    pub(crate) const fn variant(&self) -> &variant::Id {
-        &self.variant
+    pub(crate) fn variant(&self) -> &variant::Id {
+        &self.0.variant
     }
 
     pub(crate) fn payload(&self) -> &[Dynamic] {
-        &self.payload
+        &self.0.payload
     }
 
     /// Its payload to change: its own, copied first where another copy
     /// of the value shares it.
     pub(crate) fn payload_mut(&mut self) -> &mut [Dynamic] {
-        unshared(&mut self.payload)
+        &mut crate::Shared::make_mut(&mut self.0).payload
     }
 
     /// Its variant and payload, as a save that changed its type's variants
     /// takes them to make the new value from (#2026).
-    pub(crate) fn into_variant(self) -> (variant::Id, Box<[Dynamic]>) {
-        (self.variant, owned(self.payload))
+    pub(crate) fn into_variant(mut self) -> (variant::Id, Box<[Dynamic]>) {
+        match crate::Shared::get_mut(&mut self.0) {
+            Some(own) => (own.variant.clone(), std::mem::take(&mut own.payload)),
+            None => (self.0.variant.clone(), self.0.payload.clone()),
+        }
     }
 
     fn identity_name(&self) -> IdentityName<'_> {
-        IdentityName(&self.identity)
-    }
-}
-
-/// `members` to change, copied first where another value shares them.
-fn unshared(members: &mut crate::Shared<[Dynamic]>) -> &mut [Dynamic] {
-    if crate::Shared::get_mut(members).is_none() {
-        *members = members.iter().cloned().collect();
-    }
-    crate::Shared::get_mut(members).expect("members no other value shares")
-}
-
-/// `members` as a value's own: moved out where no other value shares them,
-/// copied where one does.
-fn owned(mut members: crate::Shared<[Dynamic]>) -> Box<[Dynamic]> {
-    match crate::Shared::get_mut(&mut members) {
-        Some(own) => own.iter_mut().map(std::mem::take).collect(),
-        None => members.iter().cloned().collect(),
+        IdentityName(self.identity())
     }
 }
 
@@ -568,6 +608,37 @@ mod tests {
         ));
     }
 
+    /// A copy of a struct value shares its type and fields until one copy
+    /// changes a field, and each copy counts in its type's census while it
+    /// lives (#1746).
+    #[test]
+    fn a_struct_copy_shares_its_fields_until_one_changes_and_counts_while_it_lives() {
+        let (model, definition, _) = struct_model("struct Copied { value: i64 }", "Copied");
+        let identity = type_def::Identity::Script(definition.key().clone());
+        let value = construct_struct(
+            &model,
+            &definition,
+            vec![Dynamic::from(1_i64)].into_boxed_slice(),
+        );
+        assert_eq!(super::census::count(&identity), 1);
+
+        let mut copy = value.clone();
+        assert_eq!(super::census::count(&identity), 2);
+        assert!(std::ptr::eq(value.fields(), copy.fields()));
+
+        copy.fields_mut()[0] = Dynamic::from(2_i64);
+        assert!(!std::ptr::eq(value.fields(), copy.fields()));
+        assert_eq!(value.fields()[0].as_int().unwrap(), 1);
+        assert_eq!(copy.fields()[0].as_int().unwrap(), 2);
+        assert_eq!(copy.schema(), value.schema());
+
+        drop(copy);
+        assert_eq!(super::census::count(&identity), 1);
+        let fields = value.into_fields();
+        assert_eq!(fields[0].as_int().unwrap(), 1);
+        assert_eq!(super::census::count(&identity), 0);
+    }
+
     /// A construction checks its fields' own identity and schema
     /// (D1151.1), so it doesn't walk into the cycle. A whole-value check
     /// does, and rejects it without recursing forever.
@@ -575,12 +646,12 @@ mod tests {
     fn recursive_shared_value_cycles_are_rejected_without_recursing_forever() {
         let (model, definition, _) = struct_model("struct Loop { next: Box<Loop> }", "Loop");
         let identity = type_def::Identity::Script(definition.key().clone());
-        let malformed = Struct {
-            identity: identity.clone(),
-            schema: definition.schema().clone(),
+        let census = super::census::Entry::of(&identity);
+        census.enter();
+        let malformed = Struct(crate::Shared::new(super::StructBody {
+            kind: super::Kind::new(identity.clone(), definition.schema().clone(), census),
             fields: vec![Dynamic::UNIT].into(),
-            census: super::census::Entry::of(&identity).token(),
-        };
+        }));
         let mut shared = Dynamic::from(malformed).into_shared();
         let cycle = shared.clone();
         shared.write_lock::<Struct>().unwrap().fields_mut()[0] = cycle;
