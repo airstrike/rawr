@@ -8,7 +8,10 @@ use std::fmt;
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct Path {
     package: ImmutableString,
-    modules: Box<[ImmutableString]>,
+    /// Shared, so a copy of a value that holds its type's path, as each
+    /// struct value does, makes no new slice.
+    #[cfg_attr(feature = "rust-import", serde(with = "shared_modules"))]
+    modules: crate::Shared<[ImmutableString]>,
     name: ImmutableString,
     /// For an item declared in a block, its place among the module's block
     /// items of its name, from 1: two bodies' `struct Point` are two items.
@@ -22,7 +25,7 @@ impl fmt::Display for Path {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.package)?;
 
-        for module in &self.modules {
+        for module in self.modules.iter() {
             write!(formatter, "::{module}")?;
         }
 
@@ -38,7 +41,7 @@ impl Path {
     ) -> Self {
         Self {
             package,
-            modules,
+            modules: modules.into(),
             name,
             block: None,
         }
@@ -64,5 +67,48 @@ impl Path {
 
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+}
+
+/// A path's modules written and read as the sequence they are.
+#[cfg(feature = "rust-import")]
+mod shared_modules {
+    use crate::ImmutableString;
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        modules: &crate::Shared<[ImmutableString]>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&**modules, serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<crate::Shared<[ImmutableString]>, D::Error> {
+        let modules: Box<[ImmutableString]> = serde::Deserialize::deserialize(deserializer)?;
+        Ok(modules.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Path;
+
+    /// A copy of a path, as each copy of a struct value makes of its
+    /// type's, shares its modules rather than copying them, and is the same
+    /// path.
+    #[test]
+    fn a_copied_path_shares_its_modules() {
+        let path = Path::new(
+            "app".into(),
+            vec!["ui".into(), "layout".into()].into(),
+            "Node".into(),
+        );
+        let copy = path.clone();
+        assert!(crate::Shared::ptr_eq(&path.modules, &copy.modules));
+        assert_eq!(
+            (copy.to_string(), copy),
+            ("app::ui::layout::Node".to_string(), path)
+        );
     }
 }
