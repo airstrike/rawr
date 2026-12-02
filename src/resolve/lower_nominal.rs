@@ -967,6 +967,11 @@ struct Parser<'a> {
     /// each is bound once in a pass of reads (`demand::read`).
     #[cfg(feature = "rust-import")]
     demand_bound: demand::Bound,
+    /// The crate traits whose exact native instances this body's calls
+    /// bound so far, each by its identity and its arguments' names: a
+    /// trait is bound once at one set of arguments (`exact.rs`).
+    #[cfg(feature = "rust-import")]
+    exact_bound: exact::Bound,
     /// The types each crate trait instance's own members over `Self`
     /// give that implement it there, by the trait and its arguments'
     /// names (`exact.rs::filling`): computed once per instance.
@@ -1384,6 +1389,8 @@ impl<'a> Parser<'a> {
             demand_seeds: Vec::new(),
             #[cfg(feature = "rust-import")]
             demand_bound: demand::Bound::new(),
+            #[cfg(feature = "rust-import")]
+            exact_bound: exact::Bound::new(),
             #[cfg(feature = "rust-import")]
             fillings: BTreeMap::new(),
             selections: Vec::new(),

@@ -112,7 +112,15 @@ impl Parser<'_> {
                 }
             }
         } else if !self.collecting_instances {
-            self.bind_trait_instance(identity, &given, None, span, true);
+            // Another call at the same arguments, as each child `column!`
+            // boxes, binds what the first bound: once is enough.
+            let names = given
+                .iter()
+                .map(|ty| ImmutableString::from(ty.name(&self.models).to_string()))
+                .collect::<Box<[_]>>();
+            if self.exact_bound.insert((identity, names)) {
+                self.bind_trait_instance(identity, &given, None, span, true);
+            }
         }
     }
 
@@ -966,6 +974,10 @@ impl Parser<'_> {
         });
     }
 }
+
+/// The crate traits a body's calls bound the exact native instances of,
+/// each by its identity and its arguments' names (`Parser::exact_bound`).
+pub(super) type Bound = std::collections::BTreeSet<([u8; 32], Box<[ImmutableString]>)>;
 
 /// The types each crate trait instance's own members over `Self` give
 /// that implement it there, by the trait and its arguments' names

@@ -145,19 +145,37 @@ pub(crate) fn in_own_item(text: &str, at: usize) -> bool {
 /// any other only in its own, by its start. A failure at one name of a
 /// group, as `LocalPinned` of `use parts::{LocalPinned, Pinned};`, refuses
 /// that name alone: the key adds where the name starts in the `use`.
+#[cfg_attr(
+    not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+    allow(dead_code, reason = "only a Cargo package's check refuses bindings")
+)]
 pub(crate) fn refused_import(text: &str, at: usize) -> Option<String> {
+    let tokens = super::super::polyglot::placed(text);
+    let item = super::super::polyglot::module_items(text, &tokens)
+        .into_iter()
+        .find(|item| item.keyword == "use" && item.bytes.contains(&at))?;
+    refused_import_in(text, &tokens, &item.bytes, at)
+}
+
+/// [`refused_import`] at `at` in the `use` at `bytes` of `text`, whose
+/// tokens are `tokens`: a module's imports are keyed by one tokenizing of
+/// its text.
+fn refused_import_in(
+    text: &str,
+    tokens: &[(super::super::polyglot::Token<'_>, usize)],
+    bytes: &std::ops::Range<usize>,
+    at: usize,
+) -> Option<String> {
     use super::super::polyglot::Token;
     // A glob rawr appends after the module's text ([`APPENDED`]), as its
     // registry's, is never the module's own import to refuse.
     if text.rfind(APPENDED).is_some_and(|start| at >= start) {
         return None;
     }
-    let tokens = super::super::polyglot::placed(text);
-    let item = super::super::polyglot::module_items(text, &tokens)
-        .into_iter()
-        .find(|item| item.keyword == "use" && item.bytes.contains(&at))?;
+    let first = tokens.partition_point(|(_, placed)| *placed < bytes.start);
+    let last = tokens.partition_point(|(_, placed)| *placed < bytes.end);
     let mut tree = String::new();
-    for (token, _) in tokens.iter().filter(|(_, at)| item.bytes.contains(at)) {
+    for (token, _) in &tokens[first..last] {
         match token {
             Token::Ident(name, _) => {
                 if tree.ends_with(|last: char| last.is_alphanumeric() || last == '_') {
@@ -186,7 +204,7 @@ pub(crate) fn refused_import(text: &str, at: usize) -> Option<String> {
     // The innermost name of a group the failure is at. Its key is the
     // `use` up to its first group, which refusing a name never blanks,
     // and the name, so a group with a name already blank keys it alike.
-    let named = group_names(&tokens, &item.bytes)
+    let named = group_names(tokens, bytes)
         .into_iter()
         .filter(|name| name.contains(&at))
         .min_by_key(|name| name.len());
@@ -200,15 +218,11 @@ pub(crate) fn refused_import(text: &str, at: usize) -> Option<String> {
             if sysroot {
                 format!("{head}#{written}")
             } else {
-                format!(
-                    "{head}@{}#{}",
-                    item.bytes.start,
-                    name.start - item.bytes.start
-                )
+                format!("{head}@{}#{}", bytes.start, name.start - bytes.start)
             }
         }
         _ if sysroot => tree.to_owned(),
-        _ => format!("{tree}@{}", item.bytes.start),
+        _ => format!("{tree}@{}", bytes.start),
     })
 }
 
@@ -274,12 +288,13 @@ pub(crate) fn without_refused_imports(text: &str, refused: &dyn Fn(&str) -> bool
         if item.keyword != "use" {
             continue;
         }
-        if refused_import(text, item.bytes.start).is_some_and(|name| refused(&name)) {
+        let key = |at| refused_import_in(text, &tokens, &item.bytes, at);
+        if key(item.bytes.start).is_some_and(|name| refused(&name)) {
             blank(&mut kept, item.bytes.clone());
             continue;
         }
         for name in group_names(&tokens, &item.bytes) {
-            if !refused_import(text, name.start).is_some_and(|key| refused(&key)) {
+            if !key(name.start).is_some_and(|key| refused(&key)) {
                 continue;
             }
             // The name and the comma after it, else the one before it.
