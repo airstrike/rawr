@@ -1153,6 +1153,10 @@ pub(crate) struct Rounds {
     program: Option<super::crate_source::interpreted::Program>,
     project: std::path::PathBuf,
     records: Records,
+    /// The native callees of included from-source bodies (D1137.2).
+    natives: Vec<(usize, Vec<super::crate_source::Native>)>,
+    /// The from-source items no seed included (D1137.2).
+    unincluded: super::crate_source::Unincluded,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1166,7 +1170,28 @@ impl Rounds {
                 items: graph.crate_source_items(),
                 origins: graph.entry_package().crate_source_origins(graph.sources()),
             },
+            natives: graph.entry_package().crate_source_natives(graph.sources()),
+            unincluded: graph.entry_package().crate_source_unincluded(),
         }
+    }
+
+    /// How many instances `error`, a failure at `source` of `sources` in a
+    /// from-source body the check settles (`settled_by_check`), grew what
+    /// runs from source by, as the check's round grows it (D1137.2): the item it misses
+    /// that no seed included, else the body's native callees, each kept by
+    /// its place's program item or crate module (D1140). The runner
+    /// compiles again with them rather than preparing, so what a round
+    /// finds is found once (D1140.2). `None` when it grew nothing.
+    pub(crate) fn grew_at(
+        &self,
+        sources: &[diagnostic::Source],
+        source: usize,
+        error: &crate::resolve::Error,
+    ) -> Option<usize> {
+        let failed = unincluded_miss(&self.unincluded, error)
+            .or_else(|| failed_natives(&self.natives, sources, source, error))?;
+        let cause = self.records.cause(sources, source, error.primary_span())?;
+        grown(&self.project, &self.records, &cause, &failed).map(|_| failed.len())
     }
 
     /// Whether `uncovered`, the crate generic uses of the compile's
