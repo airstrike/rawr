@@ -120,19 +120,27 @@ impl Engine {
         end: usize,
     ) -> RawrResultOf<Exit> {
         let mut pc = start;
+        // A debugger registered while this frame runs stops it at each
+        // statement from the next call or loop on.
+        #[cfg(feature = "debugging")]
+        let mut debugging = self.is_debugger_registered();
         while pc < end {
+            #[cfg(feature = "debugging")]
+            if debugging && let Some(node) = &code.steps[pc] {
+                self.step(global, caches, frame, node)?;
+            }
             let op = &code.ops[pc];
             pc += 1;
             match op {
                 Op::Const(value) => frame.values.push(value.clone()),
-                Op::Local(slot) => {
+                Op::Local { slot, flatten } => {
                     let value = Target::try_from(frame.local(*slot))?.take_or_clone();
-                    frame.values.push(value);
+                    frame.values.push(flattened(value, *flatten));
                 }
-                Op::This(pos) => {
+                Op::This { pos, flatten } => {
                     let this = frame.this.as_deref().ok_or(ERR::ErrorUnboundThis(*pos))?;
                     let value = this.clone();
-                    frame.values.push(value);
+                    frame.values.push(flattened(value, *flatten));
                 }
                 Op::MoveLocal(slot) => {
                     let mut value = match Target::try_from(frame.local(*slot))? {
@@ -172,9 +180,9 @@ impl Engine {
                         *top = std::mem::take(top).flatten();
                     }
                 }
-                Op::Settle => {
+                Op::Discard => {
                     let value = frame.pop();
-                    frame.values.push(crate::scope::settle(value)?);
+                    drop(crate::scope::settle(value)?);
                 }
                 Op::Intern => {
                     let value = frame.pop();
@@ -192,15 +200,15 @@ impl Engine {
                 }
                 Op::Binary(operator) => {
                     let value = self.binary(global, caches, frame, operator)?;
-                    frame.values.push(value);
+                    frame.values.push(flattened(value, operator.flatten));
                 }
                 Op::Not(operator) => {
                     let value = self.not(global, caches, frame, operator)?;
-                    frame.values.push(value);
+                    frame.values.push(flattened(value, operator.flatten));
                 }
                 Op::Call(call) => {
                     let value = self.call_at(global, caches, frame, call)?;
-                    frame.values.push(value);
+                    frame.values.push(flattened(value, call.flatten));
                 }
                 Op::ThisArm { by_ref } => {
                     if frame.this.as_deref().is_some_and(|this| !this.is_shared()) {
@@ -209,11 +217,11 @@ impl Engine {
                 }
                 Op::Method(method) => {
                     let value = self.method_at(global, caches, frame, method)?;
-                    frame.values.push(value);
+                    frame.values.push(flattened(value, method.flatten));
                 }
                 Op::Chain(chain) => {
                     if let Some(value) = self.chain_at(global, caches, frame, chain)? {
-                        frame.values.push(value);
+                        frame.values.push(flattened(value, chain.flatten));
                     }
                 }
                 Op::ThisBound(pos) => {
@@ -232,7 +240,7 @@ impl Engine {
                 }
                 Op::Jump(to) => pc = *to,
                 Op::Let { name, access, end } => {
-                    let value = frame.pop();
+                    let value = self.intern_string(frame.pop().flatten());
                     frame.scope.push_entry(name.clone(), *access, value);
                     let at = frame.scope.len() - 1;
                     match self.open(global, caches, frame, code, at, pc, *end)? {
@@ -241,7 +249,7 @@ impl Engine {
                     }
                 }
                 Op::SetLocal { slot, access, end } => {
-                    let mut value = frame.pop();
+                    let mut value = self.intern_string(frame.pop().flatten());
                     value.set_access_mode(*access);
                     *frame.local(*slot) = value;
                     let at = frame.base + slot;
@@ -293,15 +301,7 @@ impl Engine {
                 #[cfg(feature = "debugging")]
                 Op::Step(node) => {
                     if self.is_debugger_registered() {
-                        let this = frame.this.as_deref_mut();
-                        match &**node {
-                            super::step::Node::Stmt(stmt) => {
-                                self.dbg(global, caches, frame.scope, this, stmt)?;
-                            }
-                            super::step::Node::Expr(expr) => {
-                                self.dbg(global, caches, frame.scope, this, expr)?;
-                            }
-                        }
+                        self.step(global, caches, frame, node)?;
                     }
                 }
                 Op::Return => {
@@ -313,11 +313,41 @@ impl Engine {
                     return Err(ERR::ErrorRuntime(value, *pos).into());
                 }
             }
+            #[cfg(feature = "debugging")]
+            if !debugging
+                && matches!(
+                    op,
+                    Op::Call(..)
+                        | Op::Method(..)
+                        | Op::Chain(..)
+                        | Op::Binary(..)
+                        | Op::Not(..)
+                        | Op::Jump(..)
+                )
+            {
+                debugging = self.is_debugger_registered();
+            }
             if pc < start || pc > end {
                 return Ok(Exit::Jump(pc));
             }
         }
         Ok(Exit::End)
+    }
+
+    /// Stop for a debugger at a statement's first step.
+    #[cfg(feature = "debugging")]
+    fn step(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        frame: &mut Frame,
+        node: &super::step::Node,
+    ) -> RawrResultOf<()> {
+        let this = frame.this.as_deref_mut();
+        match node {
+            super::step::Node::Stmt(stmt) => self.dbg(global, caches, frame.scope, this, stmt),
+            super::step::Node::Expr(expr) => self.dbg(global, caches, frame.scope, this, expr),
+        }
     }
 
     /// When the value just bound at scope index `at` is a scope frame a
@@ -369,7 +399,7 @@ impl Engine {
         frame: &mut Frame,
         operator: &Operator,
     ) -> RawrResult {
-        let Operator { call, pos } = operator;
+        let Operator { call, pos, .. } = operator;
         let mut rhs = frame.pop();
         let mut lhs = frame.pop();
         let token = call.op_token.as_ref().expect("an operator");
@@ -406,7 +436,7 @@ impl Engine {
         frame: &mut Frame,
         operator: &Operator,
     ) -> RawrResult {
-        let Operator { call, pos } = operator;
+        let Operator { call, pos, .. } = operator;
         let mut value = frame.pop();
         if let Union::Bool(b, ..) = value.0 {
             return Ok((!b).into());
@@ -442,6 +472,7 @@ impl Engine {
             first,
             values,
             loans,
+            ..
         } = call;
         let at = frame.values.len() - values;
         let mut loaned = None;
@@ -507,6 +538,7 @@ impl Engine {
             pos,
             this_pos,
             loans,
+            ..
         } = method;
         let at = frame.values.len() - call.args.len();
         let mut call_args: FnArgsVec<Dynamic> = frame.values.drain(at..).collect();
@@ -559,6 +591,7 @@ impl Engine {
             start,
             fields,
             assign,
+            ..
         } = chain;
         let (mut idx_values, start, new_val): (FnArgsVec<Dynamic>, _, _) = match fields {
             Some(fields) => {
@@ -741,6 +774,15 @@ impl Engine {
                 .push_entry(name.clone(), AccessMode::ReadWrite, value);
         }
         Ok(true)
+    }
+}
+
+/// `value`, flattened when `flatten`.
+fn flattened(value: Dynamic, flatten: bool) -> Dynamic {
+    if flatten && value.is_shared() {
+        value.flatten()
+    } else {
+        value
     }
 }
 

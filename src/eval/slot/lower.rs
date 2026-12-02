@@ -34,10 +34,19 @@ pub(super) fn lower(fn_def: &ScriptFuncDef) -> Result<Code, Refusal> {
         iterations: 0,
         blocks: 0,
         loops: Vec::new(),
+        barrier: 0,
+        #[cfg(feature = "debugging")]
+        steps: Vec::new(),
+        #[cfg(feature = "debugging")]
+        pending: None,
     };
     lower.block(&fn_def.body)?;
     debug_assert_eq!(lower.values, 1);
-    Ok(Code { ops: lower.ops })
+    Ok(Code {
+        ops: lower.ops,
+        #[cfg(feature = "debugging")]
+        steps: lower.steps,
+    })
 }
 
 struct Lower {
@@ -51,6 +60,14 @@ struct Lower {
     /// How many blocks are entered here.
     blocks: usize,
     loops: Vec<Loop>,
+    /// The last instruction a jump lands on.
+    barrier: usize,
+    /// The node each instruction's statement starts at, if one does.
+    #[cfg(feature = "debugging")]
+    steps: Vec<Option<Box<super::step::Node>>>,
+    /// The node of the statement whose first instruction comes next.
+    #[cfg(feature = "debugging")]
+    pending: Option<Box<super::step::Node>>,
 }
 
 /// A loop being lowered: where `continue` goes, the jumps `break` leaves
@@ -64,7 +81,45 @@ struct Loop {
 impl Lower {
     fn emit(&mut self, op: Op) -> usize {
         self.ops.push(op);
+        #[cfg(feature = "debugging")]
+        {
+            let step = self.pending.take();
+            self.steps.push(step);
+        }
         self.ops.len() - 1
+    }
+
+    /// Flatten the value on top: in the instruction that left it, unless a
+    /// jump lands here with another value.
+    fn flatten(&mut self) {
+        if self.barrier < self.here() {
+            match self.ops.last_mut() {
+                Some(Op::Const(value)) if !value.is_shared() => return,
+                Some(Op::MoveLocal(..) | Op::MoveThis(..)) => return,
+                Some(Op::Local { flatten, .. } | Op::This { flatten, .. }) => {
+                    *flatten = true;
+                    return;
+                }
+                Some(Op::Call(call)) => {
+                    call.flatten = true;
+                    return;
+                }
+                Some(Op::Method(method)) => {
+                    method.flatten = true;
+                    return;
+                }
+                Some(Op::Chain(chain)) if chain.assign.is_none() => {
+                    chain.flatten = true;
+                    return;
+                }
+                Some(Op::Binary(operator) | Op::Not(operator)) => {
+                    operator.flatten = true;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.emit(Op::Flatten);
     }
 
     fn here(&self) -> usize {
@@ -73,6 +128,7 @@ impl Lower {
 
     /// Point the jump at `at` to `to`.
     fn patch(&mut self, at: usize, to: usize) {
+        self.barrier = self.barrier.max(to);
         match &mut self.ops[at] {
             Op::Jump(target) | Op::JumpUnless(target, ..) | Op::JumpIf(target, ..) => *target = to,
             Op::ThisArm { by_ref } => *by_ref = to,
@@ -102,8 +158,15 @@ impl Lower {
             return Ok(());
         }
         let depth = self.locals.len();
-        self.emit(Op::Enter);
-        self.blocks += 1;
+        // A block that binds no local of its own leaves nothing to restore
+        // that anything reads: its calls restore what they change.
+        let own = statements
+            .iter()
+            .any(|stmt| matches!(stmt, Stmt::Var(x, ..) if x.2.is_none()));
+        if own {
+            self.emit(Op::Enter);
+            self.blocks += 1;
+        }
         let mut lets = Vec::new();
         for (k, stmt) in statements.iter().enumerate() {
             let last = k + 1 == statements.len();
@@ -115,8 +178,10 @@ impl Lower {
         for at in lets {
             self.patch(at, end);
         }
-        self.emit(Op::Leave(depth));
-        self.blocks -= 1;
+        if own {
+            self.emit(Op::Leave(depth));
+            self.blocks -= 1;
+        }
         self.locals.truncate(depth);
         Ok(())
     }
@@ -126,14 +191,18 @@ impl Lower {
     fn statement(&mut self, stmt: &Stmt, last: bool) -> Result<Option<usize>, Refusal> {
         #[cfg(feature = "debugging")]
         if let Some(node) = super::step::of(stmt) {
-            self.emit(Op::Step(Box::new(node)));
+            // A statement before that left no instruction steps alone.
+            if let Some(alone) = self.pending.take() {
+                self.emit(Op::Step(alone));
+            }
+            self.pending = Some(Box::new(node));
         }
         let mut binding = None;
         let valued = match stmt {
             Stmt::Noop(..) => false,
             Stmt::Expr(expr) => {
                 self.expr(expr)?;
-                self.emit(Op::Flatten);
+                self.flatten();
                 true
             }
             Stmt::FnCall(call, pos) => {
@@ -194,8 +263,7 @@ impl Lower {
         match (valued, last) {
             (true, true) | (false, false) => {}
             (true, false) => {
-                self.emit(Op::Settle);
-                self.emit(Op::Pop);
+                self.emit(Op::Discard);
                 self.values -= 1;
             }
             (false, true) => self.constant(Dynamic::UNIT),
@@ -216,8 +284,6 @@ impl Lower {
             AccessMode::ReadWrite
         };
         self.expr(expr)?;
-        self.emit(Op::Flatten);
-        self.emit(Op::Intern);
         self.values -= 1;
         let at = match index {
             Some(index) => {
@@ -246,18 +312,18 @@ impl Lower {
             Expr::ThisPtr(pos) => {
                 self.emit(Op::ThisBound(*pos));
                 self.expr(rhs)?;
-                self.emit(Op::Flatten);
+                self.flatten();
                 self.assign(Root::This, op, lhs);
             }
             Expr::Variable(..) => {
                 let slot = self.variable(lhs)?;
                 self.expr(rhs)?;
-                self.emit(Op::Flatten);
+                self.flatten();
                 self.assign(Root::Local(slot), op, lhs);
             }
             Expr::Index(..) | Expr::Dot(..) => {
                 self.expr(rhs)?;
-                self.emit(Op::Flatten);
+                self.flatten();
                 self.emit(Op::Intern);
                 self.chain(lhs, Some(op))?;
             }
@@ -380,8 +446,7 @@ impl Lower {
         });
         if !body.is_empty() {
             self.block(body)?;
-            self.emit(Op::Settle);
-            self.emit(Op::Pop);
+            self.emit(Op::Discard);
             self.values -= 1;
         }
         self.emit(Op::Jump(head));
@@ -436,8 +501,7 @@ impl Lower {
         });
         if !body.is_empty() {
             self.block(body)?;
-            self.emit(Op::Settle);
-            self.emit(Op::Pop);
+            self.emit(Op::Discard);
             self.values -= 1;
         }
         self.emit(Op::Jump(head));
@@ -505,18 +569,24 @@ impl Lower {
             Expr::DynamicConstant(..) => Err("a function pointer constant".into()),
             Expr::Variable(..) => {
                 let slot = self.variable(expr)?;
-                self.push(Op::Local(slot));
+                self.push(Op::Local {
+                    slot,
+                    flatten: false,
+                });
                 Ok(())
             }
             Expr::ThisPtr(pos) => {
-                self.push(Op::This(*pos));
+                self.push(Op::This {
+                    pos: *pos,
+                    flatten: false,
+                });
                 Ok(())
             }
             Expr::FnCall(call, pos) => self.call(call, *pos),
             Expr::Array(items, ..) => {
                 for item in items {
                     self.expr(item)?;
-                    self.emit(Op::Flatten);
+                    self.flatten();
                 }
                 self.emit(Op::Array(items.len()));
                 self.values -= items.len();
@@ -612,21 +682,23 @@ impl Lower {
             if args.len() == 2 {
                 for arg in args {
                     self.expr(arg)?;
-                    self.emit(Op::Flatten);
+                    self.flatten();
                 }
                 self.emit(Op::Binary(Box::new(Operator {
                     call: call.clone(),
                     pos,
+                    flatten: false,
                 })));
                 self.values -= 1;
                 return Ok(());
             }
             if args.len() == 1 && *op == Token::Bang {
                 self.expr(&args[0])?;
-                self.emit(Op::Flatten);
+                self.flatten();
                 self.emit(Op::Not(Box::new(Operator {
                     call: call.clone(),
                     pos,
+                    flatten: false,
                 })));
                 return Ok(());
             }
@@ -638,7 +710,7 @@ impl Lower {
                 (KEYWORD_LEND, [arg]) => return self.lent(arg),
                 (KEYWORD_PASS, [arg]) => {
                     self.expr(arg)?;
-                    self.emit(Op::Flatten);
+                    self.flatten();
                     return Ok(());
                 }
                 (KEYWORD_DROP, [arg]) => {
@@ -667,6 +739,7 @@ impl Lower {
                 first,
                 values,
                 loans,
+                flatten: false,
             }))
         };
         match args.split_first() {
@@ -674,8 +747,11 @@ impl Lower {
                 // The receiver by reference when it's a plain value, else
                 // a copy of it, evaluated first, as the tree-walker's arms.
                 let arm = self.emit(Op::ThisArm { by_ref: 0 });
-                self.push(Op::This(*this_pos));
-                self.emit(Op::Flatten);
+                self.push(Op::This {
+                    pos: *this_pos,
+                    flatten: false,
+                });
+                self.flatten();
                 for arg in rest {
                     self.call_arg(arg)?;
                 }
@@ -725,7 +801,7 @@ impl Lower {
             return self.expr(passed);
         }
         self.expr(arg)?;
-        self.emit(Op::Flatten);
+        self.flatten();
         Ok(())
     }
 
@@ -743,13 +819,13 @@ impl Lower {
                     skip: 0,
                 });
                 self.expr(arg)?;
-                self.emit(Op::Flatten);
+                self.flatten();
                 let end = self.here();
                 self.patch(at, end);
             }
             _ => {
                 self.expr(arg)?;
-                self.emit(Op::Flatten);
+                self.flatten();
             }
         }
         Ok(())
@@ -767,7 +843,7 @@ impl Lower {
             skip: 0,
         });
         self.expr(arg)?;
-        self.emit(Op::Flatten);
+        self.flatten();
         let end = self.here();
         self.patch(at, end);
         Ok(())
@@ -807,6 +883,7 @@ impl Lower {
                     .args
                     .iter()
                     .any(|arg| crate::func::call::lent_local(arg).is_some()),
+                flatten: false,
             })));
             self.values = before + 1;
             return Ok(());
@@ -818,6 +895,7 @@ impl Lower {
                 start: false,
                 fields: Some(Fields { root, slots }),
                 assign: assign.cloned(),
+                flatten: false,
             })));
             match assign {
                 Some(..) => self.values -= 1,
@@ -854,6 +932,7 @@ impl Lower {
             start,
             fields: None,
             assign: assign.cloned(),
+            flatten: false,
         })));
         self.values = before;
         match assign {
@@ -901,7 +980,7 @@ impl Lower {
                     }
                     _ if !dotting => {
                         self.expr(lhs)?;
-                        self.emit(Op::Flatten);
+                        self.flatten();
                         first.push(*evaluated);
                         *evaluated += 1;
                     }
@@ -913,7 +992,7 @@ impl Lower {
             }
             _ if !dotting => {
                 self.expr(expr)?;
-                self.emit(Op::Flatten);
+                self.flatten();
                 let id = *evaluated;
                 *evaluated += 1;
                 Ok(vec![id])

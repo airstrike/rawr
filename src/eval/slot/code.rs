@@ -8,6 +8,10 @@ use crate::{Dynamic, ImmutableString, Position};
 /// A function's body, lowered (`super::lower`).
 pub(crate) struct Code {
     pub(super) ops: Vec<Op>,
+    /// The node each instruction's statement starts at, if one does, for a
+    /// debugger registered while a frame runs.
+    #[cfg(feature = "debugging")]
+    pub(super) steps: Vec<Option<Box<super::step::Node>>>,
 }
 
 /// One instruction. Each reads and leaves values on the frame's operand
@@ -17,10 +21,10 @@ pub(super) enum Op {
     /// Push a literal.
     Const(Dynamic),
     /// Push a local's value, read as the tree-walker reads a variable: a
-    /// copy, or a shared local's handle.
-    Local(usize),
-    /// Push a copy of `this`.
-    This(Position),
+    /// copy, or a shared local's handle, flattened when `flatten`.
+    Local { slot: usize, flatten: bool },
+    /// Push a copy of `this`, flattened when `flatten`.
+    This { pos: Position, flatten: bool },
     /// `__rawr_move(x)` of a local: its value, leaving `()` in it.
     MoveLocal(usize),
     /// `__rawr_move(self)`: the receiver's value, leaving `()` in it.
@@ -33,8 +37,9 @@ pub(super) enum Op {
     Lend { place: Box<Expr>, skip: usize },
     /// Flatten the value on top.
     Flatten,
-    /// Settle the value on top (`scope::settle`).
-    Settle,
+    /// Settle the value on top (`scope::settle`) and drop it: a statement's
+    /// value no one reads.
+    Discard,
     /// Intern the string on top.
     Intern,
     /// Drop the value on top.
@@ -64,14 +69,16 @@ pub(super) enum Op {
     JumpIf(usize, Position),
     /// Go on at the target.
     Jump(usize),
-    /// `let`: bind the value on top as a new local. `end` is where the
-    /// block's value is complete, for a scope frame the value opens.
+    /// `let`: bind the value on top, flattened and interned, as a new
+    /// local. `end` is where the block's value is complete, for a scope
+    /// frame the value opens.
     Let {
         name: ImmutableString,
         access: AccessMode,
         end: usize,
     },
-    /// `let` into a slot the block declared already.
+    /// `let` into a slot the block declared already, the value flattened
+    /// and interned.
     SetLocal {
         slot: usize,
         access: AccessMode,
@@ -113,6 +120,8 @@ pub(super) enum Op {
 pub(super) struct Operator {
     pub(super) call: FnCallExpr,
     pub(super) pos: Position,
+    /// Whether its value is flattened.
+    pub(super) flatten: bool,
 }
 
 /// A call's site and how its first argument is passed.
@@ -125,6 +134,8 @@ pub(super) struct Call {
     /// Whether an argument lends a place (`__rawr_lend`), which the call's
     /// end makes plain again.
     pub(super) loans: bool,
+    /// Whether its value is flattened.
+    pub(super) flatten: bool,
 }
 
 /// How a call's first argument is passed, as the tree-walker passes it.
@@ -155,6 +166,8 @@ pub(super) struct Chain {
     pub(super) fields: Option<Fields>,
     /// The assignment through the chain, its new value under the operands.
     pub(super) assign: Option<OpAssignment>,
+    /// Whether a read's value is flattened.
+    pub(super) flatten: bool,
 }
 
 /// A method call on a local or `this`: the chain `x.m(..)` whose walk is
@@ -167,6 +180,8 @@ pub(super) struct Method {
     pub(super) this_pos: Position,
     /// Whether an argument lends a place (`__rawr_lend`).
     pub(super) loans: bool,
+    /// Whether its value is flattened.
+    pub(super) flatten: bool,
 }
 
 /// The fields a chain reaches below its root.
