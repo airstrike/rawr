@@ -9,13 +9,24 @@ use std::collections::BTreeSet;
 
 /// A `for` loop's iterator when it holds borrows, its element, the
 /// positions where the element takes what the iterator holds (pairs of the
-/// element's position and the iterator's), and its pattern's bindings. The
-/// element and the bindings are given a value each iteration.
+/// element's position and the iterator's), its pattern's bindings, and
+/// the iterators and elements of any further places it walks beside the
+/// first (`v.iter().zip(w.iter())`, `walk.rs`). The elements and the
+/// bindings are given a value each iteration.
 pub(super) type LoopElement = (
     Option<crate::resolve::borrowck::Local>,
     crate::resolve::borrowck::Local,
     Vec<(borrowck::Path, borrowck::Path)>,
     Vec<crate::resolve::borrowck::Local>,
+    Vec<LoopWalk>,
+);
+
+/// A further place a `for` loop walks: its held borrow, the element that
+/// takes from it, and where (`LoopElement`).
+pub(super) type LoopWalk = (
+    Option<crate::resolve::borrowck::Local>,
+    crate::resolve::borrowck::Local,
+    Vec<(borrowck::Path, borrowck::Path)>,
 );
 
 #[derive(Clone)]

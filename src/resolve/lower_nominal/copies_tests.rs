@@ -677,3 +677,70 @@ fn a_mut_renderer_passed_down_a_tree_is_lent() {
         assert_eq!(run, (305000 + 3000, 0), "{render}");
     }
 }
+
+/// A shared loop over a `Vec`'s elements, and `get` matched by a pattern,
+/// lend each element where it is (D1151.2): a thousand passes over native
+/// values and over script structs holding them copy no `Tally`. Before,
+/// `for x in &v` copied each element once, `.iter()` twice,
+/// `.iter().enumerate()` four times, `.iter().zip(..)` ten times and
+/// `if let Some(x) = v.get(0)` five times.
+#[test]
+fn shared_iteration_lends_each_element() {
+    let items = "struct Node { items: Vec<Tally>, count: i64 }
+    struct Tree { children: Vec<Node> }
+    impl Tree {
+        fn total(&self) -> i64 {
+            let mut sum = 0;
+            for child in &self.children { sum += child.count + child.items.len() as i64; }
+            for (child, other) in self.children.iter().zip(self.children.iter()) {
+                sum += child.count * other.count;
+            }
+            sum
+        }
+    }
+    fn filled() -> Vec<Tally> {
+        let mut items = Vec::new();
+        for _ in 0..10 { items.push(Tally::new()); }
+        items
+    }";
+    for (work, expected) in [
+        ("for t in &v { sum += t.total(); }", 3000),
+        ("for t in v.iter() { sum += t.total(); }", 3000),
+        (
+            "for (i, t) in v.iter().enumerate() { sum += t.total() + i as i64; }",
+            4000,
+        ),
+        (
+            "for (a, b) in v.iter().zip(v.iter()) { sum += a.total() * b.total(); }",
+            5000,
+        ),
+        ("if let Some(t) = v.get(1) { sum += t.total(); }", 2000),
+        ("for n in &tree.children { sum += n.count; }", 3000),
+        (
+            "for (i, n) in tree.children.iter().enumerate() { sum += n.count * i as i64; }",
+            2000,
+        ),
+        (
+            "for (a, b) in tree.children.iter().zip(&tree.children) { sum += a.count + b.count; }",
+            6000,
+        ),
+        ("sum += tree.total();", 28000),
+    ] {
+        let run = copies_with(
+            items,
+            &format!(
+                "let mut v = vec![Tally::new(), Tally::new()];
+                v[0].add(1);
+                v[1].add(2);
+                let tree = Tree {{ children: vec![
+                    Node {{ items: filled(), count: 1 }},
+                    Node {{ items: filled(), count: 2 }},
+                ] }};
+                let mut sum = 0;
+                for _ in 0..1000 {{ {work} }}
+                sum"
+            ),
+        );
+        assert_eq!(run, (expected, 0), "{work}");
+    }
+}

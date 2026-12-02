@@ -210,14 +210,28 @@ impl<'a> Parser<'a> {
             if let Some(iterator) = self.loop_iterator.take() {
                 self.flow().loop_header_use(iterator);
             }
+            let walks = self
+                .loop_element
+                .as_mut()
+                .map(|(.., walks)| std::mem::take(walks))
+                .unwrap_or_default();
+            for (iterator, ..) in &walks {
+                if let Some(iterator) = iterator {
+                    self.flow().loop_header_use(*iterator);
+                }
+            }
             if !value {
                 self.flow().loop_test();
             }
-            if let Some((iterator, element, positions, bound)) = self.loop_element.take() {
+            if let Some((iterator, element, positions, bound, _)) = self.loop_element.take() {
                 let mut flow = self.flow();
-                match iterator {
-                    Some(iterator) => flow.flow(iterator, element, &positions),
-                    None => flow.take(element, &[], true),
+                for (iterator, element, positions) in
+                    std::iter::once((iterator, element, positions)).chain(walks)
+                {
+                    match iterator {
+                        Some(iterator) => flow.flow(iterator, element, &positions),
+                        None => flow.take(element, &[], true),
+                    }
                 }
                 for binding in bound {
                     flow.take(binding, &[], true);
@@ -637,6 +651,17 @@ impl<'a> Parser<'a> {
         )? {
             return Ok(looped);
         }
+        if !mutable
+            && let Some(looped) = self.parse_shared_for(
+                name.clone(),
+                declaration,
+                pattern.as_ref(),
+                start,
+                label.clone(),
+            )?
+        {
+            return Ok(looped);
+        }
         let mut lhs = self.parse_head(|parser| parser.parse_binary(0))?;
         // What the loop iterates, as written, which rustc labels beside a
         // pattern of another type than its items.
@@ -673,7 +698,7 @@ impl<'a> Parser<'a> {
             None => Vec::new(),
         };
         self.loop_iterator = iterator;
-        self.loop_element = Some((iterator, element, positions, Vec::new()));
+        self.loop_element = Some((iterator, element, positions, Vec::new(), Vec::new()));
         // A `Box<dyn Iterator>` is its iterator at runtime.
         if let Ty::Boxed(inner) = self.inference.resolve(&lhs.ty)
             && let iterator @ Ty::Iter(..) = self.inference.resolve(&inner)
@@ -965,7 +990,7 @@ impl<'a> Parser<'a> {
                         .iter()
                         .map(|(name, declaration)| self.flow().local(name, *declaration))
                         .collect();
-                    if let Some((.., defined)) = &mut self.loop_element {
+                    if let Some((_, _, _, defined, _)) = &mut self.loop_element {
                         defined.extend(locals);
                     }
                 })

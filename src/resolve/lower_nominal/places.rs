@@ -50,6 +50,13 @@ enum Walk {
     Values { key: Ty, value: Ty, keys: bool },
 }
 
+/// How an optional element's place is lent: as a `&` or a `&mut`.
+#[derive(Clone, Copy)]
+enum Lent {
+    Shared,
+    Mutable,
+}
+
 impl Parser<'_> {
     /// The element `name` (declared at `declaration`) is the place
     /// `place` in the local `root` while the loop body is parsed.
@@ -791,6 +798,21 @@ impl Parser<'_> {
         self.optional_place(value, element, slot, locate, expression, "")
     }
 
+    /// `Some(&v[slot])`, or `None` when `locate` sets `slot` below 0: what
+    /// `v.get(i)` of a place is. As [`Self::optional_element`], a pattern
+    /// binds the element's place, so the element is lent, not copied
+    /// (D1151.2).
+    pub(super) fn optional_shared_element(
+        &mut self,
+        value: &ParsedExpr,
+        element: &Ty,
+        slot: &str,
+        locate: origin::Fragment,
+        expression: Span,
+    ) -> Result<ParsedExpr, Error> {
+        self.optional_reference(value, element, slot, locate, expression, "", Lent::Shared)
+    }
+
     /// [`Self::optional_element`] of the part `member` (`"[1]"`, a map
     /// entry's value) of the element at `slot`: `map.get_mut(&k)`.
     pub(super) fn optional_place(
@@ -802,6 +824,30 @@ impl Parser<'_> {
         expression: Span,
         member: &str,
     ) -> Result<ParsedExpr, Error> {
+        self.optional_reference(
+            value,
+            element,
+            slot,
+            locate,
+            expression,
+            member,
+            Lent::Mutable,
+        )
+    }
+
+    /// [`Self::optional_place`], lent as `lent` says.
+    #[allow(clippy::too_many_arguments)]
+    fn optional_reference(
+        &mut self,
+        value: &ParsedExpr,
+        element: &Ty,
+        slot: &str,
+        locate: origin::Fragment,
+        expression: Span,
+        member: &str,
+        lent: Lent,
+    ) -> Result<ParsedExpr, Error> {
+        let mutable = matches!(lent, Lent::Mutable);
         let index = origin::Fragment::plain(slot);
         let lvalue = match &value.lvalue {
             Some(Lvalue::Binding { binding, .. }) => Some(Lvalue::Place {
@@ -837,10 +883,10 @@ impl Parser<'_> {
             );
         };
         let owner = lvalue.binding().clone();
-        let mutable = self.bindings.get(&owner).is_some_and(|binding| {
+        let writable = self.bindings.get(&owner).is_some_and(|binding| {
             binding.mutable || matches!(binding.ty, Ty::Reference { mutable: true, .. })
         });
-        if !mutable {
+        if mutable && !writable {
             self.require_mutable_binding(&owner, value.span)?;
         }
         self.field_entries.push((
@@ -863,7 +909,7 @@ impl Parser<'_> {
         source.push(some);
         source.push_text(" } }");
         let ty = Ty::Option(Box::new(Ty::Reference {
-            mutable: true,
+            mutable,
             target: Box::new(element.clone()),
         }));
         let mut parsed = self.operator_expr(source.surrounded("(", ")"), ty, expression);
@@ -1535,12 +1581,21 @@ impl Parser<'_> {
         if !borrowed && subject.lvalue.is_none() {
             return Ok(None);
         }
+        // `Some(&place)` (`optional_shared_element`): its binding is lent
+        // the place, as a `&mut` one is.
+        let shared = !borrowed
+            && self.optional_subjects.contains_key(&subject.span)
+            && matches!(
+                self.inference.resolve(&subject.ty),
+                Ty::Option(inner) if matches!(*inner, Ty::Reference { mutable: false, .. })
+            );
         let mut parts = Vec::new();
         for binding in bindings {
             if matches!(
                 self.inference.resolve(&binding.ty),
                 Ty::Reference { mutable: true, .. }
-            ) {
+            ) || shared && matches!(self.inference.resolve(&binding.ty), Ty::Reference { .. })
+            {
                 let holder: ImmutableString = self.temporary("part").into();
                 parts.push((binding.name.clone(), binding.span, holder));
             }
@@ -1573,14 +1628,17 @@ impl Parser<'_> {
                 }
             }
         };
-        self.require_mutable_place(&lvalue, subject.span)?;
+        if !shared {
+            self.require_mutable_place(&lvalue, subject.span)?;
+        }
         // `Some(&mut place)` (`optional_element`): the pattern's `Some` is
         // matched on the place.
-        let optional = !borrowed
-            && matches!(
-                self.inference.resolve(&subject.ty),
-                Ty::Option(inner) if matches!(*inner, Ty::Reference { mutable: true, .. })
-            );
+        let optional = shared
+            || !borrowed
+                && matches!(
+                    self.inference.resolve(&subject.ty),
+                    Ty::Option(inner) if matches!(*inner, Ty::Reference { mutable: true, .. })
+                );
         let unreached = |source: Span| Error::UnsupportedNominalSyntax {
             construct: crate::resolve::Unsupported::said(
                 "a `&mut` pattern binding of a place not reached from a local, or through a \

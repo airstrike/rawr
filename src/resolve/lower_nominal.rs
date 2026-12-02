@@ -117,6 +117,7 @@ mod ty;
 mod type_path;
 mod unify;
 mod unmovable;
+mod walk;
 mod wide;
 
 #[cfg(test)]

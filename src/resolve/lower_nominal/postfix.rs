@@ -3642,6 +3642,30 @@ impl<'a> Parser<'a> {
             locate.push_text(format!(".len() {{ {slot} = -1; }} "));
             return self.optional_element(&value, &element, &slot, locate, expression);
         }
+        // `v.get(i)` of a place: `Some` of the element's place, which a
+        // pattern binds where it is (D1151.2).
+        if member.as_str() == "get"
+            && matches!(
+                value.lvalue,
+                Some(
+                    Lvalue::Binding { .. }
+                        | Lvalue::Place { .. }
+                        | Lvalue::Field(_)
+                        | Lvalue::Nested(_)
+                )
+            )
+            && let [index] = arguments.as_mut_slice()
+            && matches!(self.inference.resolve(&index.ty), Ty::Int(_))
+        {
+            self.coerce_expr(&Ty::Int(Int::Usize), index)?;
+            let slot = self.temporary("index");
+            let mut locate = origin::Fragment::plain(format!("{slot} = "));
+            locate.push(index.rendered_source());
+            locate.push_text(format!("; if {slot} >= "));
+            locate.push(receiver.clone());
+            locate.push_text(format!(".len() {{ {slot} = -1; }} "));
+            return self.optional_shared_element(&value, &element, &slot, locate, expression);
+        }
         // `v.first_mut()`, `v.last_mut()`: as `get_mut` of the end's index.
         if matches!(member.as_str(), "first_mut" | "last_mut") && arguments.is_empty() {
             let slot = self.temporary("index");
