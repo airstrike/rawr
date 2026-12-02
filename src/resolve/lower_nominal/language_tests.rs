@@ -12563,6 +12563,39 @@ fn language_a_mut_binding_of_a_match_on_a_field_of_self_is_returned() {
     assert_eq!(value, 420514);
 }
 
+/// `&mut *b` of a `Box` place lends the boxed value where it is: a local
+/// `Box<C>`, a `Box<dyn Trait>` local, and a struct's `Box<dyn Trait>`
+/// field a method lends as `&mut *self.widget`, as iced's `Element` lends
+/// its widget. rustc gives 10, 1, 6 and 2.
+#[test]
+fn language_a_mut_borrow_of_a_deref_box_place_lends_its_value() {
+    let value = run(r#"
+        trait Widget { fn bump(&mut self) -> i64; }
+        struct Counter { n: i64 }
+        impl Widget for Counter {
+            fn bump(&mut self) -> i64 { self.n += 1; self.n }
+        }
+        struct Element { widget: Box<dyn Widget> }
+        impl Element {
+            fn widget_mut(&mut self) -> &mut dyn Widget { &mut *self.widget }
+        }
+        pub fn run() -> i64 {
+            let mut boxed = Box::new(Counter { n: 9 });
+            let counter = &mut *boxed;
+            counter.n += 1;
+            let mut element = Element { widget: Box::new(Counter { n: 0 }) };
+            let lent = &mut *element.widget;
+            let first = lent.bump();
+            let mut object: Box<dyn Widget> = Box::new(Counter { n: 5 });
+            let borrowed = &mut *object;
+            let sixth = borrowed.bump();
+            boxed.n * 1000 + first * 100 + sixth * 10 + element.widget_mut().bump()
+        }
+        run()
+    "#);
+    assert_eq!(value, 10162);
+}
+
 #[test]
 fn language_circle_std_debug_specs_reach_each_leaf() {
     // A `{:?}` width, precision, sign or `x?` applies to each number

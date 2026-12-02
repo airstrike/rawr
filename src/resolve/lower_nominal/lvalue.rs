@@ -170,6 +170,18 @@ impl Lvalue {
             Self::Field(field) => &field.ty,
         }
     }
+
+    /// The same place, holding a `ty`: a `Box`'s place is its value's, as
+    /// rawr holds a box as its value.
+    pub(super) fn holding(mut self, held: Ty) -> Self {
+        match &mut self {
+            Self::Slice(slice) => slice.ty = held,
+            Self::Nested(nested) => nested.ty = held,
+            Self::Binding { ty, .. } | Self::Place { ty, .. } => *ty = held,
+            Self::Field(field) => field.ty = held,
+        }
+        self
+    }
 }
 
 pub(super) enum Writeback {

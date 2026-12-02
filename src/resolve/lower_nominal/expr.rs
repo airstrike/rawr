@@ -621,6 +621,12 @@ impl<'a> Parser<'a> {
                         ty: (*target).clone(),
                     })
                 }
+                // `&mut *b` of a `Box` place, as `&mut *self.widget` of a
+                // `Box<dyn Widget>`: the box's own place, which rawr holds
+                // as its value.
+                (Ty::Boxed(_), Some(lvalue)) if self.lent_mut_field == Some(start) => {
+                    Some(lvalue.holding((*target).clone()))
+                }
                 _ => None,
             };
             // `*rc` reads the value through std's `Deref`.
