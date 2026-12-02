@@ -998,7 +998,12 @@ impl Dynamic {
             Union::Shared(.., access) => access,
         }
     }
-    /// Set the [`AccessMode`] for this [`Dynamic`].
+    /// Set the [`AccessMode`] for this [`Dynamic`]: the mode of the slot
+    /// it is in, a local's or a parameter's. Its parts keep theirs. A part
+    /// is only ever read-write: a copy is read-write throughout, and a
+    /// value taken out of a read-only slot is made read-write as it leaves
+    /// (`__rawr_move`). So setting the mode is one write, not a walk of the
+    /// whole value, which a call or a `let` of a large value would repeat.
     pub(crate) fn set_access_mode(&mut self, typ: AccessMode) -> &mut Self {
         match self.0 {
             Union::Unit(.., ref mut access)
@@ -1007,39 +1012,17 @@ impl Dynamic {
             | Union::Char(.., ref mut access)
             | Union::Int(.., ref mut access)
             | Union::FnPtr(.., ref mut access)
-            | Union::Variant(.., ref mut access) => *access = typ,
-
-            Union::Struct(ref mut value, _, ref mut access) => {
-                *access = typ;
-                for field in value.fields_mut() {
-                    field.set_access_mode(typ);
-                }
-            }
-            Union::Enum(ref mut value, _, ref mut access) => {
-                *access = typ;
-                for payload in value.payload_mut() {
-                    payload.set_access_mode(typ);
-                }
-            }
-
-            Union::Float(.., ref mut access) => *access = typ,
+            | Union::Variant(.., ref mut access)
+            | Union::Struct(.., ref mut access)
+            | Union::Enum(.., ref mut access)
+            | Union::Float(.., ref mut access)
+            | Union::Array(.., ref mut access)
+            | Union::Blob(.., ref mut access)
+            | Union::Map(.., ref mut access)
+            | Union::TimeStamp(.., ref mut access)
+            | Union::Shared(.., ref mut access) => *access = typ,
             #[cfg(feature = "decimal")]
             Union::Decimal(.., ref mut access) => *access = typ,
-            Union::Array(ref mut a, _, ref mut access) => {
-                *access = typ;
-                for v in a.as_mut() {
-                    v.set_access_mode(typ);
-                }
-            }
-            Union::Blob(.., ref mut access) => *access = typ,
-            Union::Map(ref mut m, _, ref mut access) => {
-                *access = typ;
-                for v in m.values_mut() {
-                    v.set_access_mode(typ);
-                }
-            }
-            Union::TimeStamp(.., ref mut access) => *access = typ,
-            Union::Shared(.., ref mut access) => *access = typ,
         }
         self
     }

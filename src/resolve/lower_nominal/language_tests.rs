@@ -17293,3 +17293,40 @@ fn language_a_mut_borrow_of_a_temporary_lives_to_the_statements_end() {
     "#);
     assert_eq!(value, 3 * 10000 + 9 * 1000 + 9 * 100 + 4 * 10 + 60);
 }
+
+/// A value from an immutable local, copied into a vector, moved into
+/// another local, given back by a function or built from one, can be
+/// changed throughout once it is in a mutable place: an immutable local
+/// marks only its own slot read-only, never the parts of its value.
+#[test]
+fn language_a_value_out_of_an_immutable_local_changes_throughout_in_a_mutable_place() {
+    let value = run(r#"
+        struct P { x: i64, v: Vec<i64> }
+        pub fn run() -> i64 {
+            let a = 1;
+            let mut v = Vec::new();
+            v.push(a);
+            v[0] += 1;
+            let w = vec![5];
+            let p0 = P { x: a, v: w.clone() };
+            let mut ps = Vec::new();
+            ps.push(p0);
+            ps[0].x += 1;
+            ps[0].v.push(3);
+            let q = P { x: 1, v: vec![1] };
+            let mut qs = vec![q];
+            qs[0].v.push(1);
+            let mut s = S { items: made() };
+            s.items.push(4);
+            let t = S { items: made() };
+            let mut u = t;
+            u.items.push(4);
+            v[0] * 1000 + ps[0].x * 100 + ps[0].v.len() as i64 * 10 + qs[0].v.len() as i64
+                + s.items.len() as i64 * 10000 + u.items.len() as i64 * 100000
+        }
+        struct S { items: Vec<i64> }
+        fn made() -> Vec<i64> { let v = vec![1, 2]; v }
+        run()
+    "#);
+    assert_eq!(value, 332222);
+}
