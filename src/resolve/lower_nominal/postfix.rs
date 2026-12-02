@@ -2610,10 +2610,11 @@ impl<'a> Parser<'a> {
                     &substitution,
                     span(member_span.start(), end),
                 );
-                let places =
-                    self.mutable_arguments(&args, method_copied(&definition, &self.models))?;
+                let copied = method_copied(&definition, &self.models);
+                let places = self.mutable_arguments(&args, copied.iter().copied())?;
                 let lent = method_lent(&definition);
                 self.mutable_arguments(&args, lent.iter().copied())?;
+                self.move_copied_in(&mut args, &copied);
                 self.lend_mutable(&mut args, &lent)?;
                 let kept = method_kept(&definition);
                 self.mutable_arguments(&args, kept.iter().copied())?;

@@ -1854,8 +1854,9 @@ impl<'a> Parser<'a> {
             function.formatter.as_ref(),
             function.body.asynchronous,
         );
-        let places = self.mutable_arguments(&arguments, copied)?;
+        let places = self.mutable_arguments(&arguments, copied.iter().copied())?;
         self.mutable_arguments(&arguments, lent.iter().copied())?;
+        self.move_copied_in(&mut arguments, &copied);
         self.lend_mutable(&mut arguments, &lent)?;
         // An impl of the method compiled per instantiation, as a blanket
         // `IntoView` impl's `into_view` (D629), is reached only at

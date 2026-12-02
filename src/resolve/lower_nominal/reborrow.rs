@@ -466,11 +466,13 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// The `&mut` arguments at `copied`, which the call copies in and back
-    /// out (`copied_call`): each that is a local of this body, or a chain
-    /// of fields below one, moves in, since what the call gives back is
-    /// stored there (D568). A parameter's place and `self`'s are read as
-    /// before, so a call that fails leaves the caller's values as they were.
+    /// The `&mut` arguments at `copied`, whose values the call gives back
+    /// (`copied_call`): each that is a local of this body, or a chain of
+    /// fields below one, moves in, since what the call gives back is
+    /// stored there (D568). A parameter's place and `self`'s are lent
+    /// (`KEYWORD_LEND`), so the call changes them where they are and
+    /// nothing is copied (D1150.1). A call that fails leaves what it
+    /// changed through them, as Rust does (D1150.2).
     pub(super) fn move_copied_in(&self, arguments: &mut [ParsedExpr], copied: &[usize]) {
         for &index in copied {
             let Some(argument) = arguments.get_mut(index) else {
@@ -479,8 +481,12 @@ impl Parser<'_> {
             if self.in_async_body() || !argument.prelude.is_empty() {
                 continue;
             }
+            if argument.lvalue.is_none() && self.mutable_receiver_place(argument).is_some() {
+                argument.source = origin::Fragment::call(KEYWORD_LEND, [argument.source.clone()]);
+                continue;
+            }
             let (root, place) = match &argument.lvalue {
-                Some(Lvalue::Binding { binding, .. })
+                Some(Lvalue::Binding { binding, .. } | Lvalue::Place { binding, .. })
                     if argument.source.as_str() == binding.as_str() =>
                 {
                     (binding.clone(), argument.source.clone())
@@ -493,16 +499,30 @@ impl Parser<'_> {
                 }
                 _ => continue,
             };
-            let own = self.bindings.get(root.as_str()).is_some_and(|binding| {
-                matches!(binding.kind, BindingKind::Local)
-                    && !self.parameter_declarations.contains(&binding.declaration)
-            }) && !root.starts_with("__rawr")
+            // A function's `&mut` receiver parameter is `self`, the
+            // caller's place.
+            if root == KEYWORD_THIS {
+                argument.source = origin::Fragment::call(KEYWORD_LEND, [place]);
+                continue;
+            }
+            let plain = !root.starts_with("__rawr")
                 && !self.aliases.contains_key(root.as_str())
                 && !self.entry_aliases.contains_key(root.as_str())
                 && !self.cell_guards.contains_key(root.as_str());
-            if own {
-                argument.source = origin::Fragment::call(crate::engine::KEYWORD_MOVE, [place]);
-            }
+            let Some(binding) = self.bindings.get(root.as_str()).filter(|_| plain) else {
+                continue;
+            };
+            let keyword = match binding.kind {
+                BindingKind::Local
+                    if self.parameter_declarations.contains(&binding.declaration) =>
+                {
+                    KEYWORD_LEND
+                }
+                BindingKind::Local => crate::engine::KEYWORD_MOVE,
+                BindingKind::Receiver { .. } => KEYWORD_LEND,
+                BindingKind::Invocation => continue,
+            };
+            argument.source = origin::Fragment::call(keyword, [place]);
         }
     }
 

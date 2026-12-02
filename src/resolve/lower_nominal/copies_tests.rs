@@ -611,3 +611,69 @@ fn element_borrows_fix_their_index_without_a_copy() {
     assert_eq!(value, 4950 * 10 + 1000000);
     assert_eq!(copies, 0);
 }
+
+/// A widget tree drawing into a `&mut` renderer, for
+/// `a_mut_renderer_passed_down_a_tree_is_lent`: each impl passes the
+/// renderer on, through a generic bound, a `Box<dyn>`, a free function's
+/// second `&mut` parameter and a method's.
+const DRAWS: &str = "struct Renderer { items: Vec<Tally>, count: i64 }
+    trait Widget { fn draw(&self, renderer: &mut Renderer, depth: &mut i64); }
+    struct Leaf;
+    impl Widget for Leaf {
+        fn draw(&self, renderer: &mut Renderer, depth: &mut i64) {
+            mark(depth, renderer);
+            renderer.count += 1;
+        }
+    }
+    struct Group<W> { children: Vec<W> }
+    impl<W: Widget> Widget for Group<W> {
+        fn draw(&self, renderer: &mut Renderer, depth: &mut i64) {
+            for child in self.children.iter() { child.draw(renderer, depth); }
+        }
+    }
+    struct Boxed { inner: Box<dyn Widget> }
+    impl Widget for Boxed {
+        fn draw(&self, renderer: &mut Renderer, depth: &mut i64) {
+            let mut layer = Layer { depth: 0 };
+            layer.enter(renderer);
+            self.inner.draw(renderer, depth);
+        }
+    }
+    struct Layer { depth: i64 }
+    impl Layer {
+        fn enter(&mut self, renderer: &mut Renderer) { self.depth += 1; renderer.count += self.depth; }
+    }
+    fn mark(depth: &mut i64, renderer: &mut Renderer) { *depth += 1; renderer.count += renderer.items.len() as i64; }
+    fn render<W: Widget>(widget: &W, renderer: &mut Renderer, depth: &mut i64) { widget.draw(renderer, depth); }
+    fn render_dyn(widget: &dyn Widget, renderer: &mut Renderer, depth: &mut i64) { widget.draw(renderer, depth); }
+    fn filled() -> Vec<Tally> {
+        let mut items = Vec::new();
+        for _ in 0..100 { items.push(Tally::new()); }
+        items
+    }";
+
+/// A `&mut` renderer passed down a widget tree, through generic bounds,
+/// `dyn` calls, a free function's second `&mut` parameter and an inherent
+/// method's, is lent at every level (D1150.1): a thousand frames copy no
+/// `Tally`. Before, each level that passed its `&mut` parameter on copied
+/// the renderer into the call.
+#[test]
+fn a_mut_renderer_passed_down_a_tree_is_lent() {
+    let tree = "Group { children: vec![
+        Boxed { inner: Box::new(Leaf) },
+        Boxed { inner: Box::new(Group { children: vec![Leaf, Leaf] }) },
+    ] }";
+    for render in ["render", "render_dyn"] {
+        let run = copies_with(
+            DRAWS,
+            &format!(
+                "let mut renderer = Renderer {{ items: filled(), count: 0 }};
+                let tree = {tree};
+                let mut depth = 0;
+                for _ in 0..1000 {{ {render}(&tree, &mut renderer, &mut depth); }}
+                renderer.count + depth"
+            ),
+        );
+        assert_eq!(run, (305000 + 3000, 0), "{render}");
+    }
+}

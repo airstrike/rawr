@@ -261,15 +261,22 @@ pub(super) fn write_trait_dispatchers(
 
 /// The arguments a dispatcher of `function` passes the impl it runs: each
 /// parameter, a `&` one as it came (`KEYWORD_PASS`), so a place the caller
-/// lent reaches the impl as the place, not a copy.
+/// lent reaches the impl as the place, not a copy, and a `&mut` one lent
+/// (`KEYWORD_LEND`), so the impl changes it where it is (D1150.1).
 fn passed_parameters(function: &item::Function) -> String {
     function
         .parameters
         .iter()
         .enumerate()
-        .map(|(index, parameter)| match parameter.ty {
+        .map(|(index, parameter)| match &parameter.ty {
             type_ref::Type::Reference { mutable: false, .. } => {
                 format!("{}(__rawr_parameter_{index})", crate::engine::KEYWORD_PASS)
+            }
+            ty @ type_ref::Type::Reference { mutable: true, .. }
+                if !crate::resolve::direct_mutable_invocation(ty)
+                    && function.formatter.as_ref() != Some(&parameter.name.text) =>
+            {
+                format!("{}(__rawr_parameter_{index})", crate::engine::KEYWORD_LEND)
             }
             _ => format!("__rawr_parameter_{index}"),
         })
