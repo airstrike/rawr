@@ -43,6 +43,11 @@ impl Kind {
     }
 }
 
+/// A struct's fields or a variant's payload, held inline in the value's
+/// shared body up to four members, so building a small value allocates
+/// once: its body.
+pub(crate) type Members = smallvec::SmallVec<[Dynamic; 4]>;
+
 /// An ordered runtime value of a resolved Rawr struct type.
 ///
 /// Its copies share its type and fields while none of them changes a field
@@ -54,7 +59,7 @@ pub(crate) struct Struct(crate::Shared<StructBody>);
 #[derive(Clone)]
 struct StructBody {
     kind: Kind,
-    fields: Box<[Dynamic]>,
+    fields: Members,
 }
 
 /// An ordered runtime value of a resolved Rawr enum variant, whose copies
@@ -65,7 +70,7 @@ pub(crate) struct Enum(crate::Shared<EnumBody>);
 struct EnumBody {
     kind: Kind,
     variant: variant::Id,
-    payload: Box<[Dynamic]>,
+    payload: Members,
 }
 
 impl Clone for Struct {
@@ -139,7 +144,7 @@ impl Struct {
 
     /// Its fields, as a save that changed its type's fields takes them to
     /// make the new value from (#2026).
-    pub(crate) fn into_fields(mut self) -> Box<[Dynamic]> {
+    pub(crate) fn into_fields(mut self) -> Members {
         match crate::Shared::get_mut(&mut self.0) {
             Some(own) => std::mem::take(&mut own.fields),
             None => self.0.fields.clone(),
@@ -210,7 +215,7 @@ impl Enum {
 
     /// Its variant and payload, as a save that changed its type's variants
     /// takes them to make the new value from (#2026).
-    pub(crate) fn into_variant(mut self) -> (variant::Id, Box<[Dynamic]>) {
+    pub(crate) fn into_variant(mut self) -> (variant::Id, Members) {
         match crate::Shared::get_mut(&mut self.0) {
             Some(own) => (own.variant.clone(), std::mem::take(&mut own.payload)),
             None => (self.0.variant.clone(), self.0.payload.clone()),
@@ -407,7 +412,7 @@ mod tests {
         let value = construct_struct(
             &model,
             &definition,
-            vec![Dynamic::from(42_i64), Dynamic::from("answer")].into_boxed_slice(),
+            smallvec::smallvec![Dynamic::from(42_i64), Dynamic::from("answer")],
         );
 
         assert_eq!(
@@ -420,6 +425,32 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_copy_leaves_the_original_with_few_or_many_fields() {
+        let (model, definition, _) = struct_model(
+            "struct Wide { a: i64, b: i64, c: i64, d: i64, e: i64, f: i64 }",
+            "Wide",
+        );
+        let identity = type_def::Identity::Script(definition.key().clone());
+        let before = super::census::count(&identity);
+        let wide = construct_struct(&model, &definition, (0..6_i64).map(Dynamic::from).collect());
+        let mut copy = wide.clone();
+        copy.fields_mut()[5] = Dynamic::from(60_i64);
+        assert_eq!(wide.fields()[5].as_int().unwrap(), 5);
+        assert_eq!(copy.fields()[5].as_int().unwrap(), 60);
+        assert_eq!(super::census::count(&identity), before + 2);
+        drop(copy);
+        drop(wide);
+        assert_eq!(super::census::count(&identity), before);
+
+        let (model, definition, _) = struct_model("struct Pair { a: i64, b: i64 }", "Pair");
+        let pair = construct_struct(&model, &definition, (0..2_i64).map(Dynamic::from).collect());
+        let mut copy = pair.clone();
+        copy.fields_mut()[0] = Dynamic::from(10_i64);
+        assert_eq!(pair.fields()[0].as_int().unwrap(), 0);
+        assert_eq!(copy.into_fields()[0].as_int().unwrap(), 10);
+    }
+
+    #[test]
     fn enum_value_preserves_stable_variant_and_payload_order() {
         let (model, definition, item) = enum_model("enum Message { Move(i64, bool) }", "Message");
         let value = construct_enum(
@@ -427,7 +458,7 @@ mod tests {
             &definition,
             &item,
             0,
-            vec![Dynamic::from(7_i64), Dynamic::from(true)].into_boxed_slice(),
+            smallvec::smallvec![Dynamic::from(7_i64), Dynamic::from(true)],
         );
 
         assert_eq!(value.variant().name(), "Move");
@@ -444,7 +475,7 @@ mod tests {
         let struct_value: Dynamic = construct_struct(
             &struct_model,
             &struct_definition,
-            vec![Dynamic::from(3_i64)].into_boxed_slice(),
+            smallvec::smallvec![Dynamic::from(3_i64)],
         )
         .into();
         let enum_value: Dynamic = construct_enum(
@@ -452,7 +483,7 @@ mod tests {
             &enum_definition,
             &enum_item,
             0,
-            vec![Dynamic::from(5_i64)].into_boxed_slice(),
+            smallvec::smallvec![Dynamic::from(5_i64)],
         )
         .into();
 
@@ -490,14 +521,14 @@ mod tests {
         let struct_value = construct_struct(
             &struct_model,
             &struct_definition,
-            vec![Dynamic::from(3_i64)].into_boxed_slice(),
+            smallvec::smallvec![Dynamic::from(3_i64)],
         );
         let enum_value = construct_enum(
             &enum_model,
             &enum_definition,
             &enum_item,
             0,
-            vec![Dynamic::from(5_i64)].into_boxed_slice(),
+            smallvec::smallvec![Dynamic::from(5_i64)],
         );
 
         let generic_struct = Dynamic::from(struct_value);
@@ -549,7 +580,7 @@ mod tests {
         let value = construct_struct(
             &counter_model,
             &counter,
-            vec![Dynamic::from(0_i64)].into_boxed_slice(),
+            smallvec::smallvec![Dynamic::from(0_i64)],
         );
 
         assert_eq!(counter.key(), changed_counter.key());
@@ -572,7 +603,7 @@ mod tests {
         let value: Dynamic = construct_struct(
             &model,
             &definition,
-            vec![Dynamic::from(1_i64)].into_boxed_slice(),
+            smallvec::smallvec![Dynamic::from(1_i64)],
         )
         .into();
 
@@ -594,7 +625,7 @@ mod tests {
         let enum_variant = super::variant::Id::from_name(&enum_item.variants[0].name);
 
         assert!(matches!(
-            enum_model.prove_struct(&enum_identity, enum_definition.schema(), Box::default()),
+            enum_model.prove_struct(&enum_identity, enum_definition.schema(), Default::default()),
             Err(crate::program::construction::Error::KindMismatch { .. })
         ));
         assert!(matches!(
@@ -602,7 +633,7 @@ mod tests {
                 &struct_identity,
                 struct_definition.schema(),
                 &enum_variant,
-                Box::default(),
+                Default::default(),
             ),
             Err(crate::program::construction::Error::KindMismatch { .. })
         ));
@@ -618,7 +649,7 @@ mod tests {
         let value = construct_struct(
             &model,
             &definition,
-            vec![Dynamic::from(1_i64)].into_boxed_slice(),
+            smallvec::smallvec![Dynamic::from(1_i64)],
         );
         assert_eq!(super::census::count(&identity), 1);
 
@@ -657,11 +688,7 @@ mod tests {
         shared.write_lock::<Struct>().unwrap().fields_mut()[0] = cycle;
 
         let proof = model
-            .prove_struct(
-                &identity,
-                definition.schema(),
-                vec![shared].into_boxed_slice(),
-            )
+            .prove_struct(&identity, definition.schema(), smallvec::smallvec![shared])
             .expect("a construction checks only its field's own schema");
         let value: Dynamic = Struct::construct(&model, &identity, definition.schema(), proof)
             .expect("the proof is this model's")
@@ -748,7 +775,7 @@ mod tests {
     fn construct_struct(
         model: &crate::program::model::Model,
         definition: &type_def::Definition,
-        fields: Box<[Dynamic]>,
+        fields: super::Members,
     ) -> Struct {
         let identity = type_def::Identity::Script(definition.key().clone());
         let proof = model
@@ -762,7 +789,7 @@ mod tests {
         definition: &type_def::Definition,
         item: &item::Enum,
         variant: usize,
-        payload: Box<[Dynamic]>,
+        payload: super::Members,
     ) -> Enum {
         let identity = type_def::Identity::Script(definition.key().clone());
         let variant = super::variant::Id::from_name(&item.variants[variant].name);

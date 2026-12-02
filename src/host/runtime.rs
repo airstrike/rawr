@@ -2218,7 +2218,7 @@ mod tests {
             .prove_struct(
                 &identity,
                 old_definition.schema(),
-                vec![Dynamic::from(1_i64)].into_boxed_slice(),
+                smallvec::smallvec![Dynamic::from(1_i64)],
             )
             .unwrap();
         let value: Dynamic =

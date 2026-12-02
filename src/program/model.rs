@@ -12,9 +12,9 @@ pub(crate) mod island;
 #[cfg(feature = "rust-import")]
 pub(crate) mod migration;
 
-type EnumConstruction = (nominal::Kind, nominal::variant::Id, Box<[Dynamic]>);
+type EnumConstruction = (nominal::Kind, nominal::variant::Id, nominal::Members);
 
-type StructConstruction = (nominal::Kind, Box<[Dynamic]>);
+type StructConstruction = (nominal::Kind, nominal::Members);
 
 type Definitions =
     std::collections::HashMap<type_def::Identity, crate::Shared<Definition>, ahash::RandomState>;
@@ -153,7 +153,7 @@ pub(crate) struct Construction {
     generation: GenerationId,
     kind: nominal::Kind,
     target: Target,
-    members: Box<[Dynamic]>,
+    members: nominal::Members,
 }
 
 enum Target {
@@ -425,7 +425,7 @@ impl Model {
         &self,
         identity: &type_def::Identity,
         schema: &schema::Fingerprint,
-        members: Box<[Dynamic]>,
+        members: nominal::Members,
     ) -> Result<Construction, construction::Error> {
         let definition = self.definition(identity, schema)?;
         let Shape::Struct(fields) = &definition.shape else {
@@ -449,7 +449,7 @@ impl Model {
         identity: &type_def::Identity,
         schema: &schema::Fingerprint,
         variant: &nominal::variant::Id,
-        members: Box<[Dynamic]>,
+        members: nominal::Members,
     ) -> Result<Construction, construction::Error> {
         let definition = self.definition(identity, schema)?;
         let Shape::Enum(variants) = &definition.shape else {
@@ -730,7 +730,7 @@ impl Model {
                     actual: construction::Kind::Enum,
                 });
             };
-            let proof = self.prove_enum(identity, schema, variant, Box::default())?;
+            let proof = self.prove_enum(identity, schema, variant, Default::default())?;
             return nominal::Enum::construct(self, identity, schema, variant, proof)
                 .map(Into::into);
         };
@@ -750,7 +750,7 @@ impl Model {
                         source: Box::new(source),
                     })
             })
-            .collect::<Result<Box<[_]>, _>>();
+            .collect::<Result<nominal::Members, _>>();
         active.remove(identity);
         let members = members?;
         let proof = self.prove_struct(identity, schema, members)?;
@@ -1666,7 +1666,7 @@ mod tests {
                 &identity,
                 definition.schema(),
                 &variant,
-                vec![loose.clone()].into_boxed_slice(),
+                smallvec::smallvec![loose.clone()],
             )
             .unwrap();
 
@@ -1690,7 +1690,7 @@ mod tests {
             .prove_struct(
                 &identity,
                 definition.schema(),
-                vec![Dynamic::from(42_i64)].into_boxed_slice(),
+                smallvec::smallvec![Dynamic::from(42_i64)],
             )
             .unwrap();
 
@@ -1715,7 +1715,7 @@ mod tests {
             .prove_struct(
                 &a_identity,
                 a.schema(),
-                vec![Dynamic::from(1_i64)].into_boxed_slice(),
+                smallvec::smallvec![Dynamic::from(1_i64)],
             )
             .unwrap();
         assert!(matches!(
@@ -1732,7 +1732,7 @@ mod tests {
                 &choice_identity,
                 choice.schema(),
                 &first,
-                vec![Dynamic::from(1_i64)].into_boxed_slice(),
+                smallvec::smallvec![Dynamic::from(1_i64)],
             )
             .unwrap();
         assert!(matches!(
@@ -1745,7 +1745,7 @@ mod tests {
                 &choice_identity,
                 choice.schema(),
                 &first,
-                vec![Dynamic::from(1_i64)].into_boxed_slice(),
+                smallvec::smallvec![Dynamic::from(1_i64)],
             )
             .unwrap();
         assert!(matches!(
@@ -1766,7 +1766,7 @@ mod tests {
             .prove_struct(
                 &a_identity,
                 a.schema(),
-                vec![Dynamic::from(1_i64)].into_boxed_slice(),
+                smallvec::smallvec![Dynamic::from(1_i64)],
             )
             .unwrap();
         assert!(matches!(
@@ -1792,7 +1792,7 @@ mod tests {
                 &event_identity,
                 event.schema(),
                 &move_variant,
-                vec![Dynamic::from(1_i64)].into_boxed_slice(),
+                smallvec::smallvec![Dynamic::from(1_i64)],
             ),
             Err(construction::Error::InvalidArity {
                 expected: 2,
@@ -1807,7 +1807,7 @@ mod tests {
             .prove_struct(
                 &old_identity,
                 old_inner.schema(),
-                vec![Dynamic::from(1_i64)].into_boxed_slice(),
+                smallvec::smallvec![Dynamic::from(1_i64)],
             )
             .unwrap();
         let inner: Dynamic =
@@ -1823,7 +1823,7 @@ mod tests {
             changed_model.prove_struct(
                 &outer_identity,
                 outer.schema(),
-                vec![inner].into_boxed_slice(),
+                smallvec::smallvec![inner],
             ),
             Err(construction::Error::Member { source, .. })
                 if matches!(*source, construction::Error::SchemaMismatch { .. })
@@ -1843,7 +1843,7 @@ mod tests {
             .prove_struct(
                 &inner_identity,
                 inner.schema(),
-                vec![Dynamic::from(1_i64)].into_boxed_slice(),
+                smallvec::smallvec![Dynamic::from(1_i64)],
             )
             .unwrap();
         let old: Dynamic =
@@ -1857,11 +1857,7 @@ mod tests {
         let outer_identity = identity(outer);
         let items = Dynamic::from_array(vec![old]);
         let proof = changed_model
-            .prove_struct(
-                &outer_identity,
-                outer.schema(),
-                vec![items].into_boxed_slice(),
-            )
+            .prove_struct(&outer_identity, outer.schema(), smallvec::smallvec![items])
             .unwrap();
         let value: Dynamic =
             nominal::Struct::construct(&changed_model, &outer_identity, outer.schema(), proof)
@@ -1883,7 +1879,7 @@ mod tests {
         let model = Model::new(GenerationId::issue(), &program);
         let state = struct_definition(&program, "State").0;
         let state_identity = identity(state);
-        let fields = || vec![Dynamic::from(1_i64)].into_boxed_slice();
+        let fields = || smallvec::smallvec![Dynamic::from(1_i64)];
         let proof = model
             .prove_struct(&state_identity, state.schema(), fields())
             .unwrap();
@@ -1910,7 +1906,7 @@ mod tests {
             .prove_struct(
                 &state_identity,
                 new_state.schema(),
-                vec![Dynamic::from(1_i64), Dynamic::from(true)].into_boxed_slice(),
+                smallvec::smallvec![Dynamic::from(1_i64), Dynamic::from(true)],
             )
             .unwrap();
         let new: Dynamic =
@@ -1943,7 +1939,7 @@ mod tests {
         let sample = struct_definition(&program, "Sample").0;
         let sample_identity = identity(sample);
         let prove = |fields: Vec<Dynamic>| {
-            model.prove_struct(&sample_identity, sample.schema(), fields.into_boxed_slice())
+            model.prove_struct(&sample_identity, sample.schema(), fields.into())
         };
         let text = || Dynamic::from(crate::ImmutableString::from("a"));
         assert!(prove(vec![

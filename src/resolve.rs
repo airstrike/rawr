@@ -8667,8 +8667,7 @@ mod tests {
                     .fields
                     .iter()
                     .map(|field| value_for_type(program, &field.ty))
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice();
+                    .collect();
                 let identity = type_def::Identity::Script(definition.key().clone());
                 let model = program::model::Model::new(program::GenerationId::issue(), program);
                 let proof = model
@@ -8694,7 +8693,7 @@ mod tests {
                     crate::types::nominal::variant::Id::from_name(&item.variants[variant].name);
                 let model = program::model::Model::new(program::GenerationId::issue(), program);
                 let proof = model
-                    .prove_enum(&identity, definition.schema(), &variant, Box::default())
+                    .prove_enum(&identity, definition.schema(), &variant, Default::default())
                     .unwrap();
                 crate::types::nominal::Enum::construct(
                     &model,

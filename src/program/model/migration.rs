@@ -481,7 +481,7 @@ impl Migration<'_> {
                             .and_then(Option::take)
                             .unwrap_or_default(),
                     })
-                    .collect::<Box<[_]>>();
+                    .collect::<nominal::Members>();
                 dropped.extend(
                     gone.iter()
                         .filter_map(|field| old.get_mut(field.index).map(Dynamic::take)),

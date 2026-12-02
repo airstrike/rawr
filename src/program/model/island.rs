@@ -706,14 +706,14 @@ impl Model {
                     .ok_or_else(|| format!("the running program has no struct `{name}`"))?;
                 let definition = &self.definitions[identity];
                 let length = reader.members()?;
-                let mut fields = Vec::with_capacity(length);
+                let mut fields = nominal::Members::with_capacity(length);
                 for index in 0..length {
                     let part = Part::script_member(part, None, index)
                         .unwrap_or_else(|| types.part(identity, None, index));
                     fields.push(self.island_read(types, lent, given, part, reader, depth)?);
                 }
                 let proof = self
-                    .prove_struct(identity, &definition.schema, fields.into_boxed_slice())
+                    .prove_struct(identity, &definition.schema, fields)
                     .map_err(|error| format!("`{name}`: {error}"))?;
                 nominal::Struct::construct(self, identity, &definition.schema, proof)
                     .map_err(|error| format!("`{name}`: {error}"))?
@@ -736,19 +736,14 @@ impl Model {
                     .ok_or_else(|| format!("`{name}` has no variant `{variant_name}`"))?
                     .clone();
                 let length = reader.members()?;
-                let mut payload = Vec::with_capacity(length);
+                let mut payload = nominal::Members::with_capacity(length);
                 for index in 0..length {
                     let part = Part::script_member(part, Some(variant_name), index)
                         .unwrap_or_else(|| types.part(identity, Some(variant_name), index));
                     payload.push(self.island_read(types, lent, given, part, reader, depth)?);
                 }
                 let proof = self
-                    .prove_enum(
-                        identity,
-                        &definition.schema,
-                        &variant,
-                        payload.into_boxed_slice(),
-                    )
+                    .prove_enum(identity, &definition.schema, &variant, payload)
                     .map_err(|error| format!("`{name}::{variant_name}`: {error}"))?;
                 nominal::Enum::construct(self, identity, &definition.schema, &variant, proof)
                     .map_err(|error| format!("`{name}::{variant_name}`: {error}"))?
