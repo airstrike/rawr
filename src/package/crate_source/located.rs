@@ -14,7 +14,7 @@
 //! `widget` hides `iced_widget`'s `core` by a private `mod core {}`.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
@@ -120,10 +120,11 @@ pub(crate) struct Graph {
     /// Each file read so far, as its package's features select its items,
     /// with its stamp when it was read.
     texts: RefCell<BTreeMap<PathBuf, Read>>,
-    /// The files of [`Graph::texts`] a path package holds: a registry or
-    /// git package's files are its pinned source and never change, so only
-    /// these are stamped again ([`Graph::keep_current_texts`]).
-    changing: RefCell<Vec<PathBuf>>,
+    /// The files of [`Graph::texts`] a path package holds, each with its
+    /// package: a registry or git package's files are its pinned source
+    /// and never change, so only these are stamped again
+    /// ([`Graph::keep_current_texts`]).
+    changing: RefCell<Vec<(PathBuf, usize)>>,
     /// Each name looked up in a module so far: what it names, `None` while
     /// the lookup is under way, so a cycle of globs ends.
     children: RefCell<BTreeMap<Lookup, Option<Module>>>,
@@ -850,24 +851,81 @@ impl Graph {
     }
 
     /// Forgets the texts of files that changed since they were read, and
-    /// with them what was found in any text, which may follow them.
+    /// with them what was found in a module of a package that holds one or
+    /// depends on one, which may follow them. A package's modules read
+    /// only its own and its dependencies' texts, so an edit to the
+    /// program's own sources keeps what was found in every crate's
+    /// (D1152.2).
     fn keep_current_texts(&self) {
         let texts = self.texts.borrow();
         let changed = self
             .changing
             .borrow()
             .iter()
-            .any(|file| texts.get(file).is_none_or(|(was, _)| stamp(file) != *was));
+            .filter(|(file, _)| texts.get(file).is_none_or(|(was, _)| stamp(file) != *was))
+            .map(|(_, package)| *package)
+            .collect::<BTreeSet<_>>();
         drop(texts);
-        if changed {
-            self.changing.borrow_mut().clear();
-            self.texts.borrow_mut().clear();
-            self.children.borrow_mut().clear();
-            self.parsed.borrow_mut().clear();
-            self.definitions.borrow_mut().clear();
-            self.homes.borrow_mut().clear();
+        if changed.is_empty() {
+            return;
+        }
+        let stale = self.dependents(changed);
+        let fresh = |package: &usize| !stale.contains(package);
+        let forgotten = self
+            .changing
+            .borrow()
+            .iter()
+            .filter(|(_, package)| !fresh(package))
+            .map(|(file, _)| file.clone())
+            .collect::<BTreeSet<_>>();
+        self.changing
+            .borrow_mut()
+            .retain(|(file, _)| !forgotten.contains(file));
+        self.texts
+            .borrow_mut()
+            .retain(|file, _| !forgotten.contains(file));
+        self.children
+            .borrow_mut()
+            .retain(|lookup, _| fresh(&lookup.package));
+        self.parsed
+            .borrow_mut()
+            .retain(|(package, _), _| fresh(package));
+        self.definitions
+            .borrow_mut()
+            .retain(|lookup, _| fresh(&lookup.package));
+        self.homes
+            .borrow_mut()
+            .retain(|lookup, _| fresh(&lookup.package));
+        self.written
+            .borrow_mut()
+            .retain(|((package, _), _), _| fresh(package));
+        // What a crate module imports is kept by the program's path to it,
+        // which names no package: it reads the program's own package only
+        // where no other package was stale.
+        if stale
+            .iter()
+            .any(|package| Some(*package) != self.root_package())
+        {
             self.imported.borrow_mut().clear();
-            self.written.borrow_mut().clear();
+        }
+    }
+
+    /// `changed` and each package that depends on one of them, directly or
+    /// through another.
+    fn dependents(&self, changed: BTreeSet<usize>) -> BTreeSet<usize> {
+        let mut stale = changed;
+        loop {
+            let more = (0..self.packages.len())
+                .filter(|package| !stale.contains(package))
+                .filter(|package| {
+                    self.dependencies_of(*package)
+                        .any(|(_, dependency)| stale.contains(&dependency))
+                })
+                .collect::<Vec<_>>();
+            if more.is_empty() {
+                return stale;
+            }
+            stale.extend(more);
         }
     }
 
@@ -931,7 +989,9 @@ impl Graph {
         let text: Rc<str> =
             polyglot::cfg_resolved(&std::fs::read_to_string(file).ok()?, &features).into();
         if self.packages[package].source.is_none() {
-            self.changing.borrow_mut().push(file.to_path_buf());
+            self.changing
+                .borrow_mut()
+                .push((file.to_path_buf(), package));
         }
         self.texts
             .borrow_mut()

@@ -121,11 +121,26 @@ pub(crate) fn in_prelude(definition: &str) -> bool {
 /// For what rawr asks of a trait it already knows the program names, never
 /// for what the program's scope has.
 pub(crate) fn anywhere(name: &str) -> Option<&'static str> {
-    named(name, []).or_else(|| {
-        std_table::children("std")
-            .filter(|module| module.kind == "mod" && module.stability == Stability::Stable)
-            .find_map(|module| std_table::stable_trait(&format!("{}::{name}", module.path)))
-    })
+    named(name, []).or_else(|| in_any_module(name))
+}
+
+/// The stable std trait named `name` in the first std module that has
+/// one. std's table never changes, so each name is looked up once a
+/// thread: a crate module's derives ask it of each trait they project,
+/// most of them a crate's, which no std module has.
+fn in_any_module(name: &str) -> Option<&'static str> {
+    thread_local! {
+        static FOUND: std::cell::RefCell<std::collections::HashMap<Box<str>, Option<&'static str>>> =
+            std::cell::RefCell::default();
+    }
+    if let Some(found) = FOUND.with_borrow(|found| found.get(name).copied()) {
+        return found;
+    }
+    let found = std_table::children("std")
+        .filter(|module| module.kind == "mod" && module.stability == Stability::Stable)
+        .find_map(|module| std_table::stable_trait(&format!("{}::{name}", module.path)));
+    FOUND.with_borrow_mut(|cached| cached.insert(name.into(), found));
+    found
 }
 
 /// The definition of the stable std trait a written path names
@@ -988,6 +1003,17 @@ pub(crate) fn runs_builtin(definition: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name std declares a trait of in some module is found there each
+    /// time it is asked, and a crate trait's name, which no std module has,
+    /// is none each time, from the first lookup's answer.
+    #[test]
+    fn a_trait_name_is_looked_up_in_std_once_and_answers_the_same() {
+        for _ in 0..2 {
+            assert_eq!(in_any_module("Write"), Some("core::fmt::Write"));
+            assert_eq!(in_any_module("Catalog"), None);
+        }
+    }
 
     /// What an impl is checked against: each function's receiver, inputs
     /// and output, the associated types, the generics with their defaults
