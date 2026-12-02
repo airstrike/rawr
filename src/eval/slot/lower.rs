@@ -7,7 +7,8 @@
 //! a debugger and `inspect` find every local where they always have.
 
 use super::code::{
-    Assign, Call, Case, Chain, Code, Fields, First, For, Method, Next, Op, Operator, Root, Unwind,
+    Assign, Call, Case, Chain, Code, Fields, First, For, Method, Narrow, Next, Op, Operator, Root,
+    Scalar, Unwind,
 };
 use crate::ast::{
     ASTFlags, BinaryExpr, Expr, FlowControl, FnCallExpr, ScriptFuncDef, Stmt, StmtBlock,
@@ -105,7 +106,7 @@ impl Lower {
         if self.barrier < self.here() {
             match self.ops.last_mut() {
                 Some(Op::Const(value)) if !value.is_shared() => return,
-                Some(Op::MoveLocal(..) | Op::MoveThis(..)) => return,
+                Some(Op::MoveLocal(..) | Op::MoveThis(..) | Op::Narrow(..)) => return,
                 Some(
                     Op::Local { flatten, .. }
                     | Op::This { flatten, .. }
@@ -763,6 +764,7 @@ impl Lower {
                 }
                 self.emit(Op::Binary(Box::new(Operator {
                     call: call.clone(),
+                    scalar: Scalar::of(op),
                     pos,
                     flatten: false,
                 })));
@@ -774,6 +776,7 @@ impl Lower {
                 self.flatten();
                 self.emit(Op::Not(Box::new(Operator {
                     call: call.clone(),
+                    scalar: None,
                     pos,
                     flatten: false,
                 })));
@@ -781,6 +784,20 @@ impl Lower {
             }
         }
         let name = call.name.as_str();
+        if call.op_token.is_none()
+            && name == crate::resolve::lower_nominal::NARROW
+            && let [value, code, message] = args
+            && let Some(code) = code.get_literal_value(None)
+            && let Ok(code) = code.as_int()
+            && let Some(message) = message.get_literal_value(None)
+            && let Some(message) = message.read_lock::<ImmutableString>()
+        {
+            let message = message.clone();
+            self.expr(value)?;
+            self.flatten();
+            self.emit(Op::Narrow(Box::new(Narrow { code, message, pos })));
+            return Ok(());
+        }
         if call.op_token.is_none() {
             match (name, args) {
                 (KEYWORD_MOVE, [arg]) => return self.moved(arg),

@@ -2,6 +2,7 @@
 //! engine steps through, with every local at a slot fixed when it lowered.
 
 use crate::ast::{Expr, FnCallExpr, NominalPattern, OpAssignment};
+use crate::tokenizer::Token;
 use crate::types::dynamic::AccessMode;
 use crate::{Dynamic, ImmutableString, Position};
 
@@ -76,6 +77,10 @@ pub(super) enum Op {
     Binary(Box<Operator>),
     /// `!`, its operand on top.
     Not(Box<Operator>),
+    /// `\0rawr.number.narrow(value, code, message)` of the value on top,
+    /// which `f32` arithmetic and integer arithmetic of a narrow kind wrap
+    /// their result in (`lower_nominal::narrow`).
+    Narrow(Box<Narrow>),
     /// A call, its arguments on top.
     Call(Box<Call>),
     /// Go on at `by_ref` when `this` is a plain value, so a call takes it
@@ -145,9 +150,56 @@ pub(super) enum Op {
 /// An operator call.
 pub(super) struct Operator {
     pub(super) call: FnCallExpr,
+    /// The operator as an instruction of its own on two integers or two
+    /// floats, which `call` runs on any other operands.
+    pub(super) scalar: Option<Scalar>,
     pub(super) pos: Position,
     /// Whether its value is flattened.
     pub(super) flatten: bool,
+}
+
+/// An arithmetic or comparison operator the engine runs itself on two
+/// integers or two floats, as the built-in operators run it.
+#[derive(Clone, Copy)]
+pub(super) enum Scalar {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+    Equal,
+    NotEqual,
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+}
+
+impl Scalar {
+    pub(super) const fn of(token: &Token) -> Option<Self> {
+        Some(match token {
+            Token::Plus => Self::Add,
+            Token::Minus => Self::Subtract,
+            Token::Multiply => Self::Multiply,
+            Token::Divide => Self::Divide,
+            Token::Modulo => Self::Remainder,
+            Token::EqualsTo => Self::Equal,
+            Token::NotEqualsTo => Self::NotEqual,
+            Token::LessThan => Self::Less,
+            Token::LessThanEqualsTo => Self::LessOrEqual,
+            Token::GreaterThan => Self::Greater,
+            Token::GreaterThanEqualsTo => Self::GreaterOrEqual,
+            _ => return None,
+        })
+    }
+}
+
+/// `\0rawr.number.narrow`'s kind and overflow message, which the lowering
+/// writes as literals.
+pub(super) struct Narrow {
+    pub(super) code: crate::INT,
+    pub(super) message: ImmutableString,
+    pub(super) pos: Position,
 }
 
 /// A call's site and how its first argument is passed.

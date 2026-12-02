@@ -148,3 +148,62 @@ fn a_resolved_script_call_is_entered_directly() {
         assert!(text.contains("fail"), "{text}");
     }
 }
+
+/// Integer and float operators, and the narrowing that wraps a narrow
+/// kind's or an `f32`'s result, give what Rust gives, their overflow and
+/// division panics included.
+#[test]
+fn scalar_operators_and_narrowing_give_what_rust_gives() {
+    let engine = Engine::new();
+    let ast = engine
+        .compile(
+            r#"
+            fn add(a: u8, b: u8) -> u8 { a + b }
+            fn wide(a: i64, b: i64) -> i64 { a * b }
+            fn share(a: i64, b: i64) -> i64 { a / b }
+            fn mean(a: f32, b: f32) -> f32 { (a + b) / 2.0 }
+            pub fn run() -> i64 {
+                let third = 1.0f32 / 3.0;
+                let rounded = third * 3.0 == 1.0;
+                let small = 0.1f32 + 0.2f32;
+                let mut total = add(200, 55) as i64;
+                total += wide(-4, 5) + share(-7, 2) * 1000 + (7 % -3) * 100000;
+                if rounded { total += 1_000_000; }
+                if small == 0.3f32 { total += 10_000_000; }
+                if mean(1.0, 2.0) > 1.4 && mean(1.0, 2.0) < 1.6 { total += 100_000_000; }
+                if 3 <= 3 && 2 != 3 && 2.5 >= 2.5 { total += 1_000_000_000; }
+                total
+            }
+            pub fn overflow() -> i64 { add(200, 56) as i64 }
+            pub fn wide_overflow() -> i64 { wide(i64::MAX, 2) }
+            pub fn by_zero() -> i64 { share(1, 0) }
+            "#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+    let third = 1.0f32 / 3.0;
+    // `7 % -3` is 1, as Rust gives it.
+    let mut expected = 255 + -20 + (-7 / 2) * 1000 + 100_000;
+    if third * 3.0 == 1.0 {
+        expected += 1_000_000;
+    }
+    if 0.1f32 + 0.2f32 == 0.3f32 {
+        expected += 10_000_000;
+    }
+    expected += 100_000_000 + 1_000_000_000;
+    for _ in 0..2 {
+        let value = engine
+            .call_fn::<i64>(&mut Scope::new(), &ast, "run", ())
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(value, expected);
+        for (name, message) in [
+            ("overflow", "attempt to add with overflow"),
+            ("wide_overflow", "overflow"),
+            ("by_zero", "attempt to divide by zero"),
+        ] {
+            let error = engine
+                .call_fn::<i64>(&mut Scope::new(), &ast, name, ())
+                .expect_err(name);
+            assert!(error.to_string().contains(message), "{name}: {error}");
+        }
+    }
+}

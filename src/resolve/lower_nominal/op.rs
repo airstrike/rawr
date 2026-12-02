@@ -1297,16 +1297,7 @@ impl PreludeOp {
             Self::CollectVec => return Ok(args[0].take()),
             Self::Narrow => {
                 let code = args[1].as_int().unwrap_or(3);
-                if let Ok(value) = args[0].as_int()
-                    && let Some(kind) = Int::from_code(code)
-                {
-                    let (low, high) = kind.range();
-                    if !(low..=high).contains(&value) {
-                        return panic(args[2].clone_cast::<ImmutableString>().to_string());
-                    }
-                    return Ok(args[0].take());
-                }
-                return cast_value(args[0], code);
+                return narrow(args[0], code, &args[2].clone_cast::<ImmutableString>());
             }
             Self::Cast => return cast_value(args[0], args[1].as_int().unwrap_or(3)),
             Self::WideLiteral => {
@@ -3155,6 +3146,25 @@ pub(super) fn construction_invariant(
 ) -> Box<EvalAltResult> {
     invariant(&error.to_string())
 }
+
+/// `\0rawr.number.narrow(value, code, message)`: an integer `value` of
+/// the kind `code` names, checked against its range with the overflow
+/// `message`, or `value` cast to the kind (an `f32`'s rounding).
+pub(crate) fn narrow(value: &mut Dynamic, code: INT, message: &str) -> RawrResult {
+    if let Ok(number) = value.as_int()
+        && let Some(kind) = Int::from_code(code)
+    {
+        let (low, high) = kind.range();
+        if !(low..=high).contains(&number) {
+            return Err(EvalAltResult::ErrorRuntime(message.into(), Position::NONE).into());
+        }
+        return Ok(value.take());
+    }
+    cast_value(value, code)
+}
+
+/// The name a lowering calls [`narrow`] by.
+pub(crate) const NARROW: &str = "\0rawr.number.narrow";
 
 pub(super) fn validate_dynamic(
     value: &Dynamic,

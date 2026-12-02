@@ -7,7 +7,7 @@
 //! stays the value at every boundary.
 
 use super::code::{
-    Call, Case, Chain, Code, Fields, First, For, Method, Next, Op, Operator, Root, Unwind,
+    Call, Case, Chain, Code, Fields, First, For, Method, Next, Op, Operator, Root, Scalar, Unwind,
 };
 use crate::eval::{Caches, GlobalRuntimeState, Target};
 use crate::func::get_builtin_binary_op_fn;
@@ -258,8 +258,19 @@ impl Engine {
                     frame.values.push(Dynamic::from_array(items));
                 }
                 Op::Binary(operator) => {
+                    if let Some(scalar) = operator.scalar
+                        && let Some(value) = Self::scalar(frame, scalar, operator.pos)
+                    {
+                        frame.values.push(value?);
+                        continue;
+                    }
                     let value = self.binary(global, caches, frame, operator)?;
                     frame.values.push(flattened(value, operator.flatten));
+                }
+                Op::Narrow(narrow) => {
+                    let top = frame.values.last_mut().expect("a value the lowering left");
+                    *top = crate::resolve::lower_nominal::narrow(top, narrow.code, &narrow.message)
+                        .map_err(|error| error.fill_position(narrow.pos))?;
                 }
                 Op::Not(operator) => {
                     let value = self.not(global, caches, frame, operator)?;
@@ -497,6 +508,52 @@ impl Engine {
             *pos,
         )
         .map(|(value, ..)| value)
+    }
+
+    /// `scalar` of the two values on top, taken off, when both are
+    /// integers or both are floats: what the built-in operator gives,
+    /// its overflow and division errors included. `None` leaves them.
+    fn scalar(frame: &mut Frame, scalar: Scalar, pos: crate::Position) -> Option<RawrResult> {
+        use crate::packages::arithmetic::arith_basic::INT::functions as int;
+        let at = frame.values.len() - 2;
+        let value = match (&frame.values[at].0, &frame.values[at + 1].0) {
+            (Union::Int(x, ..), Union::Int(y, ..)) => {
+                let (x, y) = (*x, *y);
+                match scalar {
+                    Scalar::Add => int::add(x, y).map(Dynamic::from),
+                    Scalar::Subtract => int::subtract(x, y).map(Dynamic::from),
+                    Scalar::Multiply => int::multiply(x, y).map(Dynamic::from),
+                    Scalar::Divide => int::divide(x, y).map(Dynamic::from),
+                    Scalar::Remainder => int::modulo(x, y).map(Dynamic::from),
+                    Scalar::Equal => Ok((x == y).into()),
+                    Scalar::NotEqual => Ok((x != y).into()),
+                    Scalar::Less => Ok((x < y).into()),
+                    Scalar::LessOrEqual => Ok((x <= y).into()),
+                    Scalar::Greater => Ok((x > y).into()),
+                    Scalar::GreaterOrEqual => Ok((x >= y).into()),
+                }
+                .map_err(|error| error.fill_position(pos))
+            }
+            (Union::Float(x, ..), Union::Float(y, ..)) => {
+                let (x, y): (crate::FLOAT, crate::FLOAT) = (**x, **y);
+                Ok(match scalar {
+                    Scalar::Add => (x + y).into(),
+                    Scalar::Subtract => (x - y).into(),
+                    Scalar::Multiply => (x * y).into(),
+                    Scalar::Divide => (x / y).into(),
+                    Scalar::Remainder => (x % y).into(),
+                    Scalar::Equal => (x == y).into(),
+                    Scalar::NotEqual => (x != y).into(),
+                    Scalar::Less => (x < y).into(),
+                    Scalar::LessOrEqual => (x <= y).into(),
+                    Scalar::Greater => (x > y).into(),
+                    Scalar::GreaterOrEqual => (x >= y).into(),
+                })
+            }
+            _ => return None,
+        };
+        frame.values.truncate(at);
+        Some(value)
     }
 
     fn not(

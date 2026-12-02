@@ -294,6 +294,7 @@ use op::{
     FLOAT_BINARY_METHODS, FLOAT_UNARY_METHODS, SHAPED_HASHED, SHAPED_OPTION, SHAPED_RESULT,
     SHAPED_TOTAL, SHAPED_TUPLES,
 };
+pub(crate) use op::{narrow, NARROW};
 use operator::{cast_value, compound_operator, kind_code, unsigned_negation, unsigned_order};
 use pattern::{PatternBinding, Prelude};
 pub(crate) use relocate::relocate;
