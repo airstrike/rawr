@@ -546,6 +546,7 @@ impl Engine {
         } = call;
         let at = frame.values.len() - values;
         let mut loaned = None;
+        let mut copy = Dynamic::UNIT;
         let mut arg_values: FnArgsVec<Dynamic> = frame.values.drain(at..).collect();
         let mut args: FnArgsVec<&mut Dynamic> = FnArgsVec::new();
         let mut is_ref_mut = false;
@@ -583,27 +584,70 @@ impl Engine {
             }
         }
         args.extend(arg_values.iter_mut());
-        let result = self
-            .exec_fn_call(
-                global,
-                caches,
-                None,
-                &expr.name,
-                expr.op_token.as_ref(),
-                expr.hashes,
-                Some(&expr.site),
-                &mut args,
-                is_ref_mut,
-                false,
-                *pos,
-            )
-            .map(|(value, ..)| value);
+        // A script function the site resolved to is entered directly, its
+        // first argument a copy where it is passed by reference, as
+        // `exec_fn_call` passes it.
+        let direct = (!expr.hashes.is_native_only())
+            .then(|| self.resolved_script(global, &expr.site, None))
+            .flatten();
+        let result = match direct {
+            Some(entry) => crate::func::call::ensure_no_data_race(&expr.name, &args, is_ref_mut)
+                .and_then(|()| {
+                    if is_ref_mut && let Some(first) = args.first_mut() {
+                        copy = first.clone();
+                        *first = &mut copy;
+                    }
+                    let level = global.level;
+                    global.level += 1;
+                    let result =
+                        self.enter_script(global, caches, None, entry, None, &mut args, *pos);
+                    global.level = level;
+                    result
+                }),
+            None => self
+                .exec_fn_call(
+                    global,
+                    caches,
+                    None,
+                    &expr.name,
+                    expr.op_token.as_ref(),
+                    expr.hashes,
+                    Some(&expr.site),
+                    &mut args,
+                    is_ref_mut,
+                    false,
+                    *pos,
+                )
+                .map(|(value, ..)| value),
+        };
         drop(args);
         drop(loaned);
         if *loans {
             Self::end_loans(frame.scope, frame.this.as_deref_mut(), expr.args.iter());
         }
         result
+    }
+
+    /// `ensure_no_data_race` of a method call's receiver `this`, passed by
+    /// reference when `is_ref_mut`, and its other `args`.
+    fn no_data_race(
+        name: &str,
+        this: &Dynamic,
+        args: &[&mut Dynamic],
+        is_ref_mut: bool,
+    ) -> RawrResultOf<()> {
+        let locked = std::iter::once(this)
+            .chain(args.iter().map(|arg| &**arg))
+            .skip(usize::from(is_ref_mut))
+            .position(Dynamic::is_locked);
+        match locked {
+            None => Ok(()),
+            Some(n) => Err(ERR::ErrorDataRace(
+                format!("argument #{} of function '{name}'", n + 1),
+                crate::Position::NONE,
+            )
+            .into()),
+        }
     }
 
     /// The place a `&mut` reaches that the variable `expr` names, found by
@@ -644,23 +688,46 @@ impl Engine {
             }
             Root::Place => unreachable!("a method on a local or `this`"),
         };
-        let first_pos = call
-            .args
-            .first()
-            .map_or(crate::Position::NONE, crate::ast::Expr::position);
-        let result = self
-            .make_method_call(
-                global,
-                caches,
-                &call.name,
-                call.hashes,
-                Some(&call.site),
-                &mut target,
-                &mut call_args,
-                first_pos,
-                *pos,
-            )
-            .map(|(value, ..)| value);
+        // A script method the site resolved to is entered directly: no
+        // `Fn` call, no map's own function, no second lookup.
+        let direct = (!call.hashes.is_native_only()
+            && call.name != crate::engine::KEYWORD_FN_PTR_CALL
+            && !target.as_ref().is_map())
+        .then(|| self.resolved_script(global, &call.site, Some(target.as_mut().type_id())))
+        .flatten();
+        let result = match direct {
+            Some(entry) => {
+                let is_ref_mut = target.is_ref();
+                let this = target.as_mut();
+                let mut args: FnArgsVec<&mut Dynamic> = call_args.iter_mut().collect();
+                Self::no_data_race(&call.name, this, &args, is_ref_mut).and_then(|()| {
+                    let level = global.level;
+                    global.level += 1;
+                    let result =
+                        self.enter_script(global, caches, None, entry, Some(this), &mut args, *pos);
+                    global.level = level;
+                    result
+                })
+            }
+            None => {
+                let first_pos = call
+                    .args
+                    .first()
+                    .map_or(crate::Position::NONE, crate::ast::Expr::position);
+                self.make_method_call(
+                    global,
+                    caches,
+                    &call.name,
+                    call.hashes,
+                    Some(&call.site),
+                    &mut target,
+                    &mut call_args,
+                    first_pos,
+                    *pos,
+                )
+                .map(|(value, ..)| value)
+            }
+        };
         drop(target);
         if *loans {
             Self::end_loans(frame.scope, frame.this.as_deref_mut(), call.args.iter());

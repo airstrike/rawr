@@ -638,36 +638,12 @@ impl Engine {
                 }
             };
 
-            if let Some(FnResolutionCacheEntry { func, source }) = resolved {
-                let RawrFunc::Script { fn_def, env } = func else {
-                    unreachable!("Script function expected");
-                };
-
-                let fn_def = &*fn_def;
-                let env = env.as_deref();
-
-                if fn_def.body.is_empty() {
-                    return Ok((Dynamic::UNIT, false));
-                }
-
-                let mut pooled;
-                let scope = if let Some(scope) = _scope {
-                    scope
-                } else {
-                    pooled = super::scopes::Pooled::take();
-                    &mut *pooled
-                };
-
-                let orig_source = mem::replace(&mut global.source, source);
-                defer! { global => move |g| g.source = orig_source }
-
+            if let Some(entry) = resolved {
                 return if _is_method_call {
                     // Method call of script function - map first argument to `this`
                     let (first_arg, args) = args.split_first_mut().unwrap();
                     let this_ptr = Some(&mut **first_arg);
-                    self.call_script_fn(
-                        global, caches, scope, this_ptr, env, fn_def, args, true, pos,
-                    )
+                    self.enter_script(global, caches, _scope, entry, this_ptr, args, pos)
                 } else {
                     // Normal call of script function
                     let mut copy = Dynamic::UNIT;
@@ -682,7 +658,7 @@ impl Engine {
 
                     defer! { args = (args) if swap => move |a| backup.restore_first_arg(a) }
 
-                    self.call_script_fn(global, caches, scope, None, env, fn_def, args, true, pos)
+                    self.enter_script(global, caches, _scope, entry, None, args, pos)
                 }
                 .map(|r| (r, false));
             }
@@ -726,6 +702,68 @@ impl Engine {
         }
 
         result
+    }
+
+    /// The script function `site` resolved to where `global` runs, for a
+    /// method call's receiver of type `receiver`: `None` when the site has
+    /// not resolved one there, or names none.
+    pub(crate) fn resolved_script(
+        &self,
+        global: &GlobalRuntimeState,
+        site: &Site,
+        receiver: Option<std::any::TypeId>,
+    ) -> Option<FnResolutionCacheEntry> {
+        let seen = site::Seen {
+            engine: self,
+            lib: &global.lib,
+            imports: global.num_imports(),
+        };
+        site.script(seen, receiver).flatten()
+    }
+
+    /// Call the script function `entry` with `args`, `this_ptr` bound for
+    /// a method: one level deeper, with `entry`'s source, in `scope` or a
+    /// scope an ended call left. Each argument is taken.
+    pub(crate) fn enter_script(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        scope: Option<&mut Scope>,
+        entry: FnResolutionCacheEntry,
+        this_ptr: Option<&mut Dynamic>,
+        args: &mut FnCallArgs,
+        pos: Position,
+    ) -> RawrResult {
+        let FnResolutionCacheEntry { func, source } = entry;
+        let RawrFunc::Script { fn_def, env } = func else {
+            unreachable!("Script function expected");
+        };
+        if fn_def.body.is_empty() {
+            return Ok(Dynamic::UNIT);
+        }
+
+        let mut pooled;
+        let scope = if let Some(scope) = scope {
+            scope
+        } else {
+            pooled = super::scopes::Pooled::take();
+            &mut *pooled
+        };
+
+        let orig_source = mem::replace(&mut global.source, source);
+        defer! { global => move |g| g.source = orig_source }
+
+        self.call_script_fn(
+            global,
+            caches,
+            scope,
+            this_ptr,
+            env.as_deref(),
+            &fn_def,
+            args,
+            true,
+            pos,
+        )
     }
 
     /// Evaluate an argument.

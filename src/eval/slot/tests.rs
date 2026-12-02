@@ -99,3 +99,52 @@ fn a_property_keeps_its_body_in_the_tree_walker() {
         "{chosen:?}"
     );
 }
+
+/// A slot body's call of a script function its site resolved enters it
+/// directly: a local passed by value stays the caller's, a method changes
+/// its receiver through `&mut self`, and a callee's failure comes back
+/// wrapped in the call that failed, from the second call on as from the
+/// first.
+#[test]
+fn a_resolved_script_call_is_entered_directly() {
+    let engine = Engine::new();
+    let ast = engine
+        .compile(
+            r#"
+            pub struct Counter { pub count: i64 }
+            impl Counter {
+                pub fn bump(&mut self, by: i64) { self.count += by; }
+            }
+            fn grown(mut n: i64) -> i64 { n += 1; n }
+            fn fail(n: i64) -> i64 { if n > 2 { panic!("too far") } n }
+            pub fn run() -> i64 {
+                let n = 5;
+                let mut counter = Counter { count: 0 };
+                let mut total = 0;
+                for i in 0..3 {
+                    total += grown(n);
+                    counter.bump(i);
+                }
+                total * 100 + n * 10 + counter.count
+            }
+            pub fn failing() -> i64 {
+                let mut total = 0;
+                for i in 0..5 { total += fail(i); }
+                total
+            }
+            "#,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+    for _ in 0..2 {
+        let value = engine
+            .call_fn::<i64>(&mut Scope::new(), &ast, "run", ())
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(value, 18 * 100 + 5 * 10 + 3);
+        let error = engine
+            .call_fn::<i64>(&mut Scope::new(), &ast, "failing", ())
+            .expect_err("a panic in the callee");
+        let text = error.to_string();
+        assert!(text.contains("too far"), "{text}");
+        assert!(text.contains("fail"), "{text}");
+    }
+}
