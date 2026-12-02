@@ -68,11 +68,15 @@ impl Engine {
             return Err(ERR::ErrorTooManyVariables(pos).into());
         }
 
-        // Put arguments into scope as variables
-        scope.extend(fn_def.params.iter().cloned().zip(args.iter_mut().map(|v| {
-            // Actually consume the arguments instead of cloning them
-            v.take()
-        })));
+        // Put arguments into scope as variables, each taken out of the
+        // call's arguments, by the parameter's own name.
+        for (name, value) in fn_def.params.iter().zip(args.iter_mut()) {
+            scope.push_entry(
+                name.clone(),
+                crate::types::dynamic::AccessMode::ReadWrite,
+                value.take(),
+            );
+        }
 
         // Push a new call stack frame. Its bindings stay where the call
         // keeps them: the scope from here, and the receiver (#511, #513),
