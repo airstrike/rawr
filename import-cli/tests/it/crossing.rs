@@ -4084,7 +4084,7 @@ fn a_save_that_first_calls_a_generic_helper_of_an_unopened_module_converges() {
 /// last kept (D1140.2), and the save prepares no other native build. The
 /// output after the save is `cargo run`'s of the saved text.
 #[test]
-#[ignore = "the runner now runs `stacked` and `Stack::new` from source at the plate (a generic impl lists the provided methods it leaves to the trait, and a lifetime-only inherent impl gives its generic methods); it stops at `Self(Box::new(item))`, a literal of the native `Stack<'a>`, whose private tuple field has no literal forwarder, and whose `Box<dyn Stacked>` field rawr can't hold yet"]
+#[ignore = "the running program holds the plate natively, so the plate is resident and `stacked` at it is a native miss (D1152.5), which prepares while no piece supplies it (D1149.5)"]
 fn a_crate_macro_boxing_a_from_source_frame_runs_the_provided_method_from_source() {
     const WAITING: &str = "waiting";
     let saved_text = CROSSING.read("variants/tinted_held.rs");
@@ -4142,7 +4142,7 @@ fn a_crate_macro_boxing_a_from_source_frame_runs_the_provided_method_from_source
 /// (D1144.5), each round reading what the last kept (D1140.2), and the
 /// text and buttons the running build holds stay native.
 #[test]
-#[ignore = "the runner's rounds grow `Text` and `Element::new` from source and prepare at an unheld `events::__rawr_registry::widgets::element` import; the check refuses no binding now, but leaves the `boxed` call's `__RawrSelf`, `Theme` and `Renderer` open at `text(self.value).size(50)`"]
+#[ignore = "`text(\"framed\")` is a new instance of `text`, whose body builds the resident `Text` with its private fields, so the round that runs it from source fails and grows the body's native callees, `Element::new` among them, which opens `Element`'s module (D1152.5)"]
 fn a_save_that_boxes_a_container_by_the_elements_constructor_takes_effect() {
     let text = CROSSING.read("variants/counter.rs");
     let imports = "use events::widgets::{button, column, text, Widget};";
@@ -4185,11 +4185,13 @@ fn a_save_that_boxes_a_container_by_the_elements_constructor_takes_effect() {
 
 /// M1's edit1 in the fixture: a save that adds `container(text(..))
 /// .padding(20)` to a `column![..]` of text and a button. `column!` boxes
-/// the container by `Widget::boxed`, whose provided body calls the generic
-/// `Element::new(self)` at the container the save makes, and the check
-/// names each instance it reaches (D1144.5), so the save takes effect.
+/// each widget by `Widget::boxed`, whose provided body calls the generic
+/// `Element::new(self)`. The container is a crate type the program uses
+/// first, so it runs from source from birth and crosses as a stand-in,
+/// while the text, the button and `Element` stay native (D1152.5): the
+/// resident text and button box natively, and no round opens `Element`'s
+/// module, so `Element` keeps one representation.
 #[test]
-#[ignore = "the runner's round grows `Element::new` (`widgets::element`) from source at the boxed text, and the check then reads that module's `Element` as a from-source type beside the native `Element` the container's `boxed` gives: `column![..]`'s array mismatches (one representation per instance, D1120.2)"]
 fn a_save_that_adds_a_container_to_a_boxed_column_takes_effect() {
     let text = CROSSING.read("variants/tinted_boxed.rs");
     let shown = "text(\"tinted\"),";
@@ -4218,6 +4220,15 @@ fn a_save_that_adds_a_container_to_a_boxed_column_takes_effect() {
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
     assert!(status.success(), "{}", run.seen.join("\n"));
+    // A use of the resident `Element`'s constructor is native, never one a
+    // round runs from source.
+    let opened = run
+        .seen
+        .iter()
+        .filter(|line| line.contains("crate use events::widgets::element::Element::new at"))
+        .filter(|line| !line.ends_with(": native") && !line.ends_with(": covered"))
+        .collect::<Vec<_>>();
+    assert!(opened.is_empty(), "{opened:#?}");
 }
 
 /// M1's row save in the fixture: `row![..]` after `use
