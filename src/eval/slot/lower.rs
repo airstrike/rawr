@@ -7,8 +7,8 @@
 //! a debugger and `inspect` find every local where they always have.
 
 use super::code::{
-    Assign, Call, Case, Chain, Code, Fields, First, For, Method, Narrow, Next, Op, Operator, Root,
-    Scalar, Unwind,
+    Assign, Call, Case, Chain, Code, Fields, First, For, Loans, Method, Narrow, Next, Op, Operator,
+    Part, Root, Scalar, Unwind,
 };
 use crate::ast::{
     ASTFlags, BinaryExpr, Expr, FlowControl, FnCallExpr, ScriptFuncDef, Stmt, StmtBlock,
@@ -718,6 +718,43 @@ impl Lower {
         self.slot(expr).map(Var::Slot)
     }
 
+    /// The part of a local or `this` below literal field slots that `place`
+    /// names, by the local's slot: `None` where its root is no local of
+    /// the body's, or a place a closure reaches.
+    fn part(&self, place: &Expr) -> Option<Part> {
+        let (root, slots) = crate::func::call::lent_place(place)?;
+        let root = match root {
+            Expr::ThisPtr(..) => Root::This,
+            Expr::Variable(v, ..) if !v.1.starts_with(crate::engine::KEYWORD_HELD) => {
+                match self.var(root).ok()? {
+                    Var::Slot(slot) => Root::Local(slot),
+                    Var::Place => return None,
+                }
+            }
+            _ => return None,
+        };
+        Some(Part {
+            root,
+            slots: slots.into_iter().collect(),
+        })
+    }
+
+    /// The places `args` lend, each by its local's slot where every one
+    /// has one.
+    fn loans(&self, args: &[Expr]) -> Loans {
+        let lent: Vec<&Expr> = args
+            .iter()
+            .filter_map(crate::func::call::lent_local)
+            .collect();
+        if lent.is_empty() {
+            return Loans::None;
+        }
+        lent.into_iter()
+            .map(|place| self.part(place))
+            .collect::<Option<Box<[Part]>>>()
+            .map_or(Loans::Named, Loans::Parts)
+    }
+
     /// The slot of a local the body declared, or a parameter.
     fn slot(&self, expr: &Expr) -> Result<usize, Refusal> {
         let Expr::Variable(v, short, ..) = expr else {
@@ -844,16 +881,14 @@ impl Lower {
                 _ => {}
             }
         }
-        let loans = args
-            .iter()
-            .any(|arg| crate::func::call::lent_local(arg).is_some());
+        let loans = self.loans(args);
         let site = |first, values| {
             Op::Call(Box::new(Call {
                 call: call.clone(),
                 pos,
                 first,
                 values,
-                loans,
+                loans: loans.clone(),
                 flatten: false,
             }))
         };
@@ -951,6 +986,7 @@ impl Lower {
             Expr::Index(..) => {
                 let at = self.emit(Op::MovePart {
                     place: Box::new(arg.clone()),
+                    part: self.part(arg).map(Box::new),
                     skip: 0,
                 });
                 self.expr(arg)?;
@@ -970,6 +1006,7 @@ impl Lower {
     fn lent(&mut self, arg: &Expr) -> Result<(), Refusal> {
         let at = self.emit(Op::Lend {
             place: Box::new(arg.clone()),
+            part: self.part(arg).map(Box::new),
             skip: 0,
         });
         self.expr(arg)?;
@@ -1017,10 +1054,7 @@ impl Lower {
                 call: (**m).clone(),
                 pos: *pos,
                 this_pos: lhs.position(),
-                loans: m
-                    .args
-                    .iter()
-                    .any(|arg| crate::func::call::lent_local(arg).is_some()),
+                loans: self.loans(&m.args),
                 flatten: false,
             })));
             self.values = before + 1;

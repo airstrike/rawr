@@ -55,11 +55,21 @@ pub(super) enum Op {
     /// `__rawr_move(x)` of the place a `&mut` reaches, by its variable.
     MovePlace(Box<Expr>),
     /// `__rawr_move(x[i]..)`: the part taken out where it is, or, when it
-    /// can't be, the code after this reads it and goes on at `skip`.
-    MovePart { place: Box<Expr>, skip: usize },
+    /// can't be, the code after this reads it and goes on at `skip`. The
+    /// part is found by `part`'s slot, or by `place`'s names without one.
+    MovePart {
+        place: Box<Expr>,
+        part: Option<Box<Part>>,
+        skip: usize,
+    },
     /// `__rawr_lend(x[i]..)`: the place's shared handle, or, when it can't
-    /// be lent, the code after this reads it and goes on at `skip`.
-    Lend { place: Box<Expr>, skip: usize },
+    /// be lent, the code after this reads it and goes on at `skip`. The
+    /// place is found by `part`'s slot, or by `place`'s names without one.
+    Lend {
+        place: Box<Expr>,
+        part: Option<Box<Part>>,
+        skip: usize,
+    },
     /// Flatten the value on top.
     Flatten,
     /// Settle the value on top (`scope::settle`) and drop it: a statement's
@@ -209,9 +219,9 @@ pub(super) struct Call {
     pub(super) first: First,
     /// How many values the call takes off the stack.
     pub(super) values: usize,
-    /// Whether an argument lends a place (`__rawr_lend`), which the call's
-    /// end makes plain again.
-    pub(super) loans: bool,
+    /// The places its arguments lend (`__rawr_lend`), which the call's end
+    /// makes plain again.
+    pub(super) loans: Loans,
     /// Whether its value is flattened.
     pub(super) flatten: bool,
 }
@@ -257,10 +267,30 @@ pub(super) struct Method {
     pub(super) pos: Position,
     /// Where `this` is, for the error when it is not bound.
     pub(super) this_pos: Position,
-    /// Whether an argument lends a place (`__rawr_lend`).
-    pub(super) loans: bool,
+    /// The places its arguments lend (`__rawr_lend`).
+    pub(super) loans: Loans,
     /// Whether its value is flattened.
     pub(super) flatten: bool,
+}
+
+/// A part of a local or `this` below literal field slots, which a loan or
+/// a move reaches by the local's slot.
+#[derive(Clone)]
+pub(super) struct Part {
+    pub(super) root: Root,
+    pub(super) slots: Box<[usize]>,
+}
+
+/// The places a call's arguments lend.
+#[derive(Clone)]
+pub(super) enum Loans {
+    /// None.
+    None,
+    /// These parts, each found by its local's slot.
+    Parts(Box<[Part]>),
+    /// Places found by their names, as the tree-walker finds them: some
+    /// argument's place has no slot.
+    Named,
 }
 
 /// The fields a chain reaches below its root.

@@ -244,3 +244,38 @@ fn a_settled_native_call_runs_directly_with_rusts_values() {
         "{chosen:?}"
     );
 }
+
+/// A slot body lends a local's field to a call and moves another out,
+/// reaching each by the local's slot: the call changes the field where it
+/// is, a copy taken between calls keeps its own value, and the local is
+/// plain again after each call.
+#[test]
+fn a_lent_or_moved_field_is_reached_by_its_locals_slot() {
+    let (value, chosen) = engines(
+        r#"
+        #[derive(Clone, Copy)]
+        pub struct Size { pub w: i64 }
+        pub struct Tag { pub n: i64 }
+        pub struct Layout { pub pos: i64, pub size: Size, pub tag: Tag }
+        fn grow(size: &mut Size, by: i64) { size.w += by; }
+        fn read(size: &Size) -> i64 { size.w }
+        pub fn run() -> i64 {
+            let mut l = Layout { pos: 1, size: Size { w: 2 }, tag: Tag { n: 3 } };
+            grow(&mut l.size, 3);
+            let seen = read(&l.size);
+            let mut other = l.size;
+            other.w = 100;
+            grow(&mut l.size, 10);
+            let taken = l.tag;
+            l.size.w * 1000 + seen * 10 + l.pos + taken.n * 100000 + other.w * 1000000
+        }
+        "#,
+    );
+    assert_eq!(value, 100_000_000 + 300_000 + 15_000 + 50 + 1);
+    assert!(
+        chosen
+            .iter()
+            .any(|(name, choice)| name == "run" && choice.contains("slot")),
+        "{chosen:?}"
+    );
+}

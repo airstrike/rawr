@@ -7,7 +7,8 @@
 //! stays the value at every boundary.
 
 use super::code::{
-    Call, Case, Chain, Code, Fields, First, For, Method, Next, Op, Operator, Root, Scalar, Unwind,
+    Call, Case, Chain, Code, Fields, First, For, Loans, Method, Next, Op, Operator, Part, Root,
+    Scalar, Unwind,
 };
 use crate::eval::{Caches, GlobalRuntimeState, Target};
 use crate::func::get_builtin_binary_op_fn;
@@ -219,16 +220,30 @@ impl Engine {
                     value.set_access_mode(AccessMode::ReadWrite);
                     frame.values.push(value.flatten());
                 }
-                Op::MovePart { place, skip } => {
-                    let this = frame.this.as_deref_mut();
-                    if let Some(value) = Self::move_part(frame.scope, this, place) {
+                Op::MovePart { place, part, skip } => {
+                    let moved = match part {
+                        Some(part) => Self::part_place(frame, part)
+                            .and_then(|place| crate::func::call::take_part(place, &part.slots)),
+                        None => {
+                            let this = frame.this.as_deref_mut();
+                            Self::move_part(frame.scope, this, place)
+                        }
+                    };
+                    if let Some(value) = moved {
                         frame.values.push(value.flatten());
                         pc = *skip;
                     }
                 }
-                Op::Lend { place, skip } => {
-                    let this = frame.this.as_deref_mut();
-                    if let Some(handle) = Self::lend_place(frame.scope, this, place) {
+                Op::Lend { place, part, skip } => {
+                    let lent = match part {
+                        Some(part) => Self::part_place(frame, part)
+                            .and_then(|place| crate::func::call::share_part(place, &part.slots)),
+                        None => {
+                            let this = frame.this.as_deref_mut();
+                            Self::lend_place(frame.scope, this, place)
+                        }
+                    };
+                    if let Some(handle) = lent {
                         frame.values.push(handle);
                         pc = *skip;
                     }
@@ -688,9 +703,7 @@ impl Engine {
         };
         drop(args);
         drop(loaned);
-        if *loans {
-            Self::end_loans(frame.scope, frame.this.as_deref_mut(), expr.args.iter());
-        }
+        Self::end_slot_loans(frame, loans, &expr.args);
         result
     }
 
@@ -718,6 +731,31 @@ impl Engine {
         );
         global.level = level;
         called
+    }
+
+    /// The local or `this` that `part` starts at.
+    fn part_place<'f>(frame: &'f mut Frame, part: &Part) -> Option<&'f mut Dynamic> {
+        match part.root {
+            Root::Local(slot) => Some(frame.scope.get_mut_by_index(frame.base + slot)),
+            Root::This => frame.this.as_deref_mut(),
+            Root::Place => None,
+        }
+    }
+
+    /// Once a call ends, each place `loans` names, which its `args` lent,
+    /// is plain again where nothing else holds it.
+    fn end_slot_loans(frame: &mut Frame, loans: &Loans, args: &[crate::ast::Expr]) {
+        match loans {
+            Loans::None => {}
+            Loans::Parts(parts) => {
+                for part in parts {
+                    if let Some(place) = Self::part_place(frame, part) {
+                        crate::func::call::unshare_part(place, &part.slots);
+                    }
+                }
+            }
+            Loans::Named => Self::end_loans(frame.scope, frame.this.as_deref_mut(), args.iter()),
+        }
     }
 
     /// `ensure_no_data_race` of a method call's receiver `this`, passed by
@@ -860,9 +898,7 @@ impl Engine {
             }
         };
         drop(target);
-        if *loans {
-            Self::end_loans(frame.scope, frame.this.as_deref_mut(), call.args.iter());
-        }
+        Self::end_slot_loans(frame, loans, &call.args);
         result
     }
 

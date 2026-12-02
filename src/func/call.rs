@@ -2324,7 +2324,7 @@ fn passed_local(expr: &Expr) -> Option<&Expr> {
 
 /// What `__rawr_lend` lends: a local or `this`, and the field slots below
 /// it (`x[0][1]`, each a literal). `None` for any other expression.
-fn lent_place(expr: &Expr) -> Option<(&Expr, crate::StaticVec<usize>)> {
+pub(crate) fn lent_place(expr: &Expr) -> Option<(&Expr, crate::StaticVec<usize>)> {
     let mut slots = crate::StaticVec::new();
     let (root, mut steps) = match expr {
         Expr::Index(chain, ..) => (&chain.lhs, Some(&chain.rhs)),
@@ -2412,7 +2412,7 @@ fn root_place<'s>(
 /// The part of `place` that `slots` reach made shared where it is, and its
 /// shared handle. A shared value on the way is locked to reach below it;
 /// `None` where one is held already, or where a part is missing.
-fn share_part(place: &mut Dynamic, slots: &[usize]) -> Option<Dynamic> {
+pub(crate) fn share_part(place: &mut Dynamic, slots: &[usize]) -> Option<Dynamic> {
     let Some((&slot, rest)) = slots.split_first() else {
         if !place.is_shared() {
             *place = place.take().into_shared();
@@ -2429,7 +2429,7 @@ fn share_part(place: &mut Dynamic, slots: &[usize]) -> Option<Dynamic> {
 /// The part of `place` that `slots` reach, taken out with `()` left in its
 /// place. A shared value on the way is locked to reach below it; `None`
 /// where one is held already, or where a part is missing.
-fn take_part(place: &mut Dynamic, slots: &[usize]) -> Option<Dynamic> {
+pub(crate) fn take_part(place: &mut Dynamic, slots: &[usize]) -> Option<Dynamic> {
     let Some((&slot, rest)) = slots.split_first() else {
         let mut value = place.take();
         value.set_access_mode(crate::types::dynamic::AccessMode::ReadWrite);
@@ -2444,7 +2444,7 @@ fn take_part(place: &mut Dynamic, slots: &[usize]) -> Option<Dynamic> {
 
 /// The part of `place` that `slots` reach made plain again where nothing
 /// else holds it (`share_part`).
-fn unshare_part(place: &mut Dynamic, slots: &[usize]) {
+pub(crate) fn unshare_part(place: &mut Dynamic, slots: &[usize]) {
     let Some((&slot, rest)) = slots.split_first() else {
         place.unshare_if_unique();
         return;
