@@ -368,3 +368,22 @@ fn operands_survive_the_calls_between_them() {
     let depth = |n: i64| (1..=n).fold(0, |acc, n| (n * 100 + acc % 100) % 10000);
     assert_eq!(value, depth(3) * 100 + depth(2) * 100 + 7);
 }
+
+/// A local a closure captured reads what the closure left in it, and a
+/// plain local reads its own value.
+#[test]
+fn a_captured_local_reads_what_the_closure_left() {
+    let (value, _) = engines(
+        r#"
+        pub fn run() -> i64 {
+            let mut count = 1;
+            let plain = 5;
+            let mut bump = |by: i64| count += by;
+            bump(2);
+            bump(3);
+            count * 10 + plain
+        }
+        "#,
+    );
+    assert_eq!(value, 65);
+}

@@ -186,7 +186,14 @@ impl Engine {
             match op {
                 Op::Const(value) => frame.values.push(value.clone()),
                 Op::Local { slot, flatten } => {
-                    let value = Target::try_from(frame.local(*slot))?.take_or_clone();
+                    // A plain local is copied where it is; a shared one is
+                    // read through its lock, as a variable is.
+                    let local = frame.local(*slot);
+                    let value = if local.is_shared() {
+                        Target::try_from(local)?.take_or_clone()
+                    } else {
+                        local.clone()
+                    };
                     frame.values.push(flattened(value, *flatten));
                 }
                 Op::This { pos, flatten } => {
@@ -332,6 +339,8 @@ impl Engine {
                     }
                     let value = self.binary(global, caches, frame, operator)?;
                     frame.values.push(flattened(value, operator.flatten));
+                    #[cfg(feature = "debugging")]
+                    self.recheck_debugger(&mut debugging);
                 }
                 Op::Narrow(narrow) => {
                     let top = frame.values.last_mut().expect("a value the lowering left");
@@ -341,10 +350,14 @@ impl Engine {
                 Op::Not(operator) => {
                     let value = self.not(global, caches, frame, operator)?;
                     frame.values.push(flattened(value, operator.flatten));
+                    #[cfg(feature = "debugging")]
+                    self.recheck_debugger(&mut debugging);
                 }
                 Op::Call(call) => {
                     let value = self.call_at(global, caches, frame, call)?;
                     frame.values.push(flattened(value, call.flatten));
+                    #[cfg(feature = "debugging")]
+                    self.recheck_debugger(&mut debugging);
                 }
                 Op::ThisArm { by_ref } => {
                     if frame.this.as_deref().is_some_and(|this| !this.is_shared()) {
@@ -354,11 +367,15 @@ impl Engine {
                 Op::Method(method) => {
                     let value = self.method_at(global, caches, frame, method)?;
                     frame.values.push(flattened(value, method.flatten));
+                    #[cfg(feature = "debugging")]
+                    self.recheck_debugger(&mut debugging);
                 }
                 Op::Chain(chain) => {
                     if let Some(value) = self.chain_at(global, caches, frame, chain)? {
                         frame.values.push(flattened(value, chain.flatten));
                     }
+                    #[cfg(feature = "debugging")]
+                    self.recheck_debugger(&mut debugging);
                 }
                 Op::ThisBound(pos) => {
                     if frame.this.is_none() {
@@ -374,7 +391,11 @@ impl Engine {
                         pc = *to;
                     }
                 }
-                Op::Jump(to) => pc = *to,
+                Op::Jump(to) => {
+                    pc = *to;
+                    #[cfg(feature = "debugging")]
+                    self.recheck_debugger(&mut debugging);
+                }
                 Op::Let {
                     name,
                     access,
@@ -460,25 +481,21 @@ impl Engine {
                     return Err(ERR::ErrorRuntime(value, *pos).into());
                 }
             }
-            #[cfg(feature = "debugging")]
-            if !debugging
-                && matches!(
-                    op,
-                    Op::Call(..)
-                        | Op::Method(..)
-                        | Op::Chain(..)
-                        | Op::Binary(..)
-                        | Op::Not(..)
-                        | Op::Jump(..)
-                )
-            {
-                debugging = self.is_debugger_registered();
-            }
             if pc < start || pc > end {
                 return Ok(Exit::Jump(pc));
             }
         }
         Ok(Exit::End)
+    }
+
+    /// After a call, an operator or a jump, notice a debugger registered
+    /// while this frame runs.
+    #[cfg(feature = "debugging")]
+    #[inline(always)]
+    fn recheck_debugger(&self, debugging: &mut bool) {
+        if !*debugging {
+            *debugging = self.is_debugger_registered();
+        }
     }
 
     /// Stop for a debugger at a statement's first step.
