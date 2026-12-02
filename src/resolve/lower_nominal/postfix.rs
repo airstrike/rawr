@@ -4198,6 +4198,14 @@ impl<'a> Parser<'a> {
                 let source = self.mutation_call(&value, "push", vec![operand])?;
                 (source.surrounded("{ ", "; }"), Ty::Unit)
             }
+            // `v.reserve(n)` and `v.reserve_exact(n)`: room for `n` more
+            // items, which `capacity()` reads back.
+            ("reserve" | "reserve_exact", [additional]) => {
+                self.coerce_expr(&Ty::Int(Int::Usize), additional)?;
+                let operand = additional.rendered_source();
+                let source = self.mutation_call(&value, member.as_str(), vec![operand])?;
+                (source.surrounded("{ ", "; }"), Ty::Unit)
+            }
             _ => {
                 return Err(Error::UnknownMember {
                     owner: self.inference.resolve(&value.ty).name(&self.models),

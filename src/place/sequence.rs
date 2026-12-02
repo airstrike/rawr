@@ -434,6 +434,16 @@ impl<E: Policy> Policy for Vector<E> {
                 value.write()?.truncate(length);
                 Ok(Dynamic::UNIT)
             }
+            Operation::Reserve { exact } => {
+                let additional = index(arguments, 0)?;
+                let value = value.write()?;
+                if exact {
+                    value.reserve_exact(additional);
+                } else {
+                    value.reserve(additional);
+                }
+                Ok(Dynamic::UNIT)
+            }
             Operation::Append => {
                 let donor = argument(arguments, 0)?;
                 let donor = get(&donor)

@@ -12462,6 +12462,35 @@ fn language_circle_std_string_and_vec_methods() {
     assert!(refused.contains("`capacity()`"), "{refused}");
 }
 
+/// `Vec::reserve` and `reserve_exact` make room that `capacity()` reads
+/// back, on a local, a field and a `Vec` behind `&mut`; rustc prints the
+/// same `10 1 31 31 [1, 2, 3]`.
+#[test]
+fn language_vec_reserve_makes_room_capacity_reads_back() {
+    let value = run_string(
+        r#"
+        struct Holder { items: Vec<i64> }
+
+        pub fn run() -> String {
+            let mut v: Vec<i64> = Vec::new();
+            v.reserve(10);
+            let reserved = v.capacity();
+            v.push(1);
+            v.reserve_exact(30);
+            let exact = v.capacity();
+            v.reserve(2);
+            let mut holder = Holder { items: vec![1, 2, 3] };
+            holder.items.reserve(5);
+            let items = &mut holder.items;
+            items.reserve_exact(1);
+            format!("{reserved} {} {exact} {} {:?}", v.len(), v.capacity(), holder.items)
+        }
+        run()
+    "#,
+    );
+    assert_eq!(value, "10 1 31 31 [1, 2, 3]");
+}
+
 #[test]
 fn language_circle_std_debug_specs_reach_each_leaf() {
     // A `{:?}` width, precision, sign or `x?` applies to each number

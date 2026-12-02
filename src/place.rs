@@ -109,6 +109,11 @@ pub enum Operation {
     Clear,
     /// Drop the elements past the supplied length.
     Truncate,
+    /// Make room for the supplied number of further elements.
+    Reserve {
+        /// Room for exactly that many, as `reserve_exact` asks.
+        exact: bool,
+    },
     /// Move a second vector's elements into this vector.
     Append,
     /// Extend a vector with the source expression's ownership mode.

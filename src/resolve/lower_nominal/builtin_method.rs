@@ -2272,6 +2272,8 @@ pub(super) const VEC_METHODS: &[&str] = &[
     "swap_remove_front",
     "rotate_left",
     "rotate_right",
+    "reserve",
+    "reserve_exact",
 ];
 
 /// The `VecDeque` methods rawr runs, each as the `Vec` method of an array
@@ -2355,6 +2357,8 @@ pub(super) fn vec_method(
             Some("push") => (Operation::Push, &[2]),
             Some("clear") => (Operation::Clear, &[]),
             Some("truncate") => (Operation::Truncate, &[2]),
+            Some("reserve") => (Operation::Reserve { exact: false }, &[2]),
+            Some("reserve_exact") => (Operation::Reserve { exact: true }, &[2]),
             Some("reverse") => (Operation::Reverse, &[]),
             Some("append") => (Operation::Append, &[2]),
             Some("extend_move") => (Operation::Extend(crate::place::ExtendMode::Move), &[2]),
@@ -2409,6 +2413,14 @@ pub(super) fn vec_method(
         }
         Some("truncate") => {
             array.truncate(a);
+            Ok(Dynamic::UNIT)
+        }
+        Some("reserve") => {
+            array.reserve(a);
+            Ok(Dynamic::UNIT)
+        }
+        Some("reserve_exact") => {
+            array.reserve_exact(a);
             Ok(Dynamic::UNIT)
         }
         Some("reverse") => {
