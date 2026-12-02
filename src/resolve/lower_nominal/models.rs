@@ -216,10 +216,7 @@ pub(super) struct Tables {
     /// The program's own `macro_rules!` macros and their scopes.
     pub(super) macros: crate::resolve::macros::Table,
     /// Each of `macros`' rules, by its source and span, read once.
-    pub(super) macro_rules: BTreeMap<
-        (crate::program::source::Id, Span),
-        Result<Shared<crate::resolve::macro_rules::Rules>, crate::resolve::macro_rules::Malformed>,
-    >,
+    pub(super) macro_rules: MacroRules,
     /// The tokens of the expansion of each call in a body that is laid
     /// out past its file's lines, inside the braces it is laid out in, by
     /// its source and where the call is written: the lowering reads the
@@ -234,6 +231,13 @@ pub(super) type TraitImports =
 
 /// The tokens of each call's expansion laid out past its file's lines, by
 /// its source and where the call is written (`Tables::laid_out`).
+/// Each `macro_rules!` definition's rules, by its source and span
+/// (`Models::macro_rules`).
+pub(super) type MacroRules = BTreeMap<
+    (crate::program::source::Id, Span),
+    Result<Shared<crate::resolve::macro_rules::Rules>, crate::resolve::macro_rules::Malformed>,
+>;
+
 pub(super) type LaidOut =
     BTreeMap<(crate::program::source::Id, Position), Shared<[(Token, Position)]>>;
 
@@ -425,7 +429,7 @@ impl Models {
         // each std trait a body names a trait object of (`Vec<Box<dyn
         // Display>>`), as the program's scope has it.
         let uses = crate::resolve::std_trait::uses(&program.items);
-        let objects = trait_objects(engine, &program.source);
+        let objects = trait_objects(engine, program.source.texts());
         let named = objects.iter().filter_map(|segments| {
             let segments = segments.iter().map(String::as_str).collect::<Vec<_>>();
             let name = *segments.last()?;
@@ -1251,21 +1255,7 @@ impl Models {
                 .collect(),
             macros: program.macros.clone(),
             laid_out: laid_out(program, engine),
-            macro_rules: program
-                .macros
-                .definitions()
-                .map(|definition| {
-                    let text = source_span(
-                        program.source.text_at(definition.source()),
-                        definition.span(),
-                    );
-                    let tokens = lex_rust(engine, &text);
-                    (
-                        (definition.source(), definition.span()),
-                        crate::resolve::macro_rules::Rules::from_tokens(&tokens).map(Shared::new),
-                    )
-                })
-                .collect(),
+            macro_rules: macro_rules(program, engine),
             script_impls: program
                 .items
                 .iter()
@@ -2090,10 +2080,59 @@ fn trait_imports(items: &[item::Shell]) -> TraitImports {
         .collect()
 }
 
+/// Each `macro_rules!` definition of the program, read from its tokens,
+/// by its source and span. A definition whose text the last call read is
+/// read from what that call made (`by_text`).
+fn macro_rules(program: &Program, engine: &Engine) -> MacroRules {
+    type Read =
+        Result<Shared<crate::resolve::macro_rules::Rules>, crate::resolve::macro_rules::Malformed>;
+    thread_local! {
+        static FOUND: std::cell::RefCell<super::by_text::Found<Read>> =
+            std::cell::RefCell::default();
+    }
+    FOUND.with_borrow_mut(|found| {
+        let mut pass = super::by_text::Pass::new(found);
+        program
+            .macros
+            .definitions()
+            .map(|definition| {
+                let text = source_span(
+                    program.source.text_at(definition.source()),
+                    definition.span(),
+                );
+                let rules = pass.read(&text, |text| {
+                    crate::resolve::macro_rules::Rules::from_tokens(&lex_rust(engine, text))
+                        .map(Shared::new)
+                });
+                ((definition.source(), definition.span()), rules)
+            })
+            .collect()
+    })
+}
+
 /// The tokens of each expansion the program's bodies lay out
 /// (`Tables::laid_out`), lexed where they are laid out, without the braces
-/// around them.
+/// around them. An expansion whose text the last call read is read from
+/// what that call made (`by_text`).
 fn laid_out(program: &Program, engine: &Engine) -> LaidOut {
+    thread_local! {
+        static FOUND: std::cell::RefCell<super::by_text::Found<Inner>> =
+            std::cell::RefCell::default();
+    }
+    FOUND.with_borrow_mut(|found| {
+        laid_out_reading(program, engine, &mut super::by_text::Pass::new(found))
+    })
+}
+
+/// The tokens inside an expansion's braces, if it is laid out in them
+/// (`laid_out`).
+type Inner = Option<Shared<[(Token, Position)]>>;
+
+fn laid_out_reading(
+    program: &Program,
+    engine: &Engine,
+    pass: &mut super::by_text::Pass<'_, Inner>,
+) -> LaidOut {
     let mut laid_out = BTreeMap::new();
     for index in 0..program.source.texts().count() {
         let source = crate::program::source::Id::from_index(index);
@@ -2104,13 +2143,19 @@ fn laid_out(program: &Program, engine: &Engine) -> LaidOut {
                 Position::new(lines(expansion.lines.1), u16::MAX),
             );
             let text = source_span(program.source.text_at(source), span);
-            let mut tokens = lex_rust(engine, &text);
-            tokens.pop_if(|(token, _)| *token == Token::EOF);
-            // A body's call is laid out in braces; a module's is items.
-            let [(Token::LeftBrace, _), inner @ .., (Token::RightBrace, _)] = &tokens[..] else {
-                continue;
-            };
-            laid_out.insert((source, expansion.site.start()), inner.into());
+            let inner = pass.read(&text, |text| {
+                let mut tokens = lex_rust(engine, text);
+                tokens.pop_if(|(token, _)| *token == Token::EOF);
+                // A body's call is laid out in braces; a module's is items.
+                let [(Token::LeftBrace, _), inner @ .., (Token::RightBrace, _)] = &tokens[..]
+                else {
+                    return None;
+                };
+                Some(inner.into())
+            });
+            if let Some(inner) = inner {
+                laid_out.insert((source, expansion.site.start()), inner);
+            }
         }
     }
     laid_out

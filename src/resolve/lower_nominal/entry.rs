@@ -1659,32 +1659,66 @@ pub(crate) struct Output {
 
 /// The path of each trait object type the program's sources write, by its
 /// segments: `["std", "fmt", "Debug"]` of `dyn std::fmt::Debug`. A source
-/// with no `dyn` is never lexed.
-pub(super) fn trait_objects(engine: &Engine, source: &crate::program::Source) -> Vec<Vec<String>> {
+/// with no `dyn` is never lexed, and one whose text the last call read is
+/// read from what it found: each round of a save builds the models again
+/// over the same texts (D1152.2).
+pub(super) fn trait_objects<'a>(
+    engine: &Engine,
+    texts: impl Iterator<Item = &'a str>,
+) -> Vec<Vec<String>> {
+    thread_local! {
+        /// The paths each text the last call read writes, by the text.
+        static FOUND: std::cell::RefCell<super::by_text::Found<std::rc::Rc<[Vec<String>]>>> =
+            std::cell::RefCell::default();
+    }
+    FOUND.with_borrow_mut(|found| {
+        let mut pass = super::by_text::Pass::new(found);
+        let mut objects = Vec::new();
+        for text in texts.filter(|text| text.contains("dyn")) {
+            let written = pass.read(text, |text| text_objects(engine, text).into());
+            objects.extend(written.iter().cloned());
+        }
+        objects
+    })
+}
+
+/// How many texts the calls of `trait_objects` on this thread lexed.
+#[cfg(test)]
+fn objects_lexed() -> usize {
+    LEXED.get()
+}
+
+#[cfg(test)]
+thread_local! {
+    static LEXED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The paths of the trait object types `text` writes (`trait_objects`).
+fn text_objects(engine: &Engine, text: &str) -> Vec<Vec<String>> {
+    #[cfg(test)]
+    LEXED.set(LEXED.get() + 1);
     let mut objects = Vec::new();
-    for text in source.texts().filter(|text| text.contains("dyn")) {
-        let tokens = lex_rust(engine, text);
-        let mut rest = tokens.iter().map(|(token, _)| token).peekable();
-        while let Some(token) = rest.next() {
-            if !matches!(token, Token::Identifier(name) | Token::Reserved(name)
-                if name.as_str() == "dyn")
+    let tokens = lex_rust(engine, text);
+    let mut rest = tokens.iter().map(|(token, _)| token).peekable();
+    while let Some(token) = rest.next() {
+        if !matches!(token, Token::Identifier(name) | Token::Reserved(name)
+            if name.as_str() == "dyn")
+        {
+            continue;
+        }
+        let mut segments = Vec::new();
+        while let Some(Token::Identifier(name) | Token::Reserved(name)) = rest.peek() {
+            segments.push(name.to_string());
+            rest.next();
+            if rest
+                .next_if(|token| matches!(token, Token::DoubleColon))
+                .is_none()
             {
-                continue;
+                break;
             }
-            let mut segments = Vec::new();
-            while let Some(Token::Identifier(name) | Token::Reserved(name)) = rest.peek() {
-                segments.push(name.to_string());
-                rest.next();
-                if rest
-                    .next_if(|token| matches!(token, Token::DoubleColon))
-                    .is_none()
-                {
-                    break;
-                }
-            }
-            if !segments.is_empty() {
-                objects.push(segments);
-            }
+        }
+        if !segments.is_empty() {
+            objects.push(segments);
         }
     }
     objects
@@ -2107,4 +2141,39 @@ pub(in crate::resolve) fn runtime_entry(path: &crate::item::type_ref::Path) -> b
             .segments
             .last()
             .is_some_and(|segment| segment.name.text == "main")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{objects_lexed, trait_objects};
+    use crate::Engine;
+
+    /// Each round of a save builds the models over the same texts: a text
+    /// the last call read is not lexed again, and one a save changed is
+    /// (D1152.2).
+    #[test]
+    fn a_text_read_before_is_not_lexed_again_for_its_trait_objects() {
+        let engine = Engine::new();
+        let first = "fn f(x: &dyn std::fmt::Debug) {}";
+        let second = "fn g(x: Box<dyn Shape>) {}";
+        let before = objects_lexed();
+        let found = trait_objects(&engine, [first, second, "fn h() {}"].into_iter());
+        assert_eq!(found, [vec!["std", "fmt", "Debug"], vec!["Shape"]]);
+        assert_eq!(
+            objects_lexed() - before,
+            2,
+            "a text without `dyn` is never lexed"
+        );
+        let again = trait_objects(&engine, [first, second].into_iter());
+        assert_eq!(again, found);
+        assert_eq!(
+            objects_lexed() - before,
+            2,
+            "the same texts are read as they were"
+        );
+        let edited = "fn g(x: Box<dyn Area>) {}";
+        let changed = trait_objects(&engine, [first, edited].into_iter());
+        assert_eq!(changed, [vec!["std", "fmt", "Debug"], vec!["Area"]]);
+        assert_eq!(objects_lexed() - before, 3, "only the edited text is lexed");
+    }
 }

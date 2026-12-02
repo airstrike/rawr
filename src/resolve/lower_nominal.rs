@@ -10,6 +10,7 @@ mod body;
 mod borrows;
 mod branch;
 mod builtin_method;
+mod by_text;
 mod call;
 #[cfg(feature = "rust-import")]
 mod callable_object;

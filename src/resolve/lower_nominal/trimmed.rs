@@ -9,7 +9,7 @@ use crate::resolve::Program;
 use crate::std_table;
 use crate::ImmutableString;
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// Whether rustc writes a std type named `name` by its name alone: no
 /// other type of std's crates has the name, nor any type or trait of the
@@ -148,38 +148,61 @@ fn public_path(definition: &'static str) -> Option<&'static str> {
 /// source writes, which rustc never writes a std type by alone (its
 /// `glob_map`): `RangeTo`, where a program with `use std::ops::*;` writes
 /// `RangeTo`. A name the source never writes, as `RangeTo` of `..1`, is
-/// read through no import.
+/// read through no import. What a text the last call read writes of the
+/// names its globs bring in is read from what that call found: each round
+/// of a save builds the models again over the same texts (D1152.2).
 pub(super) fn glob_names(program: &Program) -> BTreeSet<ImmutableString> {
-    let mut names = BTreeSet::new();
-    for (source, imports) in &program.lexical {
-        let globbed = imports
-            .iter()
-            .filter_map(|used| match &used.tree {
-                crate::item::UseTree::Glob { prefix, .. } => {
-                    let segments: Vec<&str> = prefix
-                        .segments
-                        .iter()
-                        .map(|segment| segment.name.text.as_str())
-                        .collect();
-                    crate::resolve::std_path::glob(&segments.join("::"))
-                }
-                _ => None,
-            })
-            .flatten()
-            .collect::<Vec<_>>();
-        if globbed.is_empty() {
-            continue;
-        }
-        let written: BTreeSet<&str> = program
-            .source
-            .text_at(*source)
-            .split(|character: char| !(character.is_alphanumeric() || character == '_'))
-            .collect();
-        names.extend(
-            globbed
-                .into_iter()
-                .filter(|name| written.contains(name.as_str())),
-        );
+    thread_local! {
+        /// The names each text the last call read writes, by the text and
+        /// the names its globs bring in.
+        static FOUND: std::cell::RefCell<HashMap<Globbed, Box<[ImmutableString]>>> =
+            std::cell::RefCell::default();
     }
-    names
+    FOUND.with_borrow_mut(|found| {
+        let mut kept = HashMap::with_capacity(found.len());
+        let mut names = BTreeSet::new();
+        for (source, imports) in &program.lexical {
+            let globbed = imports
+                .iter()
+                .filter_map(|used| match &used.tree {
+                    crate::item::UseTree::Glob { prefix, .. } => {
+                        let segments: Vec<&str> = prefix
+                            .segments
+                            .iter()
+                            .map(|segment| segment.name.text.as_str())
+                            .collect();
+                        crate::resolve::std_path::glob(&segments.join("::"))
+                    }
+                    _ => None,
+                })
+                .flatten()
+                .collect::<Box<[_]>>();
+            if globbed.is_empty() {
+                continue;
+            }
+            let key = (Box::from(program.source.text_at(*source)), globbed);
+            let written = match found.remove_entry(&key) {
+                Some((key, written)) => kept.entry(key).or_insert(written),
+                None => {
+                    let (text, globbed) = &key;
+                    let words: BTreeSet<&str> = text
+                        .split(|character: char| !(character.is_alphanumeric() || character == '_'))
+                        .collect();
+                    let written = globbed
+                        .iter()
+                        .filter(|name| words.contains(name.as_str()))
+                        .cloned()
+                        .collect();
+                    kept.entry(key).or_insert(written)
+                }
+            };
+            names.extend(written.iter().cloned());
+        }
+        *found = kept;
+        names
+    })
 }
+
+/// A source's text and the names its glob imports of std's modules bring
+/// in (`glob_names`).
+type Globbed = (Box<str>, Box<[ImmutableString]>);
