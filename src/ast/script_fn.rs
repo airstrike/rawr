@@ -46,6 +46,8 @@ pub struct ScriptFuncDef {
     /// Whether a crate module run from source writes it (D1120.2): its
     /// frame is no program frame (D1141.1).
     pub(crate) crate_frame: bool,
+    /// The engine its calls run in, decided at its first (`eval::slot`).
+    pub(crate) slot: crate::eval::slot::Choice,
 }
 
 impl ScriptFuncDef {
@@ -66,6 +68,7 @@ impl ScriptFuncDef {
             this_name: self.this_name.clone(),
             this_parameter: self.this_parameter,
             crate_frame: self.crate_frame,
+            slot: crate::eval::slot::Choice::default(),
         }
     }
 }

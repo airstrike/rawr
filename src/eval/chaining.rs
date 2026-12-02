@@ -572,7 +572,11 @@ impl Engine {
     }
 
     /// `end_loans` of each method call's arguments in a chain's `rhs`.
-    fn end_chain_loans(scope: &mut Scope, this_ptr: &mut Option<&mut Dynamic>, rhs: &Expr) {
+    pub(crate) fn end_chain_loans(
+        scope: &mut Scope,
+        this_ptr: &mut Option<&mut Dynamic>,
+        rhs: &Expr,
+    ) {
         match rhs {
             Expr::MethodCall(x, ..) => {
                 Self::end_loans(scope, this_ptr.as_deref_mut(), x.args.iter())
@@ -594,7 +598,7 @@ impl Engine {
         expr: &Expr,
         new_val: Option<(Dynamic, &OpAssignment)>,
     ) -> RawrResult {
-        let BinaryExpr { lhs, rhs } = match expr {
+        let BinaryExpr { rhs, .. } = match expr {
             Expr::Index(x, ..) => &**x,
             Expr::Dot(x, ..) => &**x,
             expr => unreachable!("Expr::Index or Expr::Dot expected but gets {:?}", expr),
@@ -622,6 +626,34 @@ impl Engine {
                 )?
             }
         }
+
+        self.walk_chain(
+            global, caches, scope, this_ptr, expr, idx_values, new_val, None,
+        )
+    }
+
+    /// Walk the chain `expr` with its operands evaluated already into
+    /// `idx_values`, in the order `eval_dot_index_chain_arguments` leaves
+    /// them. A chain whose start is an expression, not a local or `this`,
+    /// starts at `start` when it is given, evaluated after the operands,
+    /// as here; the slot engine gives it (`eval::slot`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn walk_chain(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        scope: &mut Scope,
+        mut this_ptr: Option<&mut Dynamic>,
+        expr: &Expr,
+        idx_values: &mut FnArgsVec<Dynamic>,
+        new_val: Option<(Dynamic, &OpAssignment)>,
+        start: Option<Dynamic>,
+    ) -> RawrResult {
+        let BinaryExpr { lhs, rhs } = match expr {
+            Expr::Index(x, ..) => &**x,
+            Expr::Dot(x, ..) => &**x,
+            expr => unreachable!("Expr::Index or Expr::Dot expected but gets {:?}", expr),
+        };
 
         if new_val.is_none()
             && let Some(result) = self.lent_part_call(
@@ -706,8 +738,12 @@ impl Engine {
             (_, Some(..)) => unreachable!("cannot assign to an expression"),
             // {expr}.??? or {expr}[???]
             (lhs_expr, None) => {
-                let value =
-                    self.eval_expr(global, caches, scope, this_ptr.as_deref_mut(), lhs_expr)?;
+                let value = match start {
+                    Some(value) => value,
+                    None => {
+                        self.eval_expr(global, caches, scope, this_ptr.as_deref_mut(), lhs_expr)?
+                    }
+                };
                 // A lent place (`KEYWORD_LEND`) stays its shared handle, so
                 // a method whose future holds its receiver holds the place.
                 let value = if crate::func::call::lent_local(lhs_expr).is_some() {

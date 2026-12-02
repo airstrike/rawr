@@ -7,6 +7,7 @@ mod expr;
 mod global_state;
 pub(crate) mod machine;
 pub(crate) mod site;
+pub(crate) mod slot;
 pub(crate) mod stack;
 mod stmt;
 mod target;

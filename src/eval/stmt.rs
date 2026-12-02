@@ -441,7 +441,7 @@ fn collect_window(
 
 /// Match the scrutinee against one arm's root pattern. A `&mut` binding
 /// of a place takes the path below `path`, the place's own.
-fn collect_nominal_root(
+pub(crate) fn collect_nominal_root(
     value: &Dynamic,
     pattern: &NominalPattern,
     bindings: &mut Vec<(ImmutableString, Dynamic)>,
@@ -488,7 +488,7 @@ impl Engine {
     /// If the value is a string, intern it, keeping its tag (text lent at
     /// `'static`, `scope::lend_static`).
     #[inline(always)]
-    fn intern_string(&self, value: Dynamic) -> Dynamic {
+    pub(crate) fn intern_string(&self, value: Dynamic) -> Dynamic {
         match value.0 {
             Union::Str(s, tag, ..) => {
                 let mut interned: Dynamic = self.get_interned_string(s).into();

@@ -3157,6 +3157,7 @@ impl Engine {
         Ok(ScriptFuncDef {
             // The lowering marks a crate module's (D1141.1).
             crate_frame: false,
+            slot: crate::eval::slot::Choice::default(),
             name: self.get_interned_string(name),
             access,
             this_type,
@@ -3370,6 +3371,7 @@ impl Engine {
             this_parameter: None,
             // A closure's frame counts as the program's.
             crate_frame: false,
+            slot: crate::eval::slot::Choice::default(),
         });
 
         // Define the function pointer

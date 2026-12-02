@@ -136,14 +136,28 @@ impl Engine {
                     machine,
                     orig_scope_len,
                 ),
-                None => self.eval_stmt_block(
-                    global,
-                    caches,
-                    scope,
-                    this_ptr.as_deref_mut(),
-                    fn_def.body.statements(),
-                    rewind_scope,
-                ),
+                None => match fn_def
+                    .slot
+                    .code(fn_def)
+                    .filter(|_| rewind_scope && self.runs_slots(global))
+                {
+                    Some(code) => self.run_slot(
+                        global,
+                        caches,
+                        scope,
+                        this_ptr.as_deref_mut(),
+                        code,
+                        orig_scope_len,
+                    ),
+                    None => self.eval_stmt_block(
+                        global,
+                        caches,
+                        scope,
+                        this_ptr.as_deref_mut(),
+                        fn_def.body.statements(),
+                        rewind_scope,
+                    ),
+                },
             })
         });
         let mut _result: RawrResult = evaluated.or_else(|err| match *err {

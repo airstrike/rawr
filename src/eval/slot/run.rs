@@ -1,0 +1,702 @@
+//! Running a function's slot instructions.
+//!
+//! Each instruction does what the tree-walker does for the node it came
+//! from, through the same helpers, on values the engine evaluated itself:
+//! a call goes through `exec_fn_call`, an operator through the built-in
+//! operators or `exec_fn_call`, a chain through `walk_chain`. `Dynamic`
+//! stays the value at every boundary.
+
+use super::code::{Call, Case, Chain, Code, Fields, First, For, Next, Op, Operator, Root, Unwind};
+use crate::eval::{Caches, GlobalRuntimeState, Target};
+use crate::func::get_builtin_binary_op_fn;
+use crate::types::dynamic::{AccessMode, Union};
+use crate::{Dynamic, Engine, FnArgsVec, RawrResult, RawrResultOf, Scope, ERR, INT};
+use smallvec::SmallVec;
+
+/// Where a run stopped.
+enum Exit {
+    /// At the end of its range, its value on top.
+    End,
+    /// At a `return`.
+    Return(Dynamic),
+    /// At a jump out of its range.
+    Jump(usize),
+}
+
+/// A running function's state beside its scope.
+struct Frame<'f, 's, 't> {
+    scope: &'f mut Scope<'s>,
+    this: Option<&'t mut Dynamic>,
+    /// Where the function's first parameter is in the scope.
+    base: usize,
+    values: SmallVec<[Dynamic; 16]>,
+    iterations: SmallVec<[Iteration; 2]>,
+    blocks: SmallVec<[Saved; 8]>,
+}
+
+/// A running `for` loop.
+struct Iteration {
+    items: Box<dyn Iterator<Item = RawrResultOf<Dynamic>>>,
+    index: INT,
+}
+
+/// What a block's end restores, as `eval_stmt_block` restores it.
+struct Saved {
+    always_search_scope: bool,
+    imports: usize,
+    caches: usize,
+}
+
+impl Frame<'_, '_, '_> {
+    fn local(&mut self, slot: usize) -> &mut Dynamic {
+        self.scope.get_mut_by_index(self.base + slot)
+    }
+
+    fn pop(&mut self) -> Dynamic {
+        self.values.pop().expect("a value the lowering left")
+    }
+
+    fn enter(&mut self, global: &mut GlobalRuntimeState, caches: &Caches) {
+        self.blocks.push(Saved {
+            always_search_scope: global.always_search_scope,
+            imports: global.num_imports(),
+            caches: caches.fn_resolution_caches_len(),
+        });
+        global.scope_level += 1;
+    }
+
+    /// End the blocks entered after the first `count`.
+    fn leave_to(&mut self, global: &mut GlobalRuntimeState, caches: &mut Caches, count: usize) {
+        while self.blocks.len() > count {
+            let saved = self.blocks.pop().expect("checked");
+            global.scope_level -= 1;
+            global.truncate_imports(saved.imports);
+            global.always_search_scope = saved.always_search_scope;
+            caches.rewind_fn_resolution_caches(saved.caches);
+        }
+    }
+}
+
+impl Engine {
+    /// Run `code`, the body of a function whose parameters are in `scope`
+    /// from `base` on.
+    pub(crate) fn run_slot(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        scope: &mut Scope,
+        this_ptr: Option<&mut Dynamic>,
+        code: &Code,
+        base: usize,
+    ) -> RawrResult {
+        let mut frame = Frame {
+            scope,
+            this: this_ptr,
+            base,
+            values: SmallVec::new(),
+            iterations: SmallVec::new(),
+            blocks: SmallVec::new(),
+        };
+        let ran = self.execute(global, caches, &mut frame, code, 0, code.ops.len());
+        frame.leave_to(global, caches, 0);
+        match ran? {
+            Exit::End => Ok(frame.pop()),
+            Exit::Return(value) => Ok(value),
+            Exit::Jump(..) => unreachable!("a jump out of the body"),
+        }
+    }
+
+    /// Run `code` from `start` until `end`, or a `return` or a jump out of
+    /// that range.
+    fn execute(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        frame: &mut Frame,
+        code: &Code,
+        start: usize,
+        end: usize,
+    ) -> RawrResultOf<Exit> {
+        let mut pc = start;
+        while pc < end {
+            let op = &code.ops[pc];
+            pc += 1;
+            match op {
+                Op::Const(value) => frame.values.push(value.clone()),
+                Op::Local(slot) => {
+                    let value = Target::try_from(frame.local(*slot))?.take_or_clone();
+                    frame.values.push(value);
+                }
+                Op::This(pos) => {
+                    let this = frame.this.as_deref().ok_or(ERR::ErrorUnboundThis(*pos))?;
+                    let value = this.clone();
+                    frame.values.push(value);
+                }
+                Op::MoveLocal(slot) => {
+                    let mut value = match Target::try_from(frame.local(*slot))? {
+                        Target::RefMut(slot) => std::mem::take(slot),
+                        Target::SharedValue { mut guard, .. } => std::mem::take(&mut *guard),
+                        target => target.take_or_clone(),
+                    };
+                    value.set_access_mode(AccessMode::ReadWrite);
+                    frame.values.push(value.flatten());
+                }
+                Op::MoveThis(pos) => {
+                    let this = frame
+                        .this
+                        .as_deref_mut()
+                        .ok_or(ERR::ErrorUnboundThis(*pos))?;
+                    let mut value = std::mem::take(this);
+                    value.set_access_mode(AccessMode::ReadWrite);
+                    frame.values.push(value.flatten());
+                }
+                Op::MovePart { place, skip } => {
+                    let this = frame.this.as_deref_mut();
+                    if let Some(value) = Self::move_part(frame.scope, this, place) {
+                        frame.values.push(value.flatten());
+                        pc = *skip;
+                    }
+                }
+                Op::Lend { place, skip } => {
+                    let this = frame.this.as_deref_mut();
+                    if let Some(handle) = Self::lend_place(frame.scope, this, place) {
+                        frame.values.push(handle);
+                        pc = *skip;
+                    }
+                }
+                Op::Flatten => {
+                    let top = frame.values.last_mut().expect("a value the lowering left");
+                    if top.is_shared() {
+                        *top = std::mem::take(top).flatten();
+                    }
+                }
+                Op::Settle => {
+                    let value = frame.pop();
+                    frame.values.push(crate::scope::settle(value)?);
+                }
+                Op::Intern => {
+                    let value = frame.pop();
+                    frame.values.push(self.intern_string(value));
+                }
+                Op::Pop => drop(frame.pop()),
+                Op::Nip => {
+                    let at = frame.values.len() - 2;
+                    drop(frame.values.remove(at));
+                }
+                Op::Array(count) => {
+                    let at = frame.values.len() - count;
+                    let items = frame.values.drain(at..).collect();
+                    frame.values.push(Dynamic::from_array(items));
+                }
+                Op::Binary(operator) => {
+                    let value = self.binary(global, caches, frame, operator)?;
+                    frame.values.push(value);
+                }
+                Op::Not(operator) => {
+                    let value = self.not(global, caches, frame, operator)?;
+                    frame.values.push(value);
+                }
+                Op::Call(call) => {
+                    let value = self.call_at(global, caches, frame, call)?;
+                    frame.values.push(value);
+                }
+                Op::ThisArm { by_ref } => {
+                    if frame.this.as_deref().is_some_and(|this| !this.is_shared()) {
+                        pc = *by_ref;
+                    }
+                }
+                Op::Chain(chain) => {
+                    if let Some(value) = self.chain_at(global, caches, frame, chain)? {
+                        frame.values.push(value);
+                    }
+                }
+                Op::ThisBound(pos) => {
+                    if frame.this.is_none() {
+                        return Err(ERR::ErrorUnboundThis(*pos).into());
+                    }
+                }
+                Op::JumpUnless(to, pos) | Op::JumpIf(to, pos) => {
+                    let value = frame.pop();
+                    let test = value
+                        .as_bool()
+                        .map_err(|typ| self.make_type_mismatch_err::<bool>(typ, *pos))?;
+                    if test == matches!(op, Op::JumpIf(..)) {
+                        pc = *to;
+                    }
+                }
+                Op::Jump(to) => pc = *to,
+                Op::Let { name, access, end } => {
+                    let value = frame.pop();
+                    frame.scope.push_entry(name.clone(), *access, value);
+                    let at = frame.scope.len() - 1;
+                    match self.open(global, caches, frame, code, at, pc, *end)? {
+                        Resume::At(to) => pc = to,
+                        Resume::Stop(exit) => return Ok(exit),
+                    }
+                }
+                Op::SetLocal { slot, access, end } => {
+                    let mut value = frame.pop();
+                    value.set_access_mode(*access);
+                    *frame.local(*slot) = value;
+                    let at = frame.base + slot;
+                    match self.open(global, caches, frame, code, at, pc, *end)? {
+                        Resume::At(to) => pc = to,
+                        Resume::Stop(exit) => return Ok(exit),
+                    }
+                }
+                Op::Assign(assign) => {
+                    let value = frame.pop();
+                    let mut target = match assign.root {
+                        Root::Local(slot) => Target::try_from(frame.local(slot))?,
+                        Root::This => Target::try_from(frame.this.as_deref_mut().expect("bound"))?,
+                    };
+                    self.eval_op_assignment(
+                        global,
+                        caches,
+                        &assign.op,
+                        &assign.lhs,
+                        &mut target,
+                        value,
+                    )?;
+                }
+                Op::Enter => frame.enter(global, caches),
+                Op::Leave(depth) => {
+                    let count = frame.blocks.len() - 1;
+                    frame.leave_to(global, caches, count);
+                    frame.scope.rewind(frame.base + depth);
+                }
+                Op::Rewind(depth) => {
+                    frame.scope.rewind(frame.base + depth);
+                }
+                Op::Unwind(unwind) => Self::unwind(global, caches, frame, *unwind),
+                Op::For(start) => self.start_for(global, frame, start)?,
+                Op::Next(next) => {
+                    if let Some(to) = Self::next(frame, next)? {
+                        pc = to;
+                    }
+                }
+                Op::EndFor(depth) => {
+                    frame.iterations.pop();
+                    frame.scope.rewind(frame.base + depth);
+                }
+                Op::Case(case) => {
+                    if !Self::case(frame, case)? {
+                        pc = case.miss;
+                    }
+                }
+                #[cfg(feature = "debugging")]
+                Op::Step(node) => {
+                    if self.is_debugger_registered() {
+                        let this = frame.this.as_deref_mut();
+                        match &**node {
+                            super::step::Node::Stmt(stmt) => {
+                                self.dbg(global, caches, frame.scope, this, stmt)?;
+                            }
+                            super::step::Node::Expr(expr) => {
+                                self.dbg(global, caches, frame.scope, this, expr)?;
+                            }
+                        }
+                    }
+                }
+                Op::Return => {
+                    let value = frame.pop().flatten();
+                    return Ok(Exit::Return(value));
+                }
+                Op::Throw(pos) => {
+                    let value = frame.pop().flatten();
+                    return Err(ERR::ErrorRuntime(value, *pos).into());
+                }
+            }
+            if pc < start || pc > end {
+                return Ok(Exit::Jump(pc));
+            }
+        }
+        Ok(Exit::End)
+    }
+
+    /// When the value just bound at scope index `at` is a scope frame a
+    /// call made (D558 tier 1), the rest of the block, from `next` to
+    /// `end`, runs inside it, as `eval_stmts_from` runs it.
+    #[allow(clippy::too_many_arguments)]
+    fn open(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        frame: &mut Frame,
+        code: &Code,
+        at: usize,
+        next: usize,
+        end: usize,
+    ) -> RawrResultOf<Resume> {
+        if !crate::scope::is_opening(frame.scope.get_mut_by_index(at)) {
+            return Ok(Resume::At(next));
+        }
+        let bound = std::mem::take(frame.scope.get_mut_by_index(at));
+        let access = bound.access_mode();
+        let opening = bound.cast::<crate::scope::Opening>();
+        let mut stopped = None;
+        let made = opening.open(&mut |mut value: Dynamic| {
+            value.set_access_mode(access);
+            *frame.scope.get_mut_by_index(at) = value;
+            match self.execute(global, caches, frame, code, next, end)? {
+                Exit::End => Ok(frame.pop()),
+                exit => {
+                    stopped = Some(exit);
+                    Ok(Dynamic::UNIT)
+                }
+            }
+        })?;
+        Ok(match stopped {
+            Some(Exit::Jump(to)) => Resume::At(to),
+            Some(exit) => Resume::Stop(exit),
+            None => {
+                frame.values.push(made);
+                Resume::At(end)
+            }
+        })
+    }
+
+    fn binary(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        frame: &mut Frame,
+        operator: &Operator,
+    ) -> RawrResult {
+        let Operator { call, pos } = operator;
+        let mut rhs = frame.pop();
+        let mut lhs = frame.pop();
+        let token = call.op_token.as_ref().expect("an operator");
+        if !lhs.is_variant()
+            && !rhs.is_variant()
+            && let Some((func, need_context)) = get_builtin_binary_op_fn(token, &lhs, &rhs)
+        {
+            let context =
+                need_context.then(|| (self, call.name.as_str(), None, &*global, *pos).into());
+            return func(context, &mut [&mut lhs, &mut rhs])
+                .map_err(|error| error.fill_position(*pos));
+        }
+        let operands = &mut [&mut lhs, &mut rhs];
+        self.exec_fn_call(
+            global,
+            caches,
+            None,
+            &call.name,
+            Some(token),
+            call.hashes,
+            Some(&call.site),
+            operands,
+            false,
+            false,
+            *pos,
+        )
+        .map(|(value, ..)| value)
+    }
+
+    fn not(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        frame: &mut Frame,
+        operator: &Operator,
+    ) -> RawrResult {
+        let Operator { call, pos } = operator;
+        let mut value = frame.pop();
+        if let Union::Bool(b, ..) = value.0 {
+            return Ok((!b).into());
+        }
+        let operand = &mut [&mut value];
+        self.exec_fn_call(
+            global,
+            caches,
+            None,
+            &call.name,
+            call.op_token.as_ref(),
+            call.hashes,
+            None,
+            operand,
+            false,
+            false,
+            *pos,
+        )
+        .map(|(value, ..)| value)
+    }
+
+    /// A call, its first argument passed as `make_function_call` passes it.
+    fn call_at(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        frame: &mut Frame,
+        call: &Call,
+    ) -> RawrResult {
+        let Call {
+            call: expr,
+            pos,
+            first,
+            values,
+            loans,
+        } = call;
+        let at = frame.values.len() - values;
+        let mut loaned = None;
+        let mut arg_values: FnArgsVec<Dynamic> = frame.values.drain(at..).collect();
+        let mut args: FnArgsVec<&mut Dynamic> = FnArgsVec::new();
+        let mut is_ref_mut = false;
+        match *first {
+            First::Value => {}
+            First::This => {
+                is_ref_mut = true;
+                args.push(frame.this.as_deref_mut().expect("a plain receiver"));
+            }
+            First::Local(slot) => {
+                let target = Target::try_from(frame.scope.get_mut_by_index(frame.base + slot))?;
+                if matches!(target, Target::SharedValue { .. })
+                    && !arg_values.iter().any(Dynamic::is_fnptr)
+                {
+                    is_ref_mut = true;
+                    args.push(loaned.insert(target).as_mut());
+                } else if target.is_shared() || target.is_temp_value() {
+                    arg_values.insert(0, target.take_or_clone().flatten());
+                } else {
+                    is_ref_mut = true;
+                    args.push(target.take_ref().expect("a plain local"));
+                }
+            }
+        }
+        args.extend(arg_values.iter_mut());
+        let result = self
+            .exec_fn_call(
+                global,
+                caches,
+                None,
+                &expr.name,
+                expr.op_token.as_ref(),
+                expr.hashes,
+                Some(&expr.site),
+                &mut args,
+                is_ref_mut,
+                false,
+                *pos,
+            )
+            .map(|(value, ..)| value);
+        drop(args);
+        drop(loaned);
+        if *loans {
+            Self::end_loans(frame.scope, frame.this.as_deref_mut(), expr.args.iter());
+        }
+        result
+    }
+
+    /// A chain read, or assigned through: its value, or `None` for an
+    /// assignment.
+    fn chain_at(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        frame: &mut Frame,
+        chain: &Chain,
+    ) -> RawrResultOf<Option<Dynamic>> {
+        let Chain {
+            expr,
+            layout,
+            start,
+            fields,
+            assign,
+        } = chain;
+        let (mut idx_values, start, new_val): (FnArgsVec<Dynamic>, _, _) = match fields {
+            Some(fields) => {
+                let new_val = assign.as_ref().map(|op| (frame.pop(), op));
+                let new_val =
+                    match Self::fields_at(global, caches, self, frame, expr, fields, new_val)? {
+                        Reached::Done(value) => return Ok(value),
+                        Reached::Walk(new_val) => new_val,
+                    };
+                let slots = fields.slots.iter().rev();
+                let slots = slots.map(|&slot| Dynamic::from_int(slot as INT)).collect();
+                (slots, None, new_val)
+            }
+            None => {
+                let start = start.then(|| frame.pop());
+                let at = frame.values.len() - layout.len();
+                let mut evaluated: FnArgsVec<Dynamic> = frame.values.drain(at..).collect();
+                let operands = layout
+                    .iter()
+                    .map(|&k| std::mem::take(&mut evaluated[k]))
+                    .collect();
+                let new_val = assign.as_ref().map(|op| (frame.pop(), op));
+                (operands, start, new_val)
+            }
+        };
+        let assigned = new_val.is_some();
+        let result = self.walk_chain(
+            global,
+            caches,
+            frame.scope,
+            frame.this.as_deref_mut(),
+            expr,
+            &mut idx_values,
+            new_val,
+            start,
+        );
+        if let crate::ast::Expr::Index(x, ..) | crate::ast::Expr::Dot(x, ..) = expr {
+            let mut this = frame.this.as_deref_mut();
+            Self::end_chain_loans(frame.scope, &mut this, &x.rhs);
+        }
+        let value = result?;
+        Ok((!assigned).then_some(value))
+    }
+
+    /// The fields below a local or `this`, read or assigned directly when
+    /// every value on the way is a plain struct; else the walk's to reach.
+    #[allow(clippy::too_many_arguments)]
+    fn fields_at<'v>(
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        engine: &Engine,
+        frame: &mut Frame,
+        expr: &crate::ast::Expr,
+        fields: &Fields,
+        new_val: Option<(Dynamic, &'v crate::ast::OpAssignment)>,
+    ) -> RawrResultOf<Reached<'v>> {
+        let root = match fields.root {
+            Root::Local(slot) => Some(frame.scope.get_mut_by_index(frame.base + slot)),
+            Root::This => frame.this.as_deref_mut(),
+        };
+        let Some(mut place) = root else {
+            return Ok(Reached::Walk(new_val));
+        };
+        for &slot in &fields.slots {
+            let Union::Struct(value, ..) = &mut place.0 else {
+                return Ok(Reached::Walk(new_val));
+            };
+            let Some(field) = value.fields_mut().get_mut(slot) else {
+                return Ok(Reached::Walk(new_val));
+            };
+            place = field;
+        }
+        if place.is_shared() {
+            return Ok(Reached::Walk(new_val));
+        }
+        let Some((value, op)) = new_val else {
+            return Ok(Reached::Done(Some(place.clone())));
+        };
+        let (crate::ast::Expr::Index(x, ..) | crate::ast::Expr::Dot(x, ..)) = expr else {
+            unreachable!("a chain");
+        };
+        let mut target = Target::RefMut(place);
+        engine.eval_op_assignment(global, caches, op, &x.lhs, &mut target, value)?;
+        Ok(Reached::Done(None))
+    }
+
+    fn unwind(
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        frame: &mut Frame,
+        unwind: Unwind,
+    ) {
+        let kept = unwind.keep.then(|| frame.pop());
+        frame.values.truncate(unwind.values);
+        frame.iterations.truncate(unwind.iterations);
+        frame.leave_to(global, caches, unwind.blocks);
+        frame.scope.rewind(frame.base + unwind.depth);
+        if let Some(value) = kept {
+            frame.values.push(value);
+        }
+    }
+
+    /// Start a `for` loop over the value on top, as `Stmt::For` does.
+    fn start_for(
+        &self,
+        global: &GlobalRuntimeState,
+        frame: &mut Frame,
+        start: &For,
+    ) -> RawrResultOf<()> {
+        let iterated = frame.pop().flatten();
+        let iterated_type = iterated.type_id();
+        let iterate = self
+            .global_modules
+            .iter()
+            .find_map(|m| m.get_iter(iterated_type))
+            .or_else(|| global.get_iter(iterated_type))
+            .or_else(|| {
+                self.global_sub_modules
+                    .values()
+                    .find_map(|m| m.get_qualified_iter(iterated_type))
+            })
+            .ok_or(ERR::ErrorFor(start.expr_pos))?;
+        let items = iterate(iterated);
+        if let Some(counter) = &start.counter {
+            frame.scope.push(counter.clone(), 0 as INT);
+        }
+        frame.scope.push(start.var.clone(), ());
+        frame.iterations.push(Iteration { items, index: -1 });
+        Ok(())
+    }
+
+    /// The loop's next item in its locals, or where to go when there is
+    /// none.
+    fn next(frame: &mut Frame, next: &Next) -> RawrResultOf<Option<usize>> {
+        let iteration = frame.iterations.last_mut().expect("a running loop");
+        let Some(item) = iteration.items.next() else {
+            return Ok(Some(next.exit));
+        };
+        if next.drain {
+            return Ok(None);
+        }
+        let index = iteration.index;
+        iteration.index = index.checked_add(1).ok_or_else(|| {
+            ERR::ErrorArithmetic(format!("for-loop counter overflow: {index}"), next.var_pos)
+        })?;
+        let index = iteration.index;
+        if let Some(counter) = next.counter {
+            *frame.local(counter).write_lock().expect("a plain local") = Dynamic::from_int(index);
+        }
+        let value = item
+            .map_err(|err| err.fill_position(next.expr_pos))?
+            .flatten();
+        *frame.local(next.var).write_lock().expect("a plain local") = value;
+        Ok(None)
+    }
+
+    /// Match the subject on top against `case`, binding its payload.
+    fn case(frame: &mut Frame, case: &Case) -> RawrResultOf<bool> {
+        let subject = frame.values.last().expect("the subject");
+        let mut bindings = Vec::new();
+        match crate::eval::stmt::collect_nominal_root(
+            subject,
+            &case.pattern,
+            &mut bindings,
+            crate::Array::new(),
+        ) {
+            Ok(true) => {}
+            Ok(false) => return Ok(false),
+            Err(message) => return Err(ERR::ErrorRuntime(message.into(), case.pos).into()),
+        }
+        debug_assert_eq!(bindings.len(), case.names.len());
+        for name in &case.names {
+            let value = bindings
+                .iter_mut()
+                .find(|(bound, _)| bound == name)
+                .map(|(_, value)| std::mem::take(value))
+                .unwrap_or_default();
+            frame
+                .scope
+                .push_entry(name.clone(), AccessMode::ReadWrite, value);
+        }
+        Ok(true)
+    }
+}
+
+/// Where a run goes on after a `let`.
+enum Resume {
+    At(usize),
+    Stop(Exit),
+}
+
+/// What reaching a chain's fields directly did.
+enum Reached<'v> {
+    /// The read's value, or `None` after an assignment.
+    Done(Option<Dynamic>),
+    /// The fields can't be reached directly: the walk takes the new value.
+    Walk(Option<(Dynamic, &'v crate::ast::OpAssignment)>),
+}

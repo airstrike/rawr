@@ -1,0 +1,214 @@
+//! The slot engine's instructions: a function's body as a flat list the
+//! engine steps through, with every local at a slot fixed when it lowered.
+
+use crate::ast::{Expr, FnCallExpr, NominalPattern, OpAssignment};
+use crate::types::dynamic::AccessMode;
+use crate::{Dynamic, ImmutableString, Position};
+
+/// A function's body, lowered (`super::lower`).
+pub(crate) struct Code {
+    pub(super) ops: Vec<Op>,
+}
+
+/// One instruction. Each reads and leaves values on the frame's operand
+/// stack, and reaches a local by its slot: its place in the scope from the
+/// function's first parameter, where the tree-walker keeps it too.
+pub(super) enum Op {
+    /// Push a literal.
+    Const(Dynamic),
+    /// Push a local's value, read as the tree-walker reads a variable: a
+    /// copy, or a shared local's handle.
+    Local(usize),
+    /// Push a copy of `this`.
+    This(Position),
+    /// `__rawr_move(x)` of a local: its value, leaving `()` in it.
+    MoveLocal(usize),
+    /// `__rawr_move(self)`: the receiver's value, leaving `()` in it.
+    MoveThis(Position),
+    /// `__rawr_move(x[i]..)`: the part taken out where it is, or, when it
+    /// can't be, the code after this reads it and goes on at `skip`.
+    MovePart { place: Box<Expr>, skip: usize },
+    /// `__rawr_lend(x[i]..)`: the place's shared handle, or, when it can't
+    /// be lent, the code after this reads it and goes on at `skip`.
+    Lend { place: Box<Expr>, skip: usize },
+    /// Flatten the value on top.
+    Flatten,
+    /// Settle the value on top (`scope::settle`).
+    Settle,
+    /// Intern the string on top.
+    Intern,
+    /// Drop the value on top.
+    Pop,
+    /// Drop the value under the top.
+    Nip,
+    /// An array of the top `n` values.
+    Array(usize),
+    /// A binary operator, its operands on top.
+    Binary(Box<Operator>),
+    /// `!`, its operand on top.
+    Not(Box<Operator>),
+    /// A call, its arguments on top.
+    Call(Box<Call>),
+    /// Go on at `by_ref` when `this` is a plain value, so a call takes it
+    /// by reference; else on, to the code that copies it.
+    ThisArm { by_ref: usize },
+    /// A dot or index chain, its operands on top.
+    Chain(Box<Chain>),
+    /// The error the tree-walker gives when `this` is not bound.
+    ThisBound(Position),
+    /// Pop a `bool` and go on at the target when it is false.
+    JumpUnless(usize, Position),
+    /// Pop a `bool` and go on at the target when it is true.
+    JumpIf(usize, Position),
+    /// Go on at the target.
+    Jump(usize),
+    /// `let`: bind the value on top as a new local. `end` is where the
+    /// block's value is complete, for a scope frame the value opens.
+    Let {
+        name: ImmutableString,
+        access: AccessMode,
+        end: usize,
+    },
+    /// `let` into a slot the block declared already.
+    SetLocal {
+        slot: usize,
+        access: AccessMode,
+        end: usize,
+    },
+    /// An assignment to a local, `this` or a part of one, the new value on
+    /// top.
+    Assign(Box<Assign>),
+    /// Start a block: the global state its end restores.
+    Enter,
+    /// End a block, its locals from slot `depth` on gone.
+    Leave(usize),
+    /// The locals from slot `depth` on gone: a match arm's bindings.
+    Rewind(usize),
+    /// Leave every block, loop and value a `break` or `continue` jumps
+    /// out of, keeping the value on top when `keep`.
+    Unwind(Unwind),
+    /// Start a `for` loop over the value on top.
+    For(Box<For>),
+    /// The loop's next item, or on at `exit` once there is none.
+    Next(Box<Next>),
+    /// End a `for` loop: its iterator and locals gone, the value on top
+    /// kept.
+    EndFor(usize),
+    /// Match the subject on top against one enum case, binding its
+    /// payload in new slots; on at `miss` when it doesn't match.
+    Case(Box<Case>),
+    /// A statement's start, where a debugger registered while this frame
+    /// runs stops it, shown the node the tree-walker shows it there.
+    #[cfg(feature = "debugging")]
+    Step(Box<super::step::Node>),
+    /// Return the value on top.
+    Return,
+    /// Throw the value on top.
+    Throw(Position),
+}
+
+/// An operator call.
+pub(super) struct Operator {
+    pub(super) call: FnCallExpr,
+    pub(super) pos: Position,
+}
+
+/// A call's site and how its first argument is passed.
+pub(super) struct Call {
+    pub(super) call: FnCallExpr,
+    pub(super) pos: Position,
+    pub(super) first: First,
+    /// How many values the call takes off the stack.
+    pub(super) values: usize,
+    /// Whether an argument lends a place (`__rawr_lend`), which the call's
+    /// end makes plain again.
+    pub(super) loans: bool,
+}
+
+/// How a call's first argument is passed, as the tree-walker passes it.
+#[derive(Clone, Copy)]
+pub(super) enum First {
+    /// Every argument is a value on the stack.
+    Value,
+    /// The local at this slot, by reference unless it is shared.
+    Local(usize),
+    /// `this`, by reference.
+    This,
+}
+
+/// A dot or index chain.
+pub(super) struct Chain {
+    /// The chain itself, whose shape the walk follows.
+    pub(super) expr: Expr,
+    /// For each operand the walk takes, in its order, which one the code
+    /// evaluated, in evaluation order. Empty for `fields`, whose slots
+    /// are the operands.
+    pub(super) layout: Box<[usize]>,
+    /// Whether the chain starts at an expression, whose value is on top,
+    /// above the operands.
+    pub(super) start: bool,
+    /// A field read or write through literal slots below a local or
+    /// `this`, reached directly when every value on the way is a plain
+    /// struct.
+    pub(super) fields: Option<Fields>,
+    /// The assignment through the chain, its new value under the operands.
+    pub(super) assign: Option<OpAssignment>,
+}
+
+/// The fields a chain reaches below its root.
+pub(super) struct Fields {
+    pub(super) root: Root,
+    pub(super) slots: Box<[usize]>,
+}
+
+/// Where a chain or an assignment starts.
+#[derive(Clone, Copy)]
+pub(super) enum Root {
+    Local(usize),
+    This,
+}
+
+/// An assignment to a local or `this`.
+pub(super) struct Assign {
+    pub(super) root: Root,
+    pub(super) op: OpAssignment,
+    /// The assigned expression, which names the local in an error.
+    pub(super) lhs: Expr,
+}
+
+/// What a jump out of blocks and loops leaves.
+#[derive(Clone, Copy)]
+pub(super) struct Unwind {
+    pub(super) values: usize,
+    pub(super) iterations: usize,
+    pub(super) blocks: usize,
+    pub(super) depth: usize,
+    pub(super) keep: bool,
+}
+
+/// A `for` loop's start.
+pub(super) struct For {
+    pub(super) var: ImmutableString,
+    pub(super) counter: Option<ImmutableString>,
+    pub(super) expr_pos: Position,
+}
+
+/// A `for` loop's step.
+pub(super) struct Next {
+    pub(super) exit: usize,
+    pub(super) var: usize,
+    pub(super) counter: Option<usize>,
+    pub(super) expr_pos: Position,
+    pub(super) var_pos: Position,
+    /// The body is empty: the items are drawn and nothing else.
+    pub(super) drain: bool,
+}
+
+/// One enum case of a `match`.
+pub(super) struct Case {
+    pub(super) pattern: NominalPattern,
+    /// The names the case binds, in the order its slots take them.
+    pub(super) names: Box<[ImmutableString]>,
+    pub(super) pos: Position,
+    pub(super) miss: usize,
+}

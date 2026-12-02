@@ -1272,9 +1272,7 @@ impl Engine {
                 // A part of a local below literal slots (`r[1]`, `s[0][2]`)
                 // moves out of it, leaving `()` there.
                 if matches!(arg, Expr::Index(..))
-                    && let Some((root, slots)) = lent_place(arg)
-                    && let Some(place) = root_place(scope, this_ptr.as_deref_mut(), root)
-                    && let Some(value) = take_part(place, &slots)
+                    && let Some(value) = Self::move_part(scope, this_ptr.as_deref_mut(), arg)
                 {
                     return Ok(value.flatten());
                 }
@@ -1638,20 +1636,44 @@ impl Engine {
         mut this_ptr: Option<&mut Dynamic>,
         arg: &Expr,
     ) -> RawrResult {
-        if let Expr::Variable(v, ..) = arg
-            && let Some(holder) = v.1.strip_prefix(crate::engine::KEYWORD_HELD)
-            && let Some(handle) = lend_held(scope, holder)
-        {
-            return Ok(handle);
-        }
-        if let Some((root, slots)) = lent_place(arg)
-            && let Some(place) = root_place(scope, this_ptr.as_deref_mut(), root)
-            && let Some(handle) = share_part(place, &slots)
-        {
+        if let Some(handle) = Self::lend_place(scope, this_ptr.as_deref_mut(), arg) {
             return Ok(handle);
         }
         let (value, ..) = self.get_arg_value(global, caches, scope, this_ptr, arg)?;
         Ok(value.flatten())
+    }
+
+    /// The shared handle `__rawr_lend(arg)` lends where `arg` is a place it
+    /// lends without reading it: a place a closure reaches, or a local,
+    /// `this` or a field below one, made shared where it is. `None` when
+    /// it isn't, and the place is read instead.
+    pub(crate) fn lend_place(
+        scope: &mut Scope,
+        this_ptr: Option<&mut Dynamic>,
+        arg: &Expr,
+    ) -> Option<Dynamic> {
+        if let Expr::Variable(v, ..) = arg
+            && let Some(holder) = v.1.strip_prefix(crate::engine::KEYWORD_HELD)
+            && let Some(handle) = lend_held(scope, holder)
+        {
+            return Some(handle);
+        }
+        let (root, slots) = lent_place(arg)?;
+        let place = root_place(scope, this_ptr, root)?;
+        share_part(place, &slots)
+    }
+
+    /// The part of a local or `this` below literal slots that
+    /// `__rawr_move(arg)` takes out where it is, leaving `()` there. `None`
+    /// when it can't be, and the part is read instead.
+    pub(crate) fn move_part(
+        scope: &mut Scope,
+        this_ptr: Option<&mut Dynamic>,
+        arg: &Expr,
+    ) -> Option<Dynamic> {
+        let (root, slots) = lent_place(arg)?;
+        let place = root_place(scope, this_ptr, root)?;
+        take_part(place, &slots)
     }
 
     /// A call's argument: a lent local's shared handle as it is
