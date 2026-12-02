@@ -17350,3 +17350,41 @@ fn language_a_closures_capture_named_as_a_function_is_the_local() {
     "#);
     assert_eq!(value, 512);
 }
+
+/// A copy of a struct or an enum shares its parts with the value it was
+/// copied from while neither changes, and either one changed after is
+/// changed alone: a field, a nested field, an enum's payload, a copy made
+/// by a call, by a `let` and by a field read.
+#[test]
+fn language_a_copy_changed_after_it_was_made_is_changed_alone() {
+    let value = run(r#"
+        #[derive(Clone, Copy)]
+        struct Size { width: i64, height: i64 }
+        #[derive(Clone, Copy)]
+        struct Bounds { size: Size, x: i64 }
+        #[derive(Clone, Copy)]
+        enum Shape { Box(Size), Dot }
+        fn grown(mut size: Size) -> Size { size.width += 100; size }
+        fn widen(shape: &mut Shape) { if let Shape::Box(size) = shape { size.width += 1000; } }
+        pub fn run() -> i64 {
+            let mut a = Bounds { size: Size { width: 1, height: 2 }, x: 3 };
+            let b = a;
+            a.size.width = 10;
+            let c = grown(a.size);
+            let mut d = a.size;
+            d.height = 20;
+            let mut s = Shape::Box(a.size);
+            let t = s;
+            widen(&mut s);
+            let width = |shape: Shape| match shape { Shape::Box(size) => size.width, Shape::Dot => 0 };
+            let _ = Shape::Dot;
+            b.size.width + a.size.width * 10 + c.width * 100 + a.size.height * 100000
+                + d.height * 1000000 + width(s) * 100000000 + width(t) * 10000000000
+        }
+        run()
+    "#);
+    assert_eq!(
+        value,
+        1 + 10 * 10 + 110 * 100 + 2 * 100000 + 20 * 1000000 + 1010 * 100000000 + 10 * 10000000000
+    );
+}

@@ -14,7 +14,10 @@ use std::fmt;
 pub(crate) struct Struct {
     identity: type_def::Identity,
     schema: program::schema::Fingerprint,
-    fields: Box<[Dynamic]>,
+    /// Shared by the value's copies while none of them changes a field
+    /// (`fields_mut`), so a copy of a struct, as each pass of a `Copy`
+    /// struct by value makes, copies no field.
+    fields: crate::Shared<[Dynamic]>,
     /// Counts this value while it lives (#1746).
     #[allow(dead_code)]
     census: census::Token,
@@ -26,7 +29,9 @@ pub(crate) struct Enum {
     identity: type_def::Identity,
     schema: program::schema::Fingerprint,
     variant: variant::Id,
-    payload: Box<[Dynamic]>,
+    /// Shared by the value's copies while none of them changes a member,
+    /// as a struct's fields are.
+    payload: crate::Shared<[Dynamic]>,
     /// Counts this value while it lives (#1746).
     #[allow(dead_code)]
     census: census::Token,
@@ -56,7 +61,7 @@ impl Struct {
         Ok(Self {
             identity,
             schema,
-            fields,
+            fields: fields.into(),
             census,
         })
     }
@@ -69,18 +74,20 @@ impl Struct {
         &self.schema
     }
 
-    pub(crate) const fn fields(&self) -> &[Dynamic] {
+    pub(crate) fn fields(&self) -> &[Dynamic] {
         &self.fields
     }
 
+    /// Its fields to change: its own, copied first where another copy of
+    /// the value shares them.
     pub(crate) fn fields_mut(&mut self) -> &mut [Dynamic] {
-        &mut self.fields
+        unshared(&mut self.fields)
     }
 
     /// Its fields, as a save that changed its type's fields takes them to
     /// make the new value from (#2026).
     pub(crate) fn into_fields(self) -> Box<[Dynamic]> {
-        self.fields
+        owned(self.fields)
     }
 
     fn identity_name(&self) -> IdentityName<'_> {
@@ -120,7 +127,7 @@ impl Enum {
             identity,
             schema,
             variant,
-            payload,
+            payload: payload.into(),
             census,
         })
     }
@@ -137,22 +144,41 @@ impl Enum {
         &self.variant
     }
 
-    pub(crate) const fn payload(&self) -> &[Dynamic] {
+    pub(crate) fn payload(&self) -> &[Dynamic] {
         &self.payload
     }
 
+    /// Its payload to change: its own, copied first where another copy
+    /// of the value shares it.
     pub(crate) fn payload_mut(&mut self) -> &mut [Dynamic] {
-        &mut self.payload
+        unshared(&mut self.payload)
     }
 
     /// Its variant and payload, as a save that changed its type's variants
     /// takes them to make the new value from (#2026).
     pub(crate) fn into_variant(self) -> (variant::Id, Box<[Dynamic]>) {
-        (self.variant, self.payload)
+        (self.variant, owned(self.payload))
     }
 
     fn identity_name(&self) -> IdentityName<'_> {
         IdentityName(&self.identity)
+    }
+}
+
+/// `members` to change, copied first where another value shares them.
+fn unshared(members: &mut crate::Shared<[Dynamic]>) -> &mut [Dynamic] {
+    if crate::Shared::get_mut(members).is_none() {
+        *members = members.iter().cloned().collect();
+    }
+    crate::Shared::get_mut(members).expect("members no other value shares")
+}
+
+/// `members` as a value's own: moved out where no other value shares them,
+/// copied where one does.
+fn owned(mut members: crate::Shared<[Dynamic]>) -> Box<[Dynamic]> {
+    match crate::Shared::get_mut(&mut members) {
+        Some(own) => own.iter_mut().map(std::mem::take).collect(),
+        None => members.iter().cloned().collect(),
     }
 }
 
@@ -549,7 +575,7 @@ mod tests {
         let malformed = Struct {
             identity: identity.clone(),
             schema: definition.schema().clone(),
-            fields: vec![Dynamic::UNIT].into_boxed_slice(),
+            fields: vec![Dynamic::UNIT].into(),
             census: super::census::Entry::of(&identity).token(),
         };
         let mut shared = Dynamic::from(malformed).into_shared();
