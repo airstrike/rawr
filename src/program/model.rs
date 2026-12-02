@@ -27,11 +27,15 @@ type StructConstruction = (
     nominal::census::Token,
 );
 
+type Definitions = std::collections::HashMap<type_def::Identity, Definition, ahash::RandomState>;
+
 /// The immutable nominal runtime model paired with one executable generation.
 #[derive(Clone)]
 pub(crate) struct Model {
     generation: GenerationId,
-    definitions: BTreeMap<type_def::Identity, Definition>,
+    /// Each script type's definition, by its identity: hashed, as every
+    /// call's entry check and every construction looks one up.
+    definitions: Definitions,
     /// The type of each parameter of each function of a script's trait
     /// impls, by its owner's path and member (`Arc::Program<Message>::draw`),
     /// where it has a runtime type: what a native value native code gives
@@ -160,7 +164,7 @@ impl Model {
             .iter()
             .map(|definition| (definition.id(), definition))
             .collect();
-        let mut runtime = BTreeMap::new();
+        let mut runtime = Definitions::default();
 
         for shell in program.items() {
             let names = match &shell.kind {
@@ -662,19 +666,23 @@ impl Model {
             .find(|known| known.root)
             .or_else(|| named().next())
             .map_or(path, |known| known.path.as_str());
-        self.definitions.iter().find(|(identity, _)| {
-            let type_def::Identity::Script(key) = identity else {
-                return false;
-            };
-            let mut segments = path.rsplit("::");
-            segments.next() == Some(key.name())
-                && key
-                    .modules()
-                    .iter()
-                    .rev()
-                    .map(ImmutableString::as_str)
-                    .eq(segments)
-        })
+        // The first in the identities' order, where two match.
+        self.definitions
+            .iter()
+            .filter(|(identity, _)| {
+                let type_def::Identity::Script(key) = identity else {
+                    return false;
+                };
+                let mut segments = path.rsplit("::");
+                segments.next() == Some(key.name())
+                    && key
+                        .modules()
+                        .iter()
+                        .rev()
+                        .map(ImmutableString::as_str)
+                        .eq(segments)
+            })
+            .min_by_key(|(identity, _)| *identity)
     }
 
     pub(crate) fn materialize_default(
