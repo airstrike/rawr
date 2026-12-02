@@ -17330,3 +17330,23 @@ fn language_a_value_out_of_an_immutable_local_changes_throughout_in_a_mutable_pl
     "#);
     assert_eq!(value, 332222);
 }
+
+/// A closure's capture named as a function is the local, as a local
+/// shadows a function in Rust: `width` in the closure reads the captured
+/// `let width`, not the `fn width` beside it, and a function named alone
+/// is still the function.
+#[test]
+fn language_a_closures_capture_named_as_a_function_is_the_local() {
+    let value = run(r#"
+        fn width() -> i64 { 1 }
+        fn twice(f: fn() -> i64) -> i64 { f() * 2 }
+        pub fn run() -> i64 {
+            let height = width();
+            let width = 5;
+            let scaled = |by: i64| width * by + height;
+            scaled(10) * 10 + twice(self::width)
+        }
+        run()
+    "#);
+    assert_eq!(value, 512);
+}

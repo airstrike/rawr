@@ -78,8 +78,11 @@ impl Engine {
         // Still only for a variable with no cached index, which is what it was
         // before: an index means the parser resolved the name to a real
         // variable, and that variable keeps winning over a function sharing its
-        // name.
+        // name. So does a local the scope holds by the name, as a closure's
+        // capture is (a local shadows a function in Rust), which also spares
+        // each read of one a walk of every function.
         if let Expr::Variable(v, None, ..) = expr
+            && scope.search(v.1.as_str()).is_none()
             && let Some(func) = global
                 .lib
                 .iter()
