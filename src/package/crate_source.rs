@@ -673,7 +673,8 @@ impl Cause {
     /// read the body otherwise, drops it, and so does a check by such rawr
     /// as it reads ([`records_read`]). A runner's prebuilt rawr has a
     /// digest of its own, so it reads the text its check read, from its
-    /// snapshot. A program item's record
+    /// snapshot, and keeps its rounds' records under its check's digest
+    /// ([`RECORDS_BUILD`]). A program item's record
     /// is kept by the item's own text, which its key covers (D1140).
     fn field(&self, build: &str) -> String {
         match self {
@@ -798,8 +799,21 @@ pub(crate) fn records_file(rawr: &std::path::Path) -> std::path::PathBuf {
 /// which its snapshot carries, whatever rawr it is.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn records_read(rawr: &std::path::Path) -> String {
-    records_read_by(rawr, crate::package::import::BUILD)
+    records_read_by(rawr, &RECORDS_BUILD)
 }
+
+/// The sources' digest the records of what runs from source are kept
+/// under: the check's rawr's (`import::BUILD`), which its owner passes to
+/// each runner it starts, whose prebuilt rawr has a digest of its own. So
+/// a runner's round keeps its crate modules' records as its check's
+/// reading of the same bodies, and its write keeps the check's (D1140.2).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+static RECORDS_BUILD: std::sync::LazyLock<Box<str>> = std::sync::LazyLock::new(|| {
+    std::env::var("RAWR_RECORDS_BUILD").map_or_else(
+        |_| crate::package::import::BUILD.into(),
+        String::into_boxed_str,
+    )
+});
 
 /// [`records_read`] by rawr of the sources' digest `build`.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -842,7 +856,7 @@ pub(crate) fn records_path(rawr: &std::path::Path) -> std::path::PathBuf {
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn records_kept(rawr: &std::path::Path) -> String {
     std::fs::read_to_string(records_file(rawr))
-        .map(|text| readable_by(&text, crate::package::import::BUILD))
+        .map(|text| readable_by(&text, &RECORDS_BUILD))
         .unwrap_or_default()
 }
 
@@ -939,7 +953,7 @@ pub(crate) fn keep_in(
     cause: &Cause,
     found: &[(Box<[ImmutableString]>, String)],
 ) -> bool {
-    keep_by(rawr, items, cause, found, crate::package::import::BUILD)
+    keep_by(rawr, items, cause, found, &RECORDS_BUILD)
 }
 
 /// [`keep_in`] by rawr of the sources' digest `build`: a crate module's

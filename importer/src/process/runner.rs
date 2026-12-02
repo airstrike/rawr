@@ -103,6 +103,10 @@ pub struct Owner {
     target: crate::store::Target,
     /// Told each runner's process id as it spawns.
     spawned: Option<Box<dyn Fn(u32) + Send>>,
+    /// The sources' digest of the rawr whose checks keep the records of
+    /// what runs from source, which each runner's rounds keep theirs under
+    /// (D1140.2).
+    records_build: Option<Box<str>>,
 }
 
 /// What a program `rawr run` runs gets as `cargo run` gives it (D500.1):
@@ -256,6 +260,7 @@ impl Owner {
             program: None,
             target: crate::store::Target::UNNAMED,
             spawned: None,
+            records_build: None,
         })
     }
 
@@ -277,6 +282,17 @@ impl Owner {
     #[must_use]
     pub fn with_target(mut self, target: crate::store::Target) -> Self {
         self.target = target;
+        self
+    }
+
+    /// Have each runner this owner starts keep the records of what runs
+    /// from source under `build`, the sources' digest of the rawr whose
+    /// checks read them, where its own prebuilt rawr has a digest of its
+    /// own: a check then reads what a runner's round found, and a runner's
+    /// write keeps what the check found (D1140.2).
+    #[must_use]
+    pub fn with_records_build(mut self, build: &str) -> Self {
+        self.records_build = Some(build.into());
         self
     }
 
@@ -394,6 +410,9 @@ impl<B> crate::runner::Manifest<crate::runner::Built, B> {
             if let Some(prepare) = program.prepare {
                 prepare(&mut command);
             }
+        }
+        if let Some(build) = &process.records_build {
+            command.env("RAWR_RECORDS_BUILD", &**build);
         }
         // A toolchain other than the pinned nightly has its own std table.
         if let Some(table) = crate::cargo::toolchain::std_table() {

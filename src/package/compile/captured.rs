@@ -49,25 +49,87 @@ pub(crate) enum Error {
     NativeMiss(package::Error),
     #[error(transparent)]
     Resource(#[from] rawr_import::surface::Error),
+    /// A failure in a from-source body the check settles grew what runs
+    /// from source in a runner's round (D1140.2): the records file, at the
+    /// path the snapshot holds it by, with the records kept there now,
+    /// which the next round compiles against.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[error("a runner's round grew what runs from source by {count} instances")]
+    Grew {
+        records: std::path::PathBuf,
+        text: String,
+        count: usize,
+    },
+}
+
+/// Whether a compile's failure in a from-source body the check settles
+/// grows what runs from source in the compile's own round, as a resident
+/// runner's rounds do (D1140.2), or goes to the check.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Settling {
+    /// The check settles it: a native miss.
+    ByCheck,
+    /// The round grows the body's native callees and compiles again.
+    InRound,
 }
 
 impl Output {
     /// Compile any program, a plain one included. A compile lent `cache`
     /// reads and keeps there.
+    #[cfg(test)]
     pub(crate) fn transform_plain<A: host::ImportAllocation>(
         engine: &Engine,
         snapshot: &package::snapshot::Snapshot,
         allocation: &mut A,
+        cache: Option<&mut package::import::resident::Cache>,
+    ) -> Result<Self, Error> {
+        Self::transform_settling(engine, snapshot, allocation, cache, Settling::ByCheck)
+    }
+
+    /// [`Self::transform_plain`], a failure in a from-source body the
+    /// check settles growing what runs from source as `settling` says.
+    pub(crate) fn transform_settling<A: host::ImportAllocation>(
+        engine: &Engine,
+        snapshot: &package::snapshot::Snapshot,
+        allocation: &mut A,
         mut cache: Option<&mut package::import::resident::Cache>,
+        settling: Settling,
     ) -> Result<Self, Error> {
         let reuse = cache.as_deref_mut().map_or(Reuse::Fresh, Reuse::Kept);
-        let lowered = lower(engine, snapshot, allocation, reuse, |graph| {
-            (
-                reload::source::Graph::from_package(graph),
-                #[cfg(not(target_arch = "wasm32"))]
-                package::import::Rounds::of(graph),
-            )
-        })?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let settle = |(_, rounds): &(reload::source::Graph, package::import::Rounds),
+                      sources: &[diagnostic::Source],
+                      source: usize,
+                      error: &resolve::Error| {
+            if settling == Settling::ByCheck {
+                return None;
+            }
+            let count = rounds.grew_at(sources, source, error)?;
+            let (path, records) = rounds.kept();
+            Some((path, records, count))
+        };
+        #[cfg(target_arch = "wasm32")]
+        let settle = |_: &(reload::source::Graph,),
+                      _: &[diagnostic::Source],
+                      _: usize,
+                      _: &resolve::Error| {
+            let _ = settling;
+            None
+        };
+        let lowered = lower(
+            engine,
+            snapshot,
+            allocation,
+            reuse,
+            |graph| {
+                (
+                    reload::source::Graph::from_package(graph),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    package::import::Rounds::of(graph),
+                )
+            },
+            settle,
+        )?;
         #[cfg(not(target_arch = "wasm32"))]
         let (read, rounds) = lowered.read;
         #[cfg(target_arch = "wasm32")]
@@ -171,6 +233,12 @@ fn lower<A: host::ImportAllocation, T>(
     allocation: &mut A,
     reuse: Reuse<'_>,
     read: impl FnOnce(&package::Graph) -> T,
+    settle: impl Fn(
+        &T,
+        &[diagnostic::Source],
+        usize,
+        &resolve::Error,
+    ) -> Option<(std::path::PathBuf, String, usize)>,
 ) -> Result<Lowered<T>, Error> {
     // A compile lent no cache keeps what Cargo answers for itself alone.
     let mut answers = crate::project::cargo::Answers::new();
@@ -230,6 +298,20 @@ fn lower<A: host::ImportAllocation, T>(
                     failure.primary.index(),
                     &failure.error,
                 );
+            #[cfg(not(target_arch = "wasm32"))]
+            if package::import::settled_by_check(
+                bindings.as_ref(),
+                failure.primary.index(),
+                &failure.error,
+            ) && let Some((path, records, count)) =
+                settle(&read, &sources, failure.primary.index(), &failure.error)
+            {
+                return Error::Grew {
+                    records: path,
+                    text: records,
+                    count,
+                };
+            }
             let error = package::Error::resolution(sources.clone(), failure);
             if missed {
                 Error::NativeMiss(error)
@@ -283,6 +365,17 @@ fn lower<A: host::ImportAllocation, T>(
                     resolve::LoweringEvidence::Original(source),
                     crate::ParseErrorType::Resolution(error),
                 ) => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if settled(source.index(), error)
+                        && let Some((path, records, count)) =
+                            settle(&read, &sources, source.index(), error)
+                    {
+                        return Error::Grew {
+                            records: path,
+                            text: records,
+                            count,
+                        };
+                    }
                     native.matches(*source, error)
                         || unheld_import(&native, &engine.host_registry, *source, error)
                         || settled(source.index(), error)
@@ -412,11 +505,20 @@ pub(crate) fn positioned(
         native.attempt().map_err(resource)?,
     );
     let reuse = parses.map_or(Reuse::Fresh, Reuse::Read);
-    let lowered = match lower(engine, snapshot, &mut attempt, reuse, |_| ()) {
+    let lowered = match lower(
+        engine,
+        snapshot,
+        &mut attempt,
+        reuse,
+        |_| (),
+        |_, _, _, _| None,
+    ) {
         Ok(lowered) => lowered,
         Err(Error::NativeMiss(error)) => return Err(Unbound::missed(error).running()),
         Err(Error::Source(error)) => return Err(error),
         Err(Error::Resource(error)) => return Err(resource(error)),
+        #[cfg(not(target_arch = "wasm32"))]
+        Err(Error::Grew { .. }) => unreachable!("a debugger's compile grows nothing"),
     };
     covered(&lowered.imported, &lowered.sources, native.carrier())
         .map_err(|unbound| unbound.running())?;

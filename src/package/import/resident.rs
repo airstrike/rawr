@@ -143,17 +143,33 @@ impl Engine {
         let (output, attempt) = loop {
             let current = grown.as_ref().unwrap_or(snapshot);
             let mut attempt = account::support::Pending::transform(native.attempt()?);
-            let output = captured::Output::transform_plain(
+            let settling = if rounds {
+                captured::Settling::InRound
+            } else {
+                captured::Settling::ByCheck
+            };
+            let output = captured::Output::transform_settling(
                 self,
                 current,
                 &mut attempt,
                 cache.as_deref_mut(),
+                settling,
             );
             #[cfg(not(target_arch = "wasm32"))]
             if rounds
                 && let Ok(output) = &output
                 && output.grew(native.carrier())
                 && let Ok(next) = output.grown(current)
+            {
+                grown = Some(next);
+                continue;
+            }
+            // A from-source body's failure the check would settle grew
+            // what runs from source in this round, as the check's round
+            // grows it (D1137.2): the next round reads what it kept.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Err(captured::Error::Grew { records, text, .. }) = &output
+                && let Ok(next) = current.with_file(records.clone(), text.clone().into_boxed_str())
             {
                 grown = Some(next);
                 continue;
@@ -169,6 +185,14 @@ impl Engine {
             }
             Err(captured::Error::Source(error)) => return Err(Error::Source(error)),
             Err(captured::Error::Resource(error)) => return Err(Error::Resource(error)),
+            // A round that grew, whose records the snapshot can't take:
+            // the check settles it.
+            #[cfg(not(target_arch = "wasm32"))]
+            Err(captured::Error::Grew { count, .. }) => {
+                return Ok(Err(captured::Unbound::missed(package::Error::import(
+                    package::import::Error::CrateSourcesGrew { count },
+                ))));
+            }
         };
         let covered = match output.cover(native.carrier()) {
             captured::Coverage::Uncovered(unbound) => return Ok(Err(*unbound)),
