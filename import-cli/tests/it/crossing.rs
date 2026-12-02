@@ -4142,7 +4142,7 @@ fn a_crate_macro_boxing_a_from_source_frame_runs_the_provided_method_from_source
 /// (D1144.5), each round reading what the last kept (D1140.2), and the
 /// text and buttons the running build holds stay native.
 #[test]
-#[ignore = "the runner's rounds grow `Text` and the element module from source at `text()`'s literal, then stop at an unheld `events::__rawr_registry::widgets::element` import and prepare; the check refuses `Text::size`'s binding, and the saved view's `text(..).size(50)` then leaves its `boxed` calls' theme and renderer open"]
+#[ignore = "the runner's round stops at `text()`'s literal of the generic `Text` and prepares; the check then refuses `Text::size`'s binding, and the saved view's `text(..).size(50)` leaves its `boxed` calls' theme and renderer open"]
 fn a_save_that_boxes_a_container_by_the_elements_constructor_takes_effect() {
     let text = CROSSING.read("variants/counter.rs");
     let imports = "use events::widgets::{button, column, text, Widget};";
