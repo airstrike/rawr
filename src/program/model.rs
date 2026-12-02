@@ -884,6 +884,9 @@ impl Model {
         Ok(definition)
     }
 
+    /// Validate the members a construction is given: each member's own
+    /// identity, schema and arity (D1151.1). A nested value was checked
+    /// whole where it was built, so it is not walked again.
     fn validate_members(
         &self,
         identity: &type_def::Identity,
@@ -896,6 +899,7 @@ impl Model {
             variant,
             members,
             expected,
+            Reach::Own,
             &mut BTreeSet::new(),
         )
     }
@@ -906,25 +910,29 @@ impl Model {
         variant: Option<&str>,
         members: &[Dynamic],
         expected: &[type_ref::Type],
+        reach: Reach,
         shared: &mut BTreeSet<usize>,
     ) -> Result<(), construction::Error> {
         validate_arity(identity, variant, members, expected)?;
         for (index, (value, ty)) in members.iter().zip(expected).enumerate() {
-            self.validate_type(value, ty, shared).map_err(|source| {
-                construction::Error::Member {
+            self.validate_type(value, ty, reach, shared)
+                .map_err(|source| construction::Error::Member {
                     target: identity.clone(),
                     index,
                     source: Box::new(source),
-                }
-            })?;
+                })?;
         }
         Ok(())
     }
 
+    /// Validate `value` as a member of type `expected`. With
+    /// [`Reach::Own`], a sequence's elements and a script value's members
+    /// are not walked.
     fn validate_type(
         &self,
         value: &Dynamic,
         expected: &type_ref::Type,
+        reach: Reach,
         shared: &mut BTreeSet<usize>,
     ) -> Result<(), construction::Error> {
         // A part a move took out of its local, which Rust leaves
@@ -934,7 +942,7 @@ impl Model {
         }
         if let Some(element) = expected.option_element() {
             return match crate::option::read(value) {
-                Some(Some(inner)) => self.validate_type(&inner, element, shared),
+                Some(Some(inner)) => self.validate_type(&inner, element, reach, shared),
                 Some(None) => Ok(()),
                 None => Err(construction::Error::ValueType {
                     expected: type_name(expected),
@@ -956,9 +964,12 @@ impl Model {
                     actual: value.type_name().into(),
                 });
             };
+            if matches!(reach, Reach::Own) {
+                return Ok(());
+            }
             return array
                 .iter()
-                .try_for_each(|value| self.validate_type(value, element, shared));
+                .try_for_each(|value| self.validate_type(value, element, reach, shared));
         }
         if let Some((element, length)) = expected.array_element() {
             let array = value
@@ -969,12 +980,15 @@ impl Model {
                     expected: type_name(expected),
                     actual: value.type_name().into(),
                 })?;
+            if matches!(reach, Reach::Own) {
+                return Ok(());
+            }
             return array
                 .iter()
-                .try_for_each(|value| self.validate_type(value, element, shared));
+                .try_for_each(|value| self.validate_type(value, element, reach, shared));
         }
         if let Some(element) = expected.box_element() {
-            return self.validate_type(value, element, shared);
+            return self.validate_type(value, element, reach, shared);
         }
         // An `Rc`'s or `Arc`'s value was checked where it was made.
         let pointer = if expected.counted_element().is_some() {
@@ -1014,7 +1028,7 @@ impl Model {
             ..
         } = expected
         {
-            return self.validate_type(value, target, shared);
+            return self.validate_type(value, target, reach, shared);
         }
         // A `&mut` field holds the reference to its place (D1113): the
         // shared handle of the place's local, then the path below it.
@@ -1027,8 +1041,8 @@ impl Model {
         }
         if let Some((ok, err)) = expected.result_elements() {
             return match crate::result::read(value) {
-                Some(Ok(inner)) => self.validate_type(&inner, ok, shared),
-                Some(Err(inner)) => self.validate_type(&inner, err, shared),
+                Some(Ok(inner)) => self.validate_type(&inner, ok, reach, shared),
+                Some(Err(inner)) => self.validate_type(&inner, err, reach, shared),
                 None => Err(construction::Error::ValueType {
                     expected: type_name(expected),
                     actual: value.type_name().into(),
@@ -1047,7 +1061,7 @@ impl Model {
                 .ok_or_else(|| construction::Error::UnknownTarget {
                     target: identity.clone(),
                 })?;
-        self.validate_nominal(value, identity, definition, Reach::Whole, shared)
+        self.validate_nominal(value, identity, definition, reach, shared)
     }
 
     fn validate_nominal(
@@ -1080,6 +1094,7 @@ impl Model {
                         None,
                         value.fields(),
                         fields,
+                        reach,
                         shared,
                     ),
                     Reach::Own => validate_arity(identity, None, value.fields(), fields),
@@ -1100,6 +1115,7 @@ impl Model {
                         variant,
                         value.payload(),
                         payload,
+                        reach,
                         shared,
                     ),
                     Reach::Own => validate_arity(identity, variant, value.payload(), payload),
@@ -1743,6 +1759,50 @@ mod tests {
             ),
             Err(construction::Error::Member { source, .. })
                 if matches!(*source, construction::Error::SchemaMismatch { .. })
+        ));
+    }
+
+    /// D1151.1: a construction checks each field's own identity, schema and
+    /// arity, and does not walk a sequence field's elements, which were
+    /// checked where they were built. A whole-value check still does.
+    #[test]
+    fn construction_checks_each_field_s_own_schema_and_not_its_subtree() {
+        let program = resolve("struct Inner { value: i64 } struct Outer { items: Vec<Inner> }");
+        let model = Model::new(GenerationId::issue(), &program);
+        let inner = struct_definition(&program, "Inner").0;
+        let inner_identity = identity(inner);
+        let proof = model
+            .prove_struct(
+                &inner_identity,
+                inner.schema(),
+                vec![Dynamic::from(1_i64)].into_boxed_slice(),
+            )
+            .unwrap();
+        let old: Dynamic =
+            nominal::Struct::construct(&model, &inner_identity, inner.schema(), proof)
+                .unwrap()
+                .into();
+
+        let changed = resolve("struct Inner { value: bool } struct Outer { items: Vec<Inner> }");
+        let changed_model = Model::new(GenerationId::issue(), &changed);
+        let outer = struct_definition(&changed, "Outer").0;
+        let outer_identity = identity(outer);
+        let items = Dynamic::from_array(vec![old]);
+        let proof = changed_model
+            .prove_struct(
+                &outer_identity,
+                outer.schema(),
+                vec![items].into_boxed_slice(),
+            )
+            .unwrap();
+        let value: Dynamic =
+            nominal::Struct::construct(&changed_model, &outer_identity, outer.schema(), proof)
+                .unwrap()
+                .into();
+
+        assert!(matches!(
+            changed_model.validate_value(&value, &outer_identity, outer.schema()),
+            Err(construction::Error::Member { .. })
         ));
     }
 
