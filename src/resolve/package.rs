@@ -800,13 +800,15 @@ impl<'a> Resolver<'a> {
                     // rustc's E0255, in the declaration's namespace; the
                     // import binds there what the declaration is. An
                     // import of a crate's macro alone binds the macro
-                    // namespace, beside the declaration.
+                    // namespace, beside the declaration. A module is in the
+                    // type namespace alone, which the unit's bindings check
+                    // the import's namespace against (`bind_uses`), as a
+                    // function re-exported beside it binds the other.
                     if let Some(previous) = self.tables.declaration(&address)
                         && !matches!(previous.target, Target::Module)
                         && !self.macro_only_import(context, &path)
                     {
                         let (namespace, kind) = match previous.target {
-                            Target::Module => ("type", "module"),
                             Target::Trait(_) => ("type", "trait"),
                             Target::Item(_) => ("value", "value"),
                             _ => ("type", "type"),
