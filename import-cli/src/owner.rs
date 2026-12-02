@@ -4,6 +4,7 @@
 //! one when a save fails.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rawr::diagnostic;
@@ -25,6 +26,8 @@ struct Initial {
     snapshot: rawr_import::supervisor::snapshot::Bytes,
     inputs: rawr::reload::source::Inputs,
     manifests: resident::Manifests,
+    /// The program the preparation read, which the first save starts from.
+    base: Option<resident::Base>,
 }
 
 /// Check one imported application without opening a native window: its
@@ -700,7 +703,8 @@ fn session(
     *cargo = cargo.take().map(Companion::started);
     rawr_import::progress::finish(initial.is_ok());
     start.tell();
-    let Some((mut lane, mut adapter, mut manifests, mut native_baseline)) = initial? else {
+    let Some((mut lane, mut adapter, mut manifests, mut native_baseline, mut watched)) = initial?
+    else {
         return Ok(Ended::Exit(0));
     };
     rawr_cli::events::running();
@@ -712,7 +716,6 @@ fn session(
     let mut refresh_required = false;
     // The preparation a restart was last announced for.
     let mut announced = None;
-    let mut watched = resident::Watched::default();
     // Each save parses the program as its start did: a test build's with
     // `cfg(test)` holding, so the tests its runner runs stay in it.
     let parser = profile.build().parser();
@@ -891,7 +894,10 @@ fn session(
                 };
                 let next_manifests = prepared.manifests.clone();
                 let demand = prepared.demand().to_vec();
+                let mut prepared = prepared;
+                let base = prepared.take_base();
                 let (request, snapshot, project, inputs) = prepared.into_parts();
+                let inputs = Arc::new(inputs);
                 // What a new process of the running runner starts from when
                 // the running `main` refuses this save, as it compiles it or
                 // as it admits it (#1761).
@@ -942,15 +948,18 @@ fn session(
                                 resident::Respawn::new(snapshot, observation.into())
                             });
                             let staged = match save {
-                                Some(save) => adapter.prepare_inputs(inputs).ok().filter(|_| {
-                                    respawned(
-                                        &mut lane,
-                                        save,
-                                        adapter.unchanged(&next_native_baseline),
-                                        &reason,
-                                        reload,
-                                    )
-                                }),
+                                Some(save) => adapter
+                                    .prepare_inputs(Arc::clone(&inputs))
+                                    .ok()
+                                    .filter(|_| {
+                                        respawned(
+                                            &mut lane,
+                                            save,
+                                            adapter.unchanged(&next_native_baseline),
+                                            &reason,
+                                            reload,
+                                        )
+                                    }),
                                 None => None,
                             };
                             let Some(staged) = staged else {
@@ -983,7 +992,7 @@ fn session(
                             continue;
                         }
                     };
-                let staged = match adapter.prepare_inputs(inputs) {
+                let staged = match adapter.prepare_inputs(Arc::clone(&inputs)) {
                     Ok(staged) => staged,
                     Err(error) => {
                         let report = match preparation {
@@ -1153,7 +1162,9 @@ fn session(
                         }
                         manifests = next_manifests;
                         native_baseline = next_native_baseline;
-                        watched = resident::Watched::default();
+                        // The next save starts from the program this
+                        // preparation read (D1152.1).
+                        watched = ran(&lane, base, inputs, &observation);
                         // A swap the program refuses as it admits it, or
                         // panics after, restarts from it in a new process
                         // of this runner (#1761).
@@ -1369,6 +1380,7 @@ pub fn initial(
         snapshot,
         inputs,
         manifests: _,
+        base: _,
     } = prepare_on_lane(
         &mut lane,
         target,
@@ -1408,6 +1420,7 @@ fn initial_watched_program(
         rawr_watch::Adapter,
         resident::Manifests,
         rawr_watch::native::Baseline,
+        resident::Watched,
     )>,
     Unchecked,
 > {
@@ -1490,7 +1503,16 @@ fn initial_watched_program(
                         color::label(color::Level::Warning)
                     ));
                 }
-                return Ok(Some((lane, adapter, initial.manifests, native_baseline)));
+                // The first save starts from the program the runner started
+                // with (D1152.1).
+                let watched = ran(&lane, initial.base, Arc::new(initial.inputs), &observation);
+                return Ok(Some((
+                    lane,
+                    adapter,
+                    initial.manifests,
+                    native_baseline,
+                    watched,
+                )));
             }
             Ok(crate::native::Watched::Obsolete) => {
                 warn(adapter.withdraw(staged));
@@ -1533,6 +1555,21 @@ fn initial_watched_program(
                 return Err(framework(error, source).into());
             }
         }
+    }
+}
+
+/// What a save watches once `lane`'s runner runs `base`, which `inputs`
+/// watch and it observes as `observation`: nothing saved when the
+/// preparation kept no base or the runner's build has no proof.
+fn ran(
+    lane: &Lane,
+    base: Option<resident::Base>,
+    inputs: Arc<rawr::reload::source::Inputs>,
+    observation: &[u8],
+) -> resident::Watched {
+    match (base, lane.native_fingerprint()) {
+        (Some(base), Ok(proof)) => resident::Watched::ran(proof, base, inputs, observation.into()),
+        _ => resident::Watched::default(),
     }
 }
 
@@ -1626,6 +1663,7 @@ fn prepare_on_lane(
         let mut prepared = prepared;
         let settlement = prepared.take_settlement();
         let demand = prepared.demand().to_vec();
+        let base = prepared.take_base();
         let (request, snapshot, project, inputs) = prepared.into_parts();
         let record = request.kept().ok();
         let generated = match request.generate() {
@@ -1673,6 +1711,7 @@ fn prepare_on_lane(
                 snapshot,
                 inputs,
                 manifests,
+                base,
             })),
             // A save while the runner built (D531.9): the build is kept,
             // and the program is prepared again from the saved files.

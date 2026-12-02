@@ -1377,6 +1377,7 @@ fn prepare_round(
     let inputs = rawr::reload::source::Inputs::from_graph(&source).with_native(&native);
     Ok(Round::Prepared(Box::new(
         crate::Prepared::new(request, transport, project, inputs, &graph, limits)
+            .with_base(crate::owner::resident::Base::new(snapshot, &graph))
             .with_settlement(settlement)
             .with_uses(uses)
             .with_demand(resolved.into_boxed_slice()),

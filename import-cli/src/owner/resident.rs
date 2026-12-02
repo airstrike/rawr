@@ -8,6 +8,8 @@ use rawr_cli::color;
 use rawr_import::{process::resident, supervisor::snapshot::attempt::Scope};
 
 mod reread;
+
+pub use reread::Base;
 #[cfg(test)]
 mod tests;
 
@@ -206,7 +208,13 @@ pub(crate) fn native_inputs(
 /// save. A save that changes only a marked source's text joins, encodes and
 /// stages nothing again (#1604).
 #[derive(Default)]
-pub(super) struct Watched(Option<Native>);
+pub(super) struct Watched {
+    native: Option<Native>,
+    /// The program the runner last ran against the build its proof names,
+    /// started or swapped in, which a save that changes only the program's
+    /// sources starts from (D1152.1).
+    saved: Option<(rawr_import::input::fingerprint::Fingerprint, reread::Saved)>,
+}
 
 /// One native generation's inputs and the last join with them.
 struct Native {
@@ -214,9 +222,6 @@ struct Native {
     proof: rawr_import::input::fingerprint::Fingerprint,
     inputs: source::Inputs,
     joined: Option<Joined>,
-    /// The last save swapped in against this build, which a save that
-    /// changes only the program's sources starts from (D1152.1).
-    saved: Option<reread::Saved>,
 }
 
 /// The marked sources of one save joined with the native inputs, and the
@@ -228,8 +233,24 @@ struct Joined {
 }
 
 impl Watched {
+    /// What a runner of the build `proof` names watches once it runs
+    /// `base`, which `inputs` watch and it observes as `observation`: the
+    /// first save after a start or a preparation starts from it.
+    pub(super) fn ran(
+        proof: rawr_import::input::fingerprint::Fingerprint,
+        base: Base,
+        inputs: Arc<source::Inputs>,
+        observation: Arc<[u8]>,
+    ) -> Self {
+        Self {
+            native: None,
+            saved: Some((proof, reread::Saved::new(base, inputs, observation))),
+        }
+    }
+
     /// The native inputs of the build `proof` names, derived from `watch`
-    /// unless these are its own and no native event came since.
+    /// unless these are its own and no native event came since. A native
+    /// event, or another build, drops the saved program.
     fn native<I>(
         &mut self,
         proof: rawr_import::input::fingerprint::Fingerprint,
@@ -240,34 +261,43 @@ impl Watched {
     where
         I: Iterator<Item = rawr_import::input::proof::Watch>,
     {
-        if !current || self.0.as_ref().is_none_or(|native| native.proof != proof) {
-            self.0 = Some(Native {
+        if !current
+            || self
+                .saved
+                .as_ref()
+                .is_some_and(|(saved, _)| *saved != proof)
+        {
+            self.saved = None;
+        }
+        if !current
+            || self
+                .native
+                .as_ref()
+                .is_none_or(|native| native.proof != proof)
+        {
+            self.native = Some(Native {
                 proof,
                 inputs: native_inputs(project, watch()?),
                 joined: None,
-                saved: None,
             });
         }
-        Ok(self.0.as_mut().expect("derived above"))
+        Ok(self.native.as_mut().expect("derived above"))
     }
 
-    /// The last save swapped in against the build `proof` names.
+    /// The last program run against the build `proof` names.
     fn saved(
         &self,
         proof: &rawr_import::input::fingerprint::Fingerprint,
     ) -> Option<&reread::Saved> {
-        self.0
+        self.saved
             .as_ref()
-            .filter(|native| native.proof == *proof)?
-            .saved
-            .as_ref()
+            .filter(|(saved, _)| saved == proof)
+            .map(|(_, saved)| saved)
     }
 
     /// Keep `saved`, swapped in against the build `proof` names.
     fn keep(&mut self, proof: &rawr_import::input::fingerprint::Fingerprint, saved: reread::Saved) {
-        if let Some(native) = self.0.as_mut().filter(|native| native.proof == *proof) {
-            native.saved = Some(saved);
-        }
+        self.saved = Some((*proof, saved));
     }
 
     /// Keep `snapshot`, the last save's read again and swapped in against
@@ -277,12 +307,7 @@ impl Watched {
         proof: &rawr_import::input::fingerprint::Fingerprint,
         snapshot: source::Snapshot,
     ) {
-        if let Some(saved) = self
-            .0
-            .as_mut()
-            .filter(|native| native.proof == *proof)
-            .and_then(|native| native.saved.as_mut())
-        {
+        if let Some((_, saved)) = self.saved.as_mut().filter(|(saved, _)| saved == proof) {
             saved.set_snapshot(snapshot);
         }
     }
@@ -584,7 +609,11 @@ pub(super) fn attempt(
         let freshness = scope
             .observe(&bytes)
             .map_err(|error| super::framework(error, diagnostic.clone()))?;
-        let saved = reread::Saved::new(snapshot, &loaded, inputs, Arc::clone(&observation));
+        let saved = reread::Saved::new(
+            reread::Base::new(snapshot, &loaded),
+            inputs,
+            Arc::clone(&observation),
+        );
         Ok((
             bytes,
             freshness,

@@ -15,26 +15,20 @@ use rawr_import::process::resident;
 
 use super::{Attempt, Respawn, Watched};
 
-/// The last save the runner swapped in, which the next save that changes
-/// only the program's sources starts from.
-pub(super) struct Saved {
+/// The program a preparation or a load read, which a later save that
+/// changes only the program's sources starts from: its snapshot, the files
+/// of its sources and its limits.
+pub struct Base {
     snapshot: source::Snapshot,
     /// The files of the program's sources, which a save edits.
     sources: BTreeSet<PathBuf>,
     limits: rawr_import::limits::Limits,
-    inputs: Arc<source::Inputs>,
-    observation: Arc<[u8]>,
 }
 
-impl Saved {
-    /// The save of `snapshot`, of the program `graph` loaded, that `inputs`
-    /// watch and the runner observes as `observation`.
-    pub(super) fn new(
-        snapshot: source::Snapshot,
-        graph: &rawr::package::Graph,
-        inputs: Arc<source::Inputs>,
-        observation: Arc<[u8]>,
-    ) -> Self {
+impl Base {
+    /// The base of `snapshot`, of the program `graph` loaded.
+    #[must_use]
+    pub fn new(snapshot: source::Snapshot, graph: &rawr::package::Graph) -> Self {
         Self {
             snapshot,
             sources: graph
@@ -43,6 +37,28 @@ impl Saved {
                 .map(|source| source.path().to_path_buf())
                 .collect(),
             limits: graph.rust_limits(),
+        }
+    }
+}
+
+/// The last program the runner runs, swapped in or started, which the
+/// next save that changes only the program's sources starts from.
+pub(super) struct Saved {
+    base: Base,
+    inputs: Arc<source::Inputs>,
+    observation: Arc<[u8]>,
+}
+
+impl Saved {
+    /// The save of `base`, that `inputs` watch and the runner observes as
+    /// `observation`.
+    pub(super) const fn new(
+        base: Base,
+        inputs: Arc<source::Inputs>,
+        observation: Arc<[u8]>,
+    ) -> Self {
+        Self {
+            base,
             inputs,
             observation,
         }
@@ -50,7 +66,7 @@ impl Saved {
 
     /// The next save's snapshot, read again from this one's.
     pub(super) fn set_snapshot(&mut self, snapshot: source::Snapshot) {
-        self.snapshot = snapshot;
+        self.base.snapshot = snapshot;
     }
 }
 
@@ -86,16 +102,17 @@ pub(super) fn attempt(
     let Some(saved) = watched.saved(&proof) else {
         return Ok(Reread::Load(Some(started)));
     };
-    let Some(snapshot) = saved.snapshot.reread(|path| saved.sources.contains(path)) else {
+    let base = &saved.base;
+    let Some(snapshot) = base.snapshot.reread(|path| base.sources.contains(path)) else {
         return Ok(Reread::Load(Some(started)));
     };
     let observation = Arc::clone(&saved.observation);
     let bytes = match snapshot
-        .imported(&saved.limits)
+        .imported(&base.limits)
         .map_err(|error| framework(&error))
         .and_then(|expected| {
             snapshot
-                .imported_transport(expected, &saved.limits)
+                .imported_transport(expected, &base.limits)
                 .map_err(|error| framework(&error))
         }) {
         Ok(bytes) => bytes,

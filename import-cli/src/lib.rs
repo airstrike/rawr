@@ -227,6 +227,9 @@ pub struct Prepared {
     settlement: rawr_import::bindings::Settlement,
     /// The Rust paths its crates' API was resolved for.
     demand: Box<[rawr_import::crate_demand::Demanded]>,
+    /// The program it read, which the first save after its runner runs
+    /// starts from (D1152.1).
+    base: Option<owner::resident::Base>,
 }
 
 impl Prepared {
@@ -251,7 +254,22 @@ impl Prepared {
             limits,
             settlement: rawr_import::bindings::Settlement::default(),
             demand: Box::default(),
+            base: None,
         }
+    }
+
+    /// This preparation, of the program `base` holds, which the first save
+    /// after its runner runs starts from (D1152.1).
+    #[must_use]
+    pub fn with_base(mut self, base: owner::resident::Base) -> Self {
+        self.base = Some(base);
+        self
+    }
+
+    /// Take the program this preparation read, for the first save after its
+    /// runner runs to start from.
+    pub fn take_base(&mut self) -> Option<owner::resident::Base> {
+        self.base.take()
     }
 
     /// The shared bindings this preparation used or extracted, settled once

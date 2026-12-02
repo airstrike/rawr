@@ -96,12 +96,12 @@ fn a_marked_main_in_a_native_loop_takes_a_body_edit_at_its_next_call() {
     assert!(status.success(), "{}", run.seen.join("\n"));
 }
 
-/// A save that changes only the program's own source compiles the last
-/// swapped save's snapshot with the source's new text: the owner loads no
-/// program for it, and the native loop's next call runs the new body
-/// (D1152.1).
+/// A save that changes only the program's own source compiles the
+/// snapshot the runner last ran with the source's new text: the owner
+/// loads no program for it, from the first save after the start on, and
+/// the native loop's next call runs the new body (D1152.1).
 #[test]
-fn a_body_edit_after_a_swap_reaches_the_runner_with_no_load_of_the_program() {
+fn a_body_edit_after_a_start_reaches_the_runner_with_no_load_of_the_program() {
     let root = crate::support::fresh("marked-ticker-reread");
     copy(Path::new(FIXTURE), &root);
     let main = root.join("src/main.rs");
@@ -114,17 +114,19 @@ fn a_body_edit_after_a_swap_reaches_the_runner_with_no_load_of_the_program() {
     );
     run.until(|line| parse(line).is_some_and(|(tick, _)| tick >= 3));
 
-    // The first save loads the program, and the next starts from it. A
-    // save's count of loads may come before or after its new body runs.
+    // The first save starts from the program the runner started with, and
+    // the next from the first's. A save's count of loads may come before
+    // or after its new body runs.
     let loads = |run: &mut crate::support::Run, count: &str| {
         let line = format!("loaded the program {count} times");
         if !run.seen.iter().any(|seen| seen.contains(&line)) {
             run.until(|seen| seen.contains(&line));
         }
     };
+    run.seen.clear();
     edit(&main, "Scale { factor: 1 }", "Scale { factor: 100 }");
     run.until(|line| parse(line).is_some_and(|(tick, value)| value == tick * 100));
-    loads(&mut run, "1");
+    loads(&mut run, "0");
     run.seen.clear();
     edit(&main, "Scale { factor: 100 }", "Scale { factor: 200 }");
     run.until(|line| parse(line).is_some_and(|(tick, value)| value == tick * 200));
