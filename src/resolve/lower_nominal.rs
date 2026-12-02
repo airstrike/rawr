@@ -609,6 +609,11 @@ struct Parser<'a> {
     /// span: `o.as_mut()` of an `Option` or `Result` place, whose pattern's
     /// `&mut` bindings reach the place's parts (`pattern_place`).
     lent_places: BTreeMap<Span, Lvalue>,
+    /// The runtime locals holding the paths of a pattern's `&mut` bindings
+    /// of parts below the receiver (`pattern_place`): `[-1, part, ..]`,
+    /// whose steps past the receiver's slot a function's `&mut` output
+    /// gives (`place_path`).
+    receiver_parts: BTreeSet<ImmutableString>,
     /// A tuple expression's field spans, by its span: where it has an
     /// expected type, each field is coerced to its own (`coerce_expr`).
     tuple_fields: BTreeMap<Span, Vec<Span>>,
@@ -1262,6 +1267,7 @@ impl<'a> Parser<'a> {
             native_modules: engine.global_modules.clone(),
             optional_subjects: BTreeMap::new(),
             lent_places: BTreeMap::new(),
+            receiver_parts: BTreeSet::new(),
             tuple_fields: BTreeMap::new(),
             closure_blocks: BTreeMap::new(),
             chain_link: None,

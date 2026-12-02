@@ -12522,6 +12522,47 @@ fn language_float_total_cmp_orders_every_value() {
     );
 }
 
+/// A method returns a `&mut` that a `match` on `&mut self.state` binds, or
+/// a `ref mut` binding of `self.state`, as iced's widget trees hand out
+/// their state: the binding is a part below the receiver, and a write
+/// through the returned reference changes it. rustc gives 42, 5 and 14.
+#[test]
+fn language_a_mut_binding_of_a_match_on_a_field_of_self_is_returned() {
+    let value = run(r#"
+        enum State { Idle, Busy(i64), Named { count: i64 } }
+        struct Widget { state: State, spare: i64 }
+        impl Widget {
+            fn slot(&mut self) -> &mut i64 {
+                match &mut self.state {
+                    State::Busy(n) => n,
+                    State::Named { count } => count,
+                    State::Idle => &mut self.spare,
+                }
+            }
+            fn by_ref(&mut self) -> Option<&mut i64> {
+                match self.state {
+                    State::Busy(ref mut n) => Some(n),
+                    _ => None,
+                }
+            }
+        }
+        pub fn run() -> i64 {
+            let mut widget = Widget { state: State::Busy(1), spare: 0 };
+            *widget.slot() += 40;
+            *widget.by_ref().unwrap() += 1;
+            let busy = match widget.state { State::Busy(n) => n, _ => 0 };
+            widget.state = State::Idle;
+            *widget.slot() += 5;
+            let mut widgets = vec![Widget { state: State::Named { count: 7 }, spare: 0 }];
+            *widgets[0].slot() *= 2;
+            let named = match widgets[0].state { State::Named { count } => count, _ => 0 };
+            busy * 10000 + widget.spare * 100 + named
+        }
+        run()
+    "#);
+    assert_eq!(value, 420514);
+}
+
 #[test]
 fn language_circle_std_debug_specs_reach_each_leaf() {
     // A `{:?}` width, precision, sign or `x?` applies to each number

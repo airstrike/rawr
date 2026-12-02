@@ -1541,7 +1541,7 @@ impl Parser<'_> {
                 self.inference.resolve(&binding.ty),
                 Ty::Reference { mutable: true, .. }
             ) {
-                let holder = self.temporary("part").into();
+                let holder: ImmutableString = self.temporary("part").into();
                 parts.push((binding.name.clone(), binding.span, holder));
             }
         }
@@ -1635,6 +1635,10 @@ impl Parser<'_> {
         } else {
             located
         };
+        if guard.is_none() && !optional && lvalue.binding().as_str() == "self" {
+            self.receiver_parts
+                .extend(parts.iter().map(|(_, _, holder)| holder.clone()));
+        }
         mark_parts(proof, &parts);
         Ok(Some(PlacePattern {
             locate,
@@ -2252,6 +2256,15 @@ impl Parser<'_> {
             && let Some(located) = self.place_located(place)
         {
             return Ok(located.surrounded("(", ")"));
+        }
+        // A pattern's `&mut` binding of a part below the receiver, as `n` of
+        // `match &mut self.state { State::Busy(n) => n, .. }`: its path past
+        // the receiver's slot.
+        if let Lvalue::Place { place: located, .. } = place
+            && let Some(holder) = located.as_str().strip_prefix(KEYWORD_THROUGH)
+            && self.receiver_parts.contains(holder)
+        {
+            return Ok(origin::Fragment::plain(format!("{holder}.extract(1)")));
         }
         if place.binding().as_str() != "self" {
             return Err(unsupported(
