@@ -503,7 +503,7 @@ impl Engine {
     /// the path of, where it is. With `some`, the subject is `Some(&mut
     /// place)`, or `None` when `holder` holds `()`.
     #[allow(clippy::too_many_arguments)]
-    fn collect_place(
+    pub(crate) fn collect_place(
         scope: &mut Scope,
         mut this_ptr: Option<&mut Dynamic>,
         holder: &str,

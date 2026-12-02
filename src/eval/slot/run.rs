@@ -143,13 +143,72 @@ impl Engine {
                     frame.values.push(flattened(value, *flatten));
                 }
                 Op::MoveLocal(slot) => {
-                    let mut value = match Target::try_from(frame.local(*slot))? {
-                        Target::RefMut(slot) => std::mem::take(slot),
-                        Target::SharedValue { mut guard, .. } => std::mem::take(&mut *guard),
-                        target => target.take_or_clone(),
-                    };
-                    value.set_access_mode(AccessMode::ReadWrite);
-                    frame.values.push(value.flatten());
+                    let value = moved(Target::try_from(frame.local(*slot))?);
+                    frame.values.push(value);
+                }
+                Op::MovePlace(expr) => {
+                    let value = moved(Self::place(frame, expr)?);
+                    frame.values.push(value);
+                }
+                Op::Place { expr, flatten } => {
+                    let value = Self::place(frame, expr)?.take_or_clone();
+                    frame.values.push(flattened(value, *flatten));
+                }
+                Op::Closure(value) => {
+                    let mut value = (**value).clone();
+                    if let Some(mut pointer) = value.write_lock::<crate::FnPtr>() {
+                        pointer.env = Some(crate::Shared::new((&*global).into()));
+                    }
+                    frame.values.push(value);
+                }
+                Op::Share(slots) => {
+                    for &slot in slots {
+                        let local = frame.local(slot);
+                        if !local.is_shared() {
+                            *local = local.take().into_shared();
+                        }
+                    }
+                }
+                Op::Locate { layout, pos } => {
+                    let at = frame.values.len() - layout.len();
+                    let mut evaluated: FnArgsVec<Dynamic> = frame.values.drain(at..).collect();
+                    let steps = layout
+                        .iter()
+                        .map(|&k| std::mem::take(&mut evaluated[k]))
+                        .collect();
+                    let start = frame.pop();
+                    frame.values.push(Self::locate(start, steps, *pos)?);
+                }
+                Op::CurryOf(pos) => {
+                    let value = frame.pop();
+                    let pointer = value.try_cast_result::<crate::FnPtr>().map_err(|value| {
+                        self.make_type_mismatch_err::<crate::FnPtr>(
+                            self.map_type_name(value.type_name()),
+                            *pos,
+                        )
+                    })?;
+                    frame.values.push(pointer.into());
+                }
+                Op::Curry(count) => {
+                    let at = frame.values.len() - count;
+                    let curried: FnArgsVec<Dynamic> = frame.values.drain(at..).collect();
+                    let mut pointer = frame.pop().cast::<crate::FnPtr>();
+                    for value in curried {
+                        pointer.add_curry(value);
+                    }
+                    frame.values.push(pointer.into());
+                }
+                Op::SharePath(pos) => {
+                    let path = frame.pop();
+                    let this = frame.this.as_deref_mut();
+                    let handle = Self::share_path(frame.scope, this, &path, *pos)?;
+                    frame.values.push(handle);
+                }
+                Op::RefPath(pos) => {
+                    let path = frame.pop();
+                    let this = frame.this.as_deref_mut();
+                    let reference = Self::reference_path(frame.scope, this, path, *pos)?;
+                    frame.values.push(reference);
                 }
                 Op::MoveThis(pos) => {
                     let this = frame
@@ -239,8 +298,13 @@ impl Engine {
                     }
                 }
                 Op::Jump(to) => pc = *to,
-                Op::Let { name, access, end } => {
-                    let value = self.intern_string(frame.pop().flatten());
+                Op::Let {
+                    name,
+                    access,
+                    flatten,
+                    end,
+                } => {
+                    let value = self.intern_string(flattened(frame.pop(), *flatten));
                     frame.scope.push_entry(name.clone(), *access, value);
                     let at = frame.scope.len() - 1;
                     match self.open(global, caches, frame, code, at, pc, *end)? {
@@ -248,8 +312,13 @@ impl Engine {
                         Resume::Stop(exit) => return Ok(exit),
                     }
                 }
-                Op::SetLocal { slot, access, end } => {
-                    let mut value = self.intern_string(frame.pop().flatten());
+                Op::SetLocal {
+                    slot,
+                    access,
+                    flatten,
+                    end,
+                } => {
+                    let mut value = self.intern_string(flattened(frame.pop(), *flatten));
                     value.set_access_mode(*access);
                     *frame.local(*slot) = value;
                     let at = frame.base + slot;
@@ -263,6 +332,7 @@ impl Engine {
                     let mut target = match assign.root {
                         Root::Local(slot) => Target::try_from(frame.local(slot))?,
                         Root::This => Target::try_from(frame.this.as_deref_mut().expect("bound"))?,
+                        Root::Place => Self::place(frame, &assign.lhs)?,
                     };
                     self.eval_op_assignment(
                         global,
@@ -479,16 +549,28 @@ impl Engine {
         let mut arg_values: FnArgsVec<Dynamic> = frame.values.drain(at..).collect();
         let mut args: FnArgsVec<&mut Dynamic> = FnArgsVec::new();
         let mut is_ref_mut = false;
-        match *first {
+        match first {
             First::Value => {}
             First::This => {
                 is_ref_mut = true;
                 args.push(frame.this.as_deref_mut().expect("a plain receiver"));
             }
-            First::Local(slot) => {
-                let target = Target::try_from(frame.scope.get_mut_by_index(frame.base + slot))?;
-                if matches!(target, Target::SharedValue { .. })
-                    && !arg_values.iter().any(Dynamic::is_fnptr)
+            First::Local(..) | First::Place(..) => {
+                let (target, held) = match first {
+                    First::Local(slot) => {
+                        let local = frame.scope.get_mut_by_index(frame.base + slot);
+                        (Target::try_from(local)?, false)
+                    }
+                    First::Place(expr) => {
+                        let target = Self::place(frame, expr)?;
+                        let held = crate::func::call::held_place(expr, &target);
+                        (target, held)
+                    }
+                    First::Value | First::This => unreachable!("a local"),
+                };
+                if held
+                    || matches!(target, Target::SharedValue { .. })
+                        && !arg_values.iter().any(Dynamic::is_fnptr)
                 {
                     is_ref_mut = true;
                     args.push(loaned.insert(target).as_mut());
@@ -524,6 +606,15 @@ impl Engine {
         result
     }
 
+    /// The place a `&mut` reaches that the variable `expr` names, found by
+    /// its name as the tree-walker finds it.
+    fn place<'f>(frame: &'f mut Frame, expr: &crate::ast::Expr) -> RawrResultOf<Target<'f>> {
+        let crate::ast::Expr::Variable(v, ..) = expr else {
+            unreachable!("a variable");
+        };
+        Self::search_place(frame.scope, frame.this.as_deref_mut(), &v.1, expr)
+    }
+
     /// `x.m(..)` of a local or `this`, as the chain's walk calls it.
     fn method_at(
         &self,
@@ -551,6 +642,7 @@ impl Engine {
                     .ok_or(ERR::ErrorUnboundThis(*this_pos))?;
                 Target::try_from(this)?
             }
+            Root::Place => unreachable!("a method on a local or `this`"),
         };
         let first_pos = call
             .args
@@ -651,6 +743,7 @@ impl Engine {
         let root = match fields.root {
             Root::Local(slot) => Some(frame.scope.get_mut_by_index(frame.base + slot)),
             Root::This => frame.this.as_deref_mut(),
+            Root::Place => unreachable!("fields of a local or `this`"),
         };
         let Some(mut place) = root else {
             return Ok(Reached::Walk(new_val));
@@ -750,14 +843,25 @@ impl Engine {
 
     /// Match the subject on top against `case`, binding its payload.
     fn case(frame: &mut Frame, case: &Case) -> RawrResultOf<bool> {
-        let subject = frame.values.last().expect("the subject");
         let mut bindings = Vec::new();
-        match crate::eval::stmt::collect_nominal_root(
-            subject,
-            &case.pattern,
-            &mut bindings,
-            crate::Array::new(),
-        ) {
+        let matched = match &case.place {
+            Some((holder, some, subject)) => Self::collect_place(
+                frame.scope,
+                frame.this.as_deref_mut(),
+                holder,
+                *some,
+                &case.pattern,
+                &mut bindings,
+                subject,
+            )?,
+            None => crate::eval::stmt::collect_nominal_root(
+                frame.values.last().expect("the subject"),
+                &case.pattern,
+                &mut bindings,
+                crate::Array::new(),
+            ),
+        };
+        match matched {
             Ok(true) => {}
             Ok(false) => return Ok(false),
             Err(message) => return Err(ERR::ErrorRuntime(message.into(), case.pos).into()),
@@ -775,6 +879,17 @@ impl Engine {
         }
         Ok(true)
     }
+}
+
+/// What `__rawr_move` takes out of `target`, leaving `()` where it is.
+fn moved(target: Target) -> Dynamic {
+    let mut value = match target {
+        Target::RefMut(slot) => std::mem::take(slot),
+        Target::SharedValue { mut guard, .. } => std::mem::take(&mut *guard),
+        target => target.take_or_clone(),
+    };
+    value.set_access_mode(AccessMode::ReadWrite);
+    value.flatten()
 }
 
 /// `value`, flattened when `flatten`.

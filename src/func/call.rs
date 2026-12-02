@@ -1337,43 +1337,13 @@ impl Engine {
                     this_ptr.as_deref_mut(),
                     &args_expr[0],
                 )?;
-                // A slot or, in an async body, a local's name; or a path.
-                let mut path = if root.is_array() {
-                    root.into_array().unwrap_or_default()
-                } else {
-                    vec![root]
-                };
+                let mut steps = crate::FnArgsVec::new();
                 if let Expr::Index(chain, ..) = place {
-                    let mut steps = crate::FnArgsVec::new();
                     self.eval_dot_index_chain_arguments(
                         global, caches, scope, this_ptr, place, &chain.rhs, &mut steps,
                     )?;
-                    // A step that is a path itself (a function's `&mut`
-                    // output below its receiver) is its steps. One that
-                    // starts at a handle (a stored `&mut` the function
-                    // gave, D1113) is the whole path from there.
-                    for step in steps.into_iter().rev() {
-                        if step.is_array() {
-                            let steps = step.into_array().unwrap_or_default();
-                            if steps.first().is_some_and(Dynamic::is_shared) {
-                                path.clear();
-                            }
-                            path.extend(steps);
-                        } else {
-                            path.push(step);
-                        }
-                    }
                 }
-                // A path below a stored `&mut [T]`'s handle reaches its
-                // window's own elements (`eval::view`).
-                if path.first().is_some_and(Dynamic::is_shared)
-                    && path.iter().any(|step| step.is::<crate::ExclusiveRange>())
-                {
-                    let (handle, steps) = path.split_first().expect("a path's handle");
-                    return Self::reference(handle.clone(), steps)
-                        .map_err(|message| ERR::ErrorRuntime(message.into(), pos).into());
-                }
-                return Ok(Dynamic::from_array(path));
+                return Self::locate(root, steps, pos);
             }
 
             // Handle __rawr_share(path): the local the path starts at made
@@ -1383,11 +1353,7 @@ impl Engine {
                 let arg = first_arg.unwrap();
                 let (path, pos) =
                     self.get_arg_value(global, caches, scope, this_ptr.as_deref_mut(), arg)?;
-                let missing = || -> crate::RawrError {
-                    ERR::ErrorVariableNotFound(crate::engine::KEYWORD_SHARE.into(), pos).into()
-                };
-                let (root, ..) = Self::windowed_path(&path).ok_or_else(missing)?;
-                return shared_root(scope, this_ptr, root).ok_or_else(missing);
+                return Self::share_path(scope, this_ptr, &path, pos);
             }
 
             // Handle __rawr_ref(path): a `&mut` stored in a value (D1113),
@@ -1398,27 +1364,7 @@ impl Engine {
                 let arg = first_arg.unwrap();
                 let (path, pos) =
                     self.get_arg_value(global, caches, scope, this_ptr.as_deref_mut(), arg)?;
-                let missing = || -> crate::RawrError {
-                    ERR::ErrorVariableNotFound(crate::engine::KEYWORD_REF.into(), pos).into()
-                };
-                // A path a closure captured is shared: its steps are read out.
-                let path = if path.is_shared() {
-                    path.flatten_clone()
-                } else {
-                    path
-                };
-                // A whole local's path is its slot alone.
-                let path = if path.is_array() {
-                    path.into_array().map_err(|_| missing())?
-                } else {
-                    vec![path]
-                };
-                let (root, steps) = path.split_first().ok_or_else(missing)?;
-                let handle = shared_root(scope, this_ptr, root.clone()).ok_or_else(missing)?;
-                // A range of elements last (`&mut v[1..3]`) is checked here,
-                // where Rust's borrow of it is.
-                return Self::reference(handle, steps)
-                    .map_err(|message| ERR::ErrorRuntime(message.into(), pos).into());
+                return Self::reference_path(scope, this_ptr, path, pos);
             }
 
             _ => (),
@@ -1641,6 +1587,87 @@ impl Engine {
         }
         let (value, ..) = self.get_arg_value(global, caches, scope, this_ptr, arg)?;
         Ok(value.flatten())
+    }
+
+    /// `__rawr_locate(place, root)`'s path: `root` (a slot, an async body's
+    /// local's name, or a path), then each step of the place's chain below
+    /// it, `steps` as `eval_dot_index_chain_arguments` leaves them.
+    pub(crate) fn locate(root: Dynamic, steps: FnArgsVec<Dynamic>, pos: Position) -> RawrResult {
+        // A slot or, in an async body, a local's name; or a path.
+        let mut path = if root.is_array() {
+            root.into_array().unwrap_or_default()
+        } else {
+            vec![root]
+        };
+        // A step that is a path itself (a function's `&mut` output below
+        // its receiver) is its steps. One that starts at a handle (a stored
+        // `&mut` the function gave, D1113) is the whole path from there.
+        for step in steps.into_iter().rev() {
+            if step.is_array() {
+                let steps = step.into_array().unwrap_or_default();
+                if steps.first().is_some_and(Dynamic::is_shared) {
+                    path.clear();
+                }
+                path.extend(steps);
+            } else {
+                path.push(step);
+            }
+        }
+        // A path below a stored `&mut [T]`'s handle reaches its window's own
+        // elements (`eval::view`).
+        if path.first().is_some_and(Dynamic::is_shared)
+            && path.iter().any(|step| step.is::<crate::ExclusiveRange>())
+        {
+            let (handle, steps) = path.split_first().expect("a path's handle");
+            return Self::reference(handle.clone(), steps)
+                .map_err(|message| ERR::ErrorRuntime(message.into(), pos).into());
+        }
+        Ok(Dynamic::from_array(path))
+    }
+
+    /// `__rawr_share(path)`: the local `path` starts at made shared where it
+    /// is, and its shared handle.
+    pub(crate) fn share_path(
+        scope: &mut Scope,
+        this_ptr: Option<&mut Dynamic>,
+        path: &Dynamic,
+        pos: Position,
+    ) -> RawrResult {
+        let missing = || -> crate::RawrError {
+            ERR::ErrorVariableNotFound(crate::engine::KEYWORD_SHARE.into(), pos).into()
+        };
+        let (root, ..) = Self::windowed_path(path).ok_or_else(missing)?;
+        shared_root(scope, this_ptr, root).ok_or_else(missing)
+    }
+
+    /// `__rawr_ref(path)`: a `&mut` stored in a value (D1113).
+    pub(crate) fn reference_path(
+        scope: &mut Scope,
+        this_ptr: Option<&mut Dynamic>,
+        path: Dynamic,
+        pos: Position,
+    ) -> RawrResult {
+        let missing = || -> crate::RawrError {
+            ERR::ErrorVariableNotFound(crate::engine::KEYWORD_REF.into(), pos).into()
+        };
+        // A path a closure captured is shared: its steps are read out.
+        let path = if path.is_shared() {
+            path.flatten_clone()
+        } else {
+            path
+        };
+        // A whole local's path is its slot alone.
+        let path = if path.is_array() {
+            path.into_array().map_err(|_| missing())?
+        } else {
+            vec![path]
+        };
+        let (root, steps) = path.split_first().ok_or_else(missing)?;
+        let handle = shared_root(scope, this_ptr, root.clone()).ok_or_else(missing)?;
+        // A range of elements last (`&mut v[1..3]`) is checked here,
+        // where Rust's borrow of it is.
+        Self::reference(handle, steps)
+            .map_err(|message| ERR::ErrorRuntime(message.into(), pos).into())
     }
 
     /// The shared handle `__rawr_lend(arg)` lends where `arg` is a place it
@@ -2347,7 +2374,7 @@ fn unshare_part(place: &mut Dynamic, slots: &[usize]) {
 /// a closure reaches through a shared handle (`KEYWORD_HELD`) or a `&mut`
 /// local or binding names (`KEYWORD_THROUGH`). The call is lent the place
 /// itself, not a copy.
-fn held_place(first: &Expr, target: &crate::eval::Target) -> bool {
+pub(crate) fn held_place(first: &Expr, target: &crate::eval::Target) -> bool {
     match target {
         crate::eval::Target::SharedPart { .. } | crate::eval::Target::Window(..) => true,
         crate::eval::Target::SharedValue { .. } => matches!(first, Expr::Variable(v, ..)

@@ -25,10 +25,34 @@ pub(super) enum Op {
     Local { slot: usize, flatten: bool },
     /// Push a copy of `this`, flattened when `flatten`.
     This { pos: Position, flatten: bool },
+    /// Push what the place a `&mut` reaches holds, by the name the
+    /// variable `expr` gives it (`__rawr_through_x`, `__rawr_slot_of_x`,
+    /// `__rawr_in_held_x`), flattened when `flatten`.
+    Place { expr: Box<Expr>, flatten: bool },
+    /// Push a closure, its environment the call's own.
+    Closure(Box<Dynamic>),
+    /// Make the locals at these slots shared where they are, for a closure
+    /// to capture.
+    Share(Box<[usize]>),
+    /// `__rawr_locate(place, root)`: the root under the place's chain
+    /// operands, which `layout` orders as for a chain.
+    Locate { layout: Box<[usize]>, pos: Position },
+    /// `__rawr_curry(f, ..)`'s function on top, which must be a function
+    /// pointer.
+    CurryOf(Position),
+    /// `__rawr_curry(f, ..)`: the function under its `count` new curried
+    /// arguments.
+    Curry(usize),
+    /// `__rawr_share(path)`, the path on top.
+    SharePath(Position),
+    /// `__rawr_ref(path)`, the path on top.
+    RefPath(Position),
     /// `__rawr_move(x)` of a local: its value, leaving `()` in it.
     MoveLocal(usize),
     /// `__rawr_move(self)`: the receiver's value, leaving `()` in it.
     MoveThis(Position),
+    /// `__rawr_move(x)` of the place a `&mut` reaches, by its variable.
+    MovePlace(Box<Expr>),
     /// `__rawr_move(x[i]..)`: the part taken out where it is, or, when it
     /// can't be, the code after this reads it and goes on at `skip`.
     MovePart { place: Box<Expr>, skip: usize },
@@ -75,6 +99,7 @@ pub(super) enum Op {
     Let {
         name: ImmutableString,
         access: AccessMode,
+        flatten: bool,
         end: usize,
     },
     /// `let` into a slot the block declared already, the value flattened
@@ -82,6 +107,7 @@ pub(super) enum Op {
     SetLocal {
         slot: usize,
         access: AccessMode,
+        flatten: bool,
         end: usize,
     },
     /// An assignment to a local, `this` or a part of one, the new value on
@@ -139,12 +165,13 @@ pub(super) struct Call {
 }
 
 /// How a call's first argument is passed, as the tree-walker passes it.
-#[derive(Clone, Copy)]
 pub(super) enum First {
     /// Every argument is a value on the stack.
     Value,
     /// The local at this slot, by reference unless it is shared.
     Local(usize),
+    /// The place a `&mut` reaches, by its variable.
+    Place(Box<Expr>),
     /// `this`, by reference.
     This,
 }
@@ -195,6 +222,8 @@ pub(super) struct Fields {
 pub(super) enum Root {
     Local(usize),
     This,
+    /// The place a `&mut` reaches, by the assigned variable's name.
+    Place,
 }
 
 /// An assignment to a local or `this`.
@@ -235,6 +264,10 @@ pub(super) struct Next {
 
 /// One enum case of a `match`.
 pub(super) struct Case {
+    /// The place a `match` on `__rawr_through_x` matches where it is: the
+    /// local holding its path, whether the subject is `Some(&mut place)`,
+    /// and the subject.
+    pub(super) place: Option<(ImmutableString, bool, Box<Expr>)>,
     pub(super) pattern: NominalPattern,
     /// The names the case binds, in the order its slots take them.
     pub(super) names: Box<[ImmutableString]>,

@@ -71,21 +71,23 @@ fn a_plain_body_runs_in_the_slot_engine() {
     } else {
         "Choice(slot engine)"
     };
-    assert_eq!(chosen.len(), 4);
+    assert_eq!(chosen.len(), 4, "{chosen:?}");
     for (name, choice) in &chosen {
         assert_eq!(choice, expected, "{name}");
     }
 }
 
-/// A body holding a closure stays whole in the tree-walker.
+/// A body that reads a property, `str::len`'s `bytes`, stays whole in the
+/// tree-walker.
 #[test]
-fn a_closure_keeps_its_body_in_the_tree_walker() {
+fn a_property_keeps_its_body_in_the_tree_walker() {
     let (value, chosen) = engines(
         r#"
+        fn measure(content: &str) -> usize {
+            content.len()
+        }
         pub fn run() -> i64 {
-            let base = 4;
-            let add = |x: i64| x + base;
-            add(3)
+            measure("seven!!") as i64
         }
         "#,
     );
@@ -93,7 +95,7 @@ fn a_closure_keeps_its_body_in_the_tree_walker() {
     assert!(
         chosen
             .iter()
-            .any(|(name, choice)| name.ends_with("run") && choice == "Choice(tree-walker)"),
+            .any(|(name, choice)| name.ends_with("measure") && choice == "Choice(tree-walker)"),
         "{chosen:?}"
     );
 }

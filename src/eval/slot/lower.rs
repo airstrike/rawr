@@ -25,6 +25,16 @@ use crate::{Dynamic, ImmutableString, Position};
 /// Why a body stays with the tree-walker.
 pub(super) type Refusal = String;
 
+/// What a variable names.
+enum Var {
+    /// A local at its slot.
+    Slot(usize),
+    /// The place a `&mut` reaches (`__rawr_through_x`, `__rawr_slot_of_x`,
+    /// `__rawr_in_held_x`), found by its name where the tree-walker finds
+    /// it.
+    Place,
+}
+
 /// Lower `fn_def`'s body, or say why it can't be.
 pub(super) fn lower(fn_def: &ScriptFuncDef) -> Result<Code, Refusal> {
     let mut lower = Lower {
@@ -96,7 +106,11 @@ impl Lower {
             match self.ops.last_mut() {
                 Some(Op::Const(value)) if !value.is_shared() => return,
                 Some(Op::MoveLocal(..) | Op::MoveThis(..)) => return,
-                Some(Op::Local { flatten, .. } | Op::This { flatten, .. }) => {
+                Some(
+                    Op::Local { flatten, .. }
+                    | Op::This { flatten, .. }
+                    | Op::Place { flatten, .. },
+                ) => {
                     *flatten = true;
                     return;
                 }
@@ -256,7 +270,23 @@ impl Lower {
                 }
                 true
             }
-            Stmt::Share(..) => return Err("a closure's capture".into()),
+            Stmt::Share(x) => {
+                let slots = x
+                    .iter()
+                    .map(|(var, index)| match index {
+                        Some(index) => self.slot_at(index.get(), &var.name),
+                        None => self
+                            .locals
+                            .iter()
+                            .rposition(|local| *local == var.name)
+                            .ok_or_else(|| {
+                                format!("`{}`, which isn't one of its locals", var.name)
+                            }),
+                    })
+                    .collect::<Result<_, _>>()?;
+                self.emit(Op::Share(slots));
+                false
+            }
             #[allow(unreachable_patterns)]
             _ => return Err("a statement the slot engine doesn't lower".into()),
         };
@@ -285,12 +315,16 @@ impl Lower {
         };
         self.expr(expr)?;
         self.values -= 1;
+        // A place's shared handle stays the handle: flattening it would copy
+        // the value it shares.
+        let flatten = !matches!(expr, Expr::FnCall(call, ..) if call.name == KEYWORD_SHARE);
         let at = match index {
             Some(index) => {
                 let slot = self.slot_at(index.get(), &name.name)?;
                 self.emit(Op::SetLocal {
                     slot,
                     access,
+                    flatten,
                     end: 0,
                 })
             }
@@ -299,6 +333,7 @@ impl Lower {
                 self.emit(Op::Let {
                     name: name.name.clone(),
                     access,
+                    flatten,
                     end: 0,
                 })
             }
@@ -316,10 +351,13 @@ impl Lower {
                 self.assign(Root::This, op, lhs);
             }
             Expr::Variable(..) => {
-                let slot = self.variable(lhs)?;
+                let root = match self.var(lhs)? {
+                    Var::Slot(slot) => Root::Local(slot),
+                    Var::Place => Root::Place,
+                };
                 self.expr(rhs)?;
                 self.flatten();
-                self.assign(Root::Local(slot), op, lhs);
+                self.assign(root, op, lhs);
             }
             Expr::Index(..) | Expr::Dot(..) => {
                 self.expr(rhs)?;
@@ -370,12 +408,30 @@ impl Lower {
         if !hashed.is_empty() || !ranges.is_empty() {
             return Err("a match on literal values".into());
         }
-        if let Expr::Variable(v, None, ..) = subject
-            && (v.1.starts_with(KEYWORD_THROUGH) || v.1.starts_with(KEYWORD_SOME_THROUGH))
-        {
-            return Err("a match on a place".into());
+        // A match on a place (`__rawr_through_x`, or `__rawr_some_through_x`
+        // for `Some(&mut place)`) matches it where it is, and doesn't read it.
+        let place = match subject {
+            Expr::Variable(v, None, ..) if v.0.is_none() => {
+                v.1.strip_prefix(KEYWORD_THROUGH)
+                    .map(|holder| (holder, false))
+                    .or_else(|| {
+                        v.1.strip_prefix(KEYWORD_SOME_THROUGH)
+                            .map(|holder| (holder, true))
+                    })
+                    .map(|(holder, some)| {
+                        (
+                            ImmutableString::from(holder),
+                            some,
+                            Box::new(subject.clone()),
+                        )
+                    })
+            }
+            _ => None,
+        };
+        match place {
+            Some(..) => self.constant(Dynamic::UNIT),
+            None => self.expr(subject)?,
         }
-        self.expr(subject)?;
         let mut done = Vec::new();
         for case in enum_cases {
             let Some(pattern) = &case.nominal else {
@@ -384,6 +440,7 @@ impl Lower {
             let depth = self.locals.len();
             let names: Box<[ImmutableString]> = case.bindings.iter().flatten().cloned().collect();
             let at = self.emit(Op::Case(Box::new(Case {
+                place: place.clone(),
                 pattern: pattern.clone(),
                 names: names.clone(),
                 pos: subject.position(),
@@ -566,13 +623,21 @@ impl Lower {
             return Ok(());
         }
         match expr {
-            Expr::DynamicConstant(..) => Err("a function pointer constant".into()),
+            Expr::DynamicConstant(value, ..) => {
+                self.push(Op::Closure(value.clone()));
+                Ok(())
+            }
             Expr::Variable(..) => {
-                let slot = self.variable(expr)?;
-                self.push(Op::Local {
-                    slot,
-                    flatten: false,
-                });
+                match self.var(expr)? {
+                    Var::Slot(slot) => self.push(Op::Local {
+                        slot,
+                        flatten: false,
+                    }),
+                    Var::Place => self.push(Op::Place {
+                        expr: Box::new(expr.clone()),
+                        flatten: false,
+                    }),
+                }
                 Ok(())
             }
             Expr::ThisPtr(pos) => {
@@ -598,7 +663,7 @@ impl Lower {
             Expr::Stmt(block) => self.block(block),
             Expr::Index(..) | Expr::Dot(..) => self.chain(expr, None),
             Expr::Map(..) => Err("a map".into()),
-            Expr::Property(..) => Err("a property".into()),
+            Expr::Property(x, ..) => Err(format!("the property `{}`", x.2)),
             Expr::MethodCall(..) => Err("a method call outside a chain".into()),
             #[allow(unreachable_patterns)]
             _ => Err("an expression the slot engine doesn't lower".into()),
@@ -631,8 +696,9 @@ impl Lower {
         Ok(())
     }
 
-    /// The slot of a variable the body declared, or a parameter.
-    fn variable(&self, expr: &Expr) -> Result<usize, Refusal> {
+    /// What a variable names: a local the body declared or a parameter,
+    /// or a place a `&mut` reaches.
+    fn var(&self, expr: &Expr) -> Result<Var, Refusal> {
         let Expr::Variable(v, short, ..) = expr else {
             unreachable!("a variable");
         };
@@ -640,12 +706,23 @@ impl Lower {
         if !namespace.is_empty() {
             return Err("a qualified variable".into());
         }
-        if name.starts_with(KEYWORD_SLOT_OF)
-            || name.starts_with(KEYWORD_THROUGH)
-            || name.starts_with(KEYWORD_HELD)
+        if short.is_none()
+            && long.is_none()
+            && (name.starts_with(KEYWORD_SLOT_OF)
+                || name.starts_with(KEYWORD_THROUGH)
+                || name.starts_with(KEYWORD_HELD))
         {
-            return Err("a place a `&mut` reaches".into());
+            return Ok(Var::Place);
         }
+        self.slot(expr).map(Var::Slot)
+    }
+
+    /// The slot of a local the body declared, or a parameter.
+    fn slot(&self, expr: &Expr) -> Result<usize, Refusal> {
+        let Expr::Variable(v, short, ..) = expr else {
+            unreachable!("a variable");
+        };
+        let (long, name, ..) = &**v;
         let index = match short {
             Some(short) => usize::from(short.get()),
             None => long.map_or(0, std::num::NonZeroUsize::get),
@@ -720,6 +797,27 @@ impl Lower {
                     self.constant(Dynamic::UNIT);
                     return Ok(());
                 }
+                (KEYWORD_LOCATE, [place, start]) => return self.locate(place, start, pos),
+                (KEYWORD_FN_PTR_CURRY, [function, curried @ ..]) if !curried.is_empty() => {
+                    self.expr(function)?;
+                    self.emit(Op::CurryOf(function.start_position()));
+                    for arg in curried {
+                        self.expr(arg)?;
+                    }
+                    self.emit(Op::Curry(curried.len()));
+                    self.values -= curried.len();
+                    return Ok(());
+                }
+                (KEYWORD_SHARE, [path]) => {
+                    self.expr(path)?;
+                    self.emit(Op::SharePath(path.start_position()));
+                    return Ok(());
+                }
+                (KEYWORD_REF, [path]) => {
+                    self.expr(path)?;
+                    self.emit(Op::RefPath(path.start_position()));
+                    return Ok(());
+                }
                 (
                     KEYWORD_FN_PTR_CALL | KEYWORD_FN_PTR_CURRY | KEYWORD_LEND | KEYWORD_PASS
                     | KEYWORD_DROP | KEYWORD_COPY_CLOSURE | KEYWORD_MOVE | KEYWORD_CLEAR
@@ -769,11 +867,14 @@ impl Lower {
                 self.patch(done, end);
             }
             Some((first @ Expr::Variable(..), rest)) => {
-                let slot = self.variable(first)?;
+                let first = match self.var(first)? {
+                    Var::Slot(slot) => First::Local(slot),
+                    Var::Place => First::Place(Box::new(first.clone())),
+                };
                 for arg in rest {
                     self.call_arg(arg)?;
                 }
-                self.emit(site(First::Local(slot), rest.len()));
+                self.emit(site(first, rest.len()));
                 self.values -= rest.len();
             }
             _ => {
@@ -805,14 +906,31 @@ impl Lower {
         Ok(())
     }
 
+    /// `__rawr_locate(place, start)`: `start`, then the operands of the
+    /// place's chain, which is not read.
+    fn locate(&mut self, place: &Expr, start: &Expr, pos: Position) -> Result<(), Refusal> {
+        self.expr(start)?;
+        let mut evaluated = 0;
+        let layout = match place {
+            Expr::Index(chain, ..) => self.operands(place, &chain.rhs, &mut evaluated)?,
+            _ => Vec::new(),
+        };
+        self.emit(Op::Locate {
+            layout: layout.into_boxed_slice(),
+            pos,
+        });
+        self.values -= evaluated;
+        Ok(())
+    }
+
     /// `__rawr_move(arg)`.
     fn moved(&mut self, arg: &Expr) -> Result<(), Refusal> {
         match arg {
             Expr::ThisPtr(pos) => self.push(Op::MoveThis(*pos)),
-            Expr::Variable(..) => {
-                let slot = self.variable(arg)?;
-                self.push(Op::MoveLocal(slot));
-            }
+            Expr::Variable(..) => match self.var(arg)? {
+                Var::Slot(slot) => self.push(Op::MoveLocal(slot)),
+                Var::Place => self.push(Op::MovePlace(Box::new(arg.clone()))),
+            },
             Expr::Index(..) => {
                 let at = self.emit(Op::MovePart {
                     place: Box::new(arg.clone()),
@@ -833,11 +951,6 @@ impl Lower {
 
     /// `__rawr_lend(arg)`.
     fn lent(&mut self, arg: &Expr) -> Result<(), Refusal> {
-        if let Expr::Variable(v, ..) = arg
-            && v.1.starts_with(KEYWORD_HELD)
-        {
-            return Err("a place a closure reaches".into());
-        }
         let at = self.emit(Op::Lend {
             place: Box::new(arg.clone()),
             skip: 0,
@@ -865,11 +978,19 @@ impl Lower {
         // the slots themselves, which the instruction holds.
         let root = match lhs {
             Expr::ThisPtr(..) => Some(Root::This),
-            Expr::Variable(..) => Some(Root::Local(self.variable(lhs)?)),
+            Expr::Variable(..) => match self.var(lhs)? {
+                Var::Slot(slot) => Some(Root::Local(slot)),
+                // The walk finds the place by its name.
+                Var::Place => Some(Root::Place),
+            },
             _ => None,
         };
-        if let (Some(root), Expr::Dot(..), Expr::MethodCall(m, pos), None) =
-            (root, expr, rhs, assign)
+        if let (
+            Some(root @ (Root::Local(..) | Root::This)),
+            Expr::Dot(..),
+            Expr::MethodCall(m, pos),
+            None,
+        ) = (root, expr, rhs, assign)
         {
             for arg in &m.args {
                 self.call_arg(arg)?;
@@ -888,7 +1009,7 @@ impl Lower {
             self.values = before + 1;
             return Ok(());
         }
-        if let (Some(root), Some(slots)) = (root, fields(expr)) {
+        if let (Some(root @ (Root::Local(..) | Root::This)), Some(slots)) = (root, fields(expr)) {
             self.emit(Op::Chain(Box::new(Chain {
                 expr: expr.clone(),
                 layout: Box::default(),
@@ -905,7 +1026,7 @@ impl Lower {
         }
         let mut evaluated = 0;
         let layout = match (rhs, expr) {
-            (Expr::Property(..), _) => return Err("a property".into()),
+            (Expr::Property(x, ..), _) => return Err(format!("the property `{}`", x.2)),
             (_, Expr::Index(..)) if literal(rhs).is_some() => {
                 self.constant(literal(rhs).expect("checked"));
                 vec![0]
@@ -963,14 +1084,16 @@ impl Lower {
                 }
                 Ok(ids)
             }
-            Expr::Property(..) if dotting => Err("a property".into()),
+            Expr::Property(x, ..) if dotting => Err(format!("the property `{}`", x.2)),
             Expr::Index(x, ..) | Expr::Dot(x, ..)
                 if !parent.options().intersects(ASTFlags::BREAK) =>
             {
                 let BinaryExpr { lhs, rhs } = &**x;
                 let mut first = Vec::new();
                 match lhs {
-                    Expr::Property(..) if dotting => return Err("a property".into()),
+                    Expr::Property(x, ..) if dotting => {
+                        return Err(format!("the property `{}`", x.2))
+                    }
                     Expr::MethodCall(m, ..) if dotting => {
                         for arg in &m.args {
                             self.call_arg(arg)?;
