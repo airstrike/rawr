@@ -163,10 +163,7 @@ impl<'a> Parser<'a> {
             let helper = self.push_op(Op::Validate {
                 definition: model.definition().clone(),
             });
-            self.write_written(
-                format!("{helper}({}(self));", crate::engine::KEYWORD_LEND),
-                definition.body(),
-            );
+            self.write_written(format!("self.{helper}();"), definition.body());
         }
         let receiver = definition
             .receiver_span()
@@ -897,10 +894,7 @@ impl<'a> Parser<'a> {
             } else {
                 parameter.name.text.as_str()
             };
-            self.write_written(
-                format!("{helper}({}({name}));", crate::engine::KEYWORD_LEND),
-                definition.body.span,
-            );
+            self.write_written(format!("{name}.{helper}();"), definition.body.span);
         }
     }
 
