@@ -657,7 +657,7 @@ impl Engine {
                     let level = global.level;
                     global.level += 1;
                     let result =
-                        self.enter_script(global, caches, None, entry, None, &mut args, *pos);
+                        self.enter_script(global, caches, None, &entry, None, &mut args, *pos);
                     global.level = level;
                     result
                 }),
@@ -760,8 +760,15 @@ impl Engine {
                 Self::no_data_race(&call.name, this, &args, is_ref_mut).and_then(|()| {
                     let level = global.level;
                     global.level += 1;
-                    let result =
-                        self.enter_script(global, caches, None, entry, Some(this), &mut args, *pos);
+                    let result = self.enter_script(
+                        global,
+                        caches,
+                        None,
+                        &entry,
+                        Some(this),
+                        &mut args,
+                        *pos,
+                    );
                     global.level = level;
                     result
                 })

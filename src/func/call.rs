@@ -353,10 +353,10 @@ impl Engine {
                             .resolve_fn(global, caches, local_entry, op_token, hash, a, true)
                             .cloned();
                         site.keep_native(seen, types, resolved.clone());
-                        resolved
+                        resolved.map(std::borrow::Cow::Owned)
                     }
                 };
-                kept.as_ref()
+                kept.as_deref()
             }
             None => {
                 let a = Some(&mut *args);
@@ -626,15 +626,16 @@ impl Engine {
                             self.resolve_fn(global, caches, local_entry, None, hash, None, false);
                     }
                     let resolved = resolved.cloned();
+                    let kept = resolved.clone().map(std::borrow::Cow::Owned);
                     if let Some(site) = site {
                         let seen = site::Seen {
                             engine: self,
                             lib: &global.lib,
                             imports: global.num_imports(),
                         };
-                        site.keep_script(seen, receiver, resolved.clone());
+                        site.keep_script(seen, receiver, resolved);
                     }
-                    resolved
+                    kept
                 }
             };
 
@@ -643,7 +644,7 @@ impl Engine {
                     // Method call of script function - map first argument to `this`
                     let (first_arg, args) = args.split_first_mut().unwrap();
                     let this_ptr = Some(&mut **first_arg);
-                    self.enter_script(global, caches, _scope, entry, this_ptr, args, pos)
+                    self.enter_script(global, caches, _scope, &entry, this_ptr, args, pos)
                 } else {
                     // Normal call of script function
                     let mut copy = Dynamic::UNIT;
@@ -658,7 +659,7 @@ impl Engine {
 
                     defer! { args = (args) if swap => move |a| backup.restore_first_arg(a) }
 
-                    self.enter_script(global, caches, _scope, entry, None, args, pos)
+                    self.enter_script(global, caches, _scope, &entry, None, args, pos)
                 }
                 .map(|r| (r, false));
             }
@@ -707,12 +708,12 @@ impl Engine {
     /// The script function `site` resolved to where `global` runs, for a
     /// method call's receiver of type `receiver`: `None` when the site has
     /// not resolved one there, or names none.
-    pub(crate) fn resolved_script(
+    pub(crate) fn resolved_script<'s>(
         &self,
         global: &GlobalRuntimeState,
-        site: &Site,
+        site: &'s Site,
         receiver: Option<std::any::TypeId>,
-    ) -> Option<FnResolutionCacheEntry> {
+    ) -> Option<std::borrow::Cow<'s, FnResolutionCacheEntry>> {
         let seen = site::Seen {
             engine: self,
             lib: &global.lib,
@@ -729,7 +730,7 @@ impl Engine {
         global: &mut GlobalRuntimeState,
         caches: &mut Caches,
         scope: Option<&mut Scope>,
-        entry: FnResolutionCacheEntry,
+        entry: &FnResolutionCacheEntry,
         this_ptr: Option<&mut Dynamic>,
         args: &mut FnCallArgs,
         pos: Position,
@@ -750,7 +751,7 @@ impl Engine {
             &mut *pooled
         };
 
-        let orig_source = mem::replace(&mut global.source, source);
+        let orig_source = mem::replace(&mut global.source, source.clone());
         defer! { global => move |g| g.source = orig_source }
 
         self.call_script_fn(
@@ -759,7 +760,7 @@ impl Engine {
             scope,
             this_ptr,
             env.as_deref(),
-            &fn_def,
+            fn_def,
             args,
             true,
             pos,

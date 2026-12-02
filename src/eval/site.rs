@@ -9,19 +9,30 @@
 //! call sees. A save gives the program new modules (D553), so a call
 //! from a body the save kept, as a cell whose inputs changed, resolves
 //! again.
+//!
+//! The first resolution a site completes is settled: read without a lock
+//! and lent, not copied, to each call that matches it. A later
+//! generation's resolution is kept under the lock.
 
 use super::FnResolutionCacheEntry;
 use crate::func::{Locked, Shared};
 use crate::{Engine, FnArgsVec, Module, SharedModule, StaticVec};
 use std::any::TypeId;
-use std::sync::Weak;
+use std::borrow::Cow;
+use std::sync::{OnceLock, Weak};
 
 /// What one call site resolved to, and where (the module's doc).
 #[derive(Debug, Default)]
-pub struct Site(Locked<Option<Resolution>>);
+pub struct Site {
+    /// The first resolution the site completed: a script function, or a
+    /// native one where it names no script function.
+    settled: OnceLock<Resolution>,
+    /// The latest resolution, complete or not.
+    kept: Locked<Option<Resolution>>,
+}
 
 /// A site's resolution in one generation.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Resolution {
     generation: Generation,
     /// The script function the call names, once looked up, with its
@@ -34,7 +45,7 @@ struct Resolution {
 /// The engine and the modules of script functions a call sees. Each
 /// module is held weakly, so no other module takes its address while the
 /// site remembers it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Generation {
     engine: usize,
     lib: StaticVec<Weak<Module>>,
@@ -80,8 +91,14 @@ impl Site {
         &self,
         seen: Seen<'_>,
         receiver: Option<TypeId>,
-    ) -> Option<Option<FnResolutionCacheEntry>> {
-        let kept = self.0.read().ok()?;
+    ) -> Option<Option<Cow<'_, FnResolutionCacheEntry>>> {
+        if let Some(settled) = self.settled(seen)
+            && let Some((kept, entry)) = &settled.script
+            && *kept == receiver
+        {
+            return Some(entry.as_ref().map(Cow::Borrowed));
+        }
+        let kept = self.kept.read().ok()?;
         let resolution = kept.as_ref()?;
         if !resolution
             .generation
@@ -90,9 +107,16 @@ impl Site {
             return None;
         }
         match &resolution.script {
-            Some((kept, entry)) if *kept == receiver => Some(entry.clone()),
+            Some((kept, entry)) if *kept == receiver => Some(entry.clone().map(Cow::Owned)),
             _ => None,
         }
+    }
+
+    /// The settled resolution, if it is of the generation `seen`.
+    fn settled(&self, seen: Seen<'_>) -> Option<&Resolution> {
+        self.settled
+            .get()
+            .filter(|settled| settled.generation.is(seen.engine, seen.lib, seen.imports))
     }
 
     /// Keep `entry`, the script function this site resolved to where
@@ -114,8 +138,14 @@ impl Site {
         &self,
         seen: Seen<'_>,
         types: &[TypeId],
-    ) -> Option<Option<FnResolutionCacheEntry>> {
-        let kept = self.0.read().ok()?;
+    ) -> Option<Option<Cow<'_, FnResolutionCacheEntry>>> {
+        if let Some(settled) = self.settled(seen)
+            && let Some((kept, entry)) = &settled.native
+            && kept.as_slice() == types
+        {
+            return Some(entry.as_ref().map(Cow::Borrowed));
+        }
+        let kept = self.kept.read().ok()?;
         let resolution = kept.as_ref()?;
         if !resolution
             .generation
@@ -124,7 +154,7 @@ impl Site {
             return None;
         }
         match &resolution.native {
-            Some((kept, entry)) if kept.as_slice() == types => Some(entry.clone()),
+            Some((kept, entry)) if kept.as_slice() == types => Some(entry.clone().map(Cow::Owned)),
             _ => None,
         }
     }
@@ -141,9 +171,10 @@ impl Site {
     }
 
     /// Change this site's resolution where `seen` with `change`, starting
-    /// it anew when it was another generation's.
+    /// it anew when it was another generation's, and settle it once it is
+    /// complete, when no resolution is settled yet.
     fn update(&self, seen: Seen<'_>, change: impl FnOnce(&mut Resolution)) {
-        let Ok(mut kept) = self.0.write() else {
+        let Ok(mut kept) = self.kept.write() else {
             return;
         };
         let current = kept.as_ref().is_some_and(|resolution| {
@@ -160,6 +191,11 @@ impl Site {
         }
         if let Some(resolution) = kept.as_mut() {
             change(resolution);
+            let complete =
+                resolution.native.is_some() || matches!(resolution.script, Some((_, Some(_))));
+            if complete && self.settled.get().is_none() {
+                let _ = self.settled.set(resolution.clone());
+            }
         }
     }
 }
@@ -198,6 +234,28 @@ mod tests {
         assert_eq!(ran.unwrap(), 2);
         let ran = engine.call_fn::<i64>(&mut Scope::new(), &first, "run", ());
         assert_eq!(ran.unwrap(), 1);
+    }
+
+    /// One method site whose receivers are of two types: the site settles
+    /// on the first, and a call with the other resolves its own method
+    /// each time, before and after the first's again.
+    #[test]
+    fn a_settled_method_site_resolves_another_receivers_method() {
+        let engine = Engine::new();
+        let ast = engine
+            .compile(
+                "struct A { n: i64 } struct B { n: i64 } \
+                 trait Area { fn area(&self) -> i64; } \
+                 impl Area for A { fn area(&self) -> i64 { self.n } } \
+                 impl Area for B { fn area(&self) -> i64 { self.n * 2 } } \
+                 fn of<T: Area>(t: &T) -> i64 { t.area() } \
+                 fn run() -> i64 { of(&A { n: 1 }) + of(&B { n: 10 }) + of(&A { n: 100 }) + of(&B { n: 1000 }) }",
+            )
+            .unwrap();
+        for _ in 0..3 {
+            let ran = engine.call_fn::<i64>(&mut Scope::new(), &ast, "run", ());
+            assert_eq!(ran.unwrap(), 2121);
+        }
     }
 
     /// A save that changes a struct's fields: the next construction and
