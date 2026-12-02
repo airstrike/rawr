@@ -207,3 +207,40 @@ fn scalar_operators_and_narrowing_give_what_rust_gives() {
         }
     }
 }
+
+/// A slot body calls the native function or method its site settled on
+/// directly: the same site gives what Rust gives on every call, with a
+/// receiver it changes in place, and another type's arguments resolve
+/// their own function.
+#[test]
+fn a_settled_native_call_runs_directly_with_rusts_values() {
+    let (value, chosen) = engines(
+        r#"
+        fn widest(widths: &Vec<f64>) -> f64 {
+            let mut widest = 0.0;
+            for w in widths {
+                widest = widest.max(*w);
+            }
+            widest
+        }
+        fn pushed(values: &mut Vec<i64>, n: i64) -> usize {
+            for i in 0..n { values.push(i.abs()); }
+            values.len()
+        }
+        pub fn run() -> i64 {
+            let widths = vec![1.5, 4.0, 2.5];
+            let mut values = Vec::new();
+            let count = pushed(&mut values, 3) + pushed(&mut values, 2);
+            let total: i64 = values.iter().sum();
+            (widest(&widths) * 10.0) as i64 + count as i64 * 100 + total * 1000
+        }
+        "#,
+    );
+    assert_eq!(value, 40 + 800 + 4000);
+    assert!(
+        chosen
+            .iter()
+            .any(|(name, choice)| name.ends_with("::pushed") && choice.contains("slot")),
+        "{chosen:?}"
+    );
+}

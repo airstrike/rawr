@@ -159,6 +159,27 @@ impl Site {
         }
     }
 
+    /// The native function this site settled on where `seen`, for
+    /// arguments of `types`, when the call reaches it: the site names no
+    /// script function for a receiver of type `receiver`, or `named` is
+    /// false, the call naming native functions only.
+    pub(crate) fn settled_native(
+        &self,
+        seen: Seen<'_>,
+        named: bool,
+        receiver: Option<TypeId>,
+        types: impl Iterator<Item = TypeId>,
+    ) -> Option<&FnResolutionCacheEntry> {
+        let settled = self.settled(seen)?;
+        if named && !matches!(settled.script, Some((kept, None)) if kept == receiver) {
+            return None;
+        }
+        match &settled.native {
+            Some((kept, Some(entry))) if kept.iter().copied().eq(types) => Some(entry),
+            _ => None,
+        }
+    }
+
     /// Keep `entry`, the native function this site resolved to where
     /// `seen` for arguments of `types`.
     pub(crate) fn keep_native(

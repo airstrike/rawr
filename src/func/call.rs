@@ -360,114 +360,26 @@ impl Engine {
             }
             None => {
                 let a = Some(&mut *args);
-                self.resolve_fn(global, caches, local_entry, op_token, hash, a, true)
+                kept = self
+                    .resolve_fn(global, caches, local_entry, op_token, hash, a, true)
+                    .cloned()
+                    .map(std::borrow::Cow::Owned);
+                kept.as_deref()
             }
         };
 
-        if let Some(FnResolutionCacheEntry { func, source }) = func {
-            debug_assert!(func.is_native());
-
-            if non_volatile_only && func.is_volatile() {
-                let gen_fn_call_signature = self.gen_fn_call_signature(name, args);
-                return Err(ERR::ErrorFunctionNotFound(gen_fn_call_signature, pos).into());
-            }
-
-            let is_method = func.is_method();
-
-            // Push a new call stack frame
-            #[cfg(feature = "debugging")]
-            let orig_call_stack_len = global.debugger.call_stack().len();
-
-            let mut copy = Dynamic::UNIT;
-            let backup = &mut ArgBackup::new();
-
-            // Calling non-method function but the first argument is a reference?
-            // In a function-call syntax call, `by_value`, a constant first
-            // argument is lent to a pure method and copied for any other.
-            let swap = is_ref_mut
-                && !args.is_empty()
-                && (!is_method || (by_value && !func.is_pure() && args[0].is_read_only()));
-
-            if swap {
-                // Clone the first argument
-                backup.change_first_arg_to_copy(args, &mut copy);
-            }
-
-            #[cfg(feature = "debugging")]
-            if self.is_debugger_registered() {
-                let source = source.clone().or_else(|| global.source.clone());
-
-                // Its name and position only: the arguments are the
-                // call's while it runs (#513).
-                let holds_first = is_ref_mut && !swap && !args.is_empty();
-                global.debugger_mut().push_call_stack_frame(
-                    self.get_interned_string(name),
-                    source,
-                    pos,
-                    holds_first,
-                );
-            }
-
-            // Run external function
-            let context = func
-                .has_context()
-                .then(|| (self, name, source.as_deref(), &*global, pos).into());
-
-            // The first argument comes back when the call ends, and also
-            // when native code panics, so the panic unwinds and is reported
-            // instead of aborting the process in `ArgBackup`'s drop.
-            let mut _result = {
-                defer! { args = (args) if swap => move |a| backup.restore_first_arg(a) }
-                match func {
-                    f if !f.is_pure() && args.first().is_some_and(|v| v.is_read_only()) => {
-                        Err(ERR::ErrorNonPureMethodCallOnConstant(name.to_string(), pos).into())
-                    }
-                    RawrFunc::Plugin { func } => func.call(context, args),
-                    RawrFunc::Pure { func, .. } | RawrFunc::Method { func, .. } => {
-                        func(context, args)
-                    }
-                    _ => unreachable!("non-native function"),
-                }
-            }
-            .and_then(|r| self.check_data_size(r, pos))
-            .map_err(|err| err.fill_position(pos));
-
-            #[cfg(feature = "debugging")]
-            if self.is_debugger_registered() {
-                use crate::eval::{DebuggerEvent, DebuggerStatus};
-
-                let trigger = match global.debugger().status {
-                    DebuggerStatus::FunctionExit(n) => n >= global.level,
-                    DebuggerStatus::Next(.., true) => true,
-                    _ => false,
-                };
-                if trigger {
-                    let scope = &mut Scope::new();
-                    let node = crate::ast::Stmt::Noop(pos);
-                    let node = (&node).into();
-                    let event = match _result {
-                        Ok(ref r) => DebuggerEvent::FunctionExitWithValue(r),
-                        Err(ref err) => DebuggerEvent::FunctionExitWithError(err),
-                    };
-
-                    match self.dbg_raw(global, caches, scope, None, node, event) {
-                        Ok(..) => (),
-                        Err(err) => _result = Err(err),
-                    }
-                }
-
-                // Pop the call stack
-                global.debugger_mut().rewind_call_stack(orig_call_stack_len);
-            }
-
-            let result = _result?;
-
-            // Check the data size of any `&mut` object, which may be changed.
-            if is_ref_mut && !args.is_empty() {
-                self.check_data_size(&*args[0], pos)?;
-            }
-
-            return Ok((result, is_method));
+        if let Some(entry) = func {
+            return self.call_native(
+                global,
+                caches,
+                name,
+                entry,
+                args,
+                is_ref_mut,
+                by_value,
+                non_volatile_only,
+                pos,
+            );
         }
 
         // Error handling
@@ -532,6 +444,126 @@ impl Engine {
                 Err(ERR::ErrorFunctionNotFound(self.gen_fn_call_signature(name, args), pos).into())
             }
         }
+    }
+
+    /// Call `entry`, a native function a call resolved to, with `args`,
+    /// its first argument passed by reference when `is_ref_mut`. Gives
+    /// the value and whether the function is a method. `caches` are a
+    /// debugger's, which is told the call's end.
+    pub(crate) fn call_native(
+        &self,
+        global: &mut GlobalRuntimeState,
+        #[cfg_attr(not(feature = "debugging"), allow(unused_variables))] caches: &mut Caches,
+        name: &str,
+        entry: &FnResolutionCacheEntry,
+        args: &mut FnCallArgs,
+        is_ref_mut: bool,
+        by_value: bool,
+        non_volatile_only: bool,
+        pos: Position,
+    ) -> RawrResultOf<(Dynamic, bool)> {
+        let FnResolutionCacheEntry { func, source } = entry;
+        debug_assert!(func.is_native());
+
+        if non_volatile_only && func.is_volatile() {
+            let gen_fn_call_signature = self.gen_fn_call_signature(name, args);
+            return Err(ERR::ErrorFunctionNotFound(gen_fn_call_signature, pos).into());
+        }
+
+        let is_method = func.is_method();
+
+        // Push a new call stack frame
+        #[cfg(feature = "debugging")]
+        let orig_call_stack_len = global.debugger.call_stack().len();
+
+        let mut copy = Dynamic::UNIT;
+        let backup = &mut ArgBackup::new();
+
+        // Calling non-method function but the first argument is a reference?
+        // In a function-call syntax call, `by_value`, a constant first
+        // argument is lent to a pure method and copied for any other.
+        let swap = is_ref_mut
+            && !args.is_empty()
+            && (!is_method || (by_value && !func.is_pure() && args[0].is_read_only()));
+
+        if swap {
+            // Clone the first argument
+            backup.change_first_arg_to_copy(args, &mut copy);
+        }
+
+        #[cfg(feature = "debugging")]
+        if self.is_debugger_registered() {
+            let source = source.clone().or_else(|| global.source.clone());
+
+            // Its name and position only: the arguments are the
+            // call's while it runs (#513).
+            let holds_first = is_ref_mut && !swap && !args.is_empty();
+            global.debugger_mut().push_call_stack_frame(
+                self.get_interned_string(name),
+                source,
+                pos,
+                holds_first,
+            );
+        }
+
+        // Run external function
+        let context = func
+            .has_context()
+            .then(|| (self, name, source.as_deref(), &*global, pos).into());
+
+        // The first argument comes back when the call ends, and also
+        // when native code panics, so the panic unwinds and is reported
+        // instead of aborting the process in `ArgBackup`'s drop.
+        let mut _result = {
+            defer! { args = (args) if swap => move |a| backup.restore_first_arg(a) }
+            match func {
+                f if !f.is_pure() && args.first().is_some_and(|v| v.is_read_only()) => {
+                    Err(ERR::ErrorNonPureMethodCallOnConstant(name.to_string(), pos).into())
+                }
+                RawrFunc::Plugin { func } => func.call(context, args),
+                RawrFunc::Pure { func, .. } | RawrFunc::Method { func, .. } => func(context, args),
+                _ => unreachable!("non-native function"),
+            }
+        }
+        .and_then(|r| self.check_data_size(r, pos))
+        .map_err(|err| err.fill_position(pos));
+
+        #[cfg(feature = "debugging")]
+        if self.is_debugger_registered() {
+            use crate::eval::{DebuggerEvent, DebuggerStatus};
+
+            let trigger = match global.debugger().status {
+                DebuggerStatus::FunctionExit(n) => n >= global.level,
+                DebuggerStatus::Next(.., true) => true,
+                _ => false,
+            };
+            if trigger {
+                let scope = &mut Scope::new();
+                let node = crate::ast::Stmt::Noop(pos);
+                let node = (&node).into();
+                let event = match _result {
+                    Ok(ref r) => DebuggerEvent::FunctionExitWithValue(r),
+                    Err(ref err) => DebuggerEvent::FunctionExitWithError(err),
+                };
+
+                match self.dbg_raw(global, caches, scope, None, node, event) {
+                    Ok(..) => (),
+                    Err(err) => _result = Err(err),
+                }
+            }
+
+            // Pop the call stack
+            global.debugger_mut().rewind_call_stack(orig_call_stack_len);
+        }
+
+        let result = _result?;
+
+        // Check the data size of any `&mut` object, which may be changed.
+        if is_ref_mut && !args.is_empty() {
+            self.check_data_size(&*args[0], pos)?;
+        }
+
+        Ok((result, is_method))
     }
 
     /// The names that exist only as syntax, which no dispatch reaches.
@@ -720,6 +752,26 @@ impl Engine {
             imports: global.num_imports(),
         };
         site.script(seen, receiver).flatten()
+    }
+
+    /// The native function `site` settled on where `global` runs, for
+    /// `args` of these types, when a call with `hashes` reaches it: no
+    /// script function of its name for a receiver of type `receiver`.
+    pub(crate) fn settled_native<'s>(
+        &self,
+        global: &GlobalRuntimeState,
+        site: &'s Site,
+        hashes: FnCallHashes,
+        receiver: Option<std::any::TypeId>,
+        args: &FnCallArgs,
+    ) -> Option<&'s FnResolutionCacheEntry> {
+        let seen = site::Seen {
+            engine: self,
+            lib: &global.lib,
+            imports: global.num_imports(),
+        };
+        let types = args.iter().map(|arg| arg.type_id());
+        site.settled_native(seen, !hashes.is_native_only(), receiver, types)
     }
 
     /// Call the script function `entry` with `args`, `this_ptr` bound for

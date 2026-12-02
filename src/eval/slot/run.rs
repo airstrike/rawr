@@ -661,21 +661,30 @@ impl Engine {
                     global.level = level;
                     result
                 }),
-            None => self
-                .exec_fn_call(
-                    global,
-                    caches,
-                    None,
-                    &expr.name,
-                    expr.op_token.as_ref(),
-                    expr.hashes,
-                    Some(&expr.site),
-                    &mut args,
-                    is_ref_mut,
-                    false,
-                    *pos,
-                )
-                .map(|(value, ..)| value),
+            // A native function the site settled on is called directly,
+            // as `exec_fn_call` calls it once it finds no script function.
+            None => match self.settled_native(global, &expr.site, expr.hashes, None, &args) {
+                Some(entry) => self
+                    .native_at(
+                        global, caches, &expr.name, entry, &mut args, is_ref_mut, true, *pos,
+                    )
+                    .map(|(value, ..)| value),
+                None => self
+                    .exec_fn_call(
+                        global,
+                        caches,
+                        None,
+                        &expr.name,
+                        expr.op_token.as_ref(),
+                        expr.hashes,
+                        Some(&expr.site),
+                        &mut args,
+                        is_ref_mut,
+                        false,
+                        *pos,
+                    )
+                    .map(|(value, ..)| value),
+            },
         };
         drop(args);
         drop(loaned);
@@ -683,6 +692,32 @@ impl Engine {
             Self::end_loans(frame.scope, frame.this.as_deref_mut(), expr.args.iter());
         }
         result
+    }
+
+    /// A call of `entry`, the native function its site settled on, as
+    /// `exec_fn_call` makes it: one level deeper, `args` checked for a
+    /// data race first. `by_value` is a function-call syntax call's.
+    #[allow(clippy::too_many_arguments)]
+    fn native_at(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        name: &str,
+        entry: &crate::eval::FnResolutionCacheEntry,
+        args: &mut crate::func::FnCallArgs,
+        is_ref_mut: bool,
+        by_value: bool,
+        pos: crate::Position,
+    ) -> RawrResultOf<(Dynamic, bool)> {
+        crate::func::call::ensure_no_data_race(name, args, is_ref_mut)?;
+        self.track_operation(global, pos)?;
+        let level = global.level;
+        global.level += 1;
+        let called = self.call_native(
+            global, caches, name, entry, args, is_ref_mut, by_value, false, pos,
+        );
+        global.level = level;
+        called
     }
 
     /// `ensure_no_data_race` of a method call's receiver `this`, passed by
@@ -772,6 +807,38 @@ impl Engine {
                     global.level = level;
                     result
                 })
+            }
+            None if let Some(entry) = (call.name != crate::engine::KEYWORD_FN_PTR_CALL
+                && !target.as_ref().is_map())
+            .then(|| {
+                let receiver = target.as_mut().type_id();
+                let this = std::iter::once(&*target.as_mut());
+                let types = this.chain(call_args.iter()).map(Dynamic::type_id);
+                let seen = crate::eval::site::Seen {
+                    engine: self,
+                    lib: &global.lib,
+                    imports: global.num_imports(),
+                };
+                let named = !call.hashes.is_native_only();
+                call.site.settled_native(seen, named, Some(receiver), types)
+            })
+            .flatten() =>
+            {
+                // A native method the site settled on is called directly,
+                // as `make_method_call` calls it once it finds no script
+                // method.
+                let is_ref_mut = target.is_ref();
+                let mut args: FnArgsVec<&mut Dynamic> = std::iter::once(target.as_mut())
+                    .chain(call_args.iter_mut())
+                    .collect();
+                let called = self.native_at(
+                    global, caches, &call.name, entry, &mut args, is_ref_mut, false, *pos,
+                );
+                drop(args);
+                match called {
+                    Ok((value, true)) => target.propagate_changed_value(*pos).map(|()| value),
+                    called => called.map(|(value, ..)| value),
+                }
             }
             None => {
                 let first_pos = call
