@@ -8481,6 +8481,12 @@ fn render<B: crate::surface::Runner>(
     for member in &members.list {
         let path = format!("{}/{MANIFEST_PATH}", member.directory());
         sources.push((path.into(), member.manifest(&runner, &without)?));
+        if let member::Member::Floor { .. } = member {
+            sources.push((
+                format!("{}/{LIBRARY_PATH}", member.directory()).into(),
+                member::floor_root(&runner, &members.list, &without),
+            ));
+        }
     }
     alias_crates(&aliases, &members, &mut sources)?;
     // In path order, as the sources are framed.
@@ -9601,7 +9607,15 @@ fn render_source(
     ));
     sources.push((RUNNER_PATH.into(), main));
     sources.push((SURFACE_PATH.into(), stamps));
+    let roots = members
+        .iter()
+        .filter_map(|member| match member {
+            member::Member::Adapters { root } => Some(root.clone()),
+            _ => None,
+        })
+        .collect();
     members.insert(0, base);
+    members.push(member::Member::Floor { roots });
     Ok(Members {
         list: members,
         program: program.map(program::Program::into_crates),
@@ -10361,6 +10375,8 @@ const APPLICATIONS_FILE: &str = "rawr_applications.rs";
 /// runner's own support is written whole, and each runner uses the part its
 /// program needs, so what it leaves unused is no finding.
 const ROOT_SOURCE: &[u8] = b"#![forbid(unsafe_code)]\n\
+#[allow(unused_extern_crates)]\n\
+extern crate rawr_generated_runner_floor as _;\n\
 #[allow(unused_imports)]\n\
 use ::rawr_generated_runner_base::*;\n\
 #[allow(dead_code)]\n\

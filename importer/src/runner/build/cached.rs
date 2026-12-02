@@ -15,7 +15,7 @@ const MAGIC: &[u8; 8] = b"RAWRRUN3";
 const BUNDLE_MAGIC: &[u8; 8] = b"RAWRBNDL";
 const SCHEMA: u32 = 3;
 const BUNDLE_SCHEMA: u32 = 2;
-const COMMAND_SCHEMA: u32 = 6;
+const COMMAND_SCHEMA: u32 = 7;
 /// The generated runner's package.
 const RUNNER: &str = "rawr-generated-runner";
 
@@ -275,16 +275,23 @@ fn compile<B>(
     // config, no `--target` and the project's profile. Its units are the ones
     // `cargo build` compiles, in the project's build directory, and Cargo
     // decides which are fresh.
-    let environment = context
+    let mut environment = context
         .environment()
         .entries()
         .map(|(key, value)| (OsString::from(key), OsString::from(value)))
         .collect::<Box<[_]>>();
     let build_value = toml_edit::Value::from(build.to_string_lossy().as_ref()).to_string();
-    let prefix = vec![
+    let mut prefix = vec![
         OsString::from("--config"),
         OsString::from(format!("build.build-dir={build_value}")),
     ];
+    // The runner links its resident crates from one floor (D1149).
+    let floor = crate::runner::runtime::project_toolchain(lane.compilers(), context)?
+        .and_then(|toolchain| super::floor::Floor::new(&toolchain, context.target()));
+    if let Some(floor) = &floor {
+        floor.configure(&mut prefix, &mut environment);
+    }
+    let flags = environment.clone();
     let tail = vec![
         // Artifacts as JSON name every unit this build used; rustc's
         // diagnostics still render on stderr.
@@ -504,6 +511,10 @@ fn compile<B>(
         // Written frozen, the copy keeps the identity its digest is memoized
         // under through the bundle's freeze, so it is hashed once.
         crate::store::bundle::freeze_file(&copy)?;
+        // The floor goes beside it, where the runner's rpath finds it.
+        if let Some(floor) = &floor {
+            floor.seal(messages, &destination, &flags)?;
+        }
         first_exec(&copy);
         clear_uplifted(&work.join("target"), &executable);
         Ok(())

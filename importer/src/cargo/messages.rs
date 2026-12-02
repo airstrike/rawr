@@ -39,6 +39,19 @@ pub(crate) struct Message<'a> {
     cfgs: Option<Vec<Cow<'a, str>>>,
     #[serde(borrow, default)]
     env: Option<Vec<(Cow<'a, str>, Cow<'a, str>)>>,
+    #[serde(borrow, default)]
+    profile: Option<Profile<'a>>,
+}
+
+/// The profile settings a compiled unit's message names.
+#[derive(Deserialize)]
+struct Profile<'a> {
+    #[serde(borrow, default)]
+    opt_level: Cow<'a, str>,
+    #[serde(default)]
+    debug_assertions: bool,
+    #[serde(default)]
+    overflow_checks: bool,
 }
 
 /// The target a message is for.
@@ -123,6 +136,17 @@ impl Message<'_> {
     /// The libraries a build script links, as `static=name`.
     pub(crate) fn linked_libs(&self) -> impl Iterator<Item = &str> {
         self.linked_libs.iter().map(Cow::as_ref)
+    }
+
+    /// The settings of the profile a unit compiled with that change its
+    /// code: its opt-level, debug assertions and overflow checks.
+    pub(crate) fn settings(&self) -> Option<String> {
+        self.profile.as_ref().map(|profile| {
+            format!(
+                "opt-level={} debug-assertions={} overflow-checks={}",
+                profile.opt_level, profile.debug_assertions, profile.overflow_checks
+            )
+        })
     }
 
     /// A build script's `cfg`s, when the message carries them.

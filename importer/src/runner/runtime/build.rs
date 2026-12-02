@@ -529,6 +529,7 @@ mod tests {
             version: "rustc 1.0.0\n".into(),
             rustc: PathBuf::from("rustc"),
             cargo: PathBuf::from("cargo"),
+            sysroot: PathBuf::from("/sysroot"),
         };
         let environment = crate::cargo::config::Environment::empty()
             .setting("CARGO_HOME", home.to_str().unwrap())

@@ -1,0 +1,331 @@
+//! The runner's floor (D1149): its resident crates linked once into one
+//! Rust dylib, which the runner's binary links, and which a piece built
+//! later links against.
+//!
+//! Every image of the build takes `-C prefer-dynamic`, so std is one dylib
+//! the floor, the runner and each piece share. The runner finds std's dylib
+//! through an rpath to the toolchain's, and the floor through an rpath to
+//! its own directory: the bundle holds a copy of the floor beside the copy
+//! of the runner. A bundle is written once at a new path and frozen, so a
+//! mapped floor is never overwritten.
+//!
+//! The floor's digest is sealed beside it. A piece is built naming it, and
+//! loads only into a runner whose floor has it (`rawr::piece`).
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use sha2::{Digest as _, Sha256};
+
+use crate::node;
+
+/// The floor's package.
+const PACKAGE: &str = "rawr-generated-runner-floor";
+/// The runner's own package, whose binary changes with every build and is
+/// not resident.
+const RUNNER: &str = "rawr-generated-runner";
+/// What the digest covers.
+const DOMAIN: &[u8] = b"rawr.floor/v1";
+/// The file beside the runner that holds its floor's digest, which
+/// `rawr::piece::DIGEST_FILE` reads.
+pub(crate) const DIGEST_FILE: &str = "rawr-floor.digest";
+/// The environment variables that give Cargo its flags before any config.
+const RUSTFLAGS: &str = "RUSTFLAGS";
+const ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
+
+/// How a runner on a floor builds: the flags every image takes, and the
+/// compiler they are for.
+pub(super) struct Floor {
+    flags: Vec<String>,
+    /// `rustc -vV`.
+    version: String,
+    rustc: std::path::PathBuf,
+}
+
+impl Floor {
+    /// The floor of a runner `toolchain` builds for `target`. `None` for
+    /// another target than the host's, as a browser's runner, and on a
+    /// platform without rpaths: that runner links its crates statically, as
+    /// the floor is an rlib too.
+    pub(super) fn new(toolchain: &crate::runner::runtime::Toolchain, target: &str) -> Option<Self> {
+        if !cfg!(unix) || target != crate::cargo::toolchain::HOST {
+            return None;
+        }
+        let origin = if cfg!(target_os = "macos") {
+            "@executable_path"
+        } else {
+            "$ORIGIN"
+        };
+        let std = toolchain.std_libraries(target);
+        let flags = [
+            "-C".to_owned(),
+            "prefer-dynamic".to_owned(),
+            // A Rust dylib is named by `@rpath` only with this.
+            "-C".to_owned(),
+            "rpath".to_owned(),
+            "-C".to_owned(),
+            format!("link-arg=-Wl,-rpath,{}", std.display()),
+            "-C".to_owned(),
+            format!("link-arg=-Wl,-rpath,{origin}"),
+        ];
+        Some(Self {
+            flags: flags.into(),
+            version: toolchain.version().to_owned(),
+            rustc: toolchain.rustc().to_path_buf(),
+        })
+    }
+
+    /// Give the runner's Cargo build the floor's flags: in the
+    /// `environment`'s own flags when it sets them, which Cargo reads before
+    /// any config, else in `build.rustflags` among the `arguments`, which
+    /// Cargo joins with the project's config.
+    pub(super) fn configure(
+        &self,
+        arguments: &mut Vec<OsString>,
+        environment: &mut [(OsString, OsString)],
+    ) {
+        let set = |name: &str| {
+            environment
+                .iter()
+                .position(|(key, _)| key.to_str() == Some(name))
+        };
+        if let Some(at) = set(ENCODED_RUSTFLAGS) {
+            let value = &mut environment[at].1;
+            for flag in &self.flags {
+                if !value.is_empty() {
+                    value.push("\u{1f}");
+                }
+                value.push(flag);
+            }
+        } else if let Some(at) = set(RUSTFLAGS) {
+            let value = &mut environment[at].1;
+            for flag in &self.flags {
+                value.push(" ");
+                value.push(flag);
+            }
+        } else {
+            let flags = self
+                .flags
+                .iter()
+                .map(String::as_str)
+                .collect::<toml_edit::Array>();
+            arguments.push(OsString::from("--config"));
+            arguments.push(OsString::from(format!("build.rustflags={flags}")));
+        }
+    }
+
+    /// Copy the floor that the build whose JSON is `messages` linked into
+    /// `destination`, beside the runner's copy, with its digest. `Ok(())`
+    /// with nothing copied when the build linked no floor, as a runner whose
+    /// manifest has none.
+    pub(super) fn seal(
+        &self,
+        messages: &crate::cargo::messages::Messages<'_>,
+        destination: &Path,
+        environment: &[(OsString, OsString)],
+    ) -> Result<(), node::Error> {
+        let Some(built) = messages
+            .iter()
+            .filter(|message| is_artifact_of(message, PACKAGE))
+            .flat_map(|message| message.paths())
+            .find(|path| path.ends_with(std::env::consts::DLL_SUFFIX))
+            .map(Path::new)
+        else {
+            return Ok(());
+        };
+        let name = built
+            .file_name()
+            .ok_or_else(|| node::Error::Transform("the runner's floor has no file name".into()))?;
+        let copy = destination.join(name);
+        fs::copy(built, &copy).map_err(|source| node::Error::Io {
+            operation: "copy the runner's floor into its bundle",
+            path: copy.clone(),
+            source,
+        })?;
+        crate::store::bundle::freeze_file(&copy)?;
+        let bytes = fs::read(&copy).map_err(|source| node::Error::Io {
+            operation: "read the runner's floor for its digest",
+            path: copy.clone(),
+            source,
+        })?;
+        let digest = self.digest(messages, &bytes, environment);
+        let file = destination.join(DIGEST_FILE);
+        fs::write(&file, digest).map_err(|source| node::Error::Io {
+            operation: "write the runner's floor digest",
+            path: file.clone(),
+            source,
+        })?;
+        crate::store::bundle::freeze_file(&file)
+    }
+
+    /// The digest of the floor whose bytes are `floor` (D1149.3): of the
+    /// compiler, every flag the build passed, the target's cfgs under them
+    /// (its target-cpu features, panic strategy and debug assertions among
+    /// them), each resident unit's package, profile settings and files,
+    /// which Cargo names by their `-C metadata`, and the floor itself.
+    fn digest(
+        &self,
+        messages: &crate::cargo::messages::Messages<'_>,
+        floor: &[u8],
+        environment: &[(OsString, OsString)],
+    ) -> String {
+        let mut units = messages
+            .iter()
+            .filter(|message| message.reason() == Some("compiler-artifact"))
+            .filter(|message| message.package_id().map(package_name) != Some(RUNNER))
+            .map(|message| {
+                let mut unit = String::new();
+                unit.push_str(message.package_id().unwrap_or_default());
+                unit.push('\n');
+                unit.push_str(&message.settings().unwrap_or_default());
+                for path in message.paths() {
+                    unit.push('\n');
+                    unit.push_str(path);
+                }
+                unit
+            })
+            .collect::<Vec<_>>();
+        // Cargo reports units in the order they finish.
+        units.sort();
+        let user = environment
+            .iter()
+            .filter(|(key, _)| matches!(key.to_str(), Some(RUSTFLAGS | ENCODED_RUSTFLAGS)))
+            .map(|(key, value)| format!("{}={}", key.to_string_lossy(), value.to_string_lossy()))
+            .collect::<Vec<_>>();
+        let mut hasher = Sha256::new();
+        for part in [DOMAIN, self.version.as_bytes()]
+            .into_iter()
+            .chain(self.flags.iter().map(String::as_bytes))
+            .chain(user.iter().map(String::as_bytes))
+        {
+            hasher.update(part);
+            hasher.update([0]);
+        }
+        hasher.update(self.cfgs().as_bytes());
+        hasher.update([0]);
+        for unit in &units {
+            hasher.update(unit.as_bytes());
+            hasher.update([0]);
+        }
+        hasher.update(Sha256::digest(floor));
+        hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// `rustc --print cfg` under the floor's flags. Empty when it fails, as
+    /// the floor's bytes still differ with any cfg that changes its code.
+    fn cfgs(&self) -> String {
+        Command::new(&self.rustc)
+            .args(["--print", "cfg"])
+            .args(&self.flags)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+            .unwrap_or_default()
+    }
+}
+
+/// Whether `message` is a compiled artifact of `package`.
+fn is_artifact_of(message: &crate::cargo::messages::Message<'_>, package: &str) -> bool {
+    message.reason() == Some("compiler-artifact")
+        && message.package_id().map(package_name) == Some(package)
+}
+
+/// The package a Cargo package id names: `path+file:///a/b#name@1.0`, or
+/// `path+file:///a/name#1.0` when its directory takes its name.
+fn package_name(id: &str) -> &str {
+    let (source, rest) = id.rsplit_once('#').unwrap_or(("", id));
+    match rest.split_once('@') {
+        Some((name, _)) => name,
+        None => source.rsplit('/').next().unwrap_or(source),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    fn floor() -> super::Floor {
+        super::Floor {
+            flags: vec!["-C".to_owned(), "prefer-dynamic".to_owned()],
+            version: "rustc 1.0.0\n".to_owned(),
+            rustc: std::path::PathBuf::from("/absent/rustc"),
+        }
+    }
+
+    /// The floor's flags join the project's: in `build.rustflags`, which
+    /// Cargo merges with its config, or in the environment's own flags,
+    /// which Cargo reads instead of any config.
+    #[test]
+    fn the_floors_flags_join_the_projects_own() {
+        let mut arguments = Vec::new();
+        let mut environment = vec![(OsString::from("HOME"), OsString::from("/home"))];
+        floor().configure(&mut arguments, &mut environment);
+        assert_eq!(
+            arguments,
+            ["--config", "build.rustflags=[\"-C\", \"prefer-dynamic\"]"]
+        );
+        let mut arguments = Vec::new();
+        let mut environment = vec![(OsString::from("RUSTFLAGS"), OsString::from("-Dwarnings"))];
+        floor().configure(&mut arguments, &mut environment);
+        assert!(arguments.is_empty());
+        assert_eq!(environment[0].1, "-Dwarnings -C prefer-dynamic");
+        let mut environment = vec![(
+            OsString::from("CARGO_ENCODED_RUSTFLAGS"),
+            OsString::from(""),
+        )];
+        floor().configure(&mut Vec::new(), &mut environment);
+        assert_eq!(environment[0].1, "-C\u{1f}prefer-dynamic");
+    }
+
+    /// A package id names its package after `#`, or by its directory when
+    /// the directory takes the package's name.
+    #[test]
+    fn a_package_id_names_its_package() {
+        assert_eq!(
+            super::package_name(
+                "path+file:///w/rawr-crates/floor#rawr-generated-runner-floor@0.0.0"
+            ),
+            "rawr-generated-runner-floor"
+        );
+        assert_eq!(
+            super::package_name("path+file:///w/rawr-generated-runner#0.0.0"),
+            "rawr-generated-runner"
+        );
+        assert_eq!(
+            super::package_name(
+                "registry+https://github.com/rust-lang/crates.io-index#iced@0.14.0"
+            ),
+            "iced"
+        );
+    }
+
+    /// The digest changes with the floor's bytes and with the build's
+    /// units, whatever order Cargo reported them in.
+    #[test]
+    fn the_digest_covers_the_floor_and_its_units_in_any_order() {
+        let unit = |name: &str| {
+            format!(
+                "{{\"reason\":\"compiler-artifact\",\"package_id\":\"registry+x#{name}@1.0.0\",\
+                 \"filenames\":[\"/b/lib{name}-0123.rlib\"],\"profile\":{{\"opt_level\":\"3\",\
+                 \"debug_assertions\":false,\"overflow_checks\":false}}}}\n"
+            )
+        };
+        let forward = [unit("a"), unit("b")].concat();
+        let backward = [unit("b"), unit("a")].concat();
+        let digest = |output: &str, floor: &[u8]| {
+            let messages = crate::cargo::messages::Messages::parse(output.as_bytes());
+            super::Floor::digest(&self::floor(), &messages, floor, &[])
+        };
+        assert_eq!(digest(&forward, b"floor"), digest(&backward, b"floor"));
+        assert_ne!(digest(&forward, b"floor"), digest(&forward, b"other floor"));
+        assert_ne!(digest(&forward, b"floor"), digest(&unit("a"), b"floor"));
+    }
+}

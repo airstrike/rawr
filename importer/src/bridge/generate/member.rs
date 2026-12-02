@@ -26,6 +26,13 @@ pub(crate) const RUNNER: &str = "rawr-generated-runner";
 /// The base's package.
 const BASE_PACKAGE: &str = "rawr-generated-runner-base";
 
+/// The floor's package.
+const FLOOR_PACKAGE: &str = "rawr-generated-runner-floor";
+
+/// The symbol a grown piece exports, which the floor's registration macro
+/// emits and the runtime looks up (D1149.2).
+const REGISTER: &str = "rawr_piece_register";
+
 /// The name the runner's code gives the base, as the crate roots and the
 /// adapters' modules spell it.
 pub(super) const BASE_KEY: &str = "rawr_generated_runner_base";
@@ -41,6 +48,13 @@ pub(super) enum Member {
     Base { library: String },
     /// The adapters of one imported root, by its name as a module segment.
     Adapters { root: String },
+    /// The floor (D1149): one Rust dylib that links the base, every crate
+    /// of adapters and each of the runner's dependencies but the
+    /// program's, so the runner's binary, the program's root, links them
+    /// from it and a piece built later links against the same copy. It is
+    /// an rlib too, which a runner built without `-C prefer-dynamic` links
+    /// statically, as a browser's is. `roots` are its adapters' roots.
+    Floor { roots: Vec<String> },
 }
 
 impl Member {
@@ -48,6 +62,7 @@ impl Member {
         match self {
             Self::Base { .. } => BASE_PACKAGE.to_owned(),
             Self::Adapters { root } => format!("{RUNNER}-adapters-{root}"),
+            Self::Floor { .. } => FLOOR_PACKAGE.to_owned(),
         }
     }
 
@@ -61,6 +76,7 @@ impl Member {
         match self {
             Self::Base { .. } => format!("{DIRECTORY}/base"),
             Self::Adapters { root } => format!("{DIRECTORY}/adapters-{root}"),
+            Self::Floor { .. } => format!("{DIRECTORY}/floor"),
         }
     }
 
@@ -91,6 +107,23 @@ impl Member {
                 );
                 self.key()
             }
+            Self::Floor { roots } => {
+                dependencies.insert(
+                    BASE_KEY,
+                    Item::Value(path_dependency(BASE_PACKAGE, "../base")),
+                );
+                for root in roots {
+                    let adapters = Self::Adapters { root: root.clone() };
+                    dependencies.insert(
+                        &adapters.key(),
+                        Item::Value(path_dependency(
+                            &adapters.package(),
+                            &format!("../adapters-{root}"),
+                        )),
+                    );
+                }
+                self.key()
+            }
         };
         // The packages it leaves out, which `manifest` reads again after
         // each rewrite of the runner's.
@@ -109,6 +142,12 @@ impl Member {
         let mut library = Table::new();
         library.insert("name", toml_edit::value(name));
         library.insert("path", toml_edit::value("src/lib.rs"));
+        if let Self::Floor { .. } = self {
+            library.insert(
+                "crate-type",
+                toml_edit::value(toml_edit::Array::from_iter(["dylib", "rlib"])),
+            );
+        }
         document.insert("lib", Item::Table(library));
         document.insert("dependencies", Item::Table(dependencies));
         // Framed as a member's manifest is read back, so it matches what
@@ -121,6 +160,63 @@ impl Member {
             .map(|()| document.to_string().into_bytes())
             .ok_or_else(|| request::misread("the runner's manifest has no version"))
     }
+}
+
+/// The floor's crate root (D1149): it loads every one of `members` and each
+/// dependency the runner's manifest `runner` names but the packages of
+/// `without`, the program's, so the dylib links them all and the runner's
+/// binary links none of them again. It exports the macro a piece's crate
+/// registers its adapters with: the one symbol the runtime looks up,
+/// holding the digest of the floor the piece was built against, which the
+/// piece's build names in `RAWR_FLOOR_DIGEST`. A piece whose crate forbids
+/// unsafe code still emits it, as the attribute is the floor's.
+pub(super) fn floor_root(
+    runner: &DocumentMut,
+    members: &[Member],
+    without: &BTreeSet<String>,
+) -> Vec<u8> {
+    let mut root = String::from(
+        "#![forbid(unsafe_code)]\n\
+         // The runner's floor (D1149), which links its resident crates once.\n",
+    );
+    let dependencies = runner
+        .get("dependencies")
+        .and_then(Item::as_table_like)
+        .into_iter()
+        .flat_map(|table| rebased(table, without).into_iter())
+        .map(|(key, _)| key.to_string())
+        .filter(|key| key != crate::cargo::config::INTERNAL_ALIAS);
+    let loaded = members
+        .iter()
+        .filter(|member| !matches!(member, Member::Floor { .. }))
+        .map(Member::key)
+        .chain(dependencies);
+    for key in loaded {
+        root.push_str(&format!(
+            "#[allow(unused_extern_crates)]\nextern crate {key} as _;\n"
+        ));
+    }
+    root.push_str(&format!(
+        "#[cfg(all(unix, not(target_arch = \"wasm32\")))]\n\
+         #[doc(hidden)]\n\
+         pub use ::{BASE_KEY}::__rawr_runner::Adapter;\n\
+         #[cfg(all(unix, not(target_arch = \"wasm32\")))]\n\
+         #[doc(hidden)]\n\
+         pub use __rawr_internal::piece::Registration;\n\
+         /// Emit a piece's registration of `$adapters`, a `&'static [Adapter]`.\n\
+         #[macro_export]\n\
+         macro_rules! register_piece {{\n    \
+             ($adapters:expr) => {{\n        \
+                 #[unsafe(no_mangle)]\n        \
+                 pub extern \"Rust\" fn {REGISTER}() -> &'static $crate::Registration<$crate::Adapter> {{\n            \
+                     static REGISTRATION: $crate::Registration<$crate::Adapter> =\n                \
+                         $crate::Registration::new(env!(\"RAWR_FLOOR_DIGEST\"), $adapters);\n            \
+                     &REGISTRATION\n        \
+                 }}\n    \
+             }};\n\
+         }}\n"
+    ));
+    root.into_bytes()
 }
 
 /// `{ package = .., path = .. }`.
@@ -173,7 +269,29 @@ pub(super) fn runner_manifest(
         &mut document,
         std::iter::once(RUNNER.to_owned()).chain(members.iter().map(Member::package)),
     )?;
+    resident_optimized(&mut document);
     Ok(super::normalize(document.to_string().as_bytes()))
+}
+
+/// `[profile.dev.package."*"]` with `opt-level = 3` unless the project sets
+/// one there: every package but the runner's own members, the resident
+/// crates among them, builds optimized (D1148.4). A frame of iced's layout
+/// takes 86 µs unoptimized and 8 µs optimized.
+fn resident_optimized(document: &mut DocumentMut) {
+    let Some(packages) = document
+        .get_mut("profile")
+        .and_then(|profile| profile.get_mut("dev"))
+        .and_then(|dev| dev.get_mut("package"))
+        .and_then(Item::as_table_like_mut)
+    else {
+        return;
+    };
+    let every = packages.entry("*").or_insert(Item::Table(Table::new()));
+    if let Some(every) = every.as_table_like_mut()
+        && !every.contains_key("opt-level")
+    {
+        every.insert("opt-level", toml_edit::value(3));
+    }
 }
 
 /// `[profile.dev.package.<package>]` with `debug = 0` for each of `packages`,
@@ -231,8 +349,17 @@ pub(super) fn runner_lock(
         entry.insert("name", toml_edit::value(member.package()));
         entry.insert("version", toml_edit::value("0.0.0"));
         let mut needs = toml_edit::Array::new();
-        if let Member::Adapters { .. } = member {
-            needs.push(BASE_PACKAGE);
+        match member {
+            Member::Base { .. } => {}
+            Member::Adapters { .. } => {
+                needs.push(BASE_PACKAGE);
+            }
+            Member::Floor { roots } => {
+                needs.push(BASE_PACKAGE);
+                for root in roots {
+                    needs.push(Member::Adapters { root: root.clone() }.package());
+                }
+            }
         }
         entry.insert("dependencies", toml_edit::value(needs));
         packages.push(entry);
@@ -613,13 +740,84 @@ mod tests {
                     "{runner}"
                 );
             }
+            let every = packages.get("*").and_then(Item::as_table_like);
             assert_eq!(
-                packages.get("*").map(|all| all["debug"].as_integer()),
-                (manifest == project).then_some(Some(2)),
+                every.and_then(|every| every.get("debug")?.as_integer()),
+                (manifest == project).then_some(2),
+                "{runner}"
+            );
+            // The resident crates build optimized (D1148.4).
+            assert_eq!(
+                every.and_then(|every| every.get("opt-level")?.as_integer()),
+                Some(3),
                 "{runner}"
             );
             assert!(document["profile"]["dev"].get("debug").is_none());
         }
+    }
+
+    /// The floor is a Rust dylib and an rlib that depends on the base and
+    /// each crate of adapters, and its root loads them and each of the
+    /// runner's dependencies but the program's, and exports the macro a
+    /// piece registers with (D1149).
+    #[test]
+    fn the_floor_links_every_member_and_dependency_but_the_programs() {
+        let floor = Member::Floor {
+            roots: vec!["iced".to_owned()],
+        };
+        let runner = RUNNER_MANIFEST
+            .parse::<DocumentMut>()
+            .expect("the runner's manifest parses");
+        // `alpha` stands for the program's crate.
+        let without = BTreeSet::from(["alpha".to_owned()]);
+        let manifest = floor
+            .manifest(&runner, &without)
+            .expect("the floor's manifest renders");
+        let manifest = std::str::from_utf8(&manifest)
+            .expect("the manifest is UTF-8")
+            .parse::<DocumentMut>()
+            .expect("the floor's manifest parses");
+        let types = manifest["lib"]["crate-type"]
+            .as_array()
+            .expect("the floor names its crate types")
+            .iter()
+            .filter_map(|kind| kind.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(types, ["dylib", "rlib"]);
+        let dependencies = manifest["dependencies"]
+            .as_table_like()
+            .expect("the floor has dependencies");
+        let adapters = Member::Adapters {
+            root: "iced".to_owned(),
+        };
+        for key in [BASE_KEY, adapters.key().as_str(), "beta", "iced"] {
+            assert!(dependencies.contains_key(key), "{manifest}");
+        }
+        assert!(!dependencies.contains_key("alpha"), "{manifest}");
+        let members = [
+            Member::Base {
+                library: "app".to_owned(),
+            },
+            adapters,
+            floor,
+        ];
+        let root = String::from_utf8(floor_root(&runner, &members, &without))
+            .expect("the floor's root is UTF-8");
+        for key in [
+            BASE_KEY,
+            "rawr_generated_runner_adapters_iced",
+            "beta",
+            "iced",
+        ] {
+            assert!(
+                root.contains(&format!("extern crate {key} as _;")),
+                "{root}"
+            );
+        }
+        assert!(!root.contains("alpha"), "{root}");
+        assert!(!root.contains("rawr_generated_runner_floor"), "{root}");
+        assert!(root.contains("macro_rules! register_piece"), "{root}");
+        assert!(root.contains(&format!("fn {REGISTER}()")), "{root}");
     }
 
     /// A runner whose binary declares the proxies names its crate as the

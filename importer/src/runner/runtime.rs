@@ -695,11 +695,22 @@ impl Series {
 
 /// The project's compiler, as its `cargo build` finds it.
 #[derive(Clone)]
-struct Toolchain {
+pub(crate) struct Toolchain {
     /// `rustc -vV`: its release, commit, host target and LLVM.
     version: String,
     rustc: PathBuf,
     cargo: PathBuf,
+    /// Its sysroot, which holds std's dylib.
+    sysroot: PathBuf,
+}
+
+/// The compiler the project's `cargo build` selects in `context`. `None`
+/// when the project's compiler was not recorded.
+pub(crate) fn project_toolchain(
+    compilers: &mut Compilers,
+    context: &crate::context::Context,
+) -> Result<Option<Toolchain>, node::Error> {
+    Toolchain::for_context(compilers, context)
 }
 
 /// The compiler the project's own Cargo build selects, including rustup's
@@ -761,6 +772,21 @@ impl Compilers {
 }
 
 impl Toolchain {
+    /// `rustc -vV`.
+    pub(crate) fn version(&self) -> &str {
+        &self.version
+    }
+
+    /// The `rustc` it runs.
+    pub(crate) fn rustc(&self) -> &Path {
+        &self.rustc
+    }
+
+    /// The directory of std's libraries for `target`, its dylib among them.
+    pub(crate) fn std_libraries(&self, target: &str) -> PathBuf {
+        self.sysroot.join("lib/rustlib").join(target).join("lib")
+    }
+
     fn for_context(
         compilers: &mut Compilers,
         context: &crate::context::Context,
@@ -830,6 +856,7 @@ impl Toolchain {
             version,
             rustc,
             cargo,
+            sysroot,
         })
     }
 }
