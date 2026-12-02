@@ -513,6 +513,11 @@ struct Parser<'a> {
     /// `fn`), by their span, and the locals declared with one, by their
     /// declaration (T179).
     shared_call_fns: BTreeSet<Span>,
+    /// The `&mut` borrows of a temporary (`&mut Frame { count: 0 }`), by
+    /// their span: a call's `&mut` argument that is no place, which the
+    /// callee changes and nothing stores back, as the temporary drops at
+    /// the statement's end.
+    mutable_temporaries: BTreeSet<Span>,
     /// Calls and field reads whose value is a boxed `FnMut` or `FnOnce`,
     /// which a call borrows `&mut` through the box, by their span, and the
     /// locals declared with one, by their declaration (T188).
@@ -1233,6 +1238,7 @@ impl<'a> Parser<'a> {
             once_closures: BTreeMap::new(),
             copied_state: BTreeMap::new(),
             shared_call_fns: BTreeSet::new(),
+            mutable_temporaries: BTreeSet::new(),
             mutable_call_fns: BTreeSet::new(),
             written_fn_traits: BTreeMap::new(),
             closure_count: 0,

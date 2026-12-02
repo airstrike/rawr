@@ -17258,3 +17258,38 @@ println!(\"{:?} {:?}\", go(&App), fresh(D));
 ";
     assert_eq!(printed(source), "4 4\n");
 }
+
+/// `&mut` of a temporary, as `draw(&root, &mut Frame { count: 0 })`, is
+/// a borrow of a value that lives to the end of the statement, as rustc
+/// has it: the call changes it, through a first `&mut` parameter, a later
+/// one, a method's and a trait's, and what the call gives back of it is
+/// the changed value.
+#[test]
+fn language_a_mut_borrow_of_a_temporary_lives_to_the_statements_end() {
+    let value = run(r#"
+        struct Frame { count: i64 }
+        struct Root { size: i64 }
+        trait Draw { fn draw_into(&self, frame: &mut Frame) -> i64; }
+        impl Draw for Root {
+            fn draw_into(&self, frame: &mut Frame) -> i64 { frame.count += self.size; frame.count }
+        }
+        impl Root {
+            fn paint(&self, frame: &mut Frame) -> i64 { frame.count += 2; frame.count }
+        }
+        fn draw(root: &Root, frame: &mut Frame) -> i64 { frame.count += root.size; frame.count }
+        fn first(frame: &mut Frame, by: i64) -> i64 { frame.count += by; frame.count }
+        fn finish(frame: &mut Frame) -> Frame { Frame { count: frame.count * 10 } }
+        fn traced<D: Draw>(item: &D) -> i64 { item.draw_into(&mut Frame { count: 1 }) }
+        pub fn run() -> i64 {
+            let root = Root { size: 3 };
+            let a = draw(&root, &mut Frame { count: 0 });
+            let b = first(&mut Frame { count: 4 }, 5);
+            let c = root.paint(&mut Frame { count: 7 });
+            let d = traced(&root);
+            let e = finish(&mut Frame { count: 6 }).count;
+            a * 10000 + b * 1000 + c * 100 + d * 10 + e
+        }
+        run()
+    "#);
+    assert_eq!(value, 3 * 10000 + 9 * 1000 + 9 * 100 + 4 * 10 + 60);
+}

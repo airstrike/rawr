@@ -572,14 +572,16 @@ impl<'a> Parser<'a> {
                 place.lvalue = self.mutable_receiver_place(&place);
             }
             let place = &place;
-            // `twice(&mut |x| v.push(x))`: the closure is a temporary the
-            // callee calls where it is; nothing is stored back.
+            // `twice(&mut |x| v.push(x))` or `draw(&mut Frame { count: 0
+            // })`: a temporary the callee changes where it is, or calls;
+            // nothing is stored back.
             if place.lvalue.is_none()
                 && let Ty::Reference {
                     mutable: true,
                     target,
                 } = self.inference.resolve(&place.ty)
-                && matches!(self.inference.resolve(&target), Ty::FnItem { .. })
+                && (matches!(self.inference.resolve(&target), Ty::FnItem { .. })
+                    || self.mutable_temporaries.contains(&place.span))
             {
                 places.push(place.clone());
                 continue;

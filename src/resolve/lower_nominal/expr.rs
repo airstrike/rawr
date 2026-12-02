@@ -430,11 +430,22 @@ impl<'a> Parser<'a> {
                     // So is a crate's value, as `&mut shell::Bus::new()`
                     // fills iced's `update(.., shell: &mut Bus<_>)`: native
                     // code changes it where it is, and it drops at the
-                    // statement's end, as Rust drops the temporary.
-                    let host = matches!(self.inference.resolve(&operand.ty), Ty::Host { .. });
-                    if !host && !matches!(self.inference.resolve(&operand.ty), Ty::FnItem { .. }) {
-                        return Err(self.unsupported("`&mut` of a value that is not a place"));
+                    // statement's end, as Rust drops the temporary. So is
+                    // any other value (`draw(&root, &mut Frame { count: 0
+                    // })`): the callee changes it, and nothing is stored
+                    // back. One whose type has drop glue would drop as it was
+                    // before the call.
+                    let ty = self.inference.resolve(&operand.ty);
+                    let host = matches!(ty, Ty::Host { .. });
+                    if !host
+                        && !matches!(ty, Ty::FnItem { .. })
+                        && self.needs_drop(&ty, operand.span)?
+                    {
+                        return Err(
+                            self.unsupported("`&mut` of a temporary whose type has drop glue")
+                        );
                     }
+                    self.mutable_temporaries.insert(whole);
                     self.borrow_temporary_mut(&operand, whole);
                     if host {
                         self.hold_temporary(&mut operand)?;
