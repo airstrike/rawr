@@ -1017,7 +1017,7 @@ fn session(
                 // after adoption where an intervening native event could disappear.
                 let next_native_baseline = adapter.native_baseline();
                 // A hot commit swaps; a new runner restarts the program.
-                let swapped = matches!(
+                let mut swapped = matches!(
                     preparation,
                     rawr_import::process::hot::Preparation::Prepared(_)
                 );
@@ -1043,7 +1043,7 @@ fn session(
                     // builds from this preparation while the program keeps
                     // running (#1761, #1810); a build that fails leaves it
                     // running.
-                    rawr_import::process::hot::Preparation::Miss(miss) => {
+                    rawr_import::process::hot::Preparation::Miss(miss) => 'miss: {
                         let reason = if marked {
                             Some(manifests.restart_line(&next_manifests))
                         } else if announced.as_ref() != Some(&next_manifests) {
@@ -1054,6 +1054,33 @@ fn session(
                         } else {
                             None
                         };
+                        let (request, snapshot) = miss.into_parts();
+                        let record = request.kept().ok();
+                        let generated = request.generate();
+                        // A running `main` whose save needs only adapters
+                        // its build lacks grows a piece into its runner
+                        // and takes the save in place (D1149).
+                        let generated = match generated {
+                            Ok(generated) if admits => {
+                                match grow(&mut lane, generated, &snapshot, &observation, &project)
+                                {
+                                    Ok(grown) => {
+                                        swapped = true;
+                                        // The next cold start builds them
+                                        // into its floor.
+                                        if let Some(record) = &record {
+                                            crate::runner_demand::store(&project, record, &demand);
+                                            kept.run_on(record);
+                                        }
+                                        break 'miss grown
+                                            .map(|_| crate::native::Watched::Installed)
+                                            .map_err(|error| framework(error, source.clone()));
+                                    }
+                                    Err(generated) => Ok(*generated),
+                                }
+                            }
+                            generated => generated,
+                        };
                         if let Some(reason) = &reason {
                             rawr_import::process::say(format_args!(
                                 "rawr: {reason}; restarting the program"
@@ -1061,15 +1088,12 @@ fn session(
                             rawr_cli::events::restarting(reason);
                             announced = Some(next_manifests.clone());
                         }
-                        let (request, snapshot) = miss.into_parts();
-                        let record = request.kept().ok();
                         let mut report = |task, error: &dyn std::fmt::Display, again: bool| {
                             stale |= again;
                             crate::report::failure(task, error, Some(source.clone()))
                         };
                         let walks = rawr_import::progress::read_set_walks();
-                        let built = request
-                            .generate()
+                        let built = generated
                             .map_err(|error| report(Task::Build, &error, restarts.again(&error)))
                             .and_then(|generated| {
                                 lane.build(generated).map_err(|error| {
@@ -1246,6 +1270,53 @@ fn session(
         }
         ran => Ok(ran?),
     }
+}
+
+/// Grow the running runner to `generated`, the build a save prepared, with
+/// a piece built under the project's `target/rawr/pieces` (D1149), and
+/// compile and commit the save against it. The build comes back when no
+/// piece holds it, or the piece doesn't build or load, for a new runner to
+/// build from, and `RAWR_VERBOSE` says why.
+fn grow<B: rawr_import::surface::Runner>(
+    lane: &mut crate::native::Lane<B>,
+    generated: rawr_import::runner::Manifest<rawr_import::runner::Generated, B>,
+    snapshot: &rawr_import::supervisor::snapshot::Bytes,
+    observation: &[u8],
+    project: &Path,
+) -> Result<
+    Result<rawr_import::supervisor::GenerationKey, crate::native::Error>,
+    Box<rawr_import::runner::Manifest<rawr_import::runner::Generated, B>>,
+> {
+    let began = Instant::now();
+    let Some(outputs) = rawr_import::location::outputs_here(project)
+        .first()
+        .cloned()
+    else {
+        return Err(Box::new(generated));
+    };
+    let grown = lane
+        .grow(&generated, &outputs.join("rawr").join("pieces"))
+        .and_then(|()| lane.begin_compile());
+    let started = match grown {
+        Ok(Some(started)) => started,
+        Ok(None) => return Err(Box::new(generated)),
+        Err(error) => {
+            if rawr_cli::cells::verbose() {
+                rawr_import::process::say(format_args!("rawr: no piece grows the runner: {error}"));
+            }
+            return Err(Box::new(generated));
+        }
+    };
+    if rawr_cli::cells::verbose() {
+        rawr_import::process::say(format_args!(
+            "rawr: a piece grew the runner in {:.1} s",
+            began.elapsed().as_secs_f64()
+        ));
+    }
+    Ok(lane
+        .prepare_grown_compile(started, generated, snapshot.clone(), observation)
+        .and_then(|prepared| lane.revalidate_compile(prepared))
+        .and_then(|prepared| lane.commit_compile(prepared)))
 }
 
 /// Whether the program is a marked `main`, which keeps running across a

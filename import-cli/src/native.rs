@@ -478,6 +478,33 @@ impl<B> Lane<B> {
         self.slot.cancel_compile(started).map_err(Error::Process)
     }
 
+    /// Grow the running runner to `next` with a piece built under
+    /// `directory` (D1149), in place of a new runner.
+    pub(crate) fn grow(
+        &mut self,
+        next: &rawr_import::runner::Manifest<rawr_import::runner::Generated, B>,
+        directory: &Path,
+    ) -> Result<(), Error> {
+        self.slot.grow(next, directory).map_err(Error::Process)
+    }
+
+    /// Compile a save against the build [`Self::grow`] grew the running
+    /// runner to.
+    pub(crate) fn prepare_grown_compile(
+        &mut self,
+        started: rawr_import::process::hot::Started,
+        manifest: rawr_import::runner::Manifest<rawr_import::runner::Generated, B>,
+        snapshot: rawr_import::supervisor::snapshot::Bytes,
+        observation: &[u8],
+    ) -> Result<rawr_import::process::hot::Prepared<B>, Error>
+    where
+        B: rawr_import::surface::Runner,
+    {
+        self.slot
+            .prepare_grown_compile(started, manifest, snapshot, Some(observation))
+            .map_err(Error::Process)
+    }
+
     pub(crate) fn prepare_started_compile(
         &mut self,
         started: Option<rawr_import::process::hot::Started>,

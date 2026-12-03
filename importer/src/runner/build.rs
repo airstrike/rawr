@@ -6,7 +6,7 @@ use std::process::Command;
 
 mod cached;
 mod call_site;
-mod floor;
+pub(crate) mod floor;
 
 pub(crate) use cached::EXECUTION_SCHEMA;
 
@@ -19,6 +19,17 @@ impl<B> super::Manifest<super::Generated, B> {
         live: &super::Manifest<super::Built, B>,
     ) -> Result<crate::node::read_set::Prepared, crate::node::Error> {
         cached::replay_hot(self, live)
+    }
+
+    /// [`Self::replay_hot`] for a build a grown piece serves (D1149): the
+    /// runner that runs it is the live one, which no runner node of this
+    /// build's inputs records, so its read set is the live runner's with
+    /// this build's overlay.
+    pub(crate) fn replay_grown(
+        &mut self,
+        live: &super::Manifest<super::Built, B>,
+    ) -> Result<crate::node::read_set::Prepared, crate::node::Error> {
+        cached::replay_grown(self, live)
     }
 
     /// Reuse a complete local or shared artifact, or build one on the run

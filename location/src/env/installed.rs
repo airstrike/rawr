@@ -171,6 +171,21 @@ impl Installed {
         })
     }
 
+    /// Whether the set holds the package whose Cargo package id is `id`:
+    /// `<source>#<name>@<version>`, `<source>#<version>` for a package
+    /// named as its source's last segment, or Cargo's older
+    /// `<name> <version> (<source>)`. A git package's id names its source
+    /// without the commit its lock pins.
+    #[must_use]
+    pub fn holds(&self, id: &str) -> bool {
+        let Some((source, name, version)) = id_parts(id) else {
+            return false;
+        };
+        self.package(name, version).is_some_and(|package| {
+            *package.version == *version && package.source.starts_with(source)
+        })
+    }
+
     /// The set as a Cargo lock that seeds a project with none, without the
     /// packages whose `rust-version` `toolchain` doesn't meet: Cargo would
     /// prefer them over the versions it can build.
@@ -258,6 +273,22 @@ impl Installed {
         }
         text
     }
+}
+
+/// The source, name and version a Cargo package id names.
+fn id_parts(id: &str) -> Option<(&str, &str, &str)> {
+    if let Some((source, rest)) = id.rsplit_once('#') {
+        let (name, version) = rest.split_once('@').or_else(|| {
+            let path = source.split(['?', '#']).next()?;
+            let name = path.trim_end_matches('/').rsplit('/').next()?;
+            Some((name, rest))
+        })?;
+        return Some((source, name, version));
+    }
+    let (name, rest) = id.split_once(' ')?;
+    let (version, source) = rest.split_once(' ')?;
+    let source = source.strip_prefix('(')?.strip_suffix(')')?;
+    Some((source, name, version))
 }
 
 impl Env {
@@ -445,6 +476,25 @@ mod tests {
         assert_eq!(range("0.4.1"), "0.4");
         assert_eq!(range("0.0.7"), "0.0.7");
         assert_eq!(range("2.0.0-rc.1"), "2");
+    }
+
+    /// A package id names an installed package by its source, name and
+    /// exact version, in each of Cargo's spellings.
+    #[test]
+    fn a_package_id_names_an_installed_package() {
+        let git = "git+https://github.com/example/tool?branch=main";
+        let text = format!(
+            "{}\n[[package]]\nname = \"tool\"\nversion = \"0.2.0\"\nsource = \"{git}#0abc\"\n",
+            lock(&[("itoa", "1.0.18")])
+        );
+        let installed = Installed::parse(&text);
+        assert!(installed.holds(&format!("{REGISTRY}#itoa@1.0.18")));
+        assert!(installed.holds(&format!("itoa 1.0.18 ({REGISTRY})")));
+        assert!(installed.holds(&format!("{git}#0.2.0")));
+        assert!(installed.holds(&format!("{git}#tool@0.2.0")));
+        assert!(!installed.holds(&format!("{REGISTRY}#itoa@1.0.17")));
+        assert!(!installed.holds("sparse+https://index.crates.io/#itoa@1.0.18"));
+        assert!(!installed.holds("path+file:///work/itoa#1.0.18"));
     }
 
     #[test]

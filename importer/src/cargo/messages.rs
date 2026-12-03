@@ -36,6 +36,8 @@ pub(crate) struct Message<'a> {
     #[serde(borrow, default)]
     linked_libs: Vec<Cow<'a, str>>,
     #[serde(borrow, default)]
+    linked_paths: Vec<Cow<'a, str>>,
+    #[serde(borrow, default)]
     cfgs: Option<Vec<Cow<'a, str>>>,
     #[serde(borrow, default)]
     env: Option<Vec<(Cow<'a, str>, Cow<'a, str>)>>,
@@ -59,6 +61,8 @@ struct Profile<'a> {
 struct Target<'a> {
     #[serde(borrow, default)]
     kind: Vec<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    name: Cow<'a, str>,
 }
 
 impl<'a> Messages<'a> {
@@ -131,6 +135,18 @@ impl Message<'_> {
             .map(Cow::as_ref)
             .chain(self.executable())
             .chain(self.out_dir())
+    }
+
+    /// The name of the message's target, its crate's as rustc names it
+    /// with `-` taken as `_`.
+    pub(crate) fn target_name(&self) -> Option<String> {
+        Some(self.target.as_ref()?.name.replace('-', "_"))
+    }
+
+    /// The directories a build script adds to the link search, as
+    /// `native=/path`.
+    pub(crate) fn linked_paths(&self) -> impl Iterator<Item = &str> {
+        self.linked_paths.iter().map(Cow::as_ref)
     }
 
     /// The libraries a build script links, as `static=name`.

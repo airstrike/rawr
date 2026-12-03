@@ -57,13 +57,32 @@ fn record_in(
     if registry.is_registered(&registration).unwrap_or(false) {
         return registration;
     }
+    // Registered before its wheels' fields are recorded, so a retirement
+    // that runs meanwhile keeps them.
+    let Ok(replaced) = registry.register(&registration) else {
+        return registration;
+    };
     let mut recorded = true;
     for (id, package) in &wheels {
         let fields = fields(id, keys.as_ref(), graph, *package);
         recorded &= env::Wheel::new(home, id).record(&fields).is_ok();
     }
-    if recorded {
-        drop(registry.register(&registration));
+    if !recorded {
+        // Registered with no keys, so a later start records them again.
+        let incomplete = env::Registration::new(
+            directory,
+            wheels
+                .iter()
+                .map(|(id, package)| (id, graph.package(*package).id.as_str())),
+            "",
+            local,
+        );
+        drop(registry.register(&incomplete));
+    }
+    // The wheels only the replaced registration held are superseded now
+    // (D986.1, D1153.6).
+    if let Some(replaced) = replaced {
+        let _retired = registry.retire_replaced(&replaced, &registration);
     }
     registration
 }
@@ -192,6 +211,43 @@ mod tests {
             fs::canonicalize(root.join("shared")).unwrap().display()
         );
         (root, shared)
+    }
+
+    /// An edit of a path package gives it another wheel: the project's
+    /// registration is rewritten, and the wheel it no longer reaches goes
+    /// with its cells, as no other project reaches it.
+    #[test]
+    fn a_rewritten_registration_retires_the_superseded_wheel_and_its_cells() {
+        let (root, shared) = scratch("rewrite");
+        let home = root.join("home");
+        let app = project(&root, "app", "");
+        let before = recorded(&home, &app, &shared);
+        let id = env::Id::new(&before[0]).unwrap();
+        let cells = env::Wheel::new(&home, &id).fields().unwrap().entries(&home);
+        for entry in &cells {
+            let path = entry.path();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            if path.extension().is_some() {
+                fs::write(path, b"cell").unwrap();
+            } else {
+                fs::create_dir_all(path).unwrap();
+            }
+        }
+        fs::write(root.join("shared/src/lib.rs"), "pub fn two() -> u8 { 2 }\n").unwrap();
+        let after = recorded(&home, &app, &shared);
+        assert_eq!(after.len(), 1);
+        assert_ne!(after, before);
+        let wheels = fs::read_dir(home.join("wheels"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with('.'))
+            .collect::<Vec<_>>();
+        assert_eq!(wheels, after);
+        // Its edges and calls went; its table is the new wheel's too.
+        let left = cells.iter().filter(|entry| entry.path().exists());
+        assert_eq!(left.count(), 2, "{cells:#?}");
+        drop(fs::remove_dir_all(&root));
     }
 
     /// A project in a local env registers the wheels it reached in the

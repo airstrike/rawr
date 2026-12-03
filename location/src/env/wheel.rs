@@ -27,7 +27,7 @@ pub struct Fields {
 }
 
 /// The directory under Rawr's home that holds the wheels.
-const WHEELS: &str = "wheels";
+pub(super) const WHEELS: &str = "wheels";
 /// A wheel's fields file.
 const FILE: &str = "fields";
 /// The file whose lock guards a change to [`FILE`].
@@ -103,6 +103,19 @@ impl Fields {
 }
 
 impl Wheel {
+    /// The wheel's guard, locked for its retirement: `None` when another
+    /// process holds it or the wheel is gone. Never waits.
+    pub(super) fn try_hold(&self) -> Option<fs::File> {
+        let guard = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.directory.join(GUARD))
+            .ok()?;
+        guard.try_lock().ok()?;
+        Some(guard)
+    }
+
     /// The wheel `id` in Rawr's home `home`.
     #[must_use]
     pub fn new(home: &Path, id: &Id) -> Self {
@@ -135,17 +148,24 @@ impl Wheel {
             return Ok(false);
         }
         let directory = &self.directory;
-        fs::create_dir_all(directory).map_err(|error| Error::io("create", directory, error))?;
         let guard_path = directory.join(GUARD);
-        let guard = fs::File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&guard_path)
-            .map_err(|error| Error::io("open", &guard_path, error))?;
-        guard
-            .lock()
-            .map_err(|error| Error::io("lock", &guard_path, error))?;
+        // A retirement removes the wheel's directory under its guard, so a
+        // guard locked after its file went guards nothing: open it again.
+        let _guard = loop {
+            fs::create_dir_all(directory).map_err(|error| Error::io("create", directory, error))?;
+            let guard = fs::File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&guard_path)
+                .map_err(|error| Error::io("open", &guard_path, error))?;
+            guard
+                .lock()
+                .map_err(|error| Error::io("lock", &guard_path, error))?;
+            if guard_path.exists() {
+                break guard;
+            }
+        };
         // Another writer may have recorded fields since they were read.
         let mut kept = self.fields()?;
         if kept.covers(fields) {

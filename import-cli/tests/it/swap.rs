@@ -356,3 +356,61 @@ fn a_program_hears_what_each_save_did_and_why_it_restarted() {
         "{stdout}"
     );
 }
+
+const GROWN_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/marked-ticker-grown"
+);
+
+/// A save whose new call into a registry crate the running build has no
+/// adapter for grows a piece into the running runner (D1149): the native
+/// loop keeps its process and its count, and its next call runs the new
+/// code through the piece's adapter, where the save rebuilt the runner and
+/// restarted the program.
+#[test]
+fn a_save_that_needs_an_adapter_the_build_lacks_grows_a_piece_in_place() {
+    let root = crate::support::fresh("marked-ticker-grown");
+    copy(Path::new(GROWN_FIXTURE), &root);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("TICKER_STOP", root.join("stop")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    let tick = |line: &str| line.split_once(' ')?.0.parse::<i64>().ok();
+    let pid = run.until(|line| line.starts_with("pid "));
+    run.until(|line| line.contains(" at ") && tick(line).is_some_and(|tick| tick >= 3));
+
+    edit(
+        &main,
+        "format!(\"{tick} at {}\", version.patch)",
+        "format!(\"{tick} at {} minor {}\", version.patch, \
+         semver::Version::parse(\"1.2.3\").map(|parsed| parsed.minor).unwrap_or(0))",
+    );
+    let grown = run.until(|line| line.ends_with(" minor 2"));
+    let seen = run.seen.join("\n");
+    assert!(tick(&grown).is_some_and(|tick| tick > 3), "{seen}");
+    assert!(seen.contains("a piece grew the runner"), "{seen}");
+    assert!(!seen.contains("restarting"), "{seen}");
+    assert_eq!(
+        run.seen
+            .iter()
+            .filter(|line| line.starts_with("pid "))
+            .count(),
+        1,
+        "{seen}"
+    );
+    assert!(run.seen.contains(&pid));
+
+    // The save after compiles against the grown build, in place too.
+    edit(&main, "minor {}", "minor again {}");
+    run.until(|line| line.ends_with(" minor again 2"));
+    let seen = run.seen.join("\n");
+    assert!(!seen.contains("restarting"), "{seen}");
+
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+}

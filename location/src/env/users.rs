@@ -11,6 +11,7 @@ use super::{Error, Id};
 /// wide, so a project in a local env registers here too.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Registry {
+    pub(super) home: PathBuf,
     directory: PathBuf,
 }
 
@@ -71,7 +72,7 @@ impl Registration {
 
     /// The registration `text` holds: `None` when it is of another format
     /// or names no project.
-    fn parse(text: &str) -> Option<Self> {
+    pub(super) fn parse(text: &str) -> Option<Self> {
         let mut lines = text.lines().filter(|line| !line.starts_with('#'));
         if lines.next() != Some(format!("version\t{FORMAT}").as_str()) {
             return None;
@@ -134,6 +135,7 @@ impl Registry {
     #[must_use]
     pub fn new(home: &Path) -> Self {
         Self {
+            home: home.to_path_buf(),
             directory: super::locality::global_directory(home).join(USERS),
         }
     }

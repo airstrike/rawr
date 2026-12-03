@@ -267,6 +267,57 @@ impl<B> Slot<B> {
         Ok(outcome)
     }
 
+    /// Grow the current runner to `next` with a piece built under
+    /// `directory` (D1149).
+    pub fn grow(
+        &mut self,
+        next: &crate::runner::Manifest<crate::runner::Generated, B>,
+        directory: &std::path::Path,
+    ) -> Result<(), crate::process::RunnerError> {
+        let result = self
+            .current
+            .as_mut()
+            .ok_or(crate::process::RunnerError::NoCurrent)?
+            .grow(next, directory);
+        if result
+            .as_ref()
+            .is_err_and(crate::process::RunnerError::is_owner_lost)
+        {
+            drop(self.current.take());
+        }
+        // The running runner answers the miss itself now.
+        if result.is_ok() {
+            self.newest_miss = None;
+        }
+        result
+    }
+
+    /// Compile a save against the build [`Self::grow`] grew the current
+    /// runner to.
+    pub fn prepare_grown_compile(
+        &mut self,
+        started: crate::process::hot::Started,
+        manifest: crate::runner::Manifest<crate::runner::Generated, B>,
+        snapshot: super::snapshot::Bytes,
+        observation: Option<&[u8]>,
+    ) -> Result<crate::process::hot::Prepared<B>, crate::process::RunnerError>
+    where
+        B: crate::surface::Runner,
+    {
+        let result = self
+            .current
+            .as_mut()
+            .ok_or(crate::process::RunnerError::NoCurrent)?
+            .prepare_grown_compile(started, manifest, snapshot, observation);
+        if result
+            .as_ref()
+            .is_err_and(crate::process::RunnerError::is_owner_lost)
+        {
+            drop(self.current.take());
+        }
+        result
+    }
+
     /// Commit one externally admitted same-process preparation.
     pub fn commit_compile(
         &mut self,

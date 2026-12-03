@@ -195,6 +195,26 @@ pub(super) fn replay_hot<B>(
     Ok(prepared)
 }
 
+/// The read set of a build a grown piece serves: its profile's and its
+/// own overlay's. No runner node holds its inputs: the live runner runs it,
+/// and that runner's bundle stays pinned by the live manifest, whose chain
+/// the build takes for the saves after it.
+pub(super) fn replay_grown<B>(
+    manifest: &mut super::super::Manifest<super::super::Generated, B>,
+    live: &super::super::Manifest<super::super::Built, B>,
+) -> Result<node::read_set::Prepared, node::Error> {
+    let chain = manifest
+        .profile
+        .node_chain()
+        .cloned()
+        .ok_or(node::Error::State(
+            "hot runner request has no current shared profile evidence",
+        ))?;
+    let prepared = prepare_union(&chain, manifest.overlay.as_ref())?;
+    manifest.chain = live.chain.clone();
+    Ok(prepared)
+}
+
 fn retain_runner(
     parent: &node::Chain,
     product: &node::Validated<Product>,

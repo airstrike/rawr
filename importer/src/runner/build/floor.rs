@@ -31,6 +31,10 @@ const DOMAIN: &[u8] = b"rawr.floor/v1";
 /// The file beside the runner that holds its floor's digest, which
 /// `rawr::piece::DIGEST_FILE` reads.
 pub(crate) const DIGEST_FILE: &str = "rawr-floor.digest";
+/// The file beside the runner that holds what a piece builds against
+/// (`crate::runner::piece`): the compiler, the floor's flags, each unit
+/// the floor linked and the link search its build scripts added.
+pub(crate) const UNITS_FILE: &str = "rawr-floor.units";
 /// The environment variables that give Cargo its flags before any config.
 const RUSTFLAGS: &str = "RUSTFLAGS";
 const ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
@@ -168,7 +172,65 @@ impl Floor {
             path: file.clone(),
             source,
         })?;
+        crate::store::bundle::freeze_file(&file)?;
+        let file = destination.join(UNITS_FILE);
+        fs::write(&file, self.units(messages, &copy)).map_err(|source| node::Error::Io {
+            operation: "write the runner's floor units",
+            path: file.clone(),
+            source,
+        })?;
         crate::store::bundle::freeze_file(&file)
+    }
+
+    /// What a piece built against the floor at `floor` names, one line to
+    /// each, its fields split by tabs (D1155.2): `rustc`, each of the
+    /// floor's flags, `floor`, each unit the floor linked as `extern`
+    /// with its package, crate and metadata file, and each directory of
+    /// the link search. A piece names these exact files and starts no
+    /// Cargo resolution of its own.
+    fn units(&self, messages: &crate::cargo::messages::Messages<'_>, floor: &Path) -> String {
+        let mut lines = vec![
+            format!("rustc\t{}", self.rustc.display()),
+            format!("floor\t{}", floor.display()),
+        ];
+        lines.extend(self.flags.iter().map(|flag| format!("flag\t{flag}")));
+        let mut searched = std::collections::BTreeSet::new();
+        for message in messages.iter() {
+            for linked in message.linked_paths() {
+                searched.insert(linked.to_owned());
+            }
+            let package = message.package_id().map(package_name);
+            let library = message
+                .target_kind()
+                .is_some_and(|kind| matches!(kind, "lib" | "rlib" | "dylib" | "proc-macro"));
+            if message.reason() != Some("compiler-artifact")
+                || !library
+                || matches!(package, Some(RUNNER | PACKAGE) | None)
+            {
+                continue;
+            }
+            let paths = message.paths().collect::<Vec<_>>();
+            let file = paths
+                .iter()
+                .find(|path| path.ends_with(".rmeta"))
+                .or_else(|| paths.iter().find(|path| path.ends_with(".rlib")))
+                .or_else(|| paths.first());
+            let (Some(package), Some(name), Some(file)) = (package, message.target_name(), file)
+            else {
+                continue;
+            };
+            if let Some(directory) = Path::new(file).parent() {
+                searched.insert(format!("dependency={}", directory.display()));
+            }
+            lines.push(format!("extern\t{package}\t{name}\t{file}"));
+        }
+        lines.extend(
+            searched
+                .into_iter()
+                .map(|search| format!("search\t{search}")),
+        );
+        lines.push(String::new());
+        lines.join("\n")
     }
 
     /// The digest of the floor whose own digest is `floor` (D1149.3): of the

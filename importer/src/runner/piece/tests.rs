@@ -1,0 +1,121 @@
+//! What a piece holds of a new build, and when it holds none.
+
+use super::{adapter_module, Changed, Error, Units};
+use crate::runner::manifest::File;
+
+fn file(path: &str, text: &str) -> File {
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes()).into();
+    File::new(path, text.as_bytes().into(), digest)
+}
+
+const SURFACE: &str = "pub(super) static COMPILED_SURFACE: [u8; 32] = [1; 32];\n\
+                       pub(super) static PROFILE_FINGERPRINT: [u8; 32] = [2; 32];\n";
+const TABLES: &str = "static ADAPTER_MODULES: &[&[Adapter]] = &[\n    \
+     ::rawr_generated_runner_adapters_semver::__rawr_adapters::rawr_adapters_semver_3::ADAPTERS,\n    \
+     ::rawr_generated_runner_adapters_semver::__rawr_adapters::rawr_adapters_semver_4::ADAPTERS,\n];\n";
+
+fn running() -> Vec<File> {
+    vec![
+        file("src/rawr_surface.rs", SURFACE),
+        file("src/rawr_tables.rs", TABLES),
+        file("src/rawr_runner.rs", "fn main() {}\n"),
+        file("src/imported_bindings.bin", "old"),
+        file("rawr-crates/adapters-semver/Cargo.toml", "[package]\nname = \"rawr-generated-runner-adapters-semver\"\n\n[dependencies]\nsemver = { version = \"1\" }\n"),
+        file("rawr-crates/adapters-semver/src/rawr_adapters_semver_3.rs", "old 3"),
+        file("rawr-crates/adapters-semver/src/rawr_adapters_semver_4.rs", "same 4"),
+        file("rawr-crates/adapters-semver/src/rawr_applications.rs", ""),
+    ]
+}
+
+/// A build whose adapter modules, tables, bindings and surface fingerprint
+/// changed grows a piece of the changed modules, whose tables name them
+/// in the piece and the rest in the floor's crate.
+#[test]
+fn a_build_that_changes_adapter_modules_and_tables_grows_a_piece_of_them() {
+    let mut next = running();
+    next[0] = file(
+        "src/rawr_surface.rs",
+        &SURFACE.replace("[1; 32];", "[9; 32];"),
+    );
+    next[3] = file("src/imported_bindings.bin", "new");
+    next[5] = file(
+        "rawr-crates/adapters-semver/src/rawr_adapters_semver_3.rs",
+        "new 3",
+    );
+    let changed = Changed::between(&running(), &next).expect("a piece holds it");
+    let sources = changed
+        .sources(&next, b"carrier")
+        .expect("its sources render");
+    let source = |path: &str| {
+        let (_, bytes) = sources.iter().find(|(at, _)| at == path).expect(path);
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    let root = source("lib.rs");
+    assert!(root.contains("pub mod __rawr_piece_semver {"), "{root}");
+    assert!(root.contains("pub mod rawr_adapters_semver_3;"), "{root}");
+    assert!(!root.contains("rawr_adapters_semver_4;"), "{root}");
+    assert!(root.contains("[9; 32],"), "{root}");
+    assert!(root.contains("register_piece!(&SURFACE);"), "{root}");
+    let tables = source("rawr_tables.rs");
+    assert!(tables.contains("crate::__rawr_piece_semver::rawr_adapters_semver_3::ADAPTERS,"));
+    assert!(tables.contains("::rawr_generated_runner_adapters_semver::__rawr_adapters::rawr_adapters_semver_4::ADAPTERS,"));
+    assert_eq!(
+        source("__rawr_piece_semver/rawr_adapters_semver_3.rs"),
+        "new 3"
+    );
+    assert_eq!(source("imported_bindings.bin"), "new");
+
+    let units = Units::parse(
+        "rustc\t/r/rustc\nfloor\t/b/libfloor.dylib\nflag\t-C\nflag\tprefer-dynamic\n\
+         extern\trawr-generated-runner-adapters-semver\trawr_generated_runner_adapters_semver\t/t/a.rmeta\n\
+         extern\trawr-generated-runner-base\trawr_generated_runner_base\t/t/b.rmeta\n\
+         extern\tsemver\tsemver\t/t/s.rmeta\nsearch\tdependency=/t\n",
+    );
+    let externs = changed
+        .externs(&next, &units)
+        .expect("each crate is one unit");
+    let names = externs
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            "rawr_generated_runner_adapters_semver",
+            "rawr_generated_runner_base",
+            "semver"
+        ]
+    );
+    assert_eq!(units.flags, ["-C", "prefer-dynamic"]);
+}
+
+/// A build that changes anything else, as the runner's own module or
+/// another stamp, needs a new runner.
+#[test]
+fn a_build_that_changes_the_runner_or_its_stamps_grows_no_piece() {
+    let mut next = running();
+    next[2] = file("src/rawr_runner.rs", "fn main() { changed() }\n");
+    assert!(matches!(
+        Changed::between(&running(), &next),
+        Err(Error::Changes(path)) if &*path == "src/rawr_runner.rs"
+    ));
+    let mut next = running();
+    next[0] = file(
+        "src/rawr_surface.rs",
+        &SURFACE.replace("[2; 32];", "[3; 32];"),
+    );
+    assert!(Changed::between(&running(), &next).is_err());
+    let mut next = running();
+    next[4] = file("rawr-crates/adapters-semver/Cargo.toml", "[package]\n");
+    assert!(Changed::between(&running(), &next).is_err());
+}
+
+#[test]
+fn an_adapter_module_is_named_by_its_crates_root_and_file() {
+    assert_eq!(
+        adapter_module("rawr-crates/adapters-iced/src/rawr_adapters_iced_3.rs"),
+        Some(("iced", "rawr_adapters_iced_3.rs"))
+    );
+    assert_eq!(adapter_module("rawr-crates/adapters-iced/src/lib.rs"), None);
+    assert_eq!(adapter_module("rawr-crates/base/src/rawr_runner.rs"), None);
+}

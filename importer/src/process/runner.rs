@@ -188,6 +188,8 @@ struct Inner<B> {
     started: bool,
     observed: bool,
     hot_sequence: u64,
+    /// Whether a grown piece (D1149) serves the builds it compiles.
+    grown: bool,
 }
 
 impl Lifecycle {
@@ -512,6 +514,7 @@ impl<B> crate::runner::Manifest<crate::runner::Built, B> {
             started: false,
             observed: false,
             hot_sequence: 0,
+            grown: false,
         };
         let authentication = guarded(&mut inner, |inner| {
             crate::protocol::receive(&mut inner.stream).map_err(Error::from)
@@ -1100,7 +1103,12 @@ impl<B> Candidate<Admitted, B> {
             payload.extend_from_slice(&nonce);
             payload.extend_from_slice(request.application_semantic());
             let mut manifest = request.generate()?;
-            let mut read_set = manifest.replay_hot(inner.manifest())?;
+            // A runner a piece grew runs builds no runner node records.
+            let mut read_set = if inner.grown {
+                manifest.replay_grown(inner.manifest())?
+            } else {
+                manifest.replay_hot(inner.manifest())?
+            };
             read_set.bind_target(inner.target);
             read_set.bind_snapshot(&snapshot)?;
             read_set.pin_prepared()?;
@@ -1150,6 +1158,144 @@ impl<B> Candidate<Admitted, B> {
         }
     }
 
+    /// Grow the running runner to `next`, the build a save prepared, with a
+    /// piece built under `directory` and offered to it (D1149), in place of
+    /// a new runner: a compile of `next`
+    /// ([`Self::prepare_grown_compile`]) then compiles against the piece's
+    /// surface. A build that differs from the running one in more than a
+    /// piece holds, or a piece that doesn't build or load, says why, and a
+    /// new runner builds as before.
+    pub fn grow(
+        &mut self,
+        next: &crate::runner::Manifest<crate::runner::Generated, B>,
+        directory: &std::path::Path,
+    ) -> Result<(), Error> {
+        let inner = self.inner.as_ref().ok_or(Error::Consumed)?;
+        let running = inner.manifest();
+        let carrier = next
+            .generated
+            .carrier()
+            .map_err(|error| Error::PieceRefused(error.to_string().into()))?;
+        let piece = crate::runner::piece::grow(
+            running.artifact().executable(),
+            &running.files,
+            &next.files,
+            &carrier,
+            directory,
+        )
+        .map_err(|error| Error::PieceRefused(error.to_string().into()))?;
+        let fingerprint = self.offer_piece(&piece)?;
+        if fingerprint != *next.request.fingerprint.as_bytes() {
+            return Err(Error::PieceRefused(
+                "the piece's surface is not the build's".into(),
+            ));
+        }
+        if let Some(inner) = self.inner.as_mut() {
+            inner.grown = true;
+        }
+        Ok(())
+    }
+
+    /// Compile a save against the build `manifest`, which [`Self::grow`]
+    /// grew the running runner to, as [`Self::prepare_started_compile`]
+    /// compiles one against the running build.
+    pub fn prepare_grown_compile(
+        &mut self,
+        started: super::hot::Started,
+        mut manifest: crate::runner::Manifest<crate::runner::Generated, B>,
+        snapshot: crate::supervisor::snapshot::Bytes,
+        observation: Option<&[u8]>,
+    ) -> Result<super::hot::Prepared<B>, Error>
+    where
+        B: crate::surface::Runner,
+    {
+        let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
+        if inner.key != started.previous || inner.hot_sequence != started.sequence {
+            return Err(Error::Stale);
+        }
+        let outcome = (|| {
+            if !snapshot.matches(manifest.request.snapshot) {
+                return Err(Error::Snapshot(
+                    crate::supervisor::snapshot::Error::Mismatch,
+                ));
+            }
+            if started.live
+                && let Some(bytes) = observation
+            {
+                let identity = started.identity();
+                let payload = observation_payload(&identity, bytes)?;
+                exchange(
+                    inner,
+                    crate::protocol::Tag::HotObserve,
+                    payload,
+                    crate::protocol::Tag::HotObserved,
+                    &identity,
+                )?;
+            }
+            let next = crate::supervisor::GenerationKey::seal(
+                manifest.generated.build_request_key(),
+                manifest.request.snapshot,
+                &manifest.request.canonical,
+                manifest.revision,
+                inner.epoch,
+                &inner.manifest().native_identity(),
+            );
+            let next_route = inner.route.map(|route| route.advance(next));
+            let nonce = started.nonce;
+            let mut payload = Vec::from(next.as_bytes().as_slice());
+            payload.extend_from_slice(manifest.request.fingerprint.as_bytes());
+            if inner.manifest().profile.has_generated_projections() {
+                let route = next_route.ok_or(Error::MissingRoute)?;
+                payload.extend_from_slice(route.receipt().as_bytes());
+            } else {
+                payload.extend_from_slice(&[0; 32]);
+            }
+            payload.extend_from_slice(&nonce);
+            payload.extend_from_slice(manifest.profile.application_semantic());
+            let mut read_set = manifest.replay_grown(inner.manifest())?;
+            read_set.bind_target(inner.target);
+            read_set.bind_snapshot(&snapshot)?;
+            read_set.pin_prepared()?;
+            payload.extend_from_slice(&snapshot.into_inner());
+            let response = match work_request(
+                inner,
+                crate::protocol::Tag::Compile,
+                payload,
+                ProgressState::new(*next.as_bytes(), nonce, WorkOperation::Compile),
+            ) {
+                Ok(response) => response,
+                Err(error) => return Err(terminal_owner_loss(inner, error)),
+            };
+            if response.tag() == crate::protocol::Tag::ProfileRejected {
+                return Err(profile_rejected(response.payload()));
+            }
+            let mut expected = Vec::from(next.as_bytes().as_slice());
+            expected.extend_from_slice(&nonce);
+            if response.tag() != crate::protocol::Tag::Prepared || response.payload() != expected {
+                return Err(terminal_owner_loss(inner, Error::Stale));
+            }
+            Ok(super::hot::Prepared {
+                previous: inner.key,
+                next,
+                nonce,
+                route: next_route,
+                manifest,
+                read_set,
+            })
+        })();
+        match outcome {
+            Ok(prepared) => Ok(prepared),
+            Err(failure) if failure.is_owner_lost() => Err(failure),
+            Err(failure) => match cancel_started(inner, &started) {
+                Ok(()) => Err(failure),
+                Err(cleanup) => Err(Error::HotCleanup {
+                    failure: Box::new(failure),
+                    cleanup: Box::new(cleanup),
+                }),
+            },
+        }
+    }
+
     /// Commit one externally admitted hot preparation into the live runner.
     pub fn commit_compile(
         &mut self,
@@ -1186,6 +1332,12 @@ impl<B> Candidate<Admitted, B> {
                 }
             })
         })?;
+        // A generation of a grown build compiled against its piece's
+        // carrier, which the runner's resident compiles carry from now on
+        // (D1149).
+        if let Ok(carrier) = prepared.manifest.generated.carrier() {
+            inner.resident_carrier = crate::runner::manifest::carrier_identity(&carrier);
+        }
         inner
             .manifest_mut()
             .accept_hot(prepared.manifest, prepared.read_set);
