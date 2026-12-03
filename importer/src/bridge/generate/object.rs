@@ -129,7 +129,9 @@ fn stand_in(object: &Object) -> Result<Option<String>, request::Error> {
     }) {
         return Ok(known);
     }
-    let name = format!("__RawrObject{}", STAND_INS.with_borrow(BTreeMap::len));
+    // Named by its object's type, so another object type leaves its name
+    // as it was (`super::content_name`).
+    let name = format!("__RawrObject{}", super::content_name(dynamic.as_bytes()));
     let made = render_stand_in(object, (&methods, &supertraits), &name)?.map(|text| StandIn {
         name: name.clone(),
         text,
