@@ -1650,8 +1650,16 @@ impl Bound<'_> {
             };
             format!("{name}<{}>", types.join(", "))
         };
-        let usable =
-            |written: &str| !unnamed(written) && !raw_pointer(written) && !written.contains('\'');
+        // A function pointer's field reads as a member of the type in
+        // Rawr, as `shade: fn(f32) -> f32` does, which no demand holds.
+        let usable = |written: &str| {
+            !unnamed(written)
+                && !raw_pointer(written)
+                && !written.contains('\'')
+                && !polyglot::placed(written)
+                    .iter()
+                    .any(|(token, _)| matches!(token, Token::Ident("fn" | "extern", _)))
+        };
         match shape.form {
             Form::Struct(fields) => {
                 // A generic struct's literal, at its instance, when every
@@ -2479,7 +2487,7 @@ mod tests {
     /// binds no more.
     #[test]
     fn a_bound_type_binds_a_row_per_public_field_and_variant() {
-        let text = "pub struct Tree {\n    pub size: Size,\n    /// Its children.\n    pub children: Vec<Tree>,\n    state: u8,\n}\n\
+        let text = "pub struct Tree {\n    pub size: Size,\n    /// Its children.\n    pub children: Vec<Tree>,\n    state: u8,\n    pub shade: fn(f32) -> f32,\n}\n\
                     pub struct Pair(pub u8, u8);\n\
                     pub enum Shape { Dot, #[default] Line(u32, Size), Area { w: u32 } }\n\
                     pub struct Size<T = f32> { pub width: T, pub height: T }\n";
@@ -2507,7 +2515,13 @@ mod tests {
         ] {
             assert!(written.contains(bound), "{bound}\n{written}");
         }
-        for unbound in ["__a0.state", "__a0.1", "Shape::Area", "__a0.height"] {
+        for unbound in [
+            "__a0.state",
+            "__a0.shade",
+            "__a0.1",
+            "Shape::Area",
+            "__a0.height",
+        ] {
             assert!(!written.contains(unbound), "{unbound}\n{written}");
         }
     }
