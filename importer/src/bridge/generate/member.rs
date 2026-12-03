@@ -203,7 +203,9 @@ pub(super) fn floor_root(
          #[cfg(all(unix, not(target_arch = \"wasm32\")))]\n\
          #[doc(hidden)]\n\
          pub use __rawr_internal::piece::Registration;\n\
-         /// Emit a piece's registration of `$surface`, a `&'static Surface`.\n\
+         /// Emit a piece's registration of `$surface`, a `&'static Surface`,\n\
+         /// which runs `$setup`, the registrations the piece adds, each time\n\
+         /// it is read: each registers once, whoever runs it first.\n\
          #[macro_export]\n\
          macro_rules! register_piece {{\n    \
              ($surface:expr) => {{\n        \
@@ -211,6 +213,15 @@ pub(super) fn floor_root(
                  pub extern \"Rust\" fn {REGISTER}() -> &'static $crate::Registration<$crate::Surface> {{\n            \
                      static REGISTRATION: $crate::Registration<$crate::Surface> =\n                \
                          $crate::Registration::new(env!(\"RAWR_FLOOR_DIGEST\"), $surface);\n            \
+                     &REGISTRATION\n        \
+                 }}\n    \
+             }};\n    \
+             ($surface:expr, $setup:path) => {{\n        \
+                 #[unsafe(no_mangle)]\n        \
+                 pub extern \"Rust\" fn {REGISTER}() -> &'static $crate::Registration<$crate::Surface> {{\n            \
+                     static REGISTRATION: $crate::Registration<$crate::Surface> =\n                \
+                         $crate::Registration::new(env!(\"RAWR_FLOOR_DIGEST\"), $surface);\n            \
+                     $setup();\n            \
                      &REGISTRATION\n        \
                  }}\n    \
              }};\n\

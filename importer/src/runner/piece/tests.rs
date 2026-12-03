@@ -243,3 +243,65 @@ fn a_build_that_changes_only_the_runner_s_tests_grows_a_piece() {
         Err(Error::Changes(path)) if &*path == "src/rawr_runner.rs"
     ));
 }
+
+/// A build that registers one more native sequence grows a piece that
+/// registers it as it loads, beside the place descriptor it names, and
+/// runs none of the base's own again. The piece declares the alias the
+/// base gives a crate the descriptor names.
+#[test]
+fn a_sequence_a_build_registers_is_the_piece_s_to_register() {
+    let registered = "pub fn register_native_sequences() {\n    \
+         __rawr_internal::place::sequence::register::<NativePlace0b2c>(&[1]).expect(\"unique\");\n}\n";
+    let mut running = with_base();
+    running.push(file(
+        "rawr-crates/base/src/lib.rs",
+        "extern crate __rawr_source_iced_widget as __rawr_crate_iced_widget_8f53;\n\
+         extern crate __rawr_source_bytes as __rawr_crate_bytes_4377;\n",
+    ));
+    let at = running.len() - 2;
+    running[at] = file(
+        "rawr-crates/base/src/rawr_impls.rs",
+        &format!("{IMPLS}\n{registered}"),
+    );
+    let added = "pub struct NativePlace7f3e(::__rawr_crate_iced_widget_8f53::Id);";
+    let statement =
+        "__rawr_internal::place::sequence::register::<NativePlace7f3e>(&[2]).expect(\"unique\");";
+    let mut next = running.clone();
+    next[at] = file(
+        "rawr-crates/base/src/rawr_impls.rs",
+        &format!(
+            "{IMPLS}\n{added}\n\n{}",
+            registered.replace("}\n", &format!("    {statement}\n}}\n"))
+        ),
+    );
+    let changed = Changed::between(&running, &next).expect("a piece holds it");
+    assert_eq!(changed.base, [added]);
+    assert_eq!(changed.registrations, [statement]);
+    let sources = changed
+        .sources(&next, b"carrier")
+        .expect("its sources render");
+    let source = |path: &str| {
+        let (_, bytes) = sources.iter().find(|(at, _)| at == path).expect(path);
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    let root = source("lib.rs");
+    assert!(
+        root.contains(
+            "register_piece!(&SURFACE, crate::__rawr_piece_base::rawr_piece_registrations);"
+        ),
+        "{root}"
+    );
+    let base = source("__rawr_piece_base.rs");
+    assert!(
+        base.contains(&format!(
+            "pub fn rawr_piece_registrations() {{\n    {statement}\n}}"
+        )),
+        "{base}"
+    );
+    assert!(!base.contains("(&[1])"), "{base}");
+    assert!(
+        root.contains("extern crate __rawr_source_iced_widget as __rawr_crate_iced_widget_8f53;"),
+        "{root}"
+    );
+    assert!(!root.contains("__rawr_crate_bytes_4377"), "{root}");
+}

@@ -16,9 +16,11 @@
 //! the like by what they are, so a build that needs one more adds items to
 //! the base and leaves the rest as they were. A piece holds such new items
 //! too, beside the modules that name them: nothing in the floor can name
-//! an item the floor's base lacks. An item of the base that changed, or a
-//! new impl for a type the floor declares, which only the base may write,
-//! needs a new runner. So does any other difference, as a new dependency,
+//! an item the floor's base lacks. A statement the base's registration of
+//! native sequences gains, the piece runs as it loads: each registers once,
+//! whoever runs it first. Any other item of the base that changed, or a new
+//! impl for a type the floor declares, which only the base may write, needs
+//! a new runner. So does any other difference, as a new dependency,
 //! new proxies or another profile.
 //!
 //! A piece builds with bare rustc against the exact files the floor's
@@ -68,6 +70,11 @@ const BASE_ITEMS: [&str; 3] = [
     "base/src/rawr_impls.rs",
     "base/src/rawr_traits.rs",
 ];
+/// The base's function that registers each native sequence's type, whose
+/// new statements a piece runs as it loads.
+const REGISTRATIONS: &str = "register_native_sequences";
+/// The piece's function of the registrations it adds, in [`BASE_MODULE`].
+const PIECE_REGISTRATIONS: &str = "rawr_piece_registrations";
 /// The base crate's manifest, under [`DIRECTORY`].
 const BASE_MANIFEST: &str = "base/Cargo.toml";
 /// The piece's module of the items it adds to the base.
@@ -96,10 +103,10 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
-    /// The piece defines a symbol of another crate than its own, as one
-    /// the floor holds would be, which the loader could bind in place of
-    /// the floor's (D1155.2).
-    #[error("the piece defines `{0}`, which is not its own")]
+    /// The piece defines a symbol the floor defines too, as a copy of a
+    /// crate the floor holds would, which the loader could bind in place
+    /// of the floor's (D1155.2).
+    #[error("the piece defines `{0}`, which the floor defines too")]
     Foreign(Box<str>),
     /// rustc didn't build the piece.
     #[error("the piece didn't build: {0}")]
@@ -211,7 +218,8 @@ pub(crate) fn grow(
             .unwrap_or("rustc failed");
         return Err(Error::Build(first.into()));
     }
-    if let Some(symbol) = foreign_symbol(&building, &crate_name) {
+    let exports = directory.join(format!("floor-{digest}.exports"));
+    if let Some(symbol) = foreign_symbol(&building, &units.floor, &exports) {
         return Err(Error::Foreign(symbol.into()));
     }
     fs::rename(&building, &library).map_err(|source| Error::Io {
@@ -267,6 +275,8 @@ struct Changed {
     members: BTreeMap<String, BTreeSet<String>>,
     /// The items the new build adds to the base, each whole.
     base: Vec<String>,
+    /// The statements the new build adds to the base's registrations.
+    registrations: Vec<String>,
 }
 
 impl Changed {
@@ -331,9 +341,11 @@ impl Changed {
                 }
             }
         }
+        let registrations = std::mem::take(&mut base.registrations);
         Ok(Self {
             members,
             base: base.finish()?,
+            registrations,
         })
     }
 
@@ -370,10 +382,16 @@ impl Changed {
              extern crate rawr_generated_runner_floor as __rawr_floor;\n\
              use ::rawr_generated_runner_base::*;\n",
         );
+        for alias in self.aliases(next)? {
+            root.push_str(&format!(
+                "extern crate {} as {};\n",
+                alias.source, alias.alias
+            ));
+        }
         let mut sources = Vec::new();
         // The base's new items, which the modules beside them name through
         // their `use super::*`.
-        let added = if self.base.is_empty() {
+        let added = if self.base.is_empty() && self.registrations.is_empty() {
             ""
         } else {
             root.push_str(&format!(
@@ -388,6 +406,13 @@ impl Changed {
             for item in &self.base {
                 module.push_str(item);
                 module.push('\n');
+            }
+            if !self.registrations.is_empty() {
+                module.push_str(&format!("pub fn {PIECE_REGISTRATIONS}() {{\n"));
+                for statement in &self.registrations {
+                    module.push_str(&format!("    {statement}\n"));
+                }
+                module.push_str("}\n");
             }
             sources.push((format!("{BASE_MODULE}.rs"), module.into_bytes()));
             "    pub use crate::__rawr_piece_base::*;\n"
@@ -427,6 +452,11 @@ impl Changed {
             }
             root.push_str("}\n");
         }
+        let registration = if self.registrations.is_empty() {
+            String::from("&SURFACE")
+        } else {
+            format!("&SURFACE, crate::{BASE_MODULE}::{PIECE_REGISTRATIONS}")
+        };
         root.push_str(&format!(
             "use ::rawr_generated_runner_base::__rawr_runner::{{Adapter, Surface}};\n\
              include!(\"rawr_tables.rs\");\n\
@@ -439,7 +469,7 @@ impl Changed {
                  IMPORTED_BINDINGS,\n    \
                  {fingerprint},\n\
              );\n\
-             __rawr_floor::register_piece!(&SURFACE);\n"
+             __rawr_floor::register_piece!({registration});\n"
         ));
         sources.push(("lib.rs".to_owned(), root.into_bytes()));
         sources.push(("rawr_tables.rs".to_owned(), tables.into_bytes()));
@@ -475,14 +505,25 @@ impl Changed {
                 unit(&package.replace('-', "_"), package)?;
             }
         }
-        // Each crate the base names that its new items name too.
-        if !self.base.is_empty() {
+        // Each crate the base names that its new items and registrations
+        // name too.
+        if !self.base.is_empty() || !self.registrations.is_empty() {
             let base = package(next, &format!("{DIRECTORY}/{BASE_MANIFEST}"))?;
             for (name, package) in base.dependencies {
-                if self.base.iter().any(|item| names_crate(item, &name)) {
+                if self
+                    .base
+                    .iter()
+                    .chain(&self.registrations)
+                    .any(|item| names_crate(item, &name))
+                {
                     unit(&name, &package)?;
                 }
             }
+        }
+        // Each crate the piece's sources name by an alias of a crate of
+        // the runner.
+        for alias in self.aliases(next)? {
+            unit(&alias.source, &alias.package)?;
         }
         // Each crate of adapters with changed modules, and each crate it
         // depends on that those modules or its helpers name: the floor may
@@ -508,6 +549,86 @@ impl Changed {
         }
         Ok(externs.into_iter().collect())
     }
+
+    /// Each alias a crate of the runner gives a crate it depends on, as
+    /// `__rawr_crate_iced_widget_8f538ad1dcda7b09`, that the piece's
+    /// sources name: the base's and each changed crate of adapters'.
+    fn aliases(&self, next: &[File]) -> Result<Vec<Alias>, Error> {
+        let text = |path: &str| {
+            next.iter()
+                .find(|file| file.path() == path)
+                .map(|file| String::from_utf8_lossy(file.bytes()).into_owned())
+        };
+        let mut texts = self
+            .base
+            .iter()
+            .chain(&self.registrations)
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut holders = vec![format!("{DIRECTORY}/base")];
+        for (member, modules) in &self.members {
+            let directory = format!("{DIRECTORY}/{ADAPTERS}{member}");
+            texts.extend(
+                modules
+                    .iter()
+                    .map(|module| format!("{directory}/src/{module}.rs"))
+                    .chain([format!("{directory}/src/{APPLICATIONS}")])
+                    .filter_map(|path| text(&path)),
+            );
+            holders.push(directory);
+        }
+        let mut aliases = BTreeMap::new();
+        for holder in holders {
+            let Some(library) = text(&format!("{holder}/src/lib.rs")) else {
+                continue;
+            };
+            let declared = library
+                .lines()
+                .filter_map(|line| {
+                    line.trim()
+                        .strip_prefix("extern crate ")?
+                        .strip_suffix(';')?
+                        .split_once(" as ")
+                })
+                .filter(|(_, alias)| {
+                    !aliases.contains_key(*alias)
+                        && texts.iter().any(|text| names_crate(text, alias))
+                })
+                .map(|(source, alias)| (source.to_owned(), alias.to_owned()))
+                .collect::<Vec<_>>();
+            if declared.is_empty() {
+                continue;
+            }
+            let manifest = package(next, &format!("{holder}/Cargo.toml"))?;
+            for (source, alias) in declared {
+                let package = manifest
+                    .dependencies
+                    .iter()
+                    .find(|(name, _)| *name == source)
+                    .map(|(_, package)| package.clone())
+                    .ok_or_else(|| Error::Changes(format!("the crate `{source}`").into()))?;
+                aliases.insert(
+                    alias.clone(),
+                    Alias {
+                        alias,
+                        source,
+                        package,
+                    },
+                );
+            }
+        }
+        Ok(aliases.into_values().collect())
+    }
+}
+
+/// A crate a piece names by an alias a crate of the runner gives it.
+struct Alias {
+    /// The alias, as `__rawr_crate_iced_widget_8f538ad1dcda7b09`.
+    alias: String,
+    /// The crate's name in the manifest, as `__rawr_source_iced_widget`.
+    source: String,
+    /// Its package.
+    package: String,
 }
 
 /// What a crate's manifest says a piece needs of it.
@@ -585,6 +706,8 @@ struct Added {
     items: Vec<(String, String)>,
     /// The names the running base's items declare.
     declared: BTreeSet<String>,
+    /// The statements the base's registrations gain.
+    registrations: Vec<String>,
 }
 
 impl Added {
@@ -601,11 +724,31 @@ impl Added {
                 .filter(|found| found.declares)
                 .filter_map(|found| found.name.clone()),
         );
+        let registers =
+            |found: &item::Item<'_>| found.declares && found.name.as_deref() == Some(REGISTRATIONS);
+        let registered = old
+            .iter()
+            .find(|found| registers(found))
+            .map(|found| statements(found.text));
         for found in item::split(new) {
-            if !kept.contains(found.text.trim()) {
-                self.items
-                    .push((found.text.trim().to_owned(), path.to_owned()));
+            if kept.contains(found.text.trim()) {
+                continue;
             }
+            // A registration the running base made already is made again
+            // by no one.
+            if let Some(registered) = &registered
+                && registers(&found)
+            {
+                self.registrations.extend(
+                    statements(found.text)
+                        .into_iter()
+                        .filter(|statement| !registered.contains(statement))
+                        .map(str::to_owned),
+                );
+                continue;
+            }
+            self.items
+                .push((found.text.trim().to_owned(), path.to_owned()));
         }
     }
 
@@ -650,26 +793,66 @@ impl Added {
     }
 }
 
-/// A symbol the library at `library`, the piece `crate_name`, defines and
-/// exports that is not its own: neither its registration nor of its crate,
-/// as every monomorphization it makes is named with it. Read with `nm`;
+/// The statements of the function `text` declares, each trimmed.
+fn statements(text: &str) -> Vec<&str> {
+    let body = match (text.find('{'), text.rfind('}')) {
+        (Some(open), Some(close)) if open < close => &text[open + 1..close],
+        _ => "",
+    };
+    item::split(body)
+        .iter()
+        .map(|found| found.text.trim())
+        .filter(|statement| !statement.is_empty())
+        .collect()
+}
+
+/// A symbol the library at `library`, a piece, defines and exports that the
+/// floor at `floor` exports too, other than its registration: an item of a
+/// crate the piece holds a copy of. A generic instance the piece makes, as
+/// `<Take<I> as Iterator>::for_each` at its own types, is named by a hash of
+/// the crate that made it, so it never matches one of the floor's. Read
+/// with `nm`, the floor's once into `exports`, as a floor never changes;
 /// where `nm` isn't there, none is found.
-fn foreign_symbol(library: &Path, crate_name: &str) -> Option<String> {
+fn foreign_symbol(library: &Path, floor: &Path, exports: &Path) -> Option<String> {
+    let floor: BTreeSet<String> = match fs::read_to_string(exports) {
+        Ok(text) => text.lines().map(str::to_owned).collect(),
+        Err(_) => {
+            let symbols = exported(floor)?;
+            let text = symbols.iter().fold(String::new(), |mut text, symbol| {
+                text.push_str(symbol);
+                text.push('\n');
+                text
+            });
+            // Written whole under another name, then named, so a reader
+            // never sees part of it.
+            let partial = exports.with_extension("partial");
+            if fs::write(&partial, text).is_ok() {
+                drop(fs::rename(&partial, exports));
+            }
+            symbols
+        }
+    };
+    exported(library)?.into_iter().find(|symbol| {
+        floor.contains(symbol) && symbol.trim_start_matches('_') != "rawr_piece_register"
+    })
+}
+
+/// The symbols the library at `library` defines and exports.
+fn exported(library: &Path) -> Option<BTreeSet<String>> {
     let output = Command::new("nm")
         .args(["-g", "-U", "-j"])
         .arg(library)
         .output()
         .ok()
         .filter(|output| output.status.success())?;
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .find(|symbol| {
-            !symbol.is_empty()
-                && !symbol.contains(crate_name)
-                && symbol.trim_start_matches('_') != "rawr_piece_register"
-        })
-        .map(str::to_owned)
+    Some(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|symbol| !symbol.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 /// The root and file of an adapter module's path, as
