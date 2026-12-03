@@ -41,6 +41,9 @@ use crate::bridge::generate::item;
 use crate::bridge::generate::member::DIRECTORY;
 use crate::bridge::generate::TABLES_PATH;
 
+/// The runner binary's module, whose items under `#[cfg(test)]` no runner
+/// builds.
+const RUNNER_PATH: &str = "src/rawr_runner.rs";
 /// The runner's surface stamps, whose `COMPILED_SURFACE` a piece carries.
 const SURFACE_PATH: &str = "src/rawr_surface.rs";
 /// The facade bindings a runner installs, which a piece carries whole.
@@ -286,6 +289,9 @@ impl Changed {
             }
             match *path {
                 TABLES_PATH | BINDINGS_PATH => {}
+                // Its tests, as the producers of each adapter's value, are
+                // never built into a runner.
+                RUNNER_PATH if built(old) == built(new) => {}
                 SURFACE_PATH => {
                     let stamps = |file: Option<&&File>| {
                         file.map(|file| {
@@ -537,6 +543,19 @@ fn names_crate(text: &str, name: &str) -> bool {
     let ident = |character: char| character.is_ascii_alphanumeric() || character == '_';
     text.match_indices(name)
         .any(|(at, _)| !text[..at].ends_with(ident) && text[at + name.len()..].starts_with("::"))
+}
+
+/// The items of `file` a runner builds: each but those under `#[cfg(test)]`.
+fn built(file: Option<&&File>) -> Option<Vec<String>> {
+    let text = String::from_utf8_lossy(file?.bytes()).into_owned();
+    Some(
+        item::split(&text)
+            .iter()
+            .map(|found| found.text.trim())
+            .filter(|text| !text.starts_with("#[cfg(test)]"))
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 /// Whether `path` is a source of the base a piece may add items to.

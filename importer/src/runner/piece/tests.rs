@@ -217,3 +217,26 @@ fn a_build_that_changes_a_base_item_grows_no_piece() {
         Err(Error::Changes(why)) if why.contains("an impl for `NativePlace0b2c`")
     ));
 }
+
+/// The runner's tests are never built into it, so a build that changes
+/// only them grows a piece, and one that changes the rest grows none.
+#[test]
+fn a_build_that_changes_only_the_runner_s_tests_grows_a_piece() {
+    let runner = "fn main() {}\n\n#[cfg(test)]\nmod generated_execution_tests {\n    fn producer_0() {}\n}\n";
+    let mut running = running();
+    running[2] = file("src/rawr_runner.rs", runner);
+    let mut next = running.clone();
+    next[2] = file(
+        "src/rawr_runner.rs",
+        &runner.replace("producer_0() {}", "producer_0() {}\n    fn producer_1() {}"),
+    );
+    assert!(Changed::between(&running, &next).is_ok());
+    next[2] = file(
+        "src/rawr_runner.rs",
+        &runner.replace("fn main() {}", "fn main() { changed() }"),
+    );
+    assert!(matches!(
+        Changed::between(&running, &next),
+        Err(Error::Changes(path)) if &*path == "src/rawr_runner.rs"
+    ));
+}
