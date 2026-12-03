@@ -9,7 +9,8 @@ fn file(path: &str, text: &str) -> File {
 }
 
 const SURFACE: &str = "pub(super) static COMPILED_SURFACE: [u8; 32] = [1; 32];\n\
-                       pub(super) static PROFILE_FINGERPRINT: [u8; 32] = [2; 32];\n";
+                       pub(super) static PROFILE_FINGERPRINT: [u8; 32] = [2; 32];\n\
+                       pub(super) static COMPILE_SNAPSHOT: bool = true;\n";
 const TABLES: &str = "static ADAPTER_MODULES: &[&[Adapter]] = &[\n    \
      ::rawr_generated_runner_adapters_semver::__rawr_adapters::rawr_adapters_semver_3::ADAPTERS,\n    \
      ::rawr_generated_runner_adapters_semver::__rawr_adapters::rawr_adapters_semver_4::ADAPTERS,\n];\n";
@@ -35,7 +36,9 @@ fn a_build_that_changes_adapter_modules_and_tables_grows_a_piece_of_them() {
     let mut next = running();
     next[0] = file(
         "src/rawr_surface.rs",
-        &SURFACE.replace("[1; 32];", "[9; 32];"),
+        &SURFACE
+            .replace("[1; 32];", "[9; 32];")
+            .replace("[2; 32];", "[8; 32];"),
     );
     next[3] = file("src/imported_bindings.bin", "new");
     next[5] = file(
@@ -102,7 +105,7 @@ fn a_build_that_changes_the_runner_or_its_stamps_grows_no_piece() {
     let mut next = running();
     next[0] = file(
         "src/rawr_surface.rs",
-        &SURFACE.replace("[2; 32];", "[3; 32];"),
+        &SURFACE.replace("= true;", "= false;"),
     );
     assert!(Changed::between(&running(), &next).is_err());
     let mut next = running();

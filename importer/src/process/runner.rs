@@ -188,8 +188,10 @@ struct Inner<B> {
     started: bool,
     observed: bool,
     hot_sequence: u64,
-    /// Whether a grown piece (D1149) serves the builds it compiles.
-    grown: bool,
+    /// The files of the build the runner's floor was built from, once a
+    /// grown piece (D1149) serves the builds it compiles: each piece grows
+    /// the floor, whatever piece served the last build.
+    floor: Option<Box<[crate::runner::manifest::File]>>,
 }
 
 impl Lifecycle {
@@ -514,7 +516,7 @@ impl<B> crate::runner::Manifest<crate::runner::Built, B> {
             started: false,
             observed: false,
             hot_sequence: 0,
-            grown: false,
+            floor: None,
         };
         let authentication = guarded(&mut inner, |inner| {
             crate::protocol::receive(&mut inner.stream).map_err(Error::from)
@@ -1104,7 +1106,7 @@ impl<B> Candidate<Admitted, B> {
             payload.extend_from_slice(request.application_semantic());
             let mut manifest = request.generate()?;
             // A runner a piece grew runs builds no runner node records.
-            let mut read_set = if inner.grown {
+            let mut read_set = if inner.floor.is_some() {
                 manifest.replay_grown(inner.manifest())?
             } else {
                 manifest.replay_hot(inner.manifest())?
@@ -1170,28 +1172,35 @@ impl<B> Candidate<Admitted, B> {
         next: &crate::runner::Manifest<crate::runner::Generated, B>,
         directory: &std::path::Path,
     ) -> Result<(), Error> {
-        let inner = self.inner.as_ref().ok_or(Error::Consumed)?;
-        let running = inner.manifest();
         let carrier = next
             .generated
             .carrier()
             .map_err(|error| Error::PieceRefused(error.to_string().into()))?;
-        let piece = crate::runner::piece::grow(
-            running.artifact().executable(),
-            &running.files,
-            &next.files,
-            &carrier,
-            directory,
-        )
+        let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
+        let executable = inner.manifest().artifact().executable().to_path_buf();
+        let piece = match &inner.floor {
+            Some(floor) => {
+                crate::runner::piece::grow(&executable, floor, &next.files, &carrier, directory)
+            }
+            None => crate::runner::piece::grow(
+                &executable,
+                &inner.manifest().files,
+                &next.files,
+                &carrier,
+                directory,
+            ),
+        }
         .map_err(|error| Error::PieceRefused(error.to_string().into()))?;
+        // From the first piece on, the runner's manifest is a grown build's,
+        // and each piece grows the floor's own.
+        if inner.floor.is_none() {
+            inner.floor = Some(inner.manifest().files.clone());
+        }
         let fingerprint = self.offer_piece(&piece)?;
         if fingerprint != *next.request.fingerprint.as_bytes() {
             return Err(Error::PieceRefused(
                 "the piece's surface is not the build's".into(),
             ));
-        }
-        if let Some(inner) = self.inner.as_mut() {
-            inner.grown = true;
         }
         Ok(())
     }

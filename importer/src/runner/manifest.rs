@@ -11,6 +11,7 @@ const WIRE_VERSION: u32 = 2;
 const RUNTIME_VERSION: u32 = 5;
 
 /// One normalized generated file.
+#[derive(Clone)]
 pub struct File {
     path: Box<str>,
     bytes: Box<[u8]>,

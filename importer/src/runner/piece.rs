@@ -39,6 +39,9 @@ const SURFACE_PATH: &str = "src/rawr_surface.rs";
 const BINDINGS_PATH: &str = "src/imported_bindings.bin";
 /// The stamp of the surface fingerprint in [`SURFACE_PATH`].
 const FINGERPRINT: &str = "pub(super) static COMPILED_SURFACE: [u8; 32] = ";
+/// The stamp of the profile's owner in [`SURFACE_PATH`], which the runner
+/// never reads.
+const PROFILE: &str = "pub(super) static PROFILE_FINGERPRINT: [u8; 32] = ";
 /// A crate of adapters' directory, under [`DIRECTORY`].
 const ADAPTERS: &str = "adapters-";
 /// A crate of adapters' module that declares its modules, which a piece
@@ -258,7 +261,9 @@ impl Changed {
                         file.map(|file| {
                             String::from_utf8_lossy(file.bytes())
                                 .lines()
-                                .filter(|line| !line.starts_with(FINGERPRINT))
+                                .filter(|line| {
+                                    !line.starts_with(FINGERPRINT) && !line.starts_with(PROFILE)
+                                })
                                 .collect::<String>()
                         })
                     };

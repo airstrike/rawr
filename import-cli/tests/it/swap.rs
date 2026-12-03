@@ -410,6 +410,19 @@ fn a_save_that_needs_an_adapter_the_build_lacks_grows_a_piece_in_place() {
     let seen = run.seen.join("\n");
     assert!(!seen.contains("restarting"), "{seen}");
 
+    // Another use the floor lacks grows a second piece, which holds the
+    // first's adapters too: each piece grows the floor.
+    edit(
+        &main,
+        "minor again {}\", version.patch,",
+        "minor again {} req {}\", version.patch, \
+         semver::VersionReq::parse(\">=1\").map(|req| req.matches(&version)).unwrap_or(false),",
+    );
+    run.until(|line| line.ends_with(" minor again true req 2"));
+    let seen = run.seen.join("\n");
+    assert!(!seen.contains("restarting"), "{seen}");
+    assert_eq!(seen.matches("a piece grew the runner").count(), 2, "{seen}");
+
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
     assert!(status.success(), "{}", run.seen.join("\n"));
