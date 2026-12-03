@@ -4288,6 +4288,54 @@ fn a_save_that_adds_a_styled_container_to_a_boxed_column_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's edit1 as M1 writes it: the program names the widgets through an
+/// inline module that re-exports them, as `iced::widget`
+/// re-exports `iced_widget`'s. The save first uses `Container` at the
+/// program's types, so it runs from source, and the program's
+/// `container(..)`, `.padding(..)` and `.style(..)` are that instance's:
+/// they bind the opened items through the re-export, never the native
+/// ones (D1152.5).
+#[test]
+fn a_save_that_adds_a_container_through_a_reexporting_module_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
+    let saved = text.replace(
+        shown,
+        &format!("{shown}\n            container(text(\"framed\")).padding(20).style(shade),"),
+    ) + "\nfn shade(_theme: &events::Theme) -> u16 {\n    7\n}\n";
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("container 20 shade 7"),
+        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| {
+            line.contains("preparing again")
+                || line.contains("restarting")
+                || line.contains("not covered")
+        })
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's edit2 in the fixture: a save that changes the text `view` shows,
 /// where a crate entry point run from source hands `update` and `view` to
 /// a native builder whose loop calls them, as iced's `run` hands them to

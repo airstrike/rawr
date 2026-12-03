@@ -682,6 +682,13 @@ pub fn application<State, Message, Theme, Renderer>(
 
 // ---- iced's counter: a view only `impl Widget<Message>`'s defaults fix ----
 
+/// The widgets again, re-exported from their module, as iced's inline
+/// `pub mod widget { pub use iced_widget::*; }` re-exports iced_widget's
+/// items: a program that names them here names the same items.
+pub mod via {
+    pub use crate::widgets::{button, column, container, text, Widget};
+}
+
 /// A view's widgets in the shape of iced's: the renderer is named only by
 /// a parameterless alias of a generic type at a backend no path reaches,
 /// `Widget`'s defaulted `Renderer` is that alias, and nothing a view calls

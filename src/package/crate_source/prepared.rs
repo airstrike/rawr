@@ -116,8 +116,9 @@ fn producer_of(
 /// 50 binds the structural rows of each type a crate body touches and of
 /// each public field and variant of the concrete types it binds (D1157.2).
 /// Format 51 holds each inherent impl's member a recorded call names at
-/// the instance and own arguments the call fixes (D1157.2).
-const FORMAT: u32 = 51;
+/// the instance and own arguments the call fixes (D1157.2), and format 52
+/// each item's route through another module's re-export (D1152.5).
+const FORMAT: u32 = 52;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -542,7 +543,43 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
             }
             named
         });
-    for (module, spellings) in crates.spellings(named) {
+    let spelled_modules = crates.spellings(named);
+    // Each item a spelled module re-exports from another module of a crate
+    // the set binds, by each program path to it, with the path it is
+    // bound at in the module that declares it (D1152.5): a save that runs
+    // that module from source reaches the item there by whichever path
+    // the program writes, as `iced::widget::container` is
+    // `__rawr_source_iced_widget::helpers::container`.
+    for (module, spellings) in &spelled_modules {
+        for (name, item) in crates.reexported_items(*module) {
+            let canonical = crates.canonical(item);
+            let Some(crate_root) = roots.get(&item.module.package) else {
+                continue;
+            };
+            let alias = if direct.contains(crate_root.as_str()) {
+                crate_root.clone()
+            } else {
+                super::located::hidden_name(crate_root)
+            };
+            let bound = std::iter::once(alias.as_str())
+                .chain(canonical.module.iter().map(String::as_str))
+                .chain(std::iter::once(canonical.name.as_str()))
+                .collect::<Vec<_>>()
+                .join("::");
+            for spelled in spellings {
+                let spelled = spelled
+                    .iter()
+                    .map(String::as_str)
+                    .chain(std::iter::once(name.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                if spelled != bound {
+                    prepared.routes.insert(spelled, bound.clone());
+                }
+            }
+        }
+    }
+    for (module, spellings) in spelled_modules {
         let Some(crate_root) = roots.get(&module.package) else {
             continue;
         };
@@ -1155,6 +1192,13 @@ fn written(prepared: &Prepared) -> String {
         text.push_str(bound);
         text.push('\n');
     }
+    for (spelled, bound) in &prepared.routes {
+        text.push(ROUTE);
+        text.push_str(spelled);
+        text.push('\t');
+        text.push_str(bound);
+        text.push('\n');
+    }
     for (module, impls) in &prepared.instances {
         for (impl_, instances) in impls {
             for arguments in instances {
@@ -1239,10 +1283,21 @@ const PRIVATE: char = '!';
 /// bound at on a line of a prepared set's file: no path holds it.
 const SPELLED: char = '=';
 
+/// What starts the line of an item's route: a program path to it through
+/// a re-export, and the path it is bound at, apart by a tab (D1152.5).
+const ROUTE: char = '%';
+
 /// The prepared set a file holds ([`written`]).
 fn read(text: &str) -> Prepared {
     let mut prepared = Prepared::default();
     for line in text.lines() {
+        if let Some((spelled, bound)) = line
+            .strip_prefix(ROUTE)
+            .and_then(|rest| rest.split_once('\t'))
+        {
+            prepared.routes.insert(spelled.to_owned(), bound.to_owned());
+            continue;
+        }
         if let Some(rest) = line.strip_prefix(INSTANCE) {
             let mut fields = rest.split('\t');
             let (Some(module), Some(impl_)) = (fields.next(), fields.next()) else {

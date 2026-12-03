@@ -230,6 +230,74 @@ impl Crates {
         spelled
     }
 
+    /// Each struct, enum or generic function another crate names in
+    /// `module` that `module` doesn't declare itself, with the item it
+    /// names: what a public `use` or glob there re-exports, as rustc
+    /// resolves it. iced's `widget::container` is iced_widget's
+    /// `helpers::container` through `pub use iced_widget::*;` and
+    /// iced_widget's `pub use helpers::*;` (D1152.5).
+    pub(crate) fn reexported_items(&self, module: ModuleId) -> Vec<(String, ItemId)> {
+        let mut names = std::collections::BTreeSet::new();
+        self.public_names(module, &mut std::collections::BTreeSet::new(), &mut names);
+        let mut found = Vec::new();
+        for name in names {
+            for namespace in [Namespace::Type, Namespace::Value] {
+                let Some(Resolved::Item(item)) =
+                    self.resolve(module, std::slice::from_ref(&name), namespace)
+                else {
+                    continue;
+                };
+                let declared =
+                    &self.package(item.module.package).modules[item.module.module].items[item.item];
+                let opened = matches!(declared.kind, Kind::Struct | Kind::Enum)
+                    || declared.kind == Kind::Fn && declared.generic;
+                if item.module != module && opened {
+                    found.push((name.clone(), item));
+                    break;
+                }
+            }
+        }
+        found
+    }
+
+    /// Into `names`, each name of `module` another crate may name: a public
+    /// item's, a public `use`'s, and through each public glob its module's.
+    /// `seen` ends a cycle of globs.
+    fn public_names(
+        &self,
+        module: ModuleId,
+        seen: &mut std::collections::BTreeSet<ModuleId>,
+        names: &mut std::collections::BTreeSet<String>,
+    ) {
+        if !seen.insert(module) {
+            return;
+        }
+        let package = self.package(module.package);
+        let declared = &package.modules[module.module];
+        for item in &declared.items {
+            if item.visibility == Visibility::Public && item.kind != Kind::Module {
+                names.insert(item.name.clone());
+            }
+        }
+        for import in &declared.imports {
+            if import.visibility != Visibility::Public {
+                continue;
+            }
+            match &import.bound {
+                Some(bound) => {
+                    names.insert(bound.clone());
+                }
+                None => {
+                    if let Some(Resolved::Module(target)) =
+                        self.resolve(module, &import.path, Namespace::Type)
+                    {
+                        self.public_names(target, seen, names);
+                    }
+                }
+            }
+        }
+    }
+
     /// Into `names`, each name of `module` another crate may name a module
     /// by: a public `mod`, a public `use`'s, and through each public glob
     /// the names of its module, which the module's own `mod`s and `use`s

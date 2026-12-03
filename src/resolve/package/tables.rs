@@ -443,6 +443,16 @@ impl Tables {
         self.packages[package.index()].crate_source_module(spelled)
     }
 
+    /// The program module path of the item `path` of `package` names
+    /// through another module's re-export (`Package::crate_source_route`).
+    pub(super) fn crate_source_route(
+        &self,
+        package: graph::Id,
+        path: &[ImmutableString],
+    ) -> Option<Vec<ImmutableString>> {
+        self.packages[package.index()].crate_source_route(path)
+    }
+
     /// Whether the program module `module` of `package` holds only
     /// prepared bindings (`Package::crate_source_prepared`).
     pub(super) fn crate_source_prepared(&self, package: graph::Id, module: &str) -> bool {

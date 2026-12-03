@@ -114,6 +114,12 @@ pub(crate) struct Prepared {
     /// `iced::widget::container::rounded_box` finds the one the runner
     /// binds.
     pub(crate) spellings: std::collections::BTreeMap<String, String>,
+    /// Each program path to an item through another module's re-export,
+    /// with the path it is bound at in the module that declares it
+    /// (D1152.5): `iced::widget::container` is
+    /// `__rawr_source_iced_widget::helpers::container`, so a save that
+    /// runs that module from source binds the program's import there.
+    pub(crate) routes: std::collections::BTreeMap<String, String>,
     /// Each crate module the prepared walk reaches a body that runs from
     /// source in, which exists from the start as a routing shell
     /// (D1130.1): its items enter the check only as an instance needs

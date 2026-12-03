@@ -2621,6 +2621,18 @@ impl<'a> Resolver<'a> {
                 let path = self
                     .crate_source_start(context, &path)
                     .map_or(path, Vec::into_boxed_slice);
+                // A crate item the program names through another module's
+                // re-export, whose declaring module runs from source, is
+                // that module's item: one item, whichever path names it
+                // (D1152.5).
+                let path = self
+                    .tables
+                    .crate_source_route(context.package, &path)
+                    .filter(|routed| {
+                        self.resolve_path(context, routed, name.span, &mut BTreeSet::new())
+                            .is_ok()
+                    })
+                    .map_or(path, Vec::into_boxed_slice);
                 let module_only = parsed.binds_module_only(&name);
                 // `use ::image::ColorType;` names the crate `image`, never a
                 // module of this crate or one another `use` brought in.

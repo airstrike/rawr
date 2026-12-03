@@ -116,6 +116,10 @@ pub struct Package {
     /// Each other path the program names a prepared module by, with the
     /// path its items are bound at (`crate_source::Prepared::spellings`).
     crate_source_spellings: Vec<(Box<str>, Box<str>)>,
+    /// Each program path to a crate item through another module's
+    /// re-export, with the path it is bound at in the module that declares
+    /// it (`crate_source::Prepared::routes`).
+    crate_source_routes: BTreeMap<Box<str>, Box<str>>,
 }
 
 /// The file of a crate module a program names (`crate_source`).
@@ -819,6 +823,28 @@ impl Package {
             spelled = std::borrow::Cow::Owned(respelled(&self.crate_source_spellings, &spelled)?);
         }
         None
+    }
+
+    /// The program module path of the item a program path names through
+    /// another module's re-export, as `iced::widget::container` names
+    /// iced_widget's `helpers::container`, when a module on the path it is
+    /// bound at runs from source (D1152.5): one item, whichever path the
+    /// program writes.
+    pub(crate) fn crate_source_route(
+        &self,
+        path: &[ImmutableString],
+    ) -> Option<Vec<ImmutableString>> {
+        let joined = path
+            .iter()
+            .map(ImmutableString::as_str)
+            .collect::<Vec<_>>()
+            .join("::");
+        let bound = self.crate_source_routes.get(joined.as_str())?;
+        let bound = bound
+            .split("::")
+            .map(ImmutableString::from)
+            .collect::<Vec<_>>();
+        self.crate_source_module(&bound)
     }
 
     /// [`Package::crate_source_module`] by `spelled` as written.
@@ -1844,6 +1870,7 @@ impl<'a> Builder<'a> {
             crate_source_refusals: None,
             crate_source_refused: None,
             crate_source_spellings: Vec::new(),
+            crate_source_routes: BTreeMap::new(),
         });
 
         let module_root = request
@@ -2124,6 +2151,11 @@ impl<'a> Builder<'a> {
             .map(|(path, text)| (std::fs::canonicalize(&path).unwrap_or(path), text));
         self.packages[package.0].crate_source_spellings = prepared
             .spellings
+            .iter()
+            .map(|(spelled, bound)| (Box::from(spelled.as_str()), Box::from(bound.as_str())))
+            .collect();
+        self.packages[package.0].crate_source_routes = prepared
+            .routes
             .iter()
             .map(|(spelled, bound)| (Box::from(spelled.as_str()), Box::from(bound.as_str())))
             .collect();
