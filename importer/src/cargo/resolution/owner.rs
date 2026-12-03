@@ -770,7 +770,7 @@ fn remembered(state: Rc<Evaluation>, parts: Shared, attestation: &[u8; 32]) -> R
 impl Evaluation {
     /// What the project's units compile with that their compiler units
     /// don't name, which keys their records (D1153.7).
-    fn compile_flags(&self) -> Box<str> {
+    fn compile_flags(&self) -> crate::classify::Flags {
         let request = &self.request;
         request.config.compile_flags(
             &request.project_root,

@@ -806,7 +806,7 @@ pub struct Settlement {
     pub(crate) nightly: Option<PathBuf>,
     /// What the project's units compile with that their compiler units
     /// don't name, which keys their records (`classify::records`).
-    pub(crate) flags: Box<str>,
+    pub(crate) flags: crate::classify::Flags,
 }
 
 /// Why settling stops the run.
@@ -1688,7 +1688,7 @@ mod tests {
         Settlement {
             entries: vec![extracted("first"), extracted("second")],
             local_closures: Box::default(),
-            flags: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(first.clone()),
             nightly: None,
@@ -1718,7 +1718,7 @@ mod tests {
         Settlement {
             entries: vec![read()],
             local_closures: Box::default(),
-            flags: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(first),
             nightly: None,
@@ -1735,7 +1735,7 @@ mod tests {
         let refused = Settlement {
             entries: vec![read()],
             local_closures: Box::default(),
-            flags: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(second),
             nightly: None,
@@ -1794,7 +1794,7 @@ mod tests {
         Settlement {
             entries: vec![extracted],
             local_closures: Box::default(),
-            flags: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(rawr),
             nightly: None,
@@ -1970,7 +1970,7 @@ mod tests {
             Settlement {
                 entries: vec![entry],
                 local_closures: Box::default(),
-                flags: Box::default(),
+                flags: Default::default(),
                 bindings: Some(bindings.clone()),
                 rawr: Some(rawr.clone()),
                 nightly: None,
@@ -2073,7 +2073,7 @@ mod tests {
                 inputs: crate::input::bindings::Inputs::fixture(),
             }],
             local_closures: Box::default(),
-            flags: Box::default(),
+            flags: Default::default(),
             bindings: Some(home.clone()),
             rawr: Some(rawr),
             nightly: None,
@@ -2132,7 +2132,7 @@ mod tests {
                     unshared: None,
                 }],
                 local_closures: Box::default(),
-                flags: Box::default(),
+                flags: Default::default(),
                 bindings: Some(bindings.clone()),
                 rawr: Some(rawr.clone()),
                 nightly: None,
@@ -2167,7 +2167,7 @@ mod tests {
                 unshared: None,
             }],
             local_closures: Box::default(),
-            flags: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(rawr.clone()),
             nightly: None,
@@ -2190,7 +2190,7 @@ mod tests {
                 unshared: None,
             }],
             local_closures: Box::default(),
-            flags: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(rawr),
             nightly: None,
@@ -2239,7 +2239,7 @@ mod tests {
                     inputs: crate::input::bindings::Inputs::fixture(),
                 }],
                 local_closures: Box::default(),
-                flags: Box::default(),
+                flags: Default::default(),
                 bindings: Some(bindings.clone()),
                 rawr: Some(rawr),
                 nightly: None,
@@ -2284,7 +2284,7 @@ mod tests {
                 inputs: crate::input::bindings::Inputs::fixture(),
             }],
             local_closures: Box::default(),
-            flags: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(runner(&root, &BTreeMap::new())),
             nightly: None,
@@ -2424,7 +2424,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
                     unshared: None,
                 }],
                 local_closures: Box::default(),
-                flags: Box::default(),
+                flags: Default::default(),
                 bindings: Some(bindings.clone()),
                 rawr: Some(rawr.clone()),
                 nightly: None,
@@ -2519,7 +2519,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
             Settlement {
                 entries: vec![entry],
                 local_closures: Box::default(),
-                flags: Box::default(),
+                flags: Default::default(),
                 bindings: Some(bindings.clone()),
                 rawr: Some(rawr.clone()),
                 nightly: None,
@@ -2613,7 +2613,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         let settlement = |entry: Settled| Settlement {
             entries: vec![entry],
             local_closures: Box::default(),
-            flags: Box::default(),
+            flags: Default::default(),
             bindings: Some(bindings.clone()),
             rawr: Some(rawr.clone()),
             nightly: Some(nightly.clone()),

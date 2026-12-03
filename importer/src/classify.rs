@@ -14,10 +14,14 @@ use crate::contract::{self, Classified, Contract};
 pub(crate) mod cached;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod kept;
+#[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
+pub(crate) use flags::Flags;
 #[cfg(not(target_arch = "wasm32"))]
 pub use kept::Kept;
 #[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
 pub use records::Sources;
+#[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
+mod flags;
 mod items;
 mod layout;
 mod premise;

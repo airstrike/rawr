@@ -78,8 +78,9 @@ pub struct Sources {
     /// The flags the project's units compile with that change what a
     /// crate's source means, which its compiler unit doesn't name: its
     /// effective rustflags and its profile's debug assertions, overflow
-    /// checks and panic strategy, one per line (D1153.7).
-    flags: Box<str>,
+    /// checks and panic strategy, as its package overrides set them for
+    /// each crate (D1153.7).
+    flags: super::Flags,
 }
 
 /// One selected crate's entry.
@@ -340,7 +341,7 @@ impl Sources {
         local_closures: Box<[Box<str>]>,
         rawr: Option<&Path>,
         bindings: Option<&Path>,
-        flags: Box<str>,
+        flags: super::Flags,
     ) -> Self {
         let project = rawr.map(|rawr| {
             crate::bindings::format::project(rawr, crate::bindings::format::Kept::Classified)
@@ -592,17 +593,17 @@ impl Loaded {
 }
 
 /// The key of the entry of the crate of `unit`: a digest of the unit's
-/// whole identity, after its crate's name, and for a Cargo crate, of
-/// `flags`, which it compiles with and its identity doesn't name. A
-/// sysroot crate comes built: no project's flags change it.
-fn unit_key(unit: &api::identity::Unit, flags: &str) -> Option<Box<str>> {
+/// whole identity, after its crate's name, and for a Cargo crate, of what
+/// `flags` give its package, which it compiles with and its identity
+/// doesn't name. A sysroot crate comes built: no project's flags change it.
+fn unit_key(unit: &api::identity::Unit, flags: &super::Flags) -> Option<Box<str>> {
     let identity = serde_json::to_vec(unit).ok()?;
     let mut digest = Sha256::new();
     digest.update(b"rawr.classified.unit/v1\0");
     digest.update(&identity);
-    if unit.package().is_some() {
+    if let Some(package) = unit.package() {
         digest.update(b"\0");
-        digest.update(flags.as_bytes());
+        digest.update(flags.of(package).as_bytes());
     }
     let digest = crate::extract::engine::hex(&digest.finalize());
     Some(format!("{}-{digest}", unit.crate_name()).into_boxed_str())
@@ -996,7 +997,7 @@ mod tests {
             Box::from([patched.package().unwrap().cargo_id().into()]),
             Some(std::path::Path::new("/project/target/rawr")),
             Some(std::path::Path::new("/home/rawr/bindings")),
-            Box::default(),
+            super::super::Flags::default(),
         );
         let shared = |unit: &Unit| {
             matches!(
@@ -1012,7 +1013,7 @@ mod tests {
             Box::default(),
             Some(std::path::Path::new("/project/target/rawr")),
             Some(std::path::Path::new("/home/rawr/bindings")),
-            Box::default(),
+            super::super::Flags::default(),
         );
         assert!(!joined.covers(&sources));
         joined.join(sources.clone());
@@ -1024,47 +1025,69 @@ mod tests {
 
     /// A Cargo crate's entry is keyed by the flags its project compiles
     /// with, which its compiler unit doesn't name: another project's `--cfg`
-    /// rustflags or profile flags read another entry (D1153.7).
+    /// rustflags or profile flags read another entry, and so does a crate
+    /// a package override names, while another crate keeps its key
+    /// (D1153.7).
     #[test]
     fn a_crate_s_entry_is_keyed_by_its_project_s_flags() {
         use crate::api::identity::{Authority, Compilation, Package, Unit};
         let source = "registry+https://github.com/rust-lang/crates.io-index";
-        let unit = Unit::new(
-            Authority::Cargo(Package::new(
-                format!("{source}#plain@1.0.0").into(),
-                "plain".into(),
-                "1.0.0".into(),
-                source.into(),
-            )),
-            "/plain/src/lib.rs".into(),
-            "lib".into(),
-            "plain".into(),
-            Compilation::Target,
-            Box::default(),
-            "0123456789abcdef".into(),
-        );
-        let key = |flags: &str| {
+        let unit = |name: &str| {
+            Unit::new(
+                Authority::Cargo(Package::new(
+                    format!("{source}#{name}@1.0.0").into(),
+                    name.into(),
+                    "1.0.0".into(),
+                    source.into(),
+                )),
+                format!("/{name}/src/lib.rs").into(),
+                "lib".into(),
+                name.into(),
+                Compilation::Target,
+                Box::default(),
+                "0123456789abcdef".into(),
+            )
+        };
+        let root = std::env::temp_dir().join(format!("rawr-records-flags-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        std::fs::create_dir_all(&root).unwrap();
+        let manifest = |profile: &str| {
+            std::fs::write(
+                root.join("Cargo.toml"),
+                format!("[package]\nname = \"own\"\nversion = \"0.1.0\"\n\n{profile}"),
+            )
+            .unwrap();
+            rawr_location::env::Profile::new(&root, |_| None, None, "dev")
+        };
+        let plain = manifest("");
+        let overridden = manifest("[profile.dev.package.plain]\noverflow-checks = false\n");
+        let key = |name: &str, rustflags: &str, profile: &rawr_location::env::Profile| {
             let sources = super::Sources::new(
                 Vec::new(),
                 Box::default(),
                 Some(std::path::Path::new("/project/target/rawr")),
                 Some(std::path::Path::new("/home/rawr/bindings")),
-                flags.into(),
+                super::super::Flags::new(rustflags.into(), profile.clone(), root.clone()),
             );
-            match sources.unit_entry(&unit) {
+            match sources.unit_entry(&unit(name)) {
                 super::Entry::Crate { key, .. } => key,
                 super::Entry::Project => panic!("a crate has an entry"),
             }
         };
         let keys: std::collections::BTreeSet<Box<str>> = [
-            key(""),
-            key("--cfg\nrawr_a"),
-            key("--cfg\nrawr_b"),
-            key("-C\noverflow-checks=off"),
+            key("plain", "", &plain),
+            key("plain", "--cfg\nrawr_a", &plain),
+            key("plain", "--cfg\nrawr_b", &plain),
+            key("plain", "", &overridden),
         ]
         .into();
         assert_eq!(keys.len(), 4);
-        assert_eq!(key("--cfg\nrawr_a"), key("--cfg\nrawr_a"));
+        assert_eq!(
+            key("plain", "--cfg\nrawr_a", &plain),
+            key("plain", "--cfg\nrawr_a", &plain)
+        );
+        assert_eq!(key("other", "", &plain), key("other", "", &overridden));
+        drop(std::fs::remove_dir_all(&root));
     }
 
     /// Publishing a part smaller than the entry's newest layer adds a layer

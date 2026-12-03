@@ -30,15 +30,16 @@ impl Provenance {
 
     /// The flags the project's units built for `target` with the profile
     /// `profile` compile with that change what a crate's source means:
-    /// its [`rustflags`](Self::rustflags), then the profile's debug
-    /// assertions, overflow checks and panic strategy, one per line.
+    /// its [`rustflags`](Self::rustflags), and the profile's debug
+    /// assertions, overflow checks and panic strategy, with the package
+    /// overrides that set some crates' apart.
     pub(crate) fn compile_flags(
         &self,
         project: &Path,
         rustc: &Path,
         target: &str,
         profile: &str,
-    ) -> Box<str> {
+    ) -> crate::classify::Flags {
         let environment = self.environment();
         let profile = rawr_location::env::Profile::new(
             project,
@@ -46,14 +47,11 @@ impl Provenance {
             environment.cargo_home().ok().flatten().as_deref(),
             profile,
         );
-        let mut flags = String::from(self.rustflags(project, rustc, target));
-        for flag in profile.flags() {
-            if !flags.is_empty() {
-                flags.push('\n');
-            }
-            flags.push_str(&flag);
-        }
-        flags.into_boxed_str()
+        crate::classify::Flags::new(
+            self.rustflags(project, rustc, target),
+            profile,
+            rawr_location::workspace_root(project),
+        )
     }
 }
 
