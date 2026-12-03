@@ -42,9 +42,17 @@ fn record_in(
         })
         .collect::<BTreeMap<env::Id, &str>>();
     let rendered = keys.as_ref().map(env::Keys::render).unwrap_or_default();
-    let registration = env::Registration::new(directory, wheels.keys(), &digest(&rendered));
-    let env = env::Env::with_home(directory, home);
-    if env.is_registered(&registration).unwrap_or(false) {
+    // A project in a local env registers in the shared registry too: the
+    // rawr half is shared machine wide (D1153.10).
+    let local = env::Env::with_home(directory, home).as_local().is_some();
+    let registration = env::Registration::new(
+        directory,
+        wheels.iter().map(|(id, package)| (id, *package)),
+        &digest(&rendered),
+        local,
+    );
+    let registry = env::Registry::new(home);
+    if registry.is_registered(&registration).unwrap_or(false) {
         return registration;
     }
     let mut recorded = true;
@@ -55,7 +63,7 @@ fn record_in(
         }
     }
     if recorded {
-        drop(env.register(&registration));
+        drop(registry.register(&registration));
     }
     registration
 }
@@ -147,14 +155,16 @@ mod tests {
         let graph = located::graph(&project.join("Cargo.toml")).expect("cargo metadata");
         let root = graph.root_package().unwrap();
         let registration = super::record_in(home, &graph, root, &BTreeSet::new(), project);
-        registration.wheels().map(str::to_owned).collect()
+        let wheels = registration.wheels();
+        wheels.map(|(id, _)| id.as_str().to_owned()).collect()
     }
 
-    #[test]
-    fn projects_on_one_graph_share_wheel_ids_and_a_flag_or_target_makes_another() {
+    /// A scratch directory named for `test` holding the path package
+    /// `shared`, and that package's Cargo id.
+    fn scratch(test: &str) -> (PathBuf, String) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/tmp")
-            .join(format!("rawr-wheel-{}", std::process::id()));
+            .join(format!("rawr-wheel-{test}-{}", std::process::id()));
         drop(fs::remove_dir_all(&root));
         fs::create_dir_all(root.join("shared/src")).unwrap();
         fs::write(
@@ -167,6 +177,41 @@ mod tests {
             "path+file://{}#0.1.0",
             fs::canonicalize(root.join("shared")).unwrap().display()
         );
+        (root, shared)
+    }
+
+    /// A project in a local env registers the wheels it reached in the
+    /// shared registry, as a global one does (D1153.10).
+    #[test]
+    fn a_project_in_a_local_env_registers_in_the_shared_registry() {
+        let (root, shared) = scratch("local");
+        let home = root.join("home");
+        let local = project(&root, "local", "");
+        fs::create_dir_all(local.join(".renv")).unwrap();
+        let global = project(&root, "global", "");
+        let wheels = recorded(&home, &local, &shared);
+        assert_eq!(wheels.len(), 1, "{wheels:?}");
+        assert_eq!(recorded(&home, &global, &shared), wheels);
+        let users = home.join("envs/global/users");
+        let mut envs = fs::read_dir(&users)
+            .unwrap()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .map(|text| {
+                assert!(text.contains(&format!("wheel\t{}\t{shared}", wheels[0])));
+                text.lines()
+                    .find(|line| line.starts_with("env\t"))
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>();
+        envs.sort();
+        assert_eq!(envs, ["env\tglobal", "env\tlocal"]);
+        drop(fs::remove_dir_all(&root));
+    }
+
+    #[test]
+    fn projects_on_one_graph_share_wheel_ids_and_a_flag_or_target_makes_another() {
+        let (root, shared) = scratch("share");
         let home = root.join("home");
         let a = recorded(&home, &project(&root, "a", ""), &shared);
         assert_eq!(a.len(), 1, "a reaches its one dependency: {a:?}");

@@ -31,5 +31,5 @@ pub use profile::Profile;
 pub use rustflags::rustflags;
 pub use toolchain::RustVersion;
 pub use update::Settled;
-pub use users::Registration;
+pub use users::{Registration, Registry};
 pub use wheel::{Fields, Id, Wheel};

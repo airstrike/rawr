@@ -109,7 +109,7 @@ impl Env {
     #[must_use]
     pub fn global(home: &Path) -> Self {
         Self {
-            place: Place::Global(home.join(ENVS).join(GLOBAL)),
+            place: Place::Global(global_directory(home)),
         }
     }
 
@@ -137,6 +137,11 @@ impl Env {
             Place::Local(_) => None,
         }
     }
+}
+
+/// The global env's directory in the Rawr home `home`.
+pub(super) fn global_directory(home: &Path) -> PathBuf {
+    home.join(ENVS).join(GLOBAL)
 }
 
 #[cfg(test)]
