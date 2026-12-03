@@ -704,6 +704,13 @@ pub(crate) struct Toolchain {
     sysroot: PathBuf,
 }
 
+impl Toolchain {
+    /// The first line of `rustc -vV`, as `rustc 1.96.0 (…)`.
+    pub(crate) fn release(&self) -> &str {
+        self.version.lines().next().unwrap_or(&self.version)
+    }
+}
+
 /// The compiler the project's `cargo build` selects in `context`. `None`
 /// when the project's compiler was not recorded.
 pub(crate) fn project_toolchain(

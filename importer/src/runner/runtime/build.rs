@@ -181,7 +181,12 @@ impl Build {
         let _lock = self.lock()?;
         crate::progress::note(
             "runtime-compile",
-            "rawr: compiling rawr's runtime for this toolchain; later projects reuse it",
+            &format!(
+                "rawr: compiling rawr's runtime for {} and rawr {} (build {}); later projects on both reuse it",
+                toolchain.release(),
+                env!("CARGO_PKG_VERSION"),
+                self.key.get(..12).unwrap_or(&self.key),
+            ),
         );
         if let Source::Host(host) = &self.source {
             source::mirror(host, &self.directory.join("source")).map_err(io(
