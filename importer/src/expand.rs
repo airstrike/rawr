@@ -253,7 +253,28 @@ const BASIS: &str = "basis.json";
 /// was.
 const IDENTITY: &str = "basis.identity";
 
+/// The digest of the artifact of the crate the macro at `path` comes from,
+/// as the basis the project at `project` keeps names it, whether or not
+/// that artifact is still there.
+pub(crate) fn kept_artifact(project: &Path, path: &str) -> Option<String> {
+    let bytes = std::fs::read(directory(project).join(BASIS)).ok()?;
+    let basis = serde_json::from_slice::<Basis>(&bytes).ok()?;
+    basis.artifact(path).map(str::to_owned)
+}
+
 impl Basis {
+    /// Keep this basis in `directory` without its identity, which no
+    /// snapshot holds while the project keeps no expansion: a project's
+    /// first check, which may take the `use` resolutions another project
+    /// shares (`call::Call::adopt_shared`), loads no file it didn't read.
+    pub(crate) fn keep_alone(&self, directory: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(directory)?;
+        let bytes = serde_json::to_vec(self).map_err(std::io::Error::other)?;
+        let staged = directory.join(format!(".{BASIS}.{}", std::process::id()));
+        std::fs::write(&staged, bytes)?;
+        std::fs::rename(&staged, directory.join(BASIS))
+    }
+
     /// The digest of the artifact of the crate the macro at `path`
     /// (`serde::Serialize`) comes from, when this basis names it.
     #[must_use]
@@ -344,11 +365,7 @@ impl Basis {
     /// Keep this basis in `directory`, where the next expansion finds it
     /// without resolving the project again.
     pub fn keep(&self, directory: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(directory)?;
-        let bytes = serde_json::to_vec(self).map_err(std::io::Error::other)?;
-        let staged = directory.join(format!(".{BASIS}.{}", std::process::id()));
-        std::fs::write(&staged, bytes)?;
-        std::fs::rename(&staged, directory.join(BASIS))?;
+        self.keep_alone(directory)?;
         let identity = self.identity();
         let path = directory.join(IDENTITY);
         if std::fs::read_to_string(&path).is_ok_and(|kept| kept == identity) {

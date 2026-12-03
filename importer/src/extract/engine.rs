@@ -270,6 +270,56 @@ pub(crate) struct Child {
     pub(crate) export: Option<ChildExport>,
 }
 
+/// Each `$crate::a::b` path the rules of a `macro_rules!` definition,
+/// `value` as the driver emits it, name, under the segment its `$crate`
+/// reads as (`__rawr_crate_<name>_<id>`), as Rust resolves `$crate` to the
+/// macro's own crate. None for any other definition.
+fn macro_crate_paths(value: &str) -> Vec<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Defined {
+        shape: Shape,
+    }
+    #[derive(Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    enum Shape {
+        MacroRules {
+            source: String,
+            krate: String,
+        },
+        #[serde(other)]
+        Other,
+    }
+    if !value.contains("macro_rules") {
+        return Vec::new();
+    }
+    let Ok(Defined {
+        shape: Shape::MacroRules { source, krate },
+    }) = serde_json::from_str::<Defined>(value)
+    else {
+        return Vec::new();
+    };
+    let mut paths = BTreeSet::new();
+    for (at, _) in source.match_indices("$crate") {
+        let mut rest = &source[at + "$crate".len()..];
+        let mut path = vec![krate.clone()];
+        while let Some(after) = rest.trim_start().strip_prefix("::") {
+            let after = after.trim_start();
+            let end = after
+                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .unwrap_or(after.len());
+            if end == 0 {
+                break;
+            }
+            path.push(after[..end].to_owned());
+            rest = &after[end..];
+        }
+        if path.len() > 1 {
+            paths.insert(path);
+        }
+    }
+    paths.into_iter().collect()
+}
+
 /// A demanded path's segment landing on a definition.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Landing {
@@ -780,6 +830,11 @@ pub(crate) struct Engine<'o, O: Oracle> {
     reachable: Vec<Export>,
     foreign_roots: Vec<ForeignRoot>,
     crate_roots: Vec<(Hash, String, String)>,
+    /// The `$crate` paths of each `macro_rules!` the walk extracted, each
+    /// under the segment naming the macro's crate, not selected yet: an
+    /// expansion names them though no program path does, as iced's
+    /// `column!` names `$crate::Column::with_children`.
+    macro_paths: Vec<Vec<String>>,
     members: Vec<Member>,
     trait_members: Vec<Member>,
     inherent: BTreeMap<Hash, Vec<String>>,
@@ -833,6 +888,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
             reachable: Vec::new(),
             foreign_roots: Vec::new(),
             crate_roots: Vec::new(),
+            macro_paths: Vec::new(),
             members: Vec::new(),
             trait_members: Vec::new(),
             inherent: BTreeMap::new(),
@@ -918,6 +974,20 @@ impl<'o, O: Oracle> Engine<'o, O> {
             self.drain()?;
             self.resolve_members()?;
             self.drain()?;
+            // Each extracted macro's `$crate` paths, at the middle level,
+            // as a demanded path through the segment selects them: a macro
+            // they reach brings its own.
+            while !self.macro_paths.is_empty() {
+                for path in std::mem::take(&mut self.macro_paths) {
+                    self.cap = Level::Headers;
+                    let selected = self.select_path(root, &path, 0);
+                    self.cap = Level::Selected;
+                    selected?;
+                }
+                self.drain()?;
+                self.resolve_members()?;
+                self.drain()?;
+            }
             self.walk(root, Vec::new(), &[], 0, true)?;
             let hidden = self.hidden_alias_targets();
             // A macro's `$crate` paths, under the segment naming its crate.
@@ -1073,6 +1143,7 @@ impl<'o, O: Oracle> Engine<'o, O> {
                             "duplicate external definition identity".to_owned(),
                         ));
                     }
+                    self.macro_paths.extend(macro_crate_paths(value.get()));
                     self.definitions.insert(
                         *key,
                         Defined {
@@ -1847,6 +1918,36 @@ mod hex16 {
 
 #[cfg(test)]
 mod tests {
+    /// A toy crate's `macro_rules!` names its own items through `$crate`,
+    /// which an expansion names though no program path does: each path is
+    /// selected under the segment naming the macro's crate, a macro it
+    /// calls among them, and any other definition names none.
+    #[test]
+    fn a_macros_crate_paths_are_under_its_crates_segment() {
+        let source = "macro_rules! row { ($($x:expr),*) => { \
+            $crate::Row::with_children([$($crate::Element::from($x)),*]) }; \
+            () => { $crate :: support :: empty!() }; }";
+        let value = serde_json::json!({
+            "shape": {"kind": "macro_rules", "source": source, "krate": "__rawr_crate_toy_00000000000000ab"},
+        })
+        .to_string();
+        let path = |segments: &[&str]| {
+            std::iter::once("__rawr_crate_toy_00000000000000ab")
+                .chain(segments.iter().copied())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            super::macro_crate_paths(&value),
+            [
+                path(&["Element", "from"]),
+                path(&["Row", "with_children"]),
+                path(&["support", "empty"]),
+            ]
+        );
+        let other = serde_json::json!({"shape": {"kind": "struct"}}).to_string();
+        assert!(super::macro_crate_paths(&other).is_empty());
+    }
     use std::collections::BTreeMap;
     use std::rc::Rc;
 

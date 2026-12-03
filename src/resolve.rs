@@ -496,11 +496,15 @@ pub(crate) fn resolved_macro_use(
     qualified: &str,
 ) -> Option<std::path::PathBuf> {
     use rawr_import::expand::call;
-    let path = call::Call::used(qualified).source_path(project);
-    std::fs::read_to_string(&path)
-        .ok()
-        .is_some_and(|text| call::kept(&text).is_some())
-        .then_some(path)
+    let used = call::Call::used(qualified);
+    let path = used.source_path(project);
+    let kept = |path: &std::path::Path| {
+        std::fs::read_to_string(path)
+            .ok()
+            .is_some_and(|text| call::kept(&text).is_some())
+    };
+    // Another project of the same build may have resolved it (D1156.4).
+    (kept(&path) || used.adopt_shared(project) && kept(&path)).then_some(path)
 }
 
 impl Program {

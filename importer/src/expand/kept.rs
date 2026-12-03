@@ -110,7 +110,11 @@ pub struct Retired {
 pub fn retire(project: &Path, basis: &super::Basis) -> io::Result<Retired> {
     let directory = super::directory(project);
     let mut retired = Retired::default();
+    // A project's first basis is kept before its first check, so that
+    // check takes the `use` resolutions another project shares
+    // (`call::Call::adopt_shared`). It retires nothing.
     if !directory.is_dir() {
+        basis.keep_alone(&directory)?;
         return Ok(retired);
     }
     // The sources are current against the basis kept beside them, and
@@ -127,7 +131,7 @@ pub fn retire(project: &Path, basis: &super::Basis) -> io::Result<Retired> {
         return Ok(retired);
     }
     if kept.is_some_and(|kept| kept.identity() == basis.identity()) {
-        basis.keep(&directory)?;
+        basis.keep_alone(&directory)?;
         return Ok(retired);
     }
     let superseded =

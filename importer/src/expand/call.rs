@@ -97,6 +97,50 @@ impl Call {
         }
     }
 
+    /// Where every project on the machine shares this `use`'s resolution
+    /// against the artifact of its macro's crate whose digest is
+    /// `artifact`: the resolution is a function of the crate's build, which
+    /// a configuration fixes, so a second project finds it already
+    /// resolved (D1153, D1156.4). `None` for a call at another place, or
+    /// when rawr's home can't be found.
+    fn shared_path(&self, artifact: &str) -> Option<PathBuf> {
+        if self.place != Place::Use {
+            return None;
+        }
+        let home = crate::store::home(&crate::host::cargo_home().ok()?);
+        let mut digest = Sha256::new();
+        digest.update(b"rawr.import.expand.shared/v1");
+        digest.update(self.text().as_bytes());
+        digest.update([0]);
+        digest.update(artifact.as_bytes());
+        Some(
+            home.join(SHARED)
+                .join(format!("call-{}.rs", super::hex(&digest.finalize()))),
+        )
+    }
+
+    /// Keep in the project at `project` this `use`'s resolution, which
+    /// another project kept against the artifact the project's basis
+    /// names for the macro's crate ([`Call::shared_path`]). Whether it did.
+    #[must_use]
+    pub fn adopt_shared(&self, project: &Path) -> bool {
+        let Some(artifact) = super::kept_artifact(project, &self.path) else {
+            return false;
+        };
+        let Some(text) = self
+            .shared_path(&artifact)
+            .and_then(|shared| std::fs::read_to_string(shared).ok())
+        else {
+            return false;
+        };
+        if built(&text).is_none_or(|(call, built)| call != *self || built != artifact) {
+            return false;
+        }
+        let path = self.source_path(project);
+        let staged = path.with_extension(format!("rs.{}", std::process::id()));
+        std::fs::write(&staged, text).is_ok() && std::fs::rename(&staged, &path).is_ok()
+    }
+
     /// The call as Rust writes it: `rust_decimal_macros::dec!(1.5)`.
     fn text(&self) -> String {
         format!(
@@ -379,11 +423,25 @@ pub fn expand(
                 source,
             }
         };
-        std::fs::write(&staged, source).map_err(io("write a call's expansion"))?;
+        std::fs::write(&staged, &source).map_err(io("write a call's expansion"))?;
         std::fs::rename(&staged, &path).map_err(io("keep a call's expansion"))?;
+        // A `use`'s resolution is shared with every project of the same
+        // build; a failed write only costs another project a round.
+        if let Some(shared) = call.shared_path(artifact) {
+            let staged = shared.with_extension(format!("rs.{}", std::process::id()));
+            let _ = shared
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&staged, &source))
+                .and_then(|()| std::fs::rename(&staged, &shared));
+        }
     }
     Ok(())
 }
+
+/// Where rawr's home keeps the `use` resolutions projects share
+/// ([`Call::shared_path`]).
+const SHARED: &str = "expand";
 
 #[cfg(test)]
 mod tests {
@@ -396,6 +454,44 @@ mod tests {
             input: input.to_owned(),
             place,
         }
+    }
+
+    /// A `use`'s resolution one project kept is taken by another whose
+    /// basis names the same artifact of the macro's crate, and by none
+    /// whose basis names another (D1156.4).
+    #[cfg(feature = "rustc-driver")]
+    #[test]
+    fn a_uses_resolution_is_shared_by_projects_of_one_build() {
+        let root = std::env::temp_dir().join(format!("rawr-shared-use-{}", std::process::id()));
+        let project = |name: &str, digest: &str| {
+            let project = root.join(name);
+            let basis = super::super::Basis {
+                selected_target: "aarch64-apple-darwin".into(),
+                dependency_directories: Box::default(),
+                externs: Box::new([(
+                    "numerals".into(),
+                    "/deps/libnumerals.rlib".into(),
+                    digest.into(),
+                )]),
+            };
+            basis.keep(&super::super::directory(&project)).unwrap();
+            project
+        };
+        let digest = format!("toy{}", std::process::id());
+        let used = Call::used("numerals::double");
+        let source = header(&used, &digest, &[]);
+        let shared = used.shared_path(&digest).unwrap();
+        std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        std::fs::write(&shared, &source).unwrap();
+        let same = project("same", &digest);
+        assert!(used.adopt_shared(&same));
+        let text = std::fs::read_to_string(used.source_path(&same)).unwrap();
+        assert_eq!(kept(&text), Some(""));
+        let other = project("other", "another build");
+        assert!(!used.adopt_shared(&other));
+        assert!(!used.source_path(&other).exists());
+        let _ = std::fs::remove_file(&shared);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

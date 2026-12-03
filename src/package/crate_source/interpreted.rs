@@ -210,6 +210,212 @@ pub(crate) fn of_uses(
     instances
 }
 
+/// Each of `called`, the program's paths to the crate functions its own
+/// items call, that a check would run from source at the program's types,
+/// with the module the program reaches it by and its seed: a generic
+/// function one of whose type parameters is bound by a trait that asks of
+/// the value a program type fills it with what the runner's class can't
+/// answer (`asks_beyond_class`), as `iced::run`'s `State: Default`
+/// (D1136). It is decided from the function's signature before any check
+/// (D1156.4), so the first round runs its module from source. It errs
+/// toward source: a parameter only a native type fills makes the module
+/// run from source too, where the check finds the use native and loses
+/// nothing but the module's demand.
+pub(crate) fn by_signature(
+    program: &Program,
+    called: &[Vec<String>],
+    store: impl FnOnce() -> Option<PathBuf>,
+) -> Vec<(usize, Box<[ImmutableString]>, String)> {
+    if called.is_empty() {
+        return Vec::new();
+    }
+    let Some(configuration) = program.configuration(store()) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (at, path) in called.iter().enumerate() {
+        let Some(item) = configuration.item(path, Namespace::Value) else {
+            continue;
+        };
+        if !item.from_source || item.impl_.is_some() {
+            continue;
+        }
+        let Some(text) = configuration.text(&item) else {
+            continue;
+        };
+        let Some(signature) = text.get(item.bytes.clone()) else {
+            continue;
+        };
+        if !bounds_beyond_class(signature) {
+            continue;
+        }
+        let module = configuration
+            .module_path(&item, path)
+            .into_iter()
+            .map(ImmutableString::from)
+            .collect();
+        let canonical = &item.canonical;
+        let seed = super::seed(&canonical.package, &canonical.module, &canonical.name);
+        found.push((at, module, seed));
+    }
+    found
+}
+
+/// Whether the function whose text is `text` bounds one of its own type
+/// parameters, in its generics or its `where` clause, by a trait
+/// `asks_beyond_class` names.
+fn bounds_beyond_class(text: &str) -> bool {
+    use crate::package::polyglot::Token;
+    let tokens = crate::package::polyglot::placed(text);
+    let Some(at) = tokens
+        .iter()
+        .position(|(token, _)| matches!(token, Token::Ident("fn", _)))
+    else {
+        return false;
+    };
+    // The body's brace ends the signature.
+    let end = tokens[at..]
+        .iter()
+        .position(|(token, _)| *token == Token::Punct(b'{'))
+        .map_or(tokens.len(), |end| at + end);
+    let signature = &tokens[at..end];
+    // The type parameters: each name after `<` or `,` at the generics' own
+    // depth, before its `:` or `,`.
+    let mut parameters = Vec::new();
+    if let Some((Token::Punct(b'<'), _)) = signature.get(2) {
+        let mut depth = 0_usize;
+        let mut starts = true;
+        for (token, _) in &signature[2..] {
+            match token {
+                Token::Punct(b'<') => {
+                    depth += 1;
+                    starts = depth == 1;
+                    continue;
+                }
+                Token::Punct(b'>') => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Token::Punct(b',') if depth == 1 => {
+                    starts = true;
+                    continue;
+                }
+                Token::Ident(name, _) if starts && depth == 1 && *name != "const" => {
+                    parameters.push(*name);
+                }
+                _ => {}
+            }
+            starts = false;
+        }
+    }
+    // Each `P: A + B<..>` bound, wherever the signature writes it: the
+    // traits up to the next `,` or `>` at the bound's own depth.
+    let mut index = 0;
+    while index + 1 < signature.len() {
+        let (Token::Ident(name, _), Token::Punct(b':')) =
+            (&signature[index].0, &signature[index + 1].0)
+        else {
+            index += 1;
+            continue;
+        };
+        // `a::b` is a path, not a bound.
+        if !parameters.contains(name)
+            || signature
+                .get(index + 2)
+                .is_some_and(|(token, _)| *token == Token::Punct(b':'))
+        {
+            index += 1;
+            continue;
+        }
+        let mut depth = 0_usize;
+        index += 2;
+        while let Some((token, _)) = signature.get(index) {
+            match token {
+                Token::Punct(b'<' | b'(') => depth += 1,
+                Token::Punct(b'>' | b')') if depth == 0 => break,
+                Token::Punct(b'>' | b')') => depth -= 1,
+                Token::Punct(b',') if depth == 0 => break,
+                Token::Ident(bound, _)
+                    if depth == 0 && crate::resolve::lower_nominal::asks_beyond_class(bound) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+    }
+    false
+}
+
+/// A crate type a use reaches at a trait's stand-in that the runner holds
+/// the use at, where it holds no instance at the type itself: the floor
+/// never made or held a value of it at the class, so it is first used and
+/// runs from source from birth (D1152.5). Its path is as the registry
+/// spells it, and its arguments are in declared order.
+#[derive(Clone, Debug)]
+pub(crate) struct FirstUsed {
+    pub(crate) path: Box<str>,
+    pub(crate) arguments: Box<[Type]>,
+    pub(crate) source: crate::program::source::Id,
+    pub(crate) span: Span,
+}
+
+/// The instances of `first`'s types the next round runs from source: each
+/// type's declaration, with the impls reach includes with it (D1130.1), so
+/// a value of it is interpreted and crosses at the stand-in the runner
+/// holds (D1152.5, D1156.2). A type whose item doesn't run from source
+/// stays native.
+pub(crate) fn of_types(
+    program: &Program,
+    first: &[FirstUsed],
+    store: impl FnOnce() -> Option<PathBuf>,
+) -> Vec<Instance> {
+    if first.is_empty() {
+        return Vec::new();
+    }
+    let Some(configuration) = program.configuration(store()) else {
+        return Vec::new();
+    };
+    let verbose = std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1");
+    let mut instances = Vec::new();
+    for used in first {
+        let path = used.path.split("::").map(String::from).collect::<Vec<_>>();
+        let item = configuration
+            .item(&path, Namespace::Type)
+            .filter(|item| item.from_source);
+        if verbose {
+            eprintln!(
+                "rawr: crate type {} is first used at a stand-in: {}",
+                used.path,
+                if item.is_some() {
+                    "from source next round"
+                } else {
+                    "no from-source item"
+                }
+            );
+        }
+        let Some(item) = item else {
+            continue;
+        };
+        let module = configuration
+            .module_path(&item, &path)
+            .into_iter()
+            .map(ImmutableString::from)
+            .collect();
+        instances.push(Instance {
+            item,
+            module,
+            types: used.arguments.clone(),
+            source: used.source,
+            span: used.span,
+        });
+    }
+    instances
+}
+
 /// The path of the crate item `using` names, by its segments: a trait's
 /// member over its `Self` (`Widget::__rawr_self::_boxed`) is the trait's
 /// own member, as rustc writes it, and a provided one runs from source

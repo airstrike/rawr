@@ -933,7 +933,6 @@ impl<'a> Parser<'a> {
         // What the class lacks of the std traits the runner's generator
         // implements for it (`CLASS_TRAITS`, D1137.4).
         let lacks = |kind: &Kind| !rawr_import::bridge::CLASS_TRAITS.contains(&kind.name());
-        let made = [Kind::Default, Kind::Iterator, Kind::Error];
         let structural = [
             Kind::Copy,
             Kind::Clone,
@@ -944,23 +943,19 @@ impl<'a> Parser<'a> {
             Kind::Ord,
             Kind::Hash,
         ];
-        // The std traits whose members make `Self` from no value of it, or
-        // observe its identity.
-        const MADE: [&str; 6] = ["From", "FromStr", "FromIterator", "Sum", "Product", "Any"];
         let made_by_relation = || {
             item.signature().relations().iter().any(|relation| {
                 relation.parameter() == name.as_str()
                     && relation
                         .std_trait()
                         .and_then(|path| path.rsplit("::").next())
-                        .is_some_and(|trait_| MADE.contains(&trait_))
+                        .is_some_and(asks_beyond_class)
             })
         };
         if classed(&ty)
-            && (made
+            && (requirements
                 .iter()
-                .filter(|kind| lacks(kind))
-                .any(|kind| requirements.contains(*kind))
+                .any(|kind| asks_beyond_class(kind.name()))
                 || made_by_relation())
         {
             return true;
@@ -1178,6 +1173,30 @@ impl<'a> Parser<'a> {
             })
             .collect()
     }
+}
+
+/// Whether a bound of the std trait `name` on a parameter a program type
+/// fills asks of it what the runner's class can't answer (rule C (a),
+/// D1125.2(a), D1136): its members make `Self` from no value of it, as
+/// `Default`, `FromStr` and `From`, or observe its identity, as `Any`,
+/// where the class doesn't implement it (`CLASS_TRAITS`, D1137.4). A check
+/// asks it of each use at the use's types, and a start of each crate
+/// function the program calls from its signature, before any check
+/// (D1156.4).
+#[cfg(feature = "rust-import")]
+pub(crate) fn asks_beyond_class(name: &str) -> bool {
+    const MADE: [&str; 9] = [
+        "Default",
+        "Iterator",
+        "Error",
+        "From",
+        "FromStr",
+        "FromIterator",
+        "Sum",
+        "Product",
+        "Any",
+    ];
+    MADE.contains(&name) && !rawr_import::bridge::CLASS_TRAITS.contains(&name)
 }
 
 /// The types an impl member's call gives the parameters of its impl's

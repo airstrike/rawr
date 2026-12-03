@@ -810,6 +810,20 @@ fn prepare_round(
     }
     .rawr_directory_here(&project);
     graph.keep_rawr_directory(rawr.clone());
+    // The crate functions the program calls that its check would run from
+    // source, decided from their signatures: the program is loaded again
+    // with their modules from source, so no check finds them by failing
+    // (D1156.4).
+    if graph.rust_from_source_by_signature(rawr_import::bindings::format::crate_indexes_here) {
+        if rawr_import::progress::verbose() {
+            rawr_import::progress::print(
+                "rawr: the program calls crate functions that run from source; it is loaded \
+                 again with their modules, before any check"
+                    .to_owned(),
+            );
+        }
+        return Ok(Round::Again(resolve));
+    }
     let limits = graph.rust_limits();
     let source = rawr::reload::source::Graph::from_package(&graph);
     // Each round's check takes a clone, which shares the files.

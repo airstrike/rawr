@@ -192,6 +192,8 @@ use builtin_method::{
 };
 pub(crate) use cell::{cell_held, cell_lock, cell_new, is_cell};
 use closure::SELF_CAPTURE;
+#[cfg(feature = "rust-import")]
+pub(crate) use collect::asks_beyond_class;
 pub(crate) use compare::equal_value;
 use compare::Shape;
 use compare::{allowed_type, comparison_method, COMPARISON};

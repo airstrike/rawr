@@ -150,6 +150,68 @@ impl Graph {
             .map(super::crate_source::prepared::demand_beside)
     }
 
+    /// Keep, as records of the program items that call them, the crate
+    /// functions a check would run from source at the program's types,
+    /// decided from their signatures before any check
+    /// (`crate_source::interpreted::by_signature`, D1156.4), so the first
+    /// round runs their modules from source rather than finding them by
+    /// failing. The crates' indexes are kept where `store` finds. Whether
+    /// the records grew, which a load of the program reads.
+    pub fn rust_from_source_by_signature(
+        &self,
+        store: impl FnOnce() -> Option<std::path::PathBuf>,
+    ) -> bool {
+        use super::crate_source::{interpreted, keep_in};
+        let entry = self.entry_package();
+        if entry.rust.is_none() {
+            return false;
+        }
+        let Some(program) = interpreted::Program::of(self) else {
+            return false;
+        };
+        let sources = self.sources();
+        let origins = entry.crate_source_origins(sources);
+        // Each path a program item calls, with where it calls it.
+        let mut called = Vec::new();
+        let mut places = Vec::new();
+        for (index, source) in sources.iter().enumerate() {
+            let own = source.package() == entry.name()
+                && !source
+                    .modules()
+                    .first()
+                    .is_some_and(|module| super::crate_source::is_name(module));
+            if !own {
+                continue;
+            }
+            let text = source.text();
+            for path in seed::paths(text) {
+                if path.len() < 2 || !self.rust_declares(&path[0]) {
+                    continue;
+                }
+                let Some(at) = call_of(text, path.last().map_or("", String::as_str)) else {
+                    continue;
+                };
+                called.push(path);
+                places.push((index, at));
+            }
+        }
+        let found = interpreted::by_signature(&program, &called, store);
+        let rawr = self.rawr_directory();
+        let items = self.crate_source_items();
+        let mut grew = false;
+        for (at, module, seed) in found {
+            let (index, byte) = places[at];
+            let (Some(origin), Some(source)) = (origins.get(index), sources.get(index)) else {
+                continue;
+            };
+            let Some(cause) = origin.cause(source.text(), byte) else {
+                continue;
+            };
+            grew |= keep_in(&rawr, &items, &cause, &[(module, seed)]);
+        }
+        grew
+    }
+
     /// The Rust paths the Rawr source names, found by a cheap
     /// syntactic pass (`use` items and qualified paths, with `use` bindings
     /// expanded). Only paths below a Cargo dependency alias or the package's
@@ -288,8 +350,10 @@ impl Graph {
                         .chain(&demand.members)
                         .filter(|path| {
                             path.split("::").next().is_some_and(|first| {
-                                !matches!(first, "crate" | "self" | "super")
-                                    && !self.rust_declares(first)
+                                !matches!(
+                                    first,
+                                    "crate" | "self" | "super" | "std" | "core" | "alloc"
+                                ) && !self.rust_declares(first)
                             })
                         })
                         .map(|path| Demanded::new(format!("{glob}::{path}"), Level::Headers)),
@@ -600,6 +664,20 @@ fn app_crate_path<'a>(
     entry
         .is_native_path(&absolute)
         .then(|| std::iter::once(app).chain(absolute).collect())
+}
+
+/// Where `text` first calls a function named `name`: the name, then `(`
+/// or a turbofish, as a word of its own.
+fn call_of(text: &str, name: &str) -> Option<usize> {
+    if name.is_empty() {
+        return None;
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(name).map(|(at, _)| at).find(|&at| {
+        let before = text[..at].chars().next_back().is_none_or(|c| !word(c));
+        let after = text[at + name.len()..].trim_start();
+        before && (after.starts_with('(') || after.starts_with("::<"))
+    })
 }
 
 /// A script's expanded manifest and its lockfile, in its directory in

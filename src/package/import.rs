@@ -412,7 +412,18 @@ impl crate::Engine {
                         .iter()
                         .map(|other| (other.primary.index(), &other.error)),
                 ) {
-                    return Err(refused);
+                    let others = others.borrow();
+                    let failed = std::iter::once((failure.primary.index(), &failure.error)).chain(
+                        others
+                            .iter()
+                            .map(|other| (other.primary.index(), &other.error)),
+                    );
+                    return Err(refused.with_rust_misses(defining_crate_misses(
+                        contract,
+                        crate_bindings.as_ref(),
+                        &sources,
+                        failed,
+                    )));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(crate_program) = &crate_program {
@@ -651,7 +662,14 @@ impl crate::Engine {
                             others.iter().map(|(source, error)| (source.index(), error)),
                         )
                     {
-                        return Err(proving(refused));
+                        let failed = std::iter::once((source.index(), resolution))
+                            .chain(others.iter().map(|(source, error)| (source.index(), error)));
+                        return Err(proving(refused.with_rust_misses(defining_crate_misses(
+                            contract,
+                            crate_bindings.as_ref(),
+                            &sources,
+                            failed,
+                        ))));
                     }
                     if let Some(source) = source {
                         let refused = refused_instances(
@@ -1584,6 +1602,46 @@ fn refused_bindings<'e>(
         }
     }
     Some(super::Error::import(Error::PreparedRefused { count }))
+}
+
+/// Each member a prepared binding missed on another crate's type, through
+/// the binding's own crate's root and the hidden segment of the type's
+/// crate: a crate's impl of its own trait for that type, as read_fonts'
+/// `impl Domain for GlyphId`, is in the binding's crate, whose table a
+/// demand through the type's own crate never reads (D1156.4). A demand
+/// of a refused binding's path changes nothing, so this is asked only
+/// beside a check's prepared misses.
+#[cfg(not(target_arch = "wasm32"))]
+fn defining_crate_misses<'e>(
+    contract: &rawr_import::Contract<rawr_import::Classified>,
+    bindings: Option<&super::crate_source::Bindings>,
+    sources: &[diagnostic::Source],
+    failed: impl Iterator<Item = (usize, &'e crate::resolve::Error)>,
+) -> Vec<(String, bool, bool)> {
+    let Some(bindings) = bindings else {
+        return Vec::new();
+    };
+    let mut misses = Vec::new();
+    for (source, error) in failed {
+        let crate::resolve::Error::UnknownMember { owner, member, .. } = error else {
+            continue;
+        };
+        let Some((module, _)) = bound_items(bindings, sources, source, error) else {
+            continue;
+        };
+        let Some(krate) = module.first() else {
+            continue;
+        };
+        let Some((defining, below)) = contract.defining_segment(owner.as_ref()) else {
+            continue;
+        };
+        if defining == krate.as_str() {
+            continue;
+        }
+        let root = super::crate_source::located::hidden_name(krate);
+        misses.push((format!("{root}::{below}::{member}"), true, true));
+    }
+    misses
 }
 
 /// The line of the source at its index of `sources` where `error` is,

@@ -166,3 +166,27 @@ fn copy(from: &Path, to: &Path) {
         std::fs::copy(from, to).unwrap_or_else(|error| panic!("{}: {error}", from.display()));
     }
 }
+
+/// A crate function runs from source by its signature when one of its
+/// type parameters is bound by a trait that makes a value from none, in
+/// its generics or its `where` clause, as `iced::run`'s `State: Default`
+/// (D1156.4). A bound the runner's class answers, or a bound on no type
+/// parameter of its own, keeps it native.
+#[test]
+fn a_function_runs_from_source_by_a_bound_the_class_cant_answer() {
+    let beyond = super::bounds_beyond_class;
+    assert!(beyond(
+        "pub fn run<State, Message>(update: impl Fn(&mut State, Message)) -> Result\n\
+         where\n    State: Default + 'static,\n    Message: Send,\n{ todo!() }"
+    ));
+    assert!(beyond(
+        "fn parse<T: core::str::FromStr>(text: &str) -> T { todo!() }"
+    ));
+    assert!(!beyond(
+        "pub fn text<T: Display>(value: T) -> Text { todo!() }"
+    ));
+    assert!(!beyond(
+        "pub fn label<'a, T: Into<Cow<'a, str>>>(value: T) {}"
+    ));
+    assert!(!beyond("pub fn reset(value: impl Default) {}"));
+}
