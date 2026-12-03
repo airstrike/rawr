@@ -9,7 +9,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 pub(crate) const TABLE: &str = "table.json";
 const GENERATION: &str = ".generation";
@@ -71,7 +71,6 @@ fn lease(bindings: &Path, key: &str) -> Option<Lease> {
     if generation.is_empty() {
         return None;
     }
-    touch(bindings, key);
     Some(Lease {
         _lock: lock,
         generation,
@@ -94,12 +93,6 @@ pub(crate) fn hold(bindings: &Path, key: &str) -> Option<Lease> {
 /// The current publication, read under its guard without loading the table.
 pub(crate) fn generation(bindings: &Path, key: &str) -> Option<String> {
     Some(lease(bindings, key)?.generation)
-}
-
-/// Mark a use while holding the key's guard, without walking the cache.
-fn touch(bindings: &Path, key: &str) {
-    let _ = File::open(bindings.join(key))
-        .and_then(|directory| directory.set_modified(SystemTime::now()));
 }
 
 /// Publish all files as one generation. A reader of this key makes the
@@ -248,55 +241,29 @@ pub(crate) fn evict(bindings: &Path, key: &str) {
     }
 }
 
-/// Remove unused entries and abandoned writes, skipping all busy keys.
-pub(crate) fn prune(bindings: &Path, idle: Duration) {
+/// Remove the writes under `bindings` their writers abandoned: a staged
+/// or retired directory whose key's guard no writer holds, as only a
+/// writer holding it makes one. Entries themselves go by reference
+/// (D1153.6), never here. Skips every busy key and never waits.
+pub(crate) fn reclaim(bindings: &Path) {
     let Ok(entries) = fs::read_dir(bindings) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let path = entry.path();
-        let temporary = name.starts_with(".retired-") || name.starts_with(".staging-");
-        if name.starts_with('.') && !temporary {
+        if !name.starts_with(".retired-") && !name.starts_with(".staging-") {
             continue;
         }
-        let key = if temporary {
-            // The name carries the key even if a writer died before its
-            // first file. Older temporary names ended with pid-nanoseconds.
-            let Some(key) = temporary_key(&name) else {
-                continue;
-            };
-            key.to_owned()
-        } else {
-            name
-        };
-        let limit = if temporary {
-            Duration::from_secs(60 * 60)
-        } else {
-            idle
-        };
-        // Only an expired entry is worth its guard. Locking a live one would
-        // make its readers miss and its next publication return WouldBlock.
-        if !expired(&path, limit) {
-            continue;
-        }
-        let Ok(_lock) = guard(bindings, &key).and_then(Held::exclusive) else {
+        // The name carries the key even if a writer died before its first
+        // file. Older temporary names ended with pid-nanoseconds.
+        let Some(key) = temporary_key(&name) else {
             continue;
         };
-        // Inspect current metadata again under the guard. A replacement or
-        // use since the first look must be considered anew.
-        if expired(&path, limit) {
-            let _ = fs::remove_dir_all(path);
-        }
+        let Ok(_lock) = guard(bindings, key).and_then(Held::exclusive) else {
+            continue;
+        };
+        let _ = fs::remove_dir_all(entry.path());
     }
-}
-
-fn expired(path: &Path, limit: Duration) -> bool {
-    fs::metadata(path)
-        .and_then(|metadata| metadata.modified())
-        .ok()
-        .and_then(|modified| modified.elapsed().ok())
-        .is_some_and(|age| age > limit)
 }
 
 fn temporary_key(name: &str) -> Option<&str> {
@@ -351,9 +318,9 @@ pub(crate) fn alone(name: &str) -> bool {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{evict, generation, guard, prune, publish, read, replace, unique};
-    use super::{fs, io, Duration, TABLE};
-    use super::{File, Held, SystemTime};
+    use super::Held;
+    use super::{evict, generation, guard, publish, read, reclaim, replace, unique};
+    use super::{fs, io, TABLE};
 
     fn scratch() -> PathBuf {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -406,21 +373,18 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// A reader's entry stays through a publication and a reclaim: only
+    /// abandoned writes go, never an entry.
     #[test]
-    fn pruning_and_a_writer_never_remove_a_readers_entry() {
+    fn reclaiming_and_a_writer_never_remove_a_readers_entry() {
         let root = scratch();
         publish(&root, "crate", &[(TABLE, b"old")]).unwrap();
         let (lease, _) = read(&root, "crate").unwrap();
-        let old = SystemTime::now() - Duration::from_secs(90);
-        File::open(root.join("crate"))
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
-        prune(&root, Duration::from_secs(1));
+        reclaim(&root);
         assert!(root.join("crate/table.json").is_file());
         drop(lease);
-        prune(&root, Duration::from_secs(1));
-        assert!(!root.join("crate").exists());
+        reclaim(&root);
+        assert!(root.join("crate/table.json").is_file());
         assert!(root.join(".lock-crate").is_file());
         fs::remove_dir_all(root).unwrap();
     }
@@ -458,17 +422,22 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// A staged write whose writer died goes at the next reclaim, however
+    /// recent; one whose writer holds its key's guard stays.
     #[test]
     fn an_abandoned_write_without_payload_is_reclaimed() {
         let root = scratch();
-        let staging = root.join(".staging-crate.1-2-3");
-        fs::create_dir(&staging).unwrap();
-        File::open(&staging)
-            .unwrap()
-            .set_modified(SystemTime::now() - Duration::from_secs(7200))
-            .unwrap();
-        prune(&root, Duration::from_secs(86400));
-        assert!(!staging.exists());
+        let abandoned = root.join(".staging-crate.1-2-3");
+        let writing = root.join(".staging-other.4-5-6");
+        fs::create_dir(&abandoned).unwrap();
+        fs::create_dir(&writing).unwrap();
+        let writer = Held::exclusive(guard(&root, "other").unwrap()).unwrap();
+        reclaim(&root);
+        assert!(!abandoned.exists());
+        assert!(writing.exists());
+        drop(writer);
+        reclaim(&root);
+        assert!(!writing.exists());
         fs::remove_dir_all(root).unwrap();
     }
 }

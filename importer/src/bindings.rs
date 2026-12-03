@@ -18,7 +18,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -37,8 +36,6 @@ const META: &str = "meta.json";
 /// Where the runner's build records its build scripts' results, in the
 /// runner's work directory.
 pub(crate) const RUNNER_SCRIPTS: &str = "build-scripts.json";
-/// An entry unused this long goes when another is published.
-const IDLE: Duration = format::ENTRY_IDLE;
 
 /// One build script's complete cfg/environment results and generated files.
 /// Paths to generated files compare relative to `OUT_DIR`, since the two
@@ -1220,7 +1217,7 @@ impl Settlement {
         }
         if let Some(bindings) = &self.bindings {
             let bindings = bindings.clone();
-            std::thread::spawn(move || home::prune(&bindings, IDLE));
+            std::thread::spawn(move || home::reclaim(&bindings));
         }
         if !rerun.is_empty() {
             return Err(Error::Rerun(rerun));
@@ -1367,9 +1364,10 @@ fn package_name(package: &str) -> &str {
     }
 }
 
-/// `rawr cache clean`: remove shared bindings and inventories unused for an
-/// hour, of every extraction protocol, and each protocol's directory that no
-/// installed rawr uses once it has gone an hour unused.
+/// `rawr cache clean`: remove the wheels nothing reaches and every entry
+/// of the rawr half's stores no live wheel names, of every extraction
+/// protocol (D1153.6), and each protocol's directory that no installed
+/// rawr uses once it has gone an hour unused.
 pub fn clean(cargo_home: &Path) {
     format::clean(&crate::store::home(cargo_home));
 }
@@ -1511,41 +1509,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(home::read(&bindings, "key").unwrap().1, b"second");
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn removal_by_last_use_skips_recent_and_leased_entries() {
-        if !home::alone("bindings::tests::removal_by_last_use_skips_recent_and_leased_entries") {
-            return;
-        }
-        let root = scratch("prune");
-        let bindings = root.join("bindings");
-        for key in ["idle", "leased", "recent"] {
-            home::publish(&bindings, key, &[("table.json", b"t")]).unwrap();
-        }
-        let old = SystemTime::now() - Duration::from_secs(90 * 24 * 60 * 60);
-        for key in ["idle", "leased"] {
-            fs::File::open(bindings.join(key))
-                .unwrap()
-                .set_modified(old)
-                .unwrap();
-        }
-        let (leased, _) = home::read(&bindings, "leased").unwrap();
-        fs::File::open(bindings.join("leased"))
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
-        home::prune(&bindings, Duration::from_secs(30 * 24 * 60 * 60));
-        let mut left = fs::read_dir(&bindings)
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| !name.starts_with('.'))
-            .collect::<Vec<_>>();
-        left.sort();
-        assert_eq!(left, ["leased", "recent"]);
-        drop(leased);
         fs::remove_dir_all(root).unwrap();
     }
 

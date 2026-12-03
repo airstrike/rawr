@@ -38,9 +38,8 @@ const LOCK: &str = ".lock";
 /// The file digests rawr's home kept before they moved to each project's
 /// target directory; nothing reads it.
 const DIGESTS: &str = "digests";
-/// An entry of the current format unused this long goes.
-pub(crate) const ENTRY_IDLE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-/// `rawr cache clean` removes entries and formats unused this long.
+/// `rawr cache clean` removes the formats no installed rawr uses once
+/// they have gone this long unused.
 const CLEAN_IDLE: Duration = Duration::from_secs(60 * 60);
 
 /// What a project keeps of one protocol, in its format under `target/rawr`.
@@ -268,9 +267,9 @@ fn lease(root: &Path) -> Option<home::Held> {
 
 /// Best effort: retire the formats under `directory` other than `keep`
 /// that no installed rawr uses and no process leases, and what an older
-/// rawr kept straight under `directory`. In the home, entries of `keep`'s
-/// inventories unused for [`ENTRY_IDLE`] go too (its bindings go as each
-/// settlement publishes).
+/// rawr kept straight under `directory`. In the home, the wheels nothing
+/// reaches go with their entries, by reference and never by age (D1153.6,
+/// D986), and the writes their writers abandoned go from `keep`'s stores.
 fn retire(directory: &Path, keep: &Path, base: Base) {
     runtime::prune(&directory.join(DIRECTORY), &[keep], Duration::ZERO);
     legacy(directory, &base.legacy());
@@ -281,8 +280,23 @@ fn retire(directory: &Path, keep: &Path, base: Base) {
         &crate::classify::records::versions(),
     );
     if matches!(base, Base::Home) {
-        home::prune(&keep.join(INVENTORIES), ENTRY_IDLE);
-        prune_versions(&keep.join(CLASSIFIED), ENTRY_IDLE);
+        let _retired = rawr_location::env::Registry::new(directory).sweep();
+        reclaim(keep);
+    }
+}
+
+/// Remove the writes their writers abandoned in each store of the format
+/// at `root`.
+fn reclaim(root: &Path) {
+    home::reclaim(&root.join(BINDINGS));
+    home::reclaim(&root.join(INVENTORIES));
+    let Ok(versions) = fs::read_dir(root.join(CLASSIFIED)) else {
+        return;
+    };
+    for version in versions.flatten() {
+        if !version.file_name().to_string_lossy().starts_with('.') {
+            home::reclaim(&version.path());
+        }
     }
 }
 
@@ -316,31 +330,18 @@ fn retire_versions(classified: &Path, current: &[String]) {
     }
 }
 
-/// Remove the entries of each classification version under `classified`
-/// unused for `idle`.
-fn prune_versions(classified: &Path, idle: Duration) {
-    let Ok(versions) = fs::read_dir(classified) else {
-        return;
-    };
-    for version in versions.flatten() {
-        if !version.file_name().to_string_lossy().starts_with('.') {
-            home::prune(&version.path(), idle);
-        }
-    }
-}
-
-/// `rawr cache clean`: remove the entries of every format unused for an
-/// hour, then each format unused for an hour that no installed rawr uses.
+/// `rawr cache clean`: remove every wheel nothing reaches and every entry
+/// of the rawr half's stores no live wheel names, in every format, with
+/// the writes their writers abandoned; then each format unused for an hour
+/// that no installed rawr uses.
 pub(crate) fn clean(home: &Path) {
+    let _retired = rawr_location::env::Registry::new(home).clean();
     let formats = home.join(DIRECTORY);
     if let Ok(entries) = fs::read_dir(&formats) {
         for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().starts_with('.') {
-                continue;
+            if !entry.file_name().to_string_lossy().starts_with('.') {
+                reclaim(&entry.path());
             }
-            home::prune(&entry.path().join(BINDINGS), CLEAN_IDLE);
-            home::prune(&entry.path().join(INVENTORIES), CLEAN_IDLE);
-            prune_versions(&entry.path().join(CLASSIFIED), CLEAN_IDLE);
         }
     }
     runtime::prune(&formats, &[], CLEAN_IDLE);
@@ -387,8 +388,6 @@ mod tests {
 
     use super::{Base, Kept, BINDINGS, DIGESTS, INVENTORIES, LOCK};
     use crate::extract::engine::home;
-
-    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
     fn scratch(name: &str) -> PathBuf {
         let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/tests"))
@@ -715,12 +714,8 @@ mod tests {
         assert_eq!(formats(&home), ["59", "60"]);
         assert!(used.join(BINDINGS).join("entry/table.json").is_file());
         assert!(used.join(INVENTORIES).join("entry/table.json").is_file());
-        // `rawr cache clean` keeps it too, but takes its idle entries.
-        for store in [BINDINGS, INVENTORIES] {
-            fs::File::open(used.join(store).join("entry"))
-                .and_then(|entry| entry.set_modified(SystemTime::now() - 2 * DAY))
-                .unwrap();
-        }
+        // `rawr cache clean` keeps it too, but takes its entries, which no
+        // live wheel names.
         super::clean(&home);
         assert!(formats(&home).contains(&"59".to_owned()));
         assert!(!used.join(BINDINGS).join("entry").exists());
@@ -728,30 +723,114 @@ mod tests {
         fs::remove_dir_all(home).unwrap();
     }
 
-    /// `rawr cache clean` reaches inventories as it reaches bindings: an
-    /// entry unused for an hour goes and a recent one stays, in the current
-    /// format. The protocol-less layout goes whole.
+    /// The stores of a format that hold a wheel's entries: its bindings,
+    /// its inventories and this rawr's records version.
+    #[cfg(feature = "rustc-driver")]
+    fn stores() -> [String; 3] {
+        let [records, _] = crate::classify::records::versions();
+        [
+            BINDINGS.to_owned(),
+            INVENTORIES.to_owned(),
+            format!("{}/{records}", super::CLASSIFIED),
+        ]
+    }
+
+    /// The wheel `wheel` in `home`, whose fields name `key` in each of
+    /// [`stores`] of protocol 60, its entries published.
+    #[cfg(feature = "rustc-driver")]
+    fn wheel(home: &Path, wheel: &str, key: &str) -> rawr_location::env::Id {
+        let id = rawr_location::env::Id::new(wheel).unwrap();
+        let [records, _] = crate::classify::records::versions();
+        let mut fields = rawr_location::env::Fields::default();
+        for (name, value) in [
+            ("cell", wheel),
+            ("name", "c"),
+            ("extraction", key),
+            ("inventory", key),
+            ("records", key),
+            ("format", "protocol 60"),
+            ("format", &format!("records {records}")),
+        ] {
+            fields.insert(name, value);
+        }
+        rawr_location::env::Wheel::new(home, &id)
+            .record(&fields)
+            .unwrap();
+        let root = super::root(home, 60);
+        for store in stores() {
+            home::publish(&root.join(store), key, &[("entry.json", b"{}")]).unwrap();
+        }
+        id
+    }
+
+    /// Register the project at `project` with the wheel `id`.
+    #[cfg(feature = "rustc-driver")]
+    fn register(home: &Path, project: &Path, id: &rawr_location::env::Id) {
+        fs::create_dir_all(project).unwrap();
+        let package = "registry+https://github.com/rust-lang/crates.io-index#c@1.0.0";
+        let registration =
+            rawr_location::env::Registration::new(project, [(id, package)], "k", false);
+        rawr_location::env::Registry::new(home)
+            .register(&registration)
+            .unwrap();
+    }
+
+    /// Opening the home's format retires each wheel nothing reaches with
+    /// its entries in every store, however recently they were used, and
+    /// keeps a registered project's (D1153.6). No entry goes by age.
+    #[cfg(feature = "rustc-driver")]
     #[test]
-    fn cache_clean_reaches_inventories() {
-        if !home::alone("bindings::format::tests::cache_clean_reaches_inventories") {
+    fn opening_the_home_retires_the_wheels_nothing_reaches() {
+        if !home::alone(
+            "bindings::format::tests::opening_the_home_retires_the_wheels_nothing_reaches",
+        ) {
+            return;
+        }
+        let home = scratch("wheels");
+        let current = format(&home, 60, 0, &[]);
+        let live = wheel(&home, "0a", "live");
+        wheel(&home, "0d", "dead");
+        register(&home, &home.join("project"), &live);
+        // An idle entry a live wheel names stays.
+        fs::File::open(current.join(BINDINGS).join("live"))
+            .and_then(|entry| {
+                entry.set_modified(SystemTime::now() - Duration::from_secs(90 * 24 * 60 * 60))
+            })
+            .unwrap();
+        super::retire(&home, &current, Base::Home);
+        assert_eq!(names(&home.join("wheels")), ["0a"]);
+        for store in stores() {
+            // The format's own `entry` no wheel names: only a clean takes it.
+            let mut left = names(&current.join(&store));
+            left.retain(|name| name != "entry");
+            assert_eq!(left, ["live"], "{store}");
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    /// `rawr cache clean` reaches every store: each entry no live wheel
+    /// names goes, however recent, in bindings, inventories and records,
+    /// and a live wheel's stay. The protocol-less layout goes whole.
+    #[cfg(feature = "rustc-driver")]
+    #[test]
+    fn cache_clean_reaches_every_store_by_reference() {
+        if !home::alone("bindings::format::tests::cache_clean_reaches_every_store_by_reference") {
             return;
         }
         let home = scratch("clean");
         let installed = executable(&home.join("bin/rawr"), b"installed");
         let current = format(&home, 60, 0, &[installed.as_path()]);
-        let inventories = current.join(INVENTORIES);
-        home::publish(&inventories, "recent", &[("entry.json", b"{}")]).unwrap();
-        fs::File::open(inventories.join("entry"))
-            .and_then(|entry| entry.set_modified(SystemTime::now() - 2 * DAY))
-            .unwrap();
+        let live = wheel(&home, "0a", "live");
+        register(&home, &home.join("project"), &live);
+        for store in stores() {
+            home::publish(&current.join(store), "orphan", &[("entry.json", b"{}")]).unwrap();
+        }
         let legacy = home.join(INVENTORIES);
         home::publish(&legacy, "old", &[("entry.json", b"{}")]).unwrap();
         super::clean(&home);
-        assert!(
-            !inventories.join("entry").exists(),
-            "an idle inventory goes"
-        );
-        assert!(inventories.join("recent/entry.json").is_file());
+        for store in stores() {
+            assert_eq!(names(&current.join(&store)), ["live"], "{store}");
+        }
         assert!(!legacy.exists(), "the protocol-less inventories go");
         assert_eq!(formats(&home), ["60"]);
         fs::remove_dir_all(home).unwrap();
