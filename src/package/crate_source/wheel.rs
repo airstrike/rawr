@@ -38,16 +38,18 @@ fn record_in(
         .into_iter()
         .filter_map(|package| {
             let id = env::Id::new(&cells.wheel(graph, package))?;
-            Some((id, graph.package(package).id.as_str()))
+            Some((id, package))
         })
-        .collect::<BTreeMap<env::Id, &str>>();
+        .collect::<BTreeMap<env::Id, usize>>();
     let rendered = keys.as_ref().map(env::Keys::render).unwrap_or_default();
     // A project in a local env registers in the shared registry too: the
     // rawr half is shared machine wide (D1153.10).
     let local = env::Env::with_home(directory, home).as_local().is_some();
     let registration = env::Registration::new(
         directory,
-        wheels.iter().map(|(id, package)| (id, *package)),
+        wheels
+            .iter()
+            .map(|(id, package)| (id, graph.package(*package).id.as_str())),
         &digest(&rendered),
         local,
     );
@@ -56,11 +58,9 @@ fn record_in(
         return registration;
     }
     let mut recorded = true;
-    if let Some(keys) = &keys {
-        for (id, package) in &wheels {
-            let fields = fields(id, keys, package);
-            recorded &= env::Wheel::new(home, id).record(&fields).is_ok();
-        }
+    for (id, package) in &wheels {
+        let fields = fields(id, keys.as_ref(), graph, *package);
+        recorded &= env::Wheel::new(home, id).record(&fields).is_ok();
     }
     if recorded {
         drop(registry.register(&registration));
@@ -68,15 +68,29 @@ fn record_in(
     registration
 }
 
-/// The fields of the wheel `id`, the package `package`'s: its cell key,
-/// the importer's keys of it, and the formats both cover.
-fn fields(id: &env::Id, keys: &env::Keys, package: &str) -> env::Fields {
+/// The fields of the wheel `id`, the package at `package` in `graph`
+/// (D1153.10): its cell key and crate name, its crate index's and
+/// canonical copy's keys when it is a registry or git package, the
+/// importer's keys of it, and the formats they all cover.
+fn fields(id: &env::Id, keys: Option<&env::Keys>, graph: &Graph, package: usize) -> env::Fields {
     let mut fields = env::Fields::default();
     fields.insert("cell", id.as_str());
-    for (kind, key) in keys.of(package) {
+    fields.insert("name", &super::reach::cell::name(graph, package));
+    let entry = graph.package(package);
+    if entry.source.is_some() {
+        fields.insert("index", &super::index::store::key(graph, package));
+    }
+    if entry.patch_source().is_some() {
+        let canonical = crate::package::rust::canonical_tree(&entry.copy_root());
+        if let Some(name) = canonical.file_name() {
+            fields.insert("canonical", &name.to_string_lossy());
+        }
+    }
+    for (kind, key) in keys.into_iter().flat_map(|keys| keys.of(&entry.id)) {
         fields.insert(kind.as_str(), key);
     }
     let formats = [
+        ("protocol", rawr_import::extract::PROTOCOL),
         ("cell", super::reach::cell::FORMAT),
         ("index", super::index::store::FORMAT),
         ("canonical", super::canonical::FORMAT),
@@ -84,7 +98,7 @@ fn fields(id: &env::Id, keys: &env::Keys, package: &str) -> env::Fields {
     for (name, format) in formats {
         fields.insert("format", &format!("{name} {format}"));
     }
-    for (name, format) in keys.formats() {
+    for (name, format) in keys.into_iter().flat_map(env::Keys::formats) {
         fields.insert("format", &format!("{name} {format}"));
     }
     fields
@@ -254,6 +268,21 @@ mod tests {
         assert_eq!(named("extraction"), ["table"]);
         assert_eq!(named("records"), ["shared-entry"]);
         assert!(named("format").contains(&"protocol 1".to_owned()));
+        assert_eq!(named("name"), ["shared"]);
+        // A path package has no shared index or canonical copy: its fields
+        // name its cells, and its table under each protocol they cover.
+        let entries = fields.entries(&home);
+        assert_eq!(entries.len(), 4, "{entries:#?}");
+        let protocol = rawr_import::extract::PROTOCOL;
+        for path in [
+            format!("edges/shared-{}.edges", a[0]),
+            format!("calls/shared-{}.calls", a[0]),
+            format!("formats/{protocol}/bindings/table"),
+            "formats/1/bindings/table".to_owned(),
+        ] {
+            let path = home.join(path);
+            assert!(entries.iter().any(|entry| entry.path() == path), "{path:?}");
+        }
         drop(fs::remove_dir_all(&root));
     }
 }

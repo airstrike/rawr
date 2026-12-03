@@ -44,7 +44,7 @@ pub(crate) fn indexed(graph: &located::Graph, index: usize, store: Option<&Path>
 /// The file name of the index of the package at `index` of `graph`: its
 /// name, version and a digest of its id, features, target and this
 /// format.
-fn key(graph: &located::Graph, index: usize) -> String {
+pub(crate) fn key(graph: &located::Graph, index: usize) -> String {
     let package = graph.package(index);
     let mut features = graph.features_of(index).to_vec();
     features.sort();

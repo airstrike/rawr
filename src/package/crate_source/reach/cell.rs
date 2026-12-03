@@ -25,6 +25,17 @@ use crate::package::crate_source::located;
 /// own profile flags, as its package overrides set them.
 pub(crate) const FORMAT: u32 = 4;
 
+/// The name a cell's file of the package at `package` in `graph` starts
+/// with: its package's name, in the characters a file name keeps.
+pub(crate) fn name(graph: &located::Graph, package: usize) -> String {
+    graph
+        .package(package)
+        .name
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+        .collect()
+}
+
 /// The cells of a walk's crates, each read once and written back when it
 /// grew.
 pub(crate) struct Cells {
@@ -196,13 +207,7 @@ impl Cells {
         extension: &str,
     ) -> PathBuf {
         let key = self.key(crates.graph(), package, &mut BTreeSet::new());
-        let name = crates
-            .graph()
-            .package(package)
-            .name
-            .chars()
-            .filter(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
-            .collect::<String>();
+        let name = name(crates.graph(), package);
         store.join(format!("{name}-{key}.{extension}"))
     }
 

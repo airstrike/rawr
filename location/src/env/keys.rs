@@ -24,12 +24,15 @@ pub enum Kind {
     Extraction,
     /// An entry of the crate's classification records.
     Records,
+    /// The crate's shared inventory entry.
+    Inventory,
 }
 
 /// The file the keys live in, in a project's Rawr directory.
 const FILE: &str = "wheels.map";
-/// The format of [`FILE`]: bump it when its lines change.
-const FORMAT: u32 = 1;
+/// The format of [`FILE`]: bump it when its lines change. Format 2 names
+/// each package's inventory entry.
+const FORMAT: u32 = 2;
 
 impl Kind {
     /// The kind's name in the file and in a wheel's fields.
@@ -38,6 +41,7 @@ impl Kind {
         match self {
             Self::Extraction => "extraction",
             Self::Records => "records",
+            Self::Inventory => "inventory",
         }
     }
 
@@ -45,6 +49,7 @@ impl Kind {
         match name {
             "extraction" => Some(Self::Extraction),
             "records" => Some(Self::Records),
+            "inventory" => Some(Self::Inventory),
             _ => None,
         }
     }

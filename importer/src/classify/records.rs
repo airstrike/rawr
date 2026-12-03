@@ -454,7 +454,8 @@ impl Sources {
 
     /// Add to `keys` the keys of each Cargo package a classification of
     /// `graph` reaches (D1153.10): its crate's records entry, the table
-    /// its selected crate's records come with, and the formats they cover.
+    /// its selected crate's records come with and that crate's inventory
+    /// entry, and the formats they cover.
     /// Whether any key was new.
     pub(crate) fn wheel_keys(
         &self,
@@ -480,6 +481,12 @@ impl Sources {
             });
             if let Some(krate) = selected {
                 grew |= keys.insert(package.cargo_id(), Kind::Extraction, &krate.key);
+                // Its inventory entry is kept by a key of the same
+                // extraction key (`applicability::store::shared_key`).
+                let inventory =
+                    crate::applicability::store::shared_key(&krate.crate_name, &krate.key);
+                let inventory = crate::extract::engine::hex(&inventory);
+                grew |= keys.insert(package.cargo_id(), Kind::Inventory, &inventory);
             }
         }
         grew

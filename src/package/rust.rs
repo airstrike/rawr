@@ -1004,7 +1004,7 @@ fn opened_crates(
 /// as a git checkout's is, which the runner names by its path as Cargo
 /// names any package outside the project's workspace. The copy is a
 /// function of the tree and the copy's format, so every project shares it.
-fn canonical_tree(root: &Path) -> std::path::PathBuf {
+pub(crate) fn canonical_tree(root: &Path) -> std::path::PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::hash::DefaultHasher::new();
     root.hash(&mut hasher);

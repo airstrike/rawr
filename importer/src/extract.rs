@@ -30,6 +30,10 @@ pub(crate) mod shared;
 pub(crate) mod sidecar;
 
 pub(crate) use reads::Reading;
+
+/// The extraction protocol, which names the format directory under rawr's
+/// home that holds its stores (`bindings::format`).
+pub const PROTOCOL: u32 = protocol::SCHEMA;
 #[cfg(feature = "rustc-driver")]
 pub(crate) use reads::Reads;
 
