@@ -702,6 +702,11 @@ fn prepare_resolving(
     // The paths the last round resolved the API for, which the next round
     // resolves again while its program names no path they don't cover.
     let mut carried = Vec::new();
+    // The tables each round extracted or read, settled once the runner
+    // builds: a table an earlier round extracted is read from where it was
+    // staged by the rounds after it, and only the round that extracted it
+    // can publish it to rawr's home (D609.4).
+    let mut settlement = rawr_import::bindings::Settlement::default();
     loop {
         let round = prepare_round(
             build,
@@ -713,6 +718,7 @@ fn prepare_resolving(
             cargo,
             kept.as_deref_mut(),
             &mut carried,
+            &mut settlement,
         )?;
         match round {
             Round::Prepared(prepared) => return Ok(*prepared),
@@ -769,6 +775,7 @@ fn prepare_round(
     cargo: &mut rawr_import::cargo::Lane,
     mut kept: Option<&mut crate::Kept>,
     carried: &mut Vec<Demanded>,
+    settlement: &mut rawr_import::bindings::Settlement,
 ) -> Result<Round, crate::Error> {
     use crate::Error;
     // The program's parses, read from its cells and remembered: each round's
@@ -857,7 +864,6 @@ fn prepare_round(
         crate_demand.extend(rawr_import::crate_demand::load_file(file));
         rawr_import::crate_demand::join(&mut crate_demand);
     }
-    let mut settlement = rawr_import::bindings::Settlement::default();
     let mut remembered = !crate_demand.is_empty();
     let seed = graph.rust_demand_seed();
     if let Some(out) = std::env::var_os("RAWR_DEMAND_OUT") {
@@ -1228,12 +1234,7 @@ fn prepare_round(
                             };
                             if inventory.is_none() {
                                 inventory = Some(acquire(
-                                    &graph,
-                                    cargo,
-                                    &limits,
-                                    &input,
-                                    &mut settlement,
-                                    copies,
+                                    &graph, cargo, &limits, &input, settlement, copies,
                                 )?);
                             }
                             let facts = inventory
@@ -1356,12 +1357,7 @@ fn prepare_round(
                                         None => &mut own_copies,
                                     };
                                     inventory = Some(acquire(
-                                        &graph,
-                                        cargo,
-                                        &limits,
-                                        &input,
-                                        &mut settlement,
-                                        copies,
+                                        &graph, cargo, &limits, &input, settlement, copies,
                                     )?);
                                 }
                                 let facts = inventory.as_ref().ok_or_else(|| {
@@ -1494,7 +1490,7 @@ fn prepare_round(
     Ok(Round::Prepared(Box::new(
         crate::Prepared::new(request, transport, project, inputs, &graph, limits)
             .with_base(crate::owner::resident::Base::new(snapshot, &graph))
-            .with_settlement(settlement)
+            .with_settlement(std::mem::take(settlement))
             .with_uses(uses)
             .with_demand(resolved.into_boxed_slice()),
     )))
