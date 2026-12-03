@@ -6560,6 +6560,27 @@ struct Live {
     surface: &'static Surface,
     contract: __rawr_profile::ApplicationContract,
     expected: [u8; 32],
+    /// What the running generation compiled from.
+    source: std::sync::Arc<__RawrSource>,
+}
+
+/// Compile the running generation's sources once more on this thread and
+/// drop what it compiles. This thread compiles each save. A compile keeps
+/// what it found on its own thread: the crates' package graph, their
+/// modules' texts and the instances it bound. The start compiled on the
+/// owner thread, so without this the first save here would find all of it
+/// again and take as long as the start's compile (#2698). A save offered
+/// meanwhile waits for this and then compiles as each later one does.
+fn warm(live: &mut Live) {
+    let began = std::time::Instant::now();
+    let compiled = __rawr_profile::compile_resident(&live.engine, &live.source.snapshot, &mut live.cache, &live.contract);
+    drop(compiled);
+    if std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0") {
+        eprintln!(
+            "rawr runner: the save thread compiled the start's sources again in {:.2} s",
+            began.elapsed().as_secs_f64(),
+        );
+    }
 }
 
 /// Make `program`, compiled beside the running marked `main`, the
@@ -6581,6 +6602,7 @@ fn offer(
         live.bindings = program._bindings.clone();
         live.surface = program.surface;
         live.expected = program.source.expected;
+        live.source = program.source.clone();
     }
     __rawr_internal::future::offer(move || {
         if let Err(error) = __rawr_profile::admit(program) {
@@ -6830,6 +6852,9 @@ fn serve_entry(
 ) {
     let mut pending: Option<PendingProgram> = None;
     let mut hot = Hot::default();
+    if let Some(running) = live.as_mut() {
+        warm(running);
+    }
     let mut serve = || -> std::io::Result<()> {
         loop {
             let (tag, payload) = next_frame(&received)?;
@@ -7135,6 +7160,7 @@ fn run_protocol(
                     surface: running.surface,
                     contract: running.application_contract.clone(),
                     expected: running.source.expected,
+                    source: running.source.clone(),
                 });
                 std::thread::Builder::new()
                     .name("rawr protocol".into())

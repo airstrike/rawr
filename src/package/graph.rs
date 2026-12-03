@@ -2094,7 +2094,7 @@ impl<'a> Builder<'a> {
         #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
         let (modules, prepared, included) = (
             Vec::<Box<[ImmutableString]>>::new(),
-            super::crate_source::Prepared::default(),
+            std::rc::Rc::<super::crate_source::Prepared>::default(),
             BTreeMap::<Box<[ImmutableString]>, std::collections::BTreeSet<String>>::new(),
         );
         self.packages[package.0].crate_source_demand = prepared
@@ -2914,9 +2914,10 @@ impl<'a> Builder<'a> {
         // own (D1152.2).
         let inherited = &self.inherited_text;
         let cells = self.cells;
+        let place = super::cell::Place::new(&canonical, package_name, &modules);
         let read = || {
             self.parses
-                .and_then(|parses| parses.get(&canonical, source.text(), features, inherited))
+                .and_then(|parses| parses.get(&place, source.text(), features, inherited))
         };
         let parse = || {
             crate::parser::item::inheriting(&self.inherited, || {
@@ -2926,16 +2927,14 @@ impl<'a> Builder<'a> {
         };
         let parsed = match (entry.or_else(read), cells) {
             (Some(parsed), _) => parsed,
-            (None, Some(cells)) => {
-                match cells.get(&canonical, source.text(), features, inherited) {
-                    Some(parsed) => parsed,
-                    None => {
-                        let parsed = parse()?;
-                        cells.parsed(&canonical, source.text(), features, inherited, &parsed);
-                        parsed
-                    }
+            (None, Some(cells)) => match cells.get(&place, source.text(), features, inherited) {
+                Some(parsed) => parsed,
+                None => {
+                    let parsed = parse()?;
+                    cells.parsed(&place, source.text(), features, inherited, &parsed);
+                    parsed
                 }
-            }
+            },
             (None, None) => parse()?,
         };
         // The items of the macro calls among the items are on lines laid

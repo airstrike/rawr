@@ -54,10 +54,34 @@ fn stamp_checking(syntax: bool) -> String {
     )
 }
 
-/// Each source's latest parse by path, with the digest of the text it
-/// parsed. Each parse is shared, so a generation that holds the map
+/// Each source's latest parse by its place, with the digest of the text
+/// it parsed. Each parse is shared, so a generation that holds the map
 /// ([`Parses`]) holds no copy of one.
-type Remembered = BTreeMap<PathBuf, ([u8; 32], Arc<parse::Unit>)>;
+type Remembered = BTreeMap<Place, ([u8; 32], Arc<parse::Unit>)>;
+
+/// Where a source is: its file, and its module of a package there.
+/// Several sources can share a file. An inline module's source is its
+/// file's, and so is each inline module of a crate whose modules run from
+/// source. A parse is remembered by both, so each of them keeps its parse
+/// from one load to the next. By the file alone, each evicted the others'
+/// parses and parsed again on every load (#2698).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Place {
+    file: PathBuf,
+    package: ImmutableString,
+    module: Box<[ImmutableString]>,
+}
+
+impl Place {
+    /// The module `module` of `package` in `file`.
+    pub(crate) fn new(file: &Path, package: &str, module: &[ImmutableString]) -> Self {
+        Self {
+            file: file.to_path_buf(),
+            package: package.into(),
+            module: module.into(),
+        }
+    }
+}
 
 /// The parses a compile of a program read and made, as a generation
 /// compiled from them holds them: code a debugger evaluates in the
@@ -95,17 +119,17 @@ pub struct Counts {
 }
 
 impl Parses {
-    /// The unit parsed from exactly `text` at `path` with `features`
+    /// The unit parsed from exactly `text` at `place` with `features`
     /// enabled and the program's macros `inherited` in scope, when these
     /// parses hold it.
     pub(crate) fn get(
         &self,
-        path: &Path,
+        place: &Place,
         text: &str,
         features: &Enabled,
         inherited: &[ImmutableString],
     ) -> Option<parse::Unit> {
-        let (held, unit) = self.0.get(path)?;
+        let (held, unit) = self.0.get(place)?;
         (*held == inheriting(digest(text, features), inherited)).then(|| parse::Unit::clone(unit))
     }
 }
@@ -193,18 +217,20 @@ impl Cells {
         Ok(written)
     }
 
-    /// The unit parsed earlier from exactly `text` at `path` with
-    /// `features` enabled, if a cell of this build holds it.
+    /// The unit parsed earlier from exactly `text` at `place` with
+    /// `features` enabled, if a cell of this build holds it: in memory,
+    /// or in its file's cell on disk, which holds one of its sources.
     pub(crate) fn get(
         &self,
-        path: &Path,
+        place: &Place,
         text: &str,
         features: &Enabled,
         inherited: &[ImmutableString],
     ) -> Option<parse::Unit> {
+        let path = place.file.as_path();
         let text_digest = digest(text, features);
         if let Some(memory) = &self.memory
-            && let Some((held, unit)) = memory.borrow().get(path)
+            && let Some((held, unit)) = memory.borrow().get(place)
             && *held == inheriting(text_digest, inherited)
         {
             self.kept.borrow_mut().insert(path.to_path_buf());
@@ -225,7 +251,7 @@ impl Cells {
         }
         let unit = decode(&mut reader, text)?;
         self.kept.borrow_mut().insert(path.to_path_buf());
-        self.hold(path, text_digest, &unit);
+        self.hold(place, text_digest, &unit);
         Some(unit)
     }
 
@@ -233,14 +259,14 @@ impl Cells {
     /// its parse when these cells remember.
     pub(crate) fn parsed(
         &self,
-        path: &Path,
+        place: &Place,
         text: &str,
         features: &Enabled,
         inherited: &[ImmutableString],
         unit: &parse::Unit,
     ) {
         self.parsed.set(self.parsed.get() + 1);
-        self.hold(path, inheriting(digest(text, features), inherited), unit);
+        self.hold(place, inheriting(digest(text, features), inherited), unit);
     }
 
     /// Whether a cell stamped `stamp` holds a parse this build reads: one
@@ -251,10 +277,10 @@ impl Cells {
         stamp == self.stamp || (!cfg!(feature = "syntax") && stamp == stamp_checking(true))
     }
 
-    fn hold(&self, path: &Path, text_digest: [u8; 32], unit: &parse::Unit) {
+    fn hold(&self, place: &Place, text_digest: [u8; 32], unit: &parse::Unit) {
         if let Some(memory) = &self.memory {
             Arc::make_mut(&mut memory.borrow_mut())
-                .insert(path.to_path_buf(), (text_digest, Arc::new(unit.clone())));
+                .insert(place.clone(), (text_digest, Arc::new(unit.clone())));
         }
     }
 

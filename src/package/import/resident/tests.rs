@@ -629,6 +629,11 @@ fn plain_resident_compilation_takes_a_main_with_no_application_semantics() {
 
 /// A two-source package, its entry `main`.
 fn package(main: &str) -> crate::package::snapshot::Snapshot {
+    package_of(main, "// rawr\npub fn value() -> i64 { 41 }\n")
+}
+
+/// A two-source package, its entry `main` and its module `model`.
+fn package_of(main: &str, model: &str) -> crate::package::snapshot::Snapshot {
     let root = std::path::Path::new("/evaluated");
     let entry = root.join("src/main.rs");
     crate::package::snapshot::Snapshot::new(
@@ -639,13 +644,42 @@ fn package(main: &str) -> crate::package::snapshot::Snapshot {
                 "[package]\nname = \"evaluated\"\nversion = \"0.1.0\"\nedition = \"2024\"\n".into(),
             ),
             (entry, main.into()),
-            (
-                root.join("src/model.rs"),
-                "// rawr\npub fn value() -> i64 { 41 }\n".into(),
-            ),
+            (root.join("src/model.rs"), model.into()),
         ],
     )
     .unwrap()
+}
+
+/// A save to one file parses that file alone: the inline modules of
+/// another file are remembered by their modules, not by the file they
+/// share, where each evicted the others' parses and parsed again (#2698).
+#[test]
+fn a_save_parses_no_inline_module_of_a_file_it_kept() {
+    let engine = retained();
+    let mut cache = Cache::new();
+    let main = "// rawr\nmod model;\nmod inner {\n    pub fn one() -> i64 { 1 }\n}\n\
+        mod outer {\n    pub fn two() -> i64 { super::inner::one() + 1 }\n}\n\
+        fn main() {\n    println!(\"{}\", model::value() + outer::two());\n}\n";
+    let started = package(main);
+    let Outcome::Compiled(_) = engine
+        .compile_package_snapshot_resident_plain(&started, &mut cache)
+        .unwrap()
+    else {
+        panic!("a program with no native requirement needs no preparation");
+    };
+    let before = cache.parsed();
+    let saved = package_of(main, "// rawr\npub fn value() -> i64 { 42 }\n");
+    let Outcome::Compiled(_) = engine
+        .compile_package_snapshot_resident_plain(&saved, &mut cache)
+        .unwrap()
+    else {
+        panic!("the save compiles");
+    };
+    assert_eq!(
+        cache.parsed() - before,
+        1,
+        "the save parses the saved file alone"
+    );
 }
 
 /// Code a debugger evaluates in a paused generation compiles from the

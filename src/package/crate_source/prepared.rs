@@ -9,8 +9,10 @@
 //! once and kept under rawr's home ([`key`]), so every project with the
 //! same configuration shares it.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use super::index::scope::Crates;
 use super::interpreted::Program;
@@ -193,15 +195,15 @@ pub(crate) fn copied(program: &Program, linked: &Linked) -> BTreeSet<ImmutableSt
 /// The items the runner of `program`, whose linked crates are `linked`, is
 /// prepared with: read from rawr's home when this configuration's set is
 /// there, else computed and kept there.
-pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
+pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
     if linked.path.is_empty() && linked.trees.is_empty() {
-        return Prepared::default();
+        return Rc::default();
     }
     let Some(graph) = super::located::graph(program.manifest()) else {
-        return Prepared::default();
+        return Rc::default();
     };
     let Some(root) = graph.root_package() else {
-        return Prepared::default();
+        return Rc::default();
     };
     let (within, mut roots) = linked_roots(&graph, root, linked);
     let directory = program.manifest().parent().unwrap_or(Path::new("."));
@@ -211,12 +213,12 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
         .join("prepared")
         .join(&prepared_key);
     let refusals = refusals_of(&file, crate::package::import::BUILD);
-    if let Ok(text) = std::fs::read_to_string(&file) {
-        return without_refused(read(&text), refusals);
+    if let Some(kept) = kept(&file, &refusals) {
+        return kept;
     }
     let started = std::time::Instant::now();
     let Some(crates) = Crates::new(graph.clone(), &program.modules(), None) else {
-        return Prepared::default();
+        return Rc::default();
     };
     let mut cells = super::reach::cell::Cells::new(
         within.clone(),
@@ -542,7 +544,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
     // once its cell is written, so it isn't kept (D1132.1).
     if !called.is_empty() {
         prepared.called = called;
-        return without_refused(prepared, refusals);
+        return Rc::new(without_refused(prepared, refusals));
     }
     let partial = file.with_extension("partial");
     let _ = file
@@ -550,7 +552,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::write(&partial, written(&prepared)))
         .and_then(|()| std::fs::rename(&partial, &file));
-    without_refused(prepared, refusals)
+    Rc::new(without_refused(prepared, refusals))
 }
 
 /// The file that keeps the refusals of the check of the prepared set kept
@@ -559,6 +561,72 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
 /// have fixed the gap, starts with none (D1120.4).
 fn refusals_of(file: &Path, build: &str) -> std::path::PathBuf {
     file.with_extension(format!("{build}.refused"))
+}
+
+/// When a file was last changed and how long it is, `None` when it can't
+/// be read: a file whose stamp is the same holds what it held.
+type Stamp = Option<(std::time::SystemTime, u64)>;
+
+/// The stamp of `file`.
+fn stamp(file: &Path) -> Stamp {
+    let metadata = std::fs::metadata(file).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
+}
+
+/// A set read from its file, without the items its refusals hold.
+struct Read {
+    /// The stamp of the set's file then.
+    set: Stamp,
+    /// The stamp of its refusals' file then.
+    refusals: Stamp,
+    prepared: Rc<Prepared>,
+}
+
+/// A set a check's refusals bound.
+struct Checked {
+    /// The set they bound.
+    from: Rc<Prepared>,
+    bound: Rc<Prepared>,
+}
+
+thread_local! {
+    /// Each set read from its file so far on this thread, by its file. A
+    /// runner reads its set once rather than on each save. iced's set is
+    /// 13 MB of lines.
+    static READ: RefCell<BTreeMap<PathBuf, Read>> = const { RefCell::new(BTreeMap::new()) };
+
+    /// Each set a check's refusals bound on this thread, by the refusals'
+    /// file and text. The same set bound by the same refusals again is the
+    /// same set.
+    static CHECKED: RefCell<BTreeMap<(PathBuf, String), Checked>> =
+        const { RefCell::new(BTreeMap::new()) };
+}
+
+/// The set `file` holds without the items `refusals` holds, read again
+/// only once either changed. `None` when `file` can't be read.
+fn kept(file: &Path, refusals: &Path) -> Option<Rc<Prepared>> {
+    let stamps = (stamp(file), stamp(refusals));
+    let held = READ.with_borrow(|read| {
+        read.get(file)
+            .filter(|read| (read.set, read.refusals) == stamps)
+            .map(|read| Rc::clone(&read.prepared))
+    });
+    if let Some(held) = held {
+        return Some(held);
+    }
+    let text = std::fs::read_to_string(file).ok()?;
+    let prepared = Rc::new(without_refused(read(&text), refusals.to_path_buf()));
+    READ.with_borrow_mut(|read| {
+        read.insert(
+            file.to_path_buf(),
+            Read {
+                set: stamps.0,
+                refusals: stamps.1,
+                prepared: Rc::clone(&prepared),
+            },
+        )
+    });
+    Some(prepared)
 }
 
 /// `prepared` without the items its configuration's check refused, kept in
@@ -597,9 +665,9 @@ fn refused_by(
 /// than the check's, and it binds the program as that check bound it.
 /// The check's file is the one of the same prepared set by any build.
 pub(crate) fn refused_as_checked<'s>(
-    prepared: Prepared,
+    prepared: Rc<Prepared>,
     beside: impl FnOnce(&Path) -> Vec<(&'s Path, &'s str)>,
-) -> Prepared {
+) -> Rc<Prepared> {
     let Some(own) = prepared.refusals.clone() else {
         return prepared;
     };
@@ -618,10 +686,30 @@ pub(crate) fn refused_as_checked<'s>(
                 .is_some_and(|name| name.starts_with(&set) && name.ends_with(".refused"))
         })
     });
-    match checked {
-        Some((path, text)) => refused_by(prepared, path.to_path_buf(), Some(text.to_owned())),
-        None => prepared,
+    let Some((path, text)) = checked else {
+        return prepared;
+    };
+    let key = (path.to_path_buf(), text.to_owned());
+    let bound = CHECKED.with_borrow(|checked| {
+        checked
+            .get(&key)
+            .filter(|checked| Rc::ptr_eq(&checked.from, &prepared))
+            .map(|checked| Rc::clone(&checked.bound))
+    });
+    if let Some(bound) = bound {
+        return bound;
     }
+    let bound = Rc::new(refused_by(
+        Prepared::clone(&prepared),
+        key.0.clone(),
+        Some(key.1.clone()),
+    ));
+    let checked = Checked {
+        from: prepared,
+        bound: Rc::clone(&bound),
+    };
+    CHECKED.with_borrow_mut(|kept| kept.insert(key, checked));
+    bound
 }
 
 /// Keep in `refusals` each of `names`, items of the prepared module at
@@ -1354,7 +1442,7 @@ mod tests {
         let module = ["events".into(), "framed".into()];
         let set = "events::framed\tFramed\n";
         let own = super::refusals_of(&directory.join("set"), "4567");
-        let runner = super::without_refused(super::read(set), own);
+        let runner = std::rc::Rc::new(super::without_refused(super::read(set), own));
         assert!(!runner.refused(&module, "Framed"));
         let checked = directory.join("set.0123.refused");
         let other = directory.join("other.0123.refused");

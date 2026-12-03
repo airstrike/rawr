@@ -88,7 +88,7 @@ pub(crate) mod written;
 /// each one's module: an item by its name, an impl's member as
 /// `impl#N::name`, `N` the impl's place among its module's impls
 /// (`prepared`, D1120.5).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Prepared {
     pub(crate) modules:
         std::collections::BTreeMap<Box<[ImmutableString]>, std::collections::BTreeSet<String>>,
@@ -167,7 +167,7 @@ pub(crate) struct Prepared {
         reason = "only a Cargo package's start includes per instance"
     )
 )]
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Inclusion {
     pub(crate) names: std::collections::BTreeSet<(Box<[ImmutableString]>, String)>,
     pub(crate) follows: std::collections::BTreeSet<String>,
