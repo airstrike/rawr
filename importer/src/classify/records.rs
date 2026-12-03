@@ -50,8 +50,9 @@ use crate::surface::facade::contribution::{Contributions, Owner};
 
 /// The format of a records entry's file: bump it when what a record holds
 /// changes. 2: an entry is a stack of layers (#2224). 3: a record keeps
-/// its item's canonical bytes (#2221).
-const RECORDS_SCHEMA: u32 = 3;
+/// its item's canonical bytes (#2221). 4: a Cargo crate's entry is keyed
+/// by the project's rustflags and profile flags too (D1153.7).
+const RECORDS_SCHEMA: u32 = 4;
 /// The format of a facade entry's file: bump it when what a contribution
 /// or a header unit holds changes. 2: the entry keeps its plan's header
 /// units (#2222). 3: an entry is a stack of layers (#2224), and a
@@ -74,6 +75,11 @@ pub struct Sources {
     project: Option<PathBuf>,
     /// The classified directory in rawr's home, beside its bindings.
     home: Option<PathBuf>,
+    /// The flags the project's units compile with that change what a
+    /// crate's source means, which its compiler unit doesn't name: its
+    /// effective rustflags and its profile's debug assertions, overflow
+    /// checks and panic strategy, one per line (D1153.7).
+    flags: Box<str>,
 }
 
 /// One selected crate's entry.
@@ -327,12 +333,14 @@ impl Sources {
     /// The entries of `crates`, and the project's, under its Rawr directory
     /// `rawr`, with the shared ones beside the home's `bindings`.
     /// `local_closures` are the registry and git packages whose closure
-    /// reaches a path package.
+    /// reaches a path package, and `flags` what the project's units compile
+    /// with that their compiler units don't name.
     pub(crate) fn new(
         crates: Vec<Crate>,
         local_closures: Box<[Box<str>]>,
         rawr: Option<&Path>,
         bindings: Option<&Path>,
+        flags: Box<str>,
     ) -> Self {
         let project = rawr.map(|rawr| {
             crate::bindings::format::project(rawr, crate::bindings::format::Kept::Classified)
@@ -342,12 +350,14 @@ impl Sources {
             local_closures: local_closures.into_vec().into_iter().collect(),
             project,
             home: bindings.map(crate::bindings::format::classified_beside),
+            flags,
         }
     }
 
     /// Whether these name every entry `other` names.
     pub(crate) fn covers(&self, other: &Self) -> bool {
         self.project == other.project
+            && self.flags == other.flags
             && (other.home.is_none() || self.home == other.home)
             && other.local_closures.is_subset(&self.local_closures)
             && other
@@ -364,6 +374,7 @@ impl Sources {
         if other.home.is_some() {
             self.home = other.home;
         }
+        self.flags = other.flags;
         self.local_closures.extend(other.local_closures);
         for krate in other.crates {
             if !self.crates.iter().any(|known| known.names(&krate)) {
@@ -432,7 +443,7 @@ impl Sources {
                 given && self.home.is_some()
             }
         };
-        unit_key(unit).map_or(Entry::Project, |key| Entry::Crate { key, shared })
+        unit_key(unit, &self.flags).map_or(Entry::Project, |key| Entry::Crate { key, shared })
     }
 
     /// The entries a classification of `graph` may read: the crate's of
@@ -581,12 +592,18 @@ impl Loaded {
 }
 
 /// The key of the entry of the crate of `unit`: a digest of the unit's
-/// whole identity, after its crate's name.
-fn unit_key(unit: &api::identity::Unit) -> Option<Box<str>> {
+/// whole identity, after its crate's name, and for a Cargo crate, of
+/// `flags`, which it compiles with and its identity doesn't name. A
+/// sysroot crate comes built: no project's flags change it.
+fn unit_key(unit: &api::identity::Unit, flags: &str) -> Option<Box<str>> {
     let identity = serde_json::to_vec(unit).ok()?;
     let mut digest = Sha256::new();
     digest.update(b"rawr.classified.unit/v1\0");
     digest.update(&identity);
+    if unit.package().is_some() {
+        digest.update(b"\0");
+        digest.update(flags.as_bytes());
+    }
     let digest = crate::extract::engine::hex(&digest.finalize());
     Some(format!("{}-{digest}", unit.crate_name()).into_boxed_str())
 }
@@ -979,6 +996,7 @@ mod tests {
             Box::from([patched.package().unwrap().cargo_id().into()]),
             Some(std::path::Path::new("/project/target/rawr")),
             Some(std::path::Path::new("/home/rawr/bindings")),
+            Box::default(),
         );
         let shared = |unit: &Unit| {
             matches!(
@@ -994,6 +1012,7 @@ mod tests {
             Box::default(),
             Some(std::path::Path::new("/project/target/rawr")),
             Some(std::path::Path::new("/home/rawr/bindings")),
+            Box::default(),
         );
         assert!(!joined.covers(&sources));
         joined.join(sources.clone());
@@ -1001,6 +1020,51 @@ mod tests {
             joined.unit_entry(&patched),
             super::Entry::Crate { shared: false, .. }
         ));
+    }
+
+    /// A Cargo crate's entry is keyed by the flags its project compiles
+    /// with, which its compiler unit doesn't name: another project's `--cfg`
+    /// rustflags or profile flags read another entry (D1153.7).
+    #[test]
+    fn a_crate_s_entry_is_keyed_by_its_project_s_flags() {
+        use crate::api::identity::{Authority, Compilation, Package, Unit};
+        let source = "registry+https://github.com/rust-lang/crates.io-index";
+        let unit = Unit::new(
+            Authority::Cargo(Package::new(
+                format!("{source}#plain@1.0.0").into(),
+                "plain".into(),
+                "1.0.0".into(),
+                source.into(),
+            )),
+            "/plain/src/lib.rs".into(),
+            "lib".into(),
+            "plain".into(),
+            Compilation::Target,
+            Box::default(),
+            "0123456789abcdef".into(),
+        );
+        let key = |flags: &str| {
+            let sources = super::Sources::new(
+                Vec::new(),
+                Box::default(),
+                Some(std::path::Path::new("/project/target/rawr")),
+                Some(std::path::Path::new("/home/rawr/bindings")),
+                flags.into(),
+            );
+            match sources.unit_entry(&unit) {
+                super::Entry::Crate { key, .. } => key,
+                super::Entry::Project => panic!("a crate has an entry"),
+            }
+        };
+        let keys: std::collections::BTreeSet<Box<str>> = [
+            key(""),
+            key("--cfg\nrawr_a"),
+            key("--cfg\nrawr_b"),
+            key("-C\noverflow-checks=off"),
+        ]
+        .into();
+        assert_eq!(keys.len(), 4);
+        assert_eq!(key("--cfg\nrawr_a"), key("--cfg\nrawr_a"));
     }
 
     /// Publishing a part smaller than the entry's newest layer adds a layer

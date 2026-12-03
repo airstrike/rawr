@@ -27,6 +27,34 @@ impl Provenance {
         .join("\n")
         .into_boxed_str()
     }
+
+    /// The flags the project's units built for `target` with the profile
+    /// `profile` compile with that change what a crate's source means:
+    /// its [`rustflags`](Self::rustflags), then the profile's debug
+    /// assertions, overflow checks and panic strategy, one per line.
+    pub(crate) fn compile_flags(
+        &self,
+        project: &Path,
+        rustc: &Path,
+        target: &str,
+        profile: &str,
+    ) -> Box<str> {
+        let environment = self.environment();
+        let profile = rawr_location::env::Profile::new(
+            project,
+            |key| environment.value_of(key),
+            environment.cargo_home().ok().flatten().as_deref(),
+            profile,
+        );
+        let mut flags = String::from(self.rustflags(project, rustc, target));
+        for flag in profile.flags() {
+            if !flags.is_empty() {
+                flags.push('\n');
+            }
+            flags.push_str(&flag);
+        }
+        flags.into_boxed_str()
+    }
 }
 
 /// `rustc --print cfg` for `target`, asked once per compiler, target and

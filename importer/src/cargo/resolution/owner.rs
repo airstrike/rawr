@@ -89,6 +89,7 @@ impl Ready {
             nightly: Some(crate::deps::nightly_directory(&crate::store::home(
                 self.evaluation.cached.context.cargo_home(),
             ))),
+            flags: self.evaluation.compile_flags(),
         }
     }
 
@@ -767,6 +768,18 @@ fn remembered(state: Rc<Evaluation>, parts: Shared, attestation: &[u8; 32]) -> R
 }
 
 impl Evaluation {
+    /// What the project's units compile with that their compiler units
+    /// don't name, which keys their records (D1153.7).
+    fn compile_flags(&self) -> Box<str> {
+        let request = &self.request;
+        request.config.compile_flags(
+            &request.project_root,
+            self.cached.attestation.value().proof().native_paths().1,
+            &request.target,
+            &request.profile,
+        )
+    }
+
     fn initial_accounts(&self) -> Accounts {
         Accounts {
             input: input::Allocation::for_replay(&self.limits),
@@ -1604,6 +1617,7 @@ impl SharedReady {
             nightly: Some(crate::deps::nightly_directory(&crate::store::home(
                 self.evaluation.cached.context.cargo_home(),
             ))),
+            flags: self.evaluation.compile_flags(),
         }
     }
 
