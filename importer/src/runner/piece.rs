@@ -484,13 +484,26 @@ impl Changed {
                 }
             }
         }
-        for member in self.members.keys() {
-            let member = package(next, &format!("{DIRECTORY}/{ADAPTERS}{member}/Cargo.toml"))?;
+        // Each crate of adapters with changed modules, and each crate it
+        // depends on that those modules or its helpers name: the floor may
+        // link two versions of one it never names, as two `read-fonts`.
+        for (member, modules) in &self.members {
+            let directory = format!("{DIRECTORY}/{ADAPTERS}{member}");
+            let texts = modules
+                .iter()
+                .map(|module| format!("{directory}/src/{module}.rs"))
+                .chain([format!("{directory}/src/{APPLICATIONS}")])
+                .filter_map(|path| next.iter().find(|file| file.path() == path))
+                .map(|file| String::from_utf8_lossy(file.bytes()).into_owned())
+                .collect::<Vec<_>>();
+            let member = package(next, &format!("{directory}/Cargo.toml"))?;
             if let Some(name) = member.name {
                 unit(&name.replace('-', "_"), &name)?;
             }
             for (name, package) in member.dependencies {
-                unit(&name, &package)?;
+                if texts.iter().any(|text| names_crate(text, &name)) {
+                    unit(&name, &package)?;
+                }
             }
         }
         Ok(externs.into_iter().collect())

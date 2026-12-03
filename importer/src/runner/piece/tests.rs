@@ -21,7 +21,7 @@ fn running() -> Vec<File> {
         file("src/rawr_tables.rs", TABLES),
         file("src/rawr_runner.rs", "fn main() {}\n"),
         file("src/imported_bindings.bin", "old"),
-        file("rawr-crates/adapters-semver/Cargo.toml", "[package]\nname = \"rawr-generated-runner-adapters-semver\"\n\n[dependencies]\nsemver = { version = \"1\" }\n"),
+        file("rawr-crates/adapters-semver/Cargo.toml", "[package]\nname = \"rawr-generated-runner-adapters-semver\"\n\n[dependencies]\nsemver = { version = \"1\" }\nread-fonts = { version = \"0.35\" }\n"),
         file("rawr-crates/adapters-semver/src/rawr_adapters_semver_3.rs", "old 3"),
         file("rawr-crates/adapters-semver/src/rawr_adapters_semver_4.rs", "same 4"),
         file("rawr-crates/adapters-semver/src/rawr_applications.rs", ""),
@@ -43,7 +43,7 @@ fn a_build_that_changes_adapter_modules_and_tables_grows_a_piece_of_them() {
     next[3] = file("src/imported_bindings.bin", "new");
     next[5] = file(
         "rawr-crates/adapters-semver/src/rawr_adapters_semver_3.rs",
-        "new 3",
+        "fn new() -> semver::Version { todo!() }",
     );
     let changed = Changed::between(&running(), &next).expect("a piece holds it");
     let sources = changed
@@ -64,15 +64,18 @@ fn a_build_that_changes_adapter_modules_and_tables_grows_a_piece_of_them() {
     assert!(tables.contains("::rawr_generated_runner_adapters_semver::__rawr_adapters::rawr_adapters_semver_4::ADAPTERS,"));
     assert_eq!(
         source("__rawr_piece_semver/rawr_adapters_semver_3.rs"),
-        "new 3"
+        "fn new() -> semver::Version { todo!() }"
     );
     assert_eq!(source("imported_bindings.bin"), "new");
 
+    // The floor links two `read-fonts`, which the changed module never
+    // names, so the piece names neither.
     let units = Units::parse(
         "rustc\t/r/rustc\nfloor\t/b/libfloor.dylib\nflag\t-C\nflag\tprefer-dynamic\n\
          extern\trawr-generated-runner-adapters-semver\trawr_generated_runner_adapters_semver\t/t/a.rmeta\n\
          extern\trawr-generated-runner-base\trawr_generated_runner_base\t/t/b.rmeta\n\
-         extern\tsemver\tsemver\t/t/s.rmeta\nsearch\tdependency=/t\n",
+         extern\tsemver\tsemver\t/t/s.rmeta\nsearch\tdependency=/t\n\
+         extern\tread-fonts\tread_fonts\t/t/r1.rmeta\nextern\tread-fonts\tread_fonts\t/t/r2.rmeta\n",
     );
     let externs = changed
         .externs(&next, &units)
