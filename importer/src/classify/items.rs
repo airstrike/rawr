@@ -10,38 +10,87 @@
 //! — the support ledger, the fields no path names, nameability — is
 //! computed again whole.
 //!
-//! A record keeps the item's bytes in the canonical contract too, with
-//! their digest and what the passes over every item changed of its value
-//! ([`Fragment`]). A later classification that takes the record, and whose
-//! passes change the same of it, writes those bytes into its contract
-//! rather than encoding the item again, and a plan reads what the item
-//! gives it by their digest (`resolved`).
+//! A definition's record keeps the plan's bytes in the canonical contract
+//! too, with their digest and what the passes over every plan changed of
+//! it ([`Fragment`]). A later classification that takes the record, and
+//! whose passes change the same of it, writes those bytes into its
+//! contract rather than encoding the plan again, and a plan reads what the
+//! item gives it by their digest (`resolved`). An export's record keeps
+//! its outcome once, and its ledgers in a set every path to its target
+//! shares (`sets`, D1145.2): its bytes are encoded again when it is taken.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
+use serde::ser::SerializeStruct as _;
 use serde::{Deserialize, Serialize};
 
 use super::premise::{Digest, Key};
+use super::sets::{self, Sets, Shared};
 use super::{
-    api, representability, Context, DefinitionPlan, Error, OpaqueBound, OutcomeEvidence,
-    OutcomeRecord,
+    api, representability, Context, DefinitionPlan, Error, ImplementationRecord, OpaqueBound,
+    OutcomeEvidence, OutcomeRecord,
 };
 
 /// What classifications found for each item, and what each read: for an
 /// item classified under other reads, a record of each, newest first.
-#[derive(Default, Deserialize, Serialize)]
+/// Written with the implementation sets its export records name, each
+/// once, after them (`sets`).
+#[derive(Default)]
 pub(crate) struct Items {
     /// Every key an item read, with its digest in the classified graph.
     pub(super) keys: Box<[(Key, Digested)]>,
-    #[serde(serialize_with = "entries", deserialize_with = "from_entries")]
     pub(super) definitions: BTreeMap<api::identity::Definition, Vec<Definition>>,
-    #[serde(serialize_with = "entries", deserialize_with = "from_entries")]
     pub(super) exports: BTreeMap<api::identity::Export, Vec<Export>>,
     /// How many definitions and exports the classification that gave
     /// these classified anew, rather than taking an earlier record.
-    #[serde(skip)]
     fresh: Fresh,
+}
+
+impl Serialize for Items {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut sets = BTreeMap::<Digested, &[ImplementationRecord]>::new();
+        for record in self.exports.values().flatten() {
+            if let Some(shared) = &record.implementations {
+                let set = shared
+                    .set
+                    .as_deref()
+                    .ok_or_else(|| serde::ser::Error::custom("an export's set was not read"))?;
+                sets.insert(Digested(shared.digest), set);
+            }
+        }
+        let mut state = serializer.serialize_struct("Items", 4)?;
+        state.serialize_field("keys", &self.keys)?;
+        state.serialize_field("definitions", &Entries(&self.definitions))?;
+        state.serialize_field("exports", &Entries(&self.exports))?;
+        state.serialize_field("implementations", &Entries(&sets))?;
+        state.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for Items {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// [`Items`] as their layer writes them.
+        #[derive(Deserialize)]
+        struct Stored {
+            keys: Box<[(Key, Digested)]>,
+            #[serde(deserialize_with = "from_entries")]
+            definitions: BTreeMap<api::identity::Definition, Vec<Definition>>,
+            #[serde(deserialize_with = "from_entries")]
+            exports: BTreeMap<api::identity::Export, Vec<Export>>,
+            #[serde(default, deserialize_with = "from_entries")]
+            implementations: BTreeMap<Digested, Box<[ImplementationRecord]>>,
+        }
+        let stored = Stored::deserialize(deserializer)?;
+        let mut items = Self {
+            keys: stored.keys,
+            definitions: stored.definitions,
+            exports: stored.exports,
+            fresh: Fresh::default(),
+        };
+        items.resolve(stored.implementations);
+        Ok(items)
+    }
 }
 
 /// A key's digest, as a record writes it.
@@ -130,13 +179,13 @@ pub(super) struct Export {
     /// The digest of the export's path itself.
     #[serde(with = "crate::hex")]
     own: Digest,
+    /// The outcome, with no ledgers when `implementations` holds them.
     pub(super) outcome: OutcomeRecord,
+    /// The outcome's ledgers, as the set every path to its target shares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) implementations: Option<Shared>,
     pub(super) charged: Charged,
     premises: Box<[u32]>,
-    /// The outcome's canonical bytes, once nameability changed what the
-    /// fragment says of `outcome`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) fragment: Option<Fragment>,
     /// Whether the classification that gave the record classified the item.
     #[serde(skip)]
     pub(super) fresh: bool,
@@ -228,6 +277,35 @@ impl Items {
             }
         }
         gathered.carried()
+    }
+
+    /// Give each export record the set its layer holds of the digest it
+    /// names, from `sets`, and drop a record whose set is not there.
+    pub(super) fn resolve(&mut self, sets: BTreeMap<Digested, Box<[ImplementationRecord]>>) {
+        let sets = sets
+            .into_iter()
+            .map(|(digest, set)| (digest, sets::Set::from(set)))
+            .collect::<BTreeMap<_, _>>();
+        self.exports.retain(|_, records| {
+            records.retain_mut(|record| match &mut record.implementations {
+                Some(shared) => {
+                    shared.set = sets.get(&Digested(shared.digest)).cloned();
+                    shared.set.is_some()
+                }
+                None => true,
+            });
+            !records.is_empty()
+        });
+    }
+
+    /// The digests of the sets these items' export records name.
+    pub(super) fn named_sets(&self) -> std::collections::BTreeSet<Digested> {
+        self.exports
+            .values()
+            .flatten()
+            .filter_map(|record| record.implementations.as_ref())
+            .map(|shared| Digested(shared.digest))
+            .collect()
     }
 }
 
@@ -326,6 +404,8 @@ pub(super) struct Gathered {
     keys: Vec<(Key, Option<Digest>)>,
     definitions: BTreeMap<api::identity::Definition, Vec<Definition>>,
     exports: BTreeMap<api::identity::Export, Vec<Export>>,
+    /// The implementation sets the export records share, each held once.
+    sets: Sets,
     fresh: Fresh,
 }
 
@@ -389,6 +469,13 @@ impl Gathered {
         let mut record = record.clone();
         record.premises = self.carried_premises(earlier, &record.premises);
         record.fresh = false;
+        if let Some(Shared {
+            digest,
+            set: Some(set),
+        }) = &mut record.implementations
+        {
+            *set = self.sets.intern(*digest, || Arc::clone(set));
+        }
         candidate(
             self.exports.entry(export.clone()).or_default(),
             record,
@@ -424,15 +511,20 @@ impl Gathered {
         }
     }
 
-    /// Gather the export `export`, whose own digest is `own`: the carried
-    /// record's canonical bytes, if it kept them.
+    /// The implementation sets these items' export records share, for a
+    /// fresh record to take its set from ([`Export::new`]).
+    pub(super) const fn sets(&self) -> &Sets {
+        &self.sets
+    }
+
+    /// Gather the export `export`, whose own digest is `own`.
     pub(super) fn export(
         &mut self,
         export: &api::identity::Export,
         own: Digest,
         found: Found<'_, Export>,
         check: Option<&Check<'_>>,
-    ) -> Option<Fragment> {
+    ) {
         match found {
             Found::Fresh { mut record, keys } => {
                 self.fresh.exports += 1;
@@ -440,14 +532,12 @@ impl Gathered {
                 record.fresh = true;
                 record.premises = self.premises(&keys);
                 self.exports.insert(export.clone(), vec![record]);
-                None
             }
             Found::Carried(Carried { source, record }) => {
                 let earlier = check
                     .expect("a carried record is one of the checked items")
                     .source(source);
                 self.carry_export(export, earlier, record);
-                record.fragment.clone()
             }
         }
     }
@@ -462,18 +552,6 @@ impl Gathered {
         if let Some(record) = self
             .definitions
             .get_mut(id)
-            .and_then(|records| records.first_mut())
-        {
-            record.fragment = Some(fragment);
-        }
-    }
-
-    /// Keep `fragment`, the canonical bytes of the outcome of `export` as
-    /// this classification's record of it holds it.
-    pub(super) fn export_fragment(&mut self, export: &api::identity::Export, fragment: Fragment) {
-        if let Some(record) = self
-            .exports
-            .get_mut(export)
             .and_then(|records| records.first_mut())
         {
             record.fragment = Some(fragment);
@@ -542,22 +620,37 @@ impl Definition {
 }
 
 impl Export {
-    /// A fresh record, its own digest and premises given when gathered.
-    pub(super) fn new(outcome: OutcomeRecord, charged: Charged) -> Self {
-        Self {
+    /// A fresh record of `outcome`, its own digest and premises given when
+    /// gathered: its ledgers are a set of `sets`, when they move.
+    pub(super) fn new(
+        outcome: &OutcomeRecord,
+        charged: Charged,
+        sets: &Sets,
+    ) -> Result<Self, Error> {
+        let implementations = sets.share(outcome)?;
+        let outcome = if implementations.is_some() {
+            sets::bare(outcome)
+        } else {
+            outcome.clone()
+        };
+        Ok(Self {
             own: [0; 32],
             outcome,
+            implementations,
             charged,
             premises: Box::default(),
-            fragment: None,
             fresh: false,
-        }
+        })
     }
 
     /// The outcome again, each plan it names found in `plans`, the plans of
     /// the graph it is carried into.
     pub(super) fn outcome_in(&self, plans: &[DefinitionPlan]) -> Result<OutcomeRecord, Error> {
         let mut outcome = self.outcome.clone();
+        if let Some(shared) = &self.implementations {
+            let set = shared.set.as_deref().ok_or(Error::Canonical)?;
+            outcome.implementations = sets::place(set, &outcome);
+        }
         reseat(&mut outcome, plans)?;
         Ok(outcome)
     }
@@ -596,6 +689,15 @@ fn entries<K: Serialize, V: Serialize, S: serde::Serializer>(
     serializer.collect_seq(map.iter())
 }
 
+/// A map as [`entries`] writes it.
+struct Entries<'a, K, V>(&'a BTreeMap<K, V>);
+
+impl<K: Serialize, V: Serialize> Serialize for Entries<'_, K, V> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        entries(self.0, serializer)
+    }
+}
+
 /// A map read from the sequence of entries [`entries`] writes.
 fn from_entries<'de, K, V, D>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
 where
@@ -622,6 +724,43 @@ mod tests {
         ]
     }
 
+    /// The paths whose ledgers are the same at no path name one set of
+    /// them, held once, and no record keeps them itself (D1145.2).
+    #[test]
+    fn the_paths_to_a_target_share_one_set_of_its_ledgers() {
+        let limits = crate::limits::Limits::standard();
+        let authority = Authority::production(&limits);
+        let mut shared = 0;
+        for graph in fixtures() {
+            let (_, _, items) = graph
+                .classify_items_on(&Policy::standard(), authority, 8, &[])
+                .expect("the fixture classifies");
+            let mut sets = std::collections::BTreeMap::new();
+            for record in items.exports.values().flatten() {
+                let Some(set) = &record.implementations else {
+                    continue;
+                };
+                assert!(record.outcome.implementations.is_empty());
+                let arc = set.set.as_ref().expect("a fresh record holds its set");
+                let paths = sets.entry(set.digest).or_insert((arc, 0));
+                assert!(std::sync::Arc::ptr_eq(paths.0, arc), "a set is held once");
+                paths.1 += 1;
+            }
+            shared += sets.values().filter(|(_, paths)| *paths > 1).count();
+            let text = serde_json::to_string(&items).expect("the items write");
+            let read: super::Items = serde_json::from_str(&text).expect("the items read back");
+            assert_eq!(read.named_sets(), items.named_sets());
+            assert_eq!(
+                serde_json::to_string(&read).expect("the items write again"),
+                text
+            );
+        }
+        assert!(
+            shared > 0,
+            "a fixture reaches a target with impls by two paths"
+        );
+    }
+
     /// A classification that takes every item's record from one of the
     /// same graph classifies nothing again, and gives the same bytes.
     #[test]
@@ -642,7 +781,11 @@ mod tests {
                 (again.allocation.items, again.allocation.bytes),
             );
             assert_eq!(first_scratch, again_scratch);
-            assert_eq!(carried.fresh(), super::Fresh::default());
+            let fresh = carried.fresh();
+            assert_eq!(
+                (fresh.definitions, fresh.exports, fresh.encoded.definitions),
+                (0, 0, 0)
+            );
         }
     }
 
@@ -748,16 +891,12 @@ mod tests {
                     |record: &super::Definition| record.fresh,
                     |record: &super::Definition| record.fragment.as_ref(),
                 );
-                let exports = recast(
-                    &carried.exports,
-                    &items.exports,
-                    |record: &super::Export| record.fresh,
-                    |record: &super::Export| record.fragment.as_ref(),
-                );
+                // An export's record keeps its outcome, not its bytes, so
+                // each outcome is encoded (D1145.2).
                 assert_eq!(
                     (fresh.encoded.definitions, fresh.encoded.exports),
-                    (fresh.definitions + definitions, fresh.exports + exports),
-                    "only the items classified anew or changed are encoded: export {dropped} dropped"
+                    (fresh.definitions + definitions, full.exports().len()),
+                    "only the plans classified anew or changed are encoded: export {dropped} dropped"
                 );
                 assert!(
                     fresh.exports < full.exports().len() || full.exports().len() == 1,

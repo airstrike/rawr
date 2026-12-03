@@ -620,6 +620,11 @@ impl Export {
         Self(framed.finish())
     }
 
+    /// The export no path is: where a classification record writes an
+    /// implementation set that every path to its target shares
+    /// (`classify::sets`). No framed export digests to it.
+    pub(crate) const NOWHERE: Self = Self([0; 32]);
+
     /// Borrow the semantic digest bytes.
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; 32] {
@@ -920,15 +925,43 @@ impl Identity {
             predicates,
             slots,
         );
-        // An instance without impls frames as it did before them.
+        sealed.with_impls(impls);
+        sealed
+    }
+
+    /// Add `impls` to this sealed identity. An instance without impls
+    /// frames as it did before them.
+    fn with_impls(&mut self, impls: Box<[super::instance::ScriptImpl]>) {
         if !impls.is_empty() {
             let mut framed = Framed::new(OPERATION_DOMAIN);
-            framed.bytes(&sealed.semantic);
+            framed.bytes(&self.semantic);
             framed.byte(3);
             framed.bytes(&impls_digest(&impls));
-            sealed.semantic = framed.finish();
-            sealed.impls = impls;
+            self.semantic = framed.finish();
+            self.impls = impls;
         }
+    }
+
+    /// The same operation reached through the export `export`, sealed
+    /// again: an associated item's identity at another path to its
+    /// implementation's target.
+    pub(crate) fn at_export(&self, export: Export) -> Self {
+        let mut sealed = Self::seal_instance(
+            self.definition,
+            export,
+            self.implementation,
+            self.selector.clone(),
+            self.types.clone(),
+            self.constants.clone(),
+            self.binders.clone(),
+            self.callable,
+            self.functions.clone(),
+            self.mappers.clone(),
+            self.predicates.clone(),
+            self.slots.clone(),
+        );
+        sealed.with_impls(self.impls.clone());
+        sealed.hook.clone_from(&self.hook);
         sealed
     }
 

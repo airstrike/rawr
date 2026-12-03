@@ -72,7 +72,11 @@ impl<'de> DeserializeSeed<'de> for Read<'_> {
     type Value = Items;
 
     fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<Items, D::Error> {
-        deserializer.deserialize_struct("Items", &["keys", "definitions", "exports"], self)
+        deserializer.deserialize_struct(
+            "Items",
+            &["keys", "definitions", "exports", "implementations"],
+            self,
+        )
     }
 }
 
@@ -85,6 +89,7 @@ impl<'de> Visitor<'de> for Read<'_> {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Items, A::Error> {
         let mut items = Items::default();
+        let mut sets = BTreeMap::new();
         while let Some(field) = map.next_key::<Box<str>>()? {
             match &*field {
                 "keys" => items.keys = map.next_value()?,
@@ -94,11 +99,16 @@ impl<'de> Visitor<'de> for Read<'_> {
                 "exports" => {
                     items.exports = map.next_value_seed(Selection::new(&self.0.exports))?;
                 }
+                // The sets the records read name, written after them.
+                "implementations" => {
+                    sets = map.next_value_seed(Selection::new(&items.named_sets()))?;
+                }
                 _ => {
                     map.next_value::<IgnoredAny>()?;
                 }
             }
         }
+        items.resolve(sets);
         Ok(items)
     }
 }

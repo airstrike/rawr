@@ -29,6 +29,7 @@ mod premise;
 pub(crate) mod records;
 pub mod representability;
 mod resolved;
+mod sets;
 mod slice;
 pub mod std_binding;
 #[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
@@ -4979,6 +4980,7 @@ impl<P: api::Phase> api::Graph<P> {
             let exports = self.exports().collect::<Vec<_>>();
             let seed = context.seed();
             let checked = check.as_ref();
+            let sets = gathered.sets();
             let (outcomes, workers_done) = crate::parallel::try_map_with_on(
                 workers,
                 &exports,
@@ -4995,7 +4997,7 @@ impl<P: api::Phase> api::Graph<P> {
                     worker.start_item();
                     let (outcome, keys, charged) =
                         worker.measured(|| worker.classify(path, &definitions))?;
-                    let record = items::Export::new(outcome.clone(), charged);
+                    let record = items::Export::new(&outcome, charged, sets)?;
                     Ok((outcome, own, items::Found::Fresh { record, keys }))
                 },
             );
@@ -5006,14 +5008,14 @@ impl<P: api::Phase> api::Graph<P> {
             if outcomes.len() != self.exports().len() {
                 return Err(Error::Cardinality);
             }
-            let (mut outcomes, kept_outcomes): (Vec<_>, Vec<_>) = exports
+            let mut outcomes = exports
                 .iter()
                 .zip(outcomes)
                 .map(|(path, (outcome, own, found))| {
-                    let kept = gathered.export(path.key(), own, found, check.as_ref());
-                    (outcome, kept)
+                    gathered.export(path.key(), own, found, check.as_ref());
+                    outcome
                 })
-                .unzip();
+                .collect::<Vec<_>>();
             let rejected = enforce_nameability(&context, &definitions, &mut outcomes)?;
             let support_order = layout::support(self)?;
             let definition_order = layout::definitions(self, &definitions)?;
@@ -5041,41 +5043,25 @@ impl<P: api::Phase> api::Graph<P> {
                 })
                 .collect::<Result<Vec<_>, Error>>()?;
             // Each outcome's bytes are its own, so they are encoded across
-            // the workers, and the fresh ones kept with their records in
-            // export order.
-            let outcome_work = outcomes
-                .iter()
-                .zip(kept_outcomes)
-                .zip(rejected)
-                .map(|((outcome, kept), rejected)| (outcome, kept, rejected))
-                .collect::<Vec<_>>();
+            // the workers. A record keeps its outcome once, not its bytes
+            // (D1145.2), so each is encoded.
+            let outcome_work = outcomes.iter().zip(rejected).collect::<Vec<_>>();
             let (outcome_fragments, _) = crate::parallel::try_map_with_on(
                 workers,
                 &outcome_work,
                 || (),
-                |(), (outcome, kept, rejected)| match kept {
-                    Some(kept) if *kept.changed == **rejected => Ok((kept.clone(), false)),
-                    _ => items::Fragment::of(
+                |(), (outcome, rejected)| {
+                    items::Fragment::of(
                         &Laid {
                             records: *outcome,
                             implementations: &implementations,
                         },
                         rejected.clone(),
                     )
-                    .map(|fragment| (fragment, true)),
                 },
             );
-            let outcome_fragments = outcome_fragments?
-                .into_iter()
-                .zip(&exports)
-                .map(|((fragment, fresh), path)| {
-                    if fresh {
-                        encoded.exports += 1;
-                        gathered.export_fragment(path.key(), fragment.clone());
-                    }
-                    fragment
-                })
-                .collect::<Vec<_>>();
+            let outcome_fragments = outcome_fragments?;
+            encoded.exports = outcome_fragments.len();
             gathered.encoded(encoded);
             let resolved = outcomes
                 .iter()
