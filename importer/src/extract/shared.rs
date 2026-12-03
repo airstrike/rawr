@@ -7,8 +7,9 @@
 //! anything that reaches one, stay with their project. The key is the
 //! crate's unit key from the resolution, which covers its features, profile,
 //! target and its dependencies' unit keys; the checksum or commit of every
-//! package it reaches; the extraction toolchain; and the extraction's
-//! formats. The outputs of the build scripts whose packages' libraries the
+//! package it reaches; the extraction toolchain; the project's effective
+//! rustflags, which the unit graph doesn't name (D1153.7); and the
+//! extraction's formats. The outputs of the build scripts whose packages' libraries the
 //! crate's compile reaches, through normal and proc-macro dependencies, are
 //! compared before publication and execution (`bindings.rs`): macro
 //! expansion can change the crate's API too. A package reached only through
@@ -73,7 +74,9 @@ struct Dependency {
 }
 
 /// Each shared selected unit's key, by its unit key. A unit graph that does
-/// not parse shares nothing.
+/// not parse shares nothing. `rustflags` are the project's effective
+/// rustflags, which the unit graph doesn't name and which change what a
+/// crate's source means (D1153.7).
 pub(crate) fn keys(
     units: &[u8],
     metadata: &Metadata,
@@ -81,12 +84,13 @@ pub(crate) fn keys(
     compiler_commit: &str,
     host: &str,
     target: &str,
+    rustflags: &str,
 ) -> BTreeMap<Box<str>, Shared> {
     keys_with(
         units,
         metadata,
         selected,
-        [compiler_commit, host, target],
+        [compiler_commit, host, target, rustflags],
         false,
     )
 }
@@ -101,12 +105,13 @@ pub(crate) fn keys_local(
     compiler_commit: &str,
     host: &str,
     target: &str,
+    rustflags: &str,
 ) -> BTreeMap<Box<str>, Shared> {
     keys_with(
         units,
         metadata,
         selected,
-        [compiler_commit, host, target],
+        [compiler_commit, host, target, rustflags],
         true,
     )
 }
@@ -167,7 +172,7 @@ fn keys_with(
     units: &[u8],
     metadata: &Metadata,
     selected: &[Selected<'_>],
-    [compiler_commit, host, target]: [&str; 3],
+    toolchain: [&str; 4],
     local: bool,
 ) -> BTreeMap<Box<str>, Shared> {
     let Ok(document) = serde_json::from_slice::<Document>(units) else {
@@ -195,14 +200,7 @@ fn keys_with(
         let (Some((root, _)), None) = (matching.next(), matching.next()) else {
             continue;
         };
-        if let Some(shared) = key(
-            &document,
-            root,
-            metadata,
-            unit.unit_key,
-            [compiler_commit, host, target],
-            local,
-        ) {
+        if let Some(shared) = key(&document, root, metadata, unit.unit_key, toolchain, local) {
             keys.insert(Box::from(unit.unit_key), shared);
         }
     }
@@ -214,7 +212,7 @@ fn key(
     root: usize,
     metadata: &Metadata,
     unit_key: &str,
-    toolchain: [&str; 3],
+    toolchain: [&str; 4],
     local: bool,
 ) -> Option<Shared> {
     let mut path = false;
@@ -407,6 +405,7 @@ mod tests {
             "commit",
             "host",
             "host",
+            "",
         );
         assert_eq!(shared.len(), 1, "a path crate is never shared");
         let first = &shared[SEMVER_TARGET];
@@ -416,12 +415,29 @@ mod tests {
         // A dependency's new checksum, a procedural macro's among them, or
         // another toolchain, is another key.
         for changed in [packages(5, 3), packages(2, 5)] {
-            let changed = keys(&units(), &changed, &[semver], "commit", "host", "host");
+            let changed = keys(&units(), &changed, &[semver], "commit", "host", "host", "");
             assert_ne!(changed[SEMVER_TARGET].key, first.key);
         }
-        let toolchain = keys(&units(), &metadata, &[semver], "other", "host", "host");
+        let toolchain = keys(&units(), &metadata, &[semver], "other", "host", "host", "");
         assert_ne!(toolchain[SEMVER_TARGET].key, first.key);
-        let again = keys(&units(), &metadata, &[semver], "commit", "host", "host");
+        // Another project's `--cfg` rustflags are another key (D1153.7).
+        let flagged = |flags: &str| {
+            keys(
+                &units(),
+                &metadata,
+                &[semver],
+                "commit",
+                "host",
+                "host",
+                flags,
+            )
+            .remove(SEMVER_TARGET)
+            .unwrap()
+            .key
+        };
+        assert_ne!(flagged("--cfg\nfeature_a"), first.key);
+        assert_ne!(flagged("--cfg\nfeature_a"), flagged("--cfg\nfeature_b"));
+        let again = keys(&units(), &metadata, &[semver], "commit", "host", "host", "");
         assert_eq!(again[SEMVER_TARGET], *first);
     }
 
@@ -449,6 +465,7 @@ mod tests {
             "commit",
             "host",
             "host",
+            "",
         );
         let copy = &shared["/project/local/src/lib.rs"];
         assert!(!copy.local);
@@ -459,6 +476,7 @@ mod tests {
             "commit",
             "host",
             "host",
+            "",
         );
         assert_ne!(other["/project/local/src/lib.rs"].key, copy.key);
         let units = serde_json::to_vec(&serde_json::json!({
@@ -510,7 +528,15 @@ mod tests {
             mode: "check",
             features: &[],
         };
-        let shared = keys(&units, &packages(2, 3), &[libc], "commit", "host", "host");
+        let shared = keys(
+            &units,
+            &packages(2, 3),
+            &[libc],
+            "commit",
+            "host",
+            "host",
+            "",
+        );
         assert!(shared.contains_key("libc"), "the target's unit is shared");
     }
 
@@ -597,7 +623,15 @@ mod tests {
             registry(MACROS, 4),
             registry(EXTRA, 5),
         ]);
-        let alone = keys(&graph(&[4]), &metadata, &[libc], "commit", "host", "host");
+        let alone = keys(
+            &graph(&[4]),
+            &metadata,
+            &[libc],
+            "commit",
+            "host",
+            "host",
+            "",
+        );
         assert_eq!(alone["libc"].scripts.as_ref(), [LIBC.into()]);
         assert!(alone["libc"].packages.contains(&PM2.into()));
         let reached = keys(
@@ -607,6 +641,7 @@ mod tests {
             "commit",
             "host",
             "host",
+            "",
         );
         assert_eq!(reached["libc"].scripts.as_ref(), [LIBC.into(), PM2.into()]);
     }

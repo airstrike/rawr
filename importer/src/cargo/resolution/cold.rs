@@ -516,6 +516,9 @@ impl Request {
             toolchain.rustc_commit(),
             toolchain.host(),
             &self.target,
+            &self
+                .config
+                .rustflags(&self.project_root, toolchain.native_paths().1, &self.target),
         );
         drop(selected_units);
         let local_closures = crate::extract::shared::local_closures(bytes.bytes(), &metadata);

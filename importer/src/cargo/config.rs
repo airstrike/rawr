@@ -17,6 +17,8 @@ use crate::{Error, Result};
 
 pub(crate) mod env;
 pub(crate) mod projection;
+#[cfg(feature = "rustc-driver")]
+mod rustflags;
 
 const MAX_ENVIRONMENT_ENTRIES: usize = 4_096;
 const MAX_ENVIRONMENT_BYTES: usize = 256 * 1024 * 1024;

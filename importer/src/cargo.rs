@@ -536,6 +536,11 @@ impl CompletedHarness {
                     self.toolchain.rustc_commit(),
                     self.toolchain.host(),
                     &request.target,
+                    &request.config.rustflags(
+                        &request.project_root,
+                        self.toolchain.native_paths().1,
+                        &request.target,
+                    ),
                 )
                 .into_iter()
                 // A closure that runs a build script may give the nightly
