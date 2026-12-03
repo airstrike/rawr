@@ -6,6 +6,8 @@ pub mod artifact;
 mod build;
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) use build::floor;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use build::EXECUTION_SCHEMA;
 
 #[cfg(not(target_arch = "wasm32"))]

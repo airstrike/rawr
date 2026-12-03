@@ -1178,6 +1178,20 @@ impl<B> Candidate<Admitted, B> {
             .map_err(|error| Error::PieceRefused(error.to_string().into()))?;
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
         let executable = inner.manifest().artifact().executable().to_path_buf();
+        // The floor's units stay in the shared build directory, where a
+        // later build may have rewritten one (D1153.3).
+        if let Some(unit) = executable
+            .parent()
+            .and_then(crate::runner::floor::changed_unit)
+        {
+            return Err(Error::PieceRefused(
+                format!(
+                    "the floor's unit {} changed since the runner was built",
+                    unit.display()
+                )
+                .into(),
+            ));
+        }
         let piece = match &inner.floor {
             Some(floor) => {
                 crate::runner::piece::grow(&executable, floor, &next.files, &carrier, directory)

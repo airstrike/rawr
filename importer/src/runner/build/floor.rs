@@ -11,6 +11,13 @@
 //!
 //! The floor's digest is sealed beside it. A piece is built naming it, and
 //! loads only into a runner whose floor has it (`rawr::piece`).
+//!
+//! The floor's units stay where Cargo built them, in the env's build
+//! directory, which every project in the env shares (D1153.3), and rawr
+//! never copies them (D1153.1). A later build there may rewrite one, so
+//! the unit list records each one's digest, and a piece whose units
+//! changed since the floor was built is refused ([`changed_unit`]); a new
+//! runner builds instead.
 
 use std::ffi::OsString;
 use std::fs;
@@ -33,7 +40,8 @@ const DOMAIN: &[u8] = b"rawr.floor/v1";
 pub(crate) const DIGEST_FILE: &str = "rawr-floor.digest";
 /// The file beside the runner that holds what a piece builds against
 /// (`crate::runner::piece`): the compiler, the floor's flags, each unit
-/// the floor linked and the link search its build scripts added.
+/// the floor linked with its seal, and the link search its build scripts
+/// added.
 pub(crate) const UNITS_FILE: &str = "rawr-floor.units";
 /// The environment variables that give Cargo its flags before any config.
 const RUSTFLAGS: &str = "RUSTFLAGS";
@@ -179,9 +187,9 @@ impl Floor {
     /// What a piece built against the floor at `floor` names, one line to
     /// each, its fields split by tabs (D1155.2): `rustc`, each of the
     /// floor's flags, `floor`, each unit the floor linked as `extern`
-    /// with its package, crate and metadata file, and each directory of
-    /// the link search. A piece names these exact files and starts no
-    /// Cargo resolution of its own.
+    /// with its package, crate and metadata file, each such file's
+    /// [`Seal`] as `unit`, and each directory of the link search. A piece
+    /// names these exact files and starts no Cargo resolution of its own.
     fn units(&self, messages: &crate::cargo::messages::Messages<'_>, floor: &Path) -> String {
         let mut lines = vec![
             format!("rustc\t{}", self.rustc.display()),
@@ -217,6 +225,9 @@ impl Floor {
                 searched.insert(format!("dependency={}", directory.display()));
             }
             lines.push(format!("extern\t{package}\t{name}\t{file}"));
+            if let Some(seal) = Seal::of(Path::new(file)) {
+                lines.push(seal.line(file));
+            }
         }
         lines.extend(
             searched
@@ -307,6 +318,89 @@ impl Floor {
             .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
             .unwrap_or_default()
     }
+}
+
+/// A unit file as the floor's build left it: its length, its modification
+/// time and its digest.
+struct Seal {
+    bytes: u64,
+    /// Nanoseconds since the epoch.
+    modified: u128,
+    digest: String,
+}
+
+impl Seal {
+    /// The seal of the file at `path`, read whole. `None` when it can't be
+    /// read.
+    fn of(path: &Path) -> Option<Self> {
+        let metadata = fs::metadata(path).ok()?;
+        let mut hasher = Sha256::new();
+        std::io::copy(&mut fs::File::open(path).ok()?, &mut hasher).ok()?;
+        Some(Self {
+            bytes: metadata.len(),
+            modified: modified(&metadata)?,
+            digest: hex(&hasher.finalize()),
+        })
+    }
+
+    /// Its `unit` line in the unit list, for the file `path`.
+    fn line(&self, path: &str) -> String {
+        format!(
+            "unit\t{}\t{}\t{}\t{path}",
+            self.bytes, self.modified, self.digest
+        )
+    }
+
+    /// Whether the file at `path` still holds what this seal records: its
+    /// length and time unchanged, or, when Cargo wrote it again, the same
+    /// bytes.
+    fn holds(&self, path: &Path) -> bool {
+        let Ok(metadata) = fs::metadata(path) else {
+            return false;
+        };
+        if metadata.len() != self.bytes {
+            return false;
+        }
+        if modified(&metadata) == Some(self.modified) {
+            return true;
+        }
+        Self::of(path).is_some_and(|now| now.digest == self.digest)
+    }
+}
+
+fn modified(metadata: &fs::Metadata) -> Option<u128> {
+    let since = metadata
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(since.as_nanos())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The first unit the floor beside the runner bundle `bundle` linked whose
+/// file no longer holds what the floor's build left there, as a later build
+/// in the shared build directory rewrote it. A piece built against it would
+/// not match the floor. `None` when every unit holds, and for a unit list
+/// sealed before units had seals.
+pub(crate) fn changed_unit(bundle: &Path) -> Option<std::path::PathBuf> {
+    let units = fs::read_to_string(bundle.join(UNITS_FILE)).ok()?;
+    units.lines().find_map(|line| {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        let ["unit", bytes, modified, digest, path] = fields.as_slice() else {
+            return None;
+        };
+        let seal = Seal {
+            bytes: bytes.parse().ok()?,
+            modified: modified.parse().ok()?,
+            digest: (*digest).to_owned(),
+        };
+        let path = Path::new(path);
+        (!seal.holds(path)).then(|| path.to_path_buf())
+    })
 }
 
 /// Check that the runner at `runner` loads the floor named `floor` and
@@ -435,6 +529,43 @@ mod tests {
             ),
             "iced"
         );
+    }
+
+    /// A unit the floor linked that a later build in the shared build
+    /// directory rewrote with other bytes is changed; one rewritten with
+    /// the same bytes, or untouched, still holds.
+    #[test]
+    fn a_unit_rewritten_with_other_bytes_is_changed() {
+        let bundle = std::env::temp_dir().join(format!("rawr-floor-seals-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&bundle);
+        std::fs::create_dir_all(&bundle).unwrap();
+        let unit = bundle.join("libdep-0123456789abcdef.rmeta");
+        std::fs::write(&unit, b"metadata").unwrap();
+        let path = unit.display().to_string();
+        let seal = super::Seal::of(&unit).unwrap();
+        std::fs::write(
+            bundle.join(super::UNITS_FILE),
+            format!("extern\tdep\tdep\t{path}\n{}\n", seal.line(&path)),
+        )
+        .unwrap();
+        assert_eq!(super::changed_unit(&bundle), None);
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        let rewrite = |bytes: &[u8]| {
+            std::fs::write(&unit, bytes).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&unit)
+                .unwrap()
+                .set_modified(later)
+                .unwrap();
+        };
+        rewrite(b"metadata");
+        assert_eq!(super::changed_unit(&bundle), None, "the same bytes");
+        rewrite(b"metadatb");
+        assert_eq!(super::changed_unit(&bundle), Some(unit.clone()));
+        std::fs::remove_file(&unit).unwrap();
+        assert_eq!(super::changed_unit(&bundle), Some(unit));
+        let _ = std::fs::remove_dir_all(&bundle);
     }
 
     /// The digest changes with the floor's bytes and with the build's
