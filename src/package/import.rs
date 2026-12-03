@@ -344,7 +344,10 @@ impl crate::Engine {
         let runner = kept.as_deref().and_then(Kept::runner).cloned();
         // A failure in a unit that binds prepared items goes on to the
         // next unit, so the check refuses each such unit's binding at once
-        // (D1120.4).
+        // (D1120.4). So does a path a demand may give, so the round
+        // demands every path the pass misses, where each round demanded
+        // the first alone, as a cold start's from-source `iced_winit` missed
+        // futures' channel types one round each.
         #[cfg(not(target_arch = "wasm32"))]
         let others = std::cell::RefCell::new(Vec::new());
         #[cfg(not(target_arch = "wasm32"))]
@@ -359,11 +362,11 @@ impl crate::Engine {
                         error,
                         crate::resolve::Error::MacroExpansionRequired { .. }
                             | crate::resolve::Error::ImportedApplicationRequired { .. }
-                    ) && crate_bindings.as_ref().is_some_and(|bindings| {
+                    ) && (crate_bindings.as_ref().is_some_and(|bindings| {
                         (passing == crate::resolve::package::Passing::Path
                             || !bindings.unbound.contains(&source.index()))
                             && bound_items(bindings, &sources, source.index(), error).is_some()
-                    })
+                    }) || demanded_miss(contract, error).is_some())
                 };
             crate::resolve::package::resolve_tolerating(graph, &registry, &tolerated, &others)
         });
@@ -476,6 +479,17 @@ impl crate::Engine {
                     None => None,
                 };
                 let hidden = hidden_member_misses(contract, &failure.error);
+                // Each later path the pass went on past, demanded with it.
+                #[cfg(not(target_arch = "wasm32"))]
+                let hidden = hidden
+                    .into_iter()
+                    .chain(
+                        others
+                            .borrow()
+                            .iter()
+                            .filter_map(|other| demanded_miss(contract, &other.error)),
+                    )
+                    .collect::<Vec<_>>();
                 said_misses("resolve", demand.iter().chain(&hidden));
                 let error = super::Error::resolution(sources.clone(), failure);
                 return Err(match demand {
