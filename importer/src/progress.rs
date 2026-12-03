@@ -1526,7 +1526,7 @@ impl Printer {
                 if !self.line.notes.contains(&key) {
                     self.line.notes.push(key);
                     SAID.fetch_add(1, Ordering::Relaxed);
-                    self.above(line);
+                    self.above(styled_note(line, &Style::terminal()));
                 }
                 let _ = done.send(());
             }
@@ -1856,6 +1856,25 @@ fn render(status: &Status, tick: usize, style: &Style) -> String {
         LIGHT_RED.paint("rawr", true, tc),
         RED.paint(&spin, false, tc),
         parts.join(&DARK_GRAY.paint(separator, false, tc)),
+    )
+}
+
+/// A note in the launch line's colors: the `rawr` mark as the line draws it,
+/// then the text as a label. A note that doesn't start with `rawr: `, or a
+/// terminal without color, keeps its plain text.
+fn styled_note(line: String, style: &Style) -> String {
+    use palette::{LIGHT_GRAY, LIGHT_RED};
+    let Some(text) = line.strip_prefix("rawr: ") else {
+        return line;
+    };
+    if !style.color || style.width.is_none() {
+        return line;
+    }
+    let tc = style.truecolor;
+    format!(
+        "{} {}",
+        LIGHT_RED.paint("rawr", true, tc),
+        LIGHT_GRAY.paint(text, false, tc)
     )
 }
 

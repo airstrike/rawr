@@ -182,7 +182,7 @@ impl Build {
         crate::progress::note(
             "runtime-compile",
             &format!(
-                "rawr: compiling rawr's runtime for {} and rawr {} (build {}); later projects on both reuse it",
+                "rawr: compiling rawr's runtime for {} and rawr {} (build {})",
                 toolchain.release(),
                 env!("CARGO_PKG_VERSION"),
                 self.key.get(..12).unwrap_or(&self.key),
