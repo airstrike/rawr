@@ -242,7 +242,8 @@ fn step_name(stage: usize, step: Option<&'static str>) -> &'static str {
     match step {
         Some("resolving") => "resolving dependencies",
         Some("reading API") => "loading the dependencies' API",
-        Some("classifying" | "generating") => "preparing bindings",
+        Some("classifying") => "classifying the API",
+        Some("generating") => "generating bindings",
         Some("checking") => "checking your code",
         Some("building runner") => "building your program",
         Some(other) => other,
