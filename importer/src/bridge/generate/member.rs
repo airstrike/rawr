@@ -166,7 +166,7 @@ impl Member {
 /// dependency the runner's manifest `runner` names but the packages of
 /// `without`, the program's, so the dylib links them all and the runner's
 /// binary links none of them again. It exports the macro a piece's crate
-/// registers its adapters with: the one symbol the runtime looks up,
+/// registers its surface with: the one symbol the runtime looks up,
 /// holding the digest of the floor the piece was built against, which the
 /// piece's build names in `RAWR_FLOOR_DIGEST`. A piece whose crate forbids
 /// unsafe code still emits it, as the attribute is the floor's.
@@ -199,18 +199,18 @@ pub(super) fn floor_root(
     root.push_str(&format!(
         "#[cfg(all(unix, not(target_arch = \"wasm32\")))]\n\
          #[doc(hidden)]\n\
-         pub use ::{BASE_KEY}::__rawr_runner::Adapter;\n\
+         pub use ::{BASE_KEY}::__rawr_runner::{{Adapter, Surface}};\n\
          #[cfg(all(unix, not(target_arch = \"wasm32\")))]\n\
          #[doc(hidden)]\n\
          pub use __rawr_internal::piece::Registration;\n\
-         /// Emit a piece's registration of `$adapters`, a `&'static [Adapter]`.\n\
+         /// Emit a piece's registration of `$surface`, a `&'static Surface`.\n\
          #[macro_export]\n\
          macro_rules! register_piece {{\n    \
-             ($adapters:expr) => {{\n        \
+             ($surface:expr) => {{\n        \
                  #[unsafe(no_mangle)]\n        \
-                 pub extern \"Rust\" fn {REGISTER}() -> &'static $crate::Registration<$crate::Adapter> {{\n            \
-                     static REGISTRATION: $crate::Registration<$crate::Adapter> =\n                \
-                         $crate::Registration::new(env!(\"RAWR_FLOOR_DIGEST\"), $adapters);\n            \
+                 pub extern \"Rust\" fn {REGISTER}() -> &'static $crate::Registration<$crate::Surface> {{\n            \
+                     static REGISTRATION: $crate::Registration<$crate::Surface> =\n                \
+                         $crate::Registration::new(env!(\"RAWR_FLOOR_DIGEST\"), $surface);\n            \
                      &REGISTRATION\n        \
                  }}\n    \
              }};\n\

@@ -2090,10 +2090,6 @@ pub fn admit(bootstrap: Bootstrap) -> Admission {
         }
         replaced(&running, &next);
     }
-    // The pieces loaded since the last admission join here, on the thread
-    // that owns the program (D1149, D553).
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
-    crate::piece::admit();
     install(next);
     crate::future::admitted();
     Admission::Admitted(migrated)

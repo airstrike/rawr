@@ -15,20 +15,24 @@ pub fn doubled(meters: &Meters) -> Meters {
 
 pub type Adapter = fn(u64) -> u64;
 
+pub struct Surface {
+    pub adapters: &'static [Adapter],
+}
+
 #[repr(C)]
 pub struct Registration {
     pub digest: &'static str,
-    pub adapters: &'static [Adapter],
+    pub surface: &'static Surface,
 }
 
 #[macro_export]
 macro_rules! register_piece {
-    ($adapters:expr) => {
+    ($surface:expr) => {
         #[unsafe(no_mangle)]
         pub extern "Rust" fn rawr_piece_register() -> &'static $crate::Registration {
             static REGISTRATION: $crate::Registration = $crate::Registration {
                 digest: env!("RAWR_FLOOR_DIGEST"),
-                adapters: $adapters,
+                surface: $surface,
             };
             &REGISTRATION
         }
@@ -42,9 +46,15 @@ const PIECE: &str = r"
 fn grown(value: u64) -> u64 {
     floor::doubled(&floor::Meters(value)).0 + 1
 }
-static ADAPTERS: [floor::Adapter; 1] = [grown];
-floor::register_piece!(&ADAPTERS);
+static SURFACE: floor::Surface = floor::Surface { adapters: &[grown] };
+floor::register_piece!(&SURFACE);
 ";
+
+/// The floor's surface type, as this process reads a piece's: the same
+/// layout as the floor's own.
+struct Surface {
+    adapters: &'static [fn(u64) -> u64],
+}
 
 fn rustc(directory: &Path, arguments: &[&str], digest: Option<&str>) {
     let mut command = Command::new("rustc");
@@ -147,15 +157,15 @@ fn a_piece_built_while_the_process_runs_loads_on_its_floors_digest_and_another_i
     );
     let floor = super::Digest::new("floor-digest-1");
     let good = piece(&directory, "grown", "floor-digest-1");
-    let loaded = super::load::<fn(u64) -> u64>(&good, &floor).expect("the piece loads");
+    let loaded = super::load::<Surface>(&good, &floor).expect("the piece loads");
     assert_eq!(loaded.path(), good);
-    let [adapter] = loaded.adapters() else {
+    let [adapter] = loaded.surface().adapters else {
         panic!("the piece has one adapter");
     };
     assert_eq!(adapter(20), 41);
 
     let stale = piece(&directory, "stale", "floor-digest-0");
-    let refused = super::load::<fn(u64) -> u64>(&stale, &floor)
+    let refused = super::load::<Surface>(&stale, &floor)
         .err()
         .expect("a piece of another floor is refused");
     assert!(
@@ -166,16 +176,9 @@ fn a_piece_built_while_the_process_runs_loads_on_its_floors_digest_and_another_i
         .to_string()
         .contains("built against floor floor-digest-0"));
 
-    let missing = super::load::<fn(u64) -> u64>(&directory.join("absent.dylib"), &floor)
+    let missing = super::load::<Surface>(&directory.join("absent.dylib"), &floor)
         .err()
         .expect("no file, no piece");
     assert!(matches!(missing, super::Error::Open { .. }), "{missing}");
-
-    super::offer(loaded);
-    assert!(super::admitted::<fn(u64) -> u64>().is_empty());
-    super::admit();
-    let admitted = super::admitted::<fn(u64) -> u64>();
-    assert_eq!(admitted.len(), 1);
-    assert_eq!(admitted[0][0](1), 3);
     let _ = std::fs::remove_dir_all(&directory);
 }

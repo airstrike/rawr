@@ -897,6 +897,9 @@ impl<B> Candidate<Admitted, B> {
             | crate::protocol::Tag::HotObserved
             | crate::protocol::Tag::ObserveInitial
             | crate::protocol::Tag::InitialObserved
+            | crate::protocol::Tag::PieceOffer
+            | crate::protocol::Tag::PieceQueued
+            | crate::protocol::Tag::PieceRefused
             | crate::protocol::Tag::ResidentCompile
             | crate::protocol::Tag::ResidentPrepared
             | crate::protocol::Tag::ResidentMiss
@@ -1887,6 +1890,10 @@ pub enum Error {
     NoCurrent,
     #[error("the runner rejected the work: {0}")]
     ProfileRejected(Box<str>),
+    /// The running runner didn't load a grown piece, for this reason
+    /// (D1149).
+    #[error("{0}")]
+    PieceRefused(Box<str>),
     #[error("the runner took the reload without installing it: {0}")]
     HotConsumedRejected(Box<str>),
     #[error("a newer save replaced this reload")]

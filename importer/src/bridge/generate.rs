@@ -50,6 +50,53 @@ pub use __rawr_internal::{Dynamic, ImmutableString};
 #[derive(Clone, Copy)]
 pub struct Adapter { pub identity: [u8; 32], pub signature: [u8; 32], pub selector: [u8; 32], pub instance: [u8; 32], pub item: &'static str, pub bound: bool, pub application: bool, pub root: &'static str, pub witness: u8, pub arguments: u32, pub invoke: Invoke, pub file: &'static str }
 pub type Invoke = fn(&mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error>;
+
+/// What the runner compiles and binds a program against (D1149): one
+/// build's adapter tables, structural rows, manifest carrier and facade
+/// bindings, and the surface fingerprint they serve. The runner's own build
+/// has one, and each grown piece brings the one of the build it grows the
+/// runner to.
+pub struct Surface {
+    pub tables: &'static [&'static [Adapter]],
+    pub structural: &'static [__rawr_internal::package::import::runner::StructuralRow],
+    pub manifest: &'static [u8],
+    pub bindings: &'static [u8],
+    pub fingerprint: [u8; 32],
+    index: std::sync::OnceLock<std::collections::HashMap<[u8; 32], Vec<&'static Adapter>>>,
+}
+
+impl Surface {
+    pub const fn new(
+        tables: &'static [&'static [Adapter]],
+        structural: &'static [__rawr_internal::package::import::runner::StructuralRow],
+        manifest: &'static [u8],
+        bindings: &'static [u8],
+        fingerprint: [u8; 32],
+    ) -> Self {
+        Self { tables, structural, manifest, bindings, fingerprint, index: std::sync::OnceLock::new() }
+    }
+
+    /// Its adapters, in its tables' order.
+    pub fn adapters(&'static self) -> impl Iterator<Item = &'static Adapter> {
+        self.tables.iter().flat_map(|rows| rows.iter())
+    }
+
+    /// The adapters of the definition `identity` names, in the tables'
+    /// order: indexed once, so a call finds its adapter without a scan.
+    pub fn adapters_of(&'static self, identity: &[u8; 32]) -> &'static [&'static Adapter] {
+        self.index
+            .get_or_init(|| {
+                let mut index = std::collections::HashMap::<[u8; 32], Vec<&'static Adapter>>::new();
+                for adapter in self.adapters() {
+                    index.entry(adapter.identity).or_default().push(adapter);
+                }
+                index
+            })
+            .get(identity)
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
 pub type Project = fn(
     Box<dyn Any>,
     &__rawr_internal::host::runtime::Call<'_>,
@@ -5304,21 +5351,10 @@ pub fn native_compare(lhs: &Dynamic, rhs: &Dynamic) -> Option<std::cmp::Ordering
 /// The runner's own driver, in the final crate beside what only it holds:
 /// the adapter table, the bindings it installs and the programs it compiles.
 const DRIVER_SOURCE: &[u8] = br#"
-/// The adapters of the definition `identity` names, in the table's order:
-/// the table indexed once, so a call finds its adapter without a scan.
+/// The adapters of the definition `identity` names, in the order of the
+/// tables of the surface compiles use now.
 fn adapters_of(identity: &[u8; 32]) -> &'static [&'static Adapter] {
-    type Index = std::collections::HashMap<[u8; 32], Vec<&'static Adapter>>;
-    static INDEX: std::sync::OnceLock<Index> = std::sync::OnceLock::new();
-    INDEX
-        .get_or_init(|| {
-            let mut index = Index::new();
-            for adapter in adapters() {
-                index.entry(adapter.identity).or_default().push(adapter);
-            }
-            index
-        })
-        .get(identity)
-        .map_or(&[], Vec::as_slice)
+    surface().adapters_of(identity)
 }
 
 fn invoke_adapter(key: &[u8; 32], mut payload: &[u8]) -> Result<Vec<u8>, Error> {
@@ -5346,15 +5382,23 @@ fn invoke_adapter(key: &[u8; 32], mut payload: &[u8]) -> Result<Vec<u8>, Error> 
     Ok(output)
 }
 
+/// The runtime registry of `surface`'s bindings, for a program compiled on
+/// `engine` against them: a new one, or one that succeeds `previous`,
+/// whose native values its witnesses still attest (D1149).
 fn imported_runtime(
     engine: &__rawr_internal::Engine,
     definitions: &[__rawr_internal::host::facade::Definition],
+    surface: &'static Surface,
+    previous: Option<&__rawr_internal::host::runtime::Registry>,
 ) -> Result<__rawr_internal::host::runtime::Registry, __rawr_internal::host::runtime::Error> {
     __rawr_internal::host::value::register_relations::<NativeHandle>(native_equal, native_compare);
     __rawr_internal::host::value::register_relations::<__rawr_internal::scope::Scoped>(native_equal, native_compare);
     __rawr_internal::host::value::register_relations::<__rawr_internal::scope::Lent>(native_equal, native_compare);
     register_defaults();
-    let mut registry = __rawr_internal::host::runtime::Registry::new();
+    let mut registry = match previous {
+        Some(previous) => __rawr_internal::host::runtime::Registry::succeeding(previous),
+        None => __rawr_internal::host::runtime::Registry::new(),
+    };
     // The core's future, which a crate's async functions give in a program
     // with no host profile (D513.3), before the bindings that name it.
     registry.install(
@@ -5362,7 +5406,7 @@ fn imported_runtime(
             .map_err(__rawr_internal::host::runtime::Error::profile)?,
     )?;
     let mut native = engine.begin_imported_runtime()?;
-    native.authenticate_structural(definitions, STRUCTURAL_ROWS)?;
+    native.authenticate_structural(definitions, surface.structural)?;
     let mut builders = definitions
         .iter()
         .cloned()
@@ -5379,7 +5423,7 @@ fn imported_runtime(
                 builder.bind_type_attestation(path, native_attestation)?;
             }
         }
-        for adapter in adapters().copied().filter(|adapter| adapter.bound && adapter.root == definition.root()) {
+        for adapter in surface.adapters().copied().filter(|adapter| adapter.bound && adapter.root == definition.root()) {
             // Each instance of a generic item has its own adapter, which
             // a call reaches by the key of its instance's types alone.
             if adapter.instance != [0; 32] {
@@ -5390,11 +5434,11 @@ fn imported_runtime(
         }
         // A proof-backed application has no facade selector: a call reaches
         // its adapter by the application's identity.
-        for adapter in adapters().copied().filter(|adapter| adapter.application && adapter.root == definition.root()) {
+        for adapter in surface.adapters().copied().filter(|adapter| adapter.application && adapter.root == definition.root()) {
             builder.bind_imported_application(adapter.identity, move |call, values| runtime_invoke(adapter, call, values))?;
         }
         for proof in native.structural().iter().filter(|proof| proof.root() == definition.root()) {
-            let adapter = adapters_of(proof.identity())
+            let adapter = surface.adapters_of(proof.identity())
                 .first()
                 .copied()
                 .copied()
@@ -5420,6 +5464,8 @@ struct Program {
     application_contract: __rawr_profile::ApplicationContract,
     /// Shared by every generation compiled against the same engine.
     _bindings: std::sync::Arc<[__rawr_internal::host::facade::Definition]>,
+    /// The surface it compiled against, whose adapters its calls reach.
+    surface: &'static Surface,
     /// Whether `main` is Rawr code, which runs on the thread that owns the
     /// program while the protocol goes on beside it.
     marked_main: bool,
@@ -5591,8 +5637,9 @@ fn locate(program: &Program) {
 enum Compilation<'a> {
     Initial,
     Replacement(&'a Option<Program>),
-    /// Beside a running marked `main`, against the engine it runs.
-    Live(&'a __rawr_internal::Shared<__rawr_internal::Engine>),
+    /// Beside a running marked `main`, against the engine it runs, with
+    /// the surface the owner named: the runner's own or a piece's (D1149).
+    Live(&'a __rawr_internal::Shared<__rawr_internal::Engine>, &'static Surface),
 }
 
 /// A new engine with this runner's generated bindings installed, which
@@ -5600,6 +5647,7 @@ enum Compilation<'a> {
 /// programs may reach `access` (D683.4).
 fn prepare_engine(
     mut native: __rawr_internal::package::import::runner::account::Native,
+    surface: &'static Surface,
     access: __rawr_internal::Access,
     tests: Option<&__rawr_internal::package::test::harness::Options>,
     progress: &mut impl FnMut(u8) -> std::io::Result<()>,
@@ -5627,12 +5675,13 @@ fn prepare_engine(
     if let Some(inspector) = inspector {
         inspector.prepare(&mut engine);
     }
-    let (bindings, application_contract) = __rawr_profile::install_compiler_bindings(&mut engine, &mut native)?;
+    let (bindings, application_contract) =
+        __rawr_profile::install_compiler_bindings(&mut engine, &mut native, surface.bindings)?;
     progress(2)?;
     __rawr_internal::package::import::runner::admit_generated_structural_retained(
         &mut engine,
         &bindings,
-        STRUCTURAL_ROWS,
+        surface.structural,
         &mut native,
     )
     .map_err(|error| std::io::Error::other(error.to_string()))?;
@@ -5640,7 +5689,7 @@ fn prepare_engine(
         &mut engine,
         &bindings,
         rawr_applications::APPLICATIONS,
-        adapters().filter(|adapter| adapter.application).map(|adapter| adapter.identity),
+        surface.adapters().filter(|adapter| adapter.application).map(|adapter| adapter.identity),
     )
     .map_err(|error| std::io::Error::other(error.to_string()))?;
     progress(3)?;
@@ -5692,12 +5741,16 @@ fn compile_source(
     progress: &mut impl FnMut(u8) -> std::io::Result<()>,
 ) -> std::io::Result<(Program, __rawr_internal::package::import::resident::Cache)> {
     let snapshot = &source.snapshot;
+    let surface = match compilation {
+        Compilation::Live(_, surface) => surface,
+        Compilation::Initial | Compilation::Replacement(_) => surface(),
+    };
     let native = match compilation {
-        Compilation::Initial => __rawr_internal::package::import::runner::account::Native::decode(GENERATED_MANIFEST),
+        Compilation::Initial => __rawr_internal::package::import::runner::account::Native::decode(surface.manifest),
         Compilation::Replacement(current) => current.as_ref()
             .ok_or_else(|| std::io::Error::other("missing original compiler ownership"))?
-            .engine.reconstruct_imported_native(GENERATED_MANIFEST),
-        Compilation::Live(engine) => engine.reconstruct_imported_native(GENERATED_MANIFEST),
+            .engine.reconstruct_imported_native(surface.manifest),
+        Compilation::Live(engine, _) => engine.reconstruct_imported_native(surface.manifest),
     };
     let native = native.map_err(|error| std::io::Error::other(error.to_string()))?;
     // A crate built for its tests runs them in place of its `main`, with
@@ -5711,7 +5764,7 @@ fn compile_source(
     };
     // `rawr run` runs the program as Cargo builds it: with everything.
     let (engine, bindings, application_contract) =
-        prepare_engine(native, __rawr_internal::Access::all(), tests.as_ref(), &mut *progress)?;
+        prepare_engine(native, surface, __rawr_internal::Access::all(), tests.as_ref(), &mut *progress)?;
     let mut cache = compile_cache();
     let (candidate, ast) = __rawr_profile::compile_initial(
         &engine,
@@ -5724,7 +5777,7 @@ fn compile_source(
     progress(5)?;
     let marked_main = snapshot.marked_root();
     let program = Program { engine, ast: Some(ast), candidate, application_contract,
-        _bindings: bindings.into(), marked_main, tests, source };
+        _bindings: bindings.into(), surface, marked_main, tests, source };
     Ok((program, cache))
 }
 
@@ -6227,7 +6280,7 @@ mod __rawr_profile {
         /// The running program's runtime registry, which each generation
         /// it admits binds a next generation of (D475.2, D553.4), so native
         /// values keep their witnesses.
-        static RUNTIME: std::cell::RefCell<Option<__rawr_internal::host::runtime::Registry>> =
+        static RUNTIME: std::cell::RefCell<Option<(__rawr_internal::host::runtime::Registry, &'static super::Surface)>> =
             const { std::cell::RefCell::new(None) };
         /// The program the owner thread admitted last, kept while it runs.
         static ADMITTED: std::cell::RefCell<Option<super::Program>> =
@@ -6236,13 +6289,30 @@ mod __rawr_profile {
 
     fn bind(program: &mut super::Program) -> Result<__rawr_internal::reload::installation::Bootstrap, String> {
         let candidate = program.candidate.take().ok_or("generation program unavailable")?;
-        let kept = RUNTIME.with_borrow(|runtime| runtime.as_ref().map(|runtime| runtime.next_generation()));
+        let kept = RUNTIME.with_borrow(|runtime| {
+            runtime
+                .as_ref()
+                .filter(|(_, surface)| std::ptr::eq(*surface, program.surface))
+                .map(|(runtime, _)| runtime.next_generation())
+        });
         let runtime = match kept {
             Some(runtime) => runtime,
+            // The first generation, or one compiled against another surface
+            // than the last one's, as a grown piece's (D1149): its registry
+            // binds that surface's adapters here, on the thread that owns
+            // the program, and keeps the running one's witness authority.
             None => {
-                let runtime = super::imported_runtime(&program.engine, &program._bindings)
+                let runtime = RUNTIME
+                    .with_borrow(|previous| {
+                        super::imported_runtime(
+                            &program.engine,
+                            &program._bindings,
+                            program.surface,
+                            previous.as_ref().map(|(registry, _)| registry),
+                        )
+                    })
                     .map_err(|error| error.to_string())?;
-                RUNTIME.set(Some(runtime.next_generation()));
+                RUNTIME.set(Some((runtime.next_generation(), program.surface)));
                 runtime
             }
         };
@@ -6394,6 +6464,7 @@ mod __rawr_profile {
     pub fn install_compiler_bindings(
         engine: &mut __rawr_internal::Engine,
         native: &mut __rawr_internal::package::import::runner::account::Native,
+        bindings: &'static [u8],
     ) -> std::io::Result<(Box<[__rawr_internal::host::facade::Definition]>, ApplicationContract)> {
         // Async code compiles against the core's future (D513.3).
         engine
@@ -6401,10 +6472,10 @@ mod __rawr_profile {
                 __rawr_internal::future::facade::definition().map_err(std::io::Error::other)?,
             )
             .map_err(std::io::Error::other)?;
-        if super::IMPORTED_BINDINGS.is_empty() {
+        if bindings.is_empty() {
             return Ok((Box::default(), ApplicationContract));
         }
-        __rawr_internal::package::import::runner::install_retained(engine, super::IMPORTED_BINDINGS, super::PATH_CRATES, native)
+        __rawr_internal::package::import::runner::install_retained(engine, bindings, super::PATH_CRATES, native)
             .map(|definitions| (definitions, ApplicationContract))
             .map_err(|error| std::io::Error::other(error.to_string()))
     }
@@ -6485,6 +6556,8 @@ struct Live {
     cache: __rawr_internal::package::import::resident::Cache,
     generation: std::sync::Arc<__rawr_internal::reload::Generation>,
     bindings: std::sync::Arc<[__rawr_internal::host::facade::Definition]>,
+    /// The surface its engine compiles against.
+    surface: &'static Surface,
     contract: __rawr_profile::ApplicationContract,
     expected: [u8; 32],
 }
@@ -6506,6 +6579,7 @@ fn offer(
         live.engine = program.engine.clone();
         live.generation = next.generation().clone();
         live.bindings = program._bindings.clone();
+        live.surface = program.surface;
         live.expected = program.source.expected;
     }
     __rawr_internal::future::offer(move || {
@@ -6514,6 +6588,42 @@ fn offer(
         }
     });
     Ok(())
+}
+
+/// Load the piece whose path `path` holds, offered by the owner (D1149):
+/// its surface is the one the owner's next compile names. A piece built
+/// against another floor than this runner's is refused, and so is one
+/// whose file doesn't load. The answer is `PieceQueued` with `key` and the
+/// piece's surface fingerprint, or `PieceRefused` with `key` and why.
+fn grow(key: &[u8; 32], path: &[u8]) -> (u8, Vec<u8>) {
+    let mut response = key.to_vec();
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = std::path::Path::new(std::ffi::OsStr::from_bytes(path));
+        let loaded = __rawr_internal::piece::Digest::running()
+            .and_then(|floor| __rawr_internal::piece::load::<Surface>(path, &floor));
+        match loaded {
+            Ok(piece) => {
+                let surface = piece.surface();
+                if let Ok(mut grown) = GROWN.lock() {
+                    grown.push(surface);
+                }
+                response.extend_from_slice(&surface.fingerprint);
+                (52, response)
+            }
+            Err(error) => {
+                response.extend_from_slice(error.to_string().as_bytes());
+                (53, response)
+            }
+        }
+    }
+    #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
+    {
+        let _ = path;
+        response.extend_from_slice(b"rawr: this runner loads no pieces");
+        (53, response)
+    }
 }
 
 /// The parent's early requests for a next generation (HotBegin), each
@@ -6549,6 +6659,8 @@ struct Resident<'a> {
     engine: &'a __rawr_internal::Shared<__rawr_internal::Engine>,
     cache: &'a mut __rawr_internal::package::import::resident::Cache,
     bindings: &'a std::sync::Arc<[__rawr_internal::host::facade::Definition]>,
+    /// The surface the running engine compiles against.
+    surface: &'static Surface,
     contract: &'a __rawr_profile::ApplicationContract,
     running: Option<&'a std::sync::Arc<__rawr_internal::reload::Generation>>,
     /// The application semantic the running program's sources had.
@@ -6597,6 +6709,7 @@ fn compile_resident(
         candidate: Some(candidate),
         application_contract: resident.contract.clone(),
         _bindings: resident.bindings.clone(),
+        surface: resident.surface,
         marked_main: snapshot.marked_root(),
         // A save reloads a running program; tests run once.
         tests: None,
@@ -6724,6 +6837,7 @@ fn serve_entry(
                 engine: &running.engine,
                 cache: &mut running.cache,
                 bindings: &running.bindings,
+                surface: running.surface,
                 contract: &running.contract,
                 running: Some(&running.generation),
                 expected: running.expected,
@@ -6747,16 +6861,18 @@ fn serve_entry(
                     let mut response = Vec::with_capacity(48);
                     response.extend_from_slice(&next);
                     response.extend_from_slice(&nonce);
-                    if payload[32..64] != COMPILED_SURFACE {
+                    // The runner's own surface, or a piece's the owner offered
+                    // (D1149).
+                    let Some(surface) = surface_of(&payload[32..64]) else {
                         send_frame(&mut stream, 10, &response)?;
                         continue;
-                    }
+                    };
                     let mut ordinal = 0_u8;
                     let mut progress = |stage| {
                         ordinal = ordinal.checked_add(1).ok_or_else(|| std::io::Error::other("progress ordinal"))?;
                         send_progress(&mut stream, &next, &nonce, 3, ordinal, stage)
                     };
-                    let compiled = compile_program(&payload[112..], Compilation::Live(&running.engine), &mut progress);
+                    let compiled = compile_program(&payload[112..], Compilation::Live(&running.engine, surface), &mut progress);
                     drop(progress);
                     let (candidate, cache) = compiled?.unzip();
                     let refused = candidate
@@ -6793,6 +6909,10 @@ fn serve_entry(
                     send_frame(&mut stream, 8, &payload)?;
                 }
                 17 => send_frame(&mut stream, 19, &invoke_rejection(&key, &Error::Stale))?,
+                51 if live.is_some() && payload.len() > 32 && payload[..32] == key => {
+                    let (tag, response) = grow(&key, &payload[32..]);
+                    send_frame(&mut stream, tag, &response)?;
+                }
                 12 if payload.as_slice() == key => {
                     send_frame(&mut stream, 13, &key)?;
                     __rawr_internal::process::leave(0);
@@ -6865,6 +6985,7 @@ fn run_protocol(
                 engine: &program.engine,
                 cache,
                 bindings: &program._bindings,
+                surface: program.surface,
                 contract: &program.application_contract,
                 running: None,
                 expected: program.source.expected,
@@ -7011,6 +7132,7 @@ fn run_protocol(
                     cache,
                     generation: candidate.generation().clone(),
                     bindings: running._bindings.clone(),
+                    surface: running.surface,
                     contract: running.application_contract.clone(),
                     expected: running.source.expected,
                 });
@@ -7177,7 +7299,7 @@ impl __rawr_internal::universe::Bindings for __RawrBindings {
         install_arena([0; 32]);
         let native = __rawr_internal::package::import::runner::account::Native::decode(GENERATED_MANIFEST)
             .map_err(|error| std::io::Error::other(error.to_string()))?;
-        let (engine, bindings, _) = prepare_engine(native, access, None, &mut |_| Ok(()))?;
+        let (engine, bindings, _) = prepare_engine(native, &FLOOR_SURFACE, access, None, &mut |_| Ok(()))?;
         Ok((engine, bindings))
     }
 
@@ -7186,7 +7308,7 @@ impl __rawr_internal::universe::Bindings for __RawrBindings {
         engine: &__rawr_internal::Engine,
         definitions: &[__rawr_internal::host::facade::Definition],
     ) -> Result<__rawr_internal::host::runtime::Registry, __rawr_internal::host::runtime::Error> {
-        imported_runtime(engine, definitions)
+        imported_runtime(engine, definitions, &FLOOR_SURFACE, None)
     }
 }
 
@@ -9254,18 +9376,15 @@ fn render_source(
             .or_default()
             .push(index);
     }
-    // Which crate each module is in is known once every source is
-    // rendered (`program`), so the table's lines go in then.
+    // The adapter table and the structural rows are a file of their own
+    // (`TABLES_PATH`), which a grown piece takes whole (D1149). Which crate
+    // each module is in is known once every source is rendered
+    // (`program`), so the table's lines go in then.
     output
-        .write_all(b"\nstatic ADAPTER_MODULES: &[&[Adapter]] = &[\n")
-        .map_err(request::unwritable)?;
-    let modules_at = output.len();
-    output
-        .write_all(
-            b"];\n\nfn adapters() -> impl Iterator<Item = &'static Adapter> {\n    ADAPTER_MODULES.iter().flat_map(|rows| rows.iter())\n}\n\n",
-        )
+        .write_all(SURFACE_SOURCE)
         .map_err(request::unwritable)?;
     render_imported_defaults(facade.as_ref(), output)?;
+    let structural_at = output.len();
     output
         .write_all(
             b"static STRUCTURAL_ROWS: &[__rawr_internal::package::import::runner::StructuralRow] = &[\n",
@@ -9400,6 +9519,7 @@ fn render_source(
         }
     }
     output.write_all(b"];\n\n").map_err(request::unwritable)?;
+    let structural = output.split_off(structural_at);
     render_execution_tests(plans, output)?;
     let runner = if profile.owns_product_lifecycle() {
         LIFECYCLE_PROFILE_RUNNER_MAIN
@@ -9538,7 +9658,11 @@ fn render_source(
         )?;
         write_program(program_files, &proxies, sources)?;
     }
-    main.splice(modules_at..modules_at, table);
+    let mut tables = b"static ADAPTER_MODULES: &[&[Adapter]] = &[\n".to_vec();
+    tables.extend_from_slice(&table);
+    tables.extend_from_slice(b"];\n\n");
+    tables.extend_from_slice(&structural);
+    sources.push((TABLES_PATH.into(), tables));
     let mut root = ROOT_SOURCE.to_vec();
     if binary.is_some() {
         main.splice(0..0, PROGRAM_IMPORTS.iter().copied());
@@ -10360,6 +10484,59 @@ fn span_offset(output: &[u8]) -> Result<u32, request::Error> {
 /// binary reach as `crate::__rawr_runner`, as a crate of adapters does
 /// (#1793).
 const RUNNER_PATH: &str = "src/rawr_runner.rs";
+/// The runner's adapter table and structural rows, which its module
+/// includes, and a grown piece takes whole with its own modules' lines
+/// (D1149).
+pub(crate) const TABLES_PATH: &str = "src/rawr_tables.rs";
+/// The runner's surfaces (D1149): its own build's, from its tables, and the
+/// ones grown pieces bring, the last of which its compiles use when the
+/// owner names no other.
+const SURFACE_SOURCE: &[u8] = br#"
+include!("rawr_tables.rs");
+
+/// The surface of the runner's own build.
+static FLOOR_SURFACE: Surface = Surface::new(
+    ADAPTER_MODULES,
+    STRUCTURAL_ROWS,
+    GENERATED_MANIFEST,
+    IMPORTED_BINDINGS,
+    COMPILED_SURFACE,
+);
+
+/// The surfaces of the pieces loaded so far, oldest first. A piece is
+/// never unloaded.
+static GROWN: std::sync::Mutex<Vec<&'static Surface>> = std::sync::Mutex::new(Vec::new());
+
+/// The surface a compile uses when the owner names none: the last piece's,
+/// else the runner's own.
+fn surface() -> &'static Surface {
+    GROWN
+        .lock()
+        .ok()
+        .and_then(|grown| grown.last().copied())
+        .unwrap_or(&FLOOR_SURFACE)
+}
+
+/// The surface whose fingerprint is `fingerprint`, the runner's own or a
+/// piece's.
+fn surface_of(fingerprint: &[u8]) -> Option<&'static Surface> {
+    if FLOOR_SURFACE.fingerprint == fingerprint {
+        return Some(&FLOOR_SURFACE);
+    }
+    GROWN
+        .lock()
+        .ok()?
+        .iter()
+        .rev()
+        .find(|surface| surface.fingerprint == fingerprint)
+        .copied()
+}
+
+fn adapters() -> impl Iterator<Item = &'static Adapter> {
+    surface().adapters()
+}
+
+"#;
 /// The base's module `__rawr_runner`, the runtime every adapter calls.
 const RUNNER_FILE: &str = "rawr_runner.rs";
 /// A member's crate root, under its directory.
@@ -32151,8 +32328,8 @@ mod tests {
             }
         };
         in_order(prepare, &[
-            "install_compiler_bindings(&mut engine, &mut native)?",
-            "admit_generated_structural_retained(\n        &mut engine,\n        &bindings,\n        STRUCTURAL_ROWS,\n        &mut native,",
+            "install_compiler_bindings(&mut engine, &mut native, surface.bindings)?",
+            "admit_generated_structural_retained(\n        &mut engine,\n        &bindings,\n        surface.structural,\n        &mut native,",
             "engine.retain_imported_native(native)",
         ]);
         assert!(!prepare.contains("Shared::new(engine)"));
@@ -32161,15 +32338,15 @@ mod tests {
             compile,
             &[
                 "if !COMPILE_SNAPSHOT { return Ok(None); }",
-                "account::Native::decode(GENERATED_MANIFEST)",
-                "prepare_engine(native, __rawr_internal::Access::all(), tests.as_ref(), &mut *progress)?",
+                "account::Native::decode(surface.manifest)",
+                "prepare_engine(native, surface, __rawr_internal::Access::all(), tests.as_ref(), &mut *progress)?",
                 "__rawr_profile::compile_initial(",
                 "let program = Program { engine,",
             ],
         );
         assert_eq!(compile.matches("Native::decode(").count(), 1);
         assert!(compile.contains("Compilation::Replacement(current) => current.as_ref()"));
-        assert!(compile.contains(".engine.reconstruct_imported_native(GENERATED_MANIFEST)"));
+        assert!(compile.contains(".engine.reconstruct_imported_native(surface.manifest)"));
         assert!(!compile.contains("Shared::new(engine)"));
         assert!(!compile.contains("admit_generated_structural("));
         // The plain runner compiles initially once per process, under its
@@ -32193,11 +32370,8 @@ mod tests {
             std::str::from_utf8(NEUTRAL_PROFILE_SOURCE).expect("neutral profile source is UTF-8");
         assert!(neutral
             .contains("native: &mut __rawr_internal::package::import::runner::account::Native,"));
-        assert!(
-            neutral.contains(
-                "runner::install_retained(engine, super::IMPORTED_BINDINGS, super::PATH_CRATES, native)"
-            )
-        );
+        assert!(neutral
+            .contains("runner::install_retained(engine, bindings, super::PATH_CRATES, native)"));
         assert!(!neutral.contains("runner::install("));
         assert!(
             neutral.contains(

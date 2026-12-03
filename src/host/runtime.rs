@@ -1063,6 +1063,19 @@ impl Registry {
         }
     }
 
+    /// An empty registry for the generation after `previous`'s, which binds
+    /// another surface than `previous` did, as one a grown piece brings
+    /// (D1149): its facades are bound anew, and it keeps `previous`'s
+    /// witness authority, so the native values the running program holds
+    /// still attest.
+    #[must_use]
+    pub fn succeeding(previous: &Self) -> Self {
+        Self {
+            witness: previous.witness.next_generation(),
+            ..Self::new()
+        }
+    }
+
     /// Whether a facade with this root is installed.
     pub(crate) fn contains(&self, root: &str) -> bool {
         self.facades.contains_key(root)

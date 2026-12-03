@@ -68,6 +68,13 @@ pub enum Tag {
     /// The resident attempt's header, then why the running `main` can't
     /// take the generation it compiled (D553.6).
     ResidentRefused = 50,
+    /// The live key, then the path of a grown piece for the runner to load
+    /// (D1149).
+    PieceOffer = 51,
+    /// The live key, then the loaded piece's surface fingerprint.
+    PieceQueued = 52,
+    /// The live key, then why the runner refused the piece.
+    PieceRefused = 53,
 }
 
 /// Bounded primitive writer used by profile message codecs.
@@ -367,6 +374,9 @@ impl TryFrom<u8> for Tag {
             43 => Self::RefreshPoll,
             44 => Self::RefreshStatus,
             50 => Self::ResidentRefused,
+            51 => Self::PieceOffer,
+            52 => Self::PieceQueued,
+            53 => Self::PieceRefused,
             actual => return Err(Error::Tag(actual)),
         })
     }

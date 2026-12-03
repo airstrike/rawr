@@ -6,22 +6,21 @@
 //! against that same floor. It exports one symbol, which the floor's
 //! `register_piece!` macro emits, so a piece whose crates forbid unsafe code
 //! still has it. The symbol returns a [`Registration`]: the digest of the
-//! floor the piece was built against and the piece's adapters.
+//! floor the piece was built against and its surface, of the floor's
+//! surface type: the adapter tables and compiler metadata of the build it
+//! grows the runner to.
 //!
 //! A piece loads only when its digest equals the running floor's. A change
 //! of a resident type's layout keeps every symbol, so a piece built against
 //! another floor would load and then crash. The digest is what refuses it.
 //!
-//! Loading may happen on any thread. The adapters reach the program's calls
-//! only at admission, on the thread that owns the program (D553): [`offer`]
-//! queues a loaded piece, and [`admit`] moves every queued one into
-//! [`admitted`].
+//! Loading may happen on any thread. The runner compiles the next
+//! generation against a loaded piece's surface, and its adapters reach the
+//! program's calls only when that generation is admitted, on the thread that
+//! owns the program (D553).
 
-use std::any::{Any, TypeId};
-use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 /// The symbol every piece exports.
 pub const SYMBOL: &str = "rawr_piece_register";
@@ -30,19 +29,19 @@ pub const SYMBOL: &str = "rawr_piece_register";
 pub const DIGEST_FILE: &str = "rawr-floor.digest";
 
 /// What a piece's symbol returns: the digest of the floor it was built
-/// against and its adapters, each of the floor's adapter type `T`. Its
-/// layout is C's, so it reads the same in the runner and in any piece.
+/// against and its surface, of the floor's surface type `S`. Its layout is
+/// C's, so it reads the same in the runner and in any piece.
 #[repr(C)]
-pub struct Registration<T: 'static> {
+pub struct Registration<S: 'static> {
     digest: &'static str,
-    adapters: &'static [T],
+    surface: &'static S,
 }
 
-impl<T: 'static> Registration<T> {
+impl<S: 'static> Registration<S> {
     /// A piece's registration, as the floor's macro writes it.
     #[must_use]
-    pub const fn new(digest: &'static str, adapters: &'static [T]) -> Self {
-        Self { digest, adapters }
+    pub const fn new(digest: &'static str, surface: &'static S) -> Self {
+        Self { digest, surface }
     }
 }
 
@@ -90,22 +89,23 @@ impl std::fmt::Display for Digest {
 }
 
 /// A piece loaded into this process, whose digest matched the floor's.
-pub struct Piece<T: 'static> {
+pub struct Piece<S: 'static> {
     path: PathBuf,
-    adapters: &'static [T],
+    surface: &'static S,
 }
 
-impl<T: 'static> Piece<T> {
+impl<S: 'static> Piece<S> {
     /// The file it was loaded from.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Its adapters.
+    /// Its surface, which lives as long as the process: a piece is never
+    /// unloaded.
     #[must_use]
-    pub const fn adapters(&self) -> &'static [T] {
-        self.adapters
+    pub const fn surface(&self) -> &'static S {
+        self.surface
     }
 }
 
@@ -151,18 +151,18 @@ pub enum Error {
 }
 
 /// Load the piece at `path`, built against the floor whose digest is
-/// `floor`, with adapters of the floor's type `T`. The piece stays loaded
+/// `floor`, with a surface of the floor's type `S`. The piece stays loaded
 /// for the life of the process, whether or not it is refused.
-pub fn load<T: 'static>(path: &Path, floor: &Digest) -> Result<Piece<T>, Error> {
+pub fn load<S: 'static>(path: &Path, floor: &Digest) -> Result<Piece<S>, Error> {
     let handle = loader::open(path)?;
     let symbol = loader::symbol(handle, path)?;
     // SAFETY: the symbol is the function the floor's `register_piece!`
-    // emits, `extern "Rust" fn() -> &'static Registration<Adapter>`. The
+    // emits, `extern "Rust" fn() -> &'static Registration<Surface>`. The
     // registration's layout is C's, so both sides read it alike. Its
-    // adapters' type is checked by the digest before any is read: a piece
+    // surface's type is checked by the digest before it is read: a piece
     // built against another floor is refused here.
     let register = unsafe {
-        std::mem::transmute::<*mut c_void, extern "Rust" fn() -> &'static Registration<T>>(symbol)
+        std::mem::transmute::<*mut c_void, extern "Rust" fn() -> &'static Registration<S>>(symbol)
     };
     let registration = register();
     if registration.digest != &*floor.0 {
@@ -174,55 +174,7 @@ pub fn load<T: 'static>(path: &Path, floor: &Digest) -> Result<Piece<T>, Error> 
     }
     Ok(Piece {
         path: path.to_path_buf(),
-        adapters: registration.adapters,
-    })
-}
-
-/// A loaded piece's adapters, as the queue and the owner's list hold them.
-type Table = (TypeId, &'static (dyn Any + Send + Sync));
-
-/// The pieces loaded since the last admission.
-static OFFERED: Mutex<Vec<Table>> = Mutex::new(Vec::new());
-
-thread_local! {
-    /// The pieces admitted on the thread that owns the program.
-    static ADMITTED: RefCell<Vec<Table>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Queue `piece` for the next admission. Any thread may call this.
-pub fn offer<T: Sync + 'static>(piece: Piece<T>) {
-    let adapters: &'static [T] = piece.adapters;
-    let table: &'static (dyn Any + Send + Sync) = Box::leak(Box::new(adapters));
-    OFFERED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push((TypeId::of::<&'static [T]>(), table));
-}
-
-/// Admit every queued piece on this thread, the one that owns the program,
-/// at a generation's admission (D553.3).
-pub fn admit() {
-    let offered = std::mem::take(
-        &mut *OFFERED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    );
-    if offered.is_empty() {
-        return;
-    }
-    ADMITTED.with(|admitted| admitted.borrow_mut().extend(offered));
-}
-
-/// The adapter tables of `T` this thread admitted, oldest first.
-#[must_use]
-pub fn admitted<T: 'static>() -> Vec<&'static [T]> {
-    ADMITTED.with(|admitted| {
-        admitted
-            .borrow()
-            .iter()
-            .filter(|(id, _)| *id == TypeId::of::<&'static [T]>())
-            .filter_map(|(_, table)| table.downcast_ref::<&'static [T]>().copied())
-            .collect()
+        surface: registration.surface,
     })
 }
 

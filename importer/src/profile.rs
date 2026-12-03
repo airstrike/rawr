@@ -131,11 +131,12 @@ mod __rawr_profile {
     pub fn install_compiler_bindings(
         engine: &mut __rawr_internal::Engine,
         native: &mut __rawr_internal::package::import::runner::account::Native,
+        bindings: &'static [u8],
     ) -> std::io::Result<(Box<[__rawr_internal::host::facade::Definition]>, ApplicationContract)> {
-        if super::IMPORTED_BINDINGS.is_empty() {
+        if bindings.is_empty() {
             return Ok((Box::default(), ApplicationContract));
         }
-        __rawr_internal::package::import::runner::install_retained(engine, super::IMPORTED_BINDINGS, super::PATH_CRATES, native)
+        __rawr_internal::package::import::runner::install_retained(engine, bindings, super::PATH_CRATES, native)
             .map(|definitions| (definitions, ApplicationContract))
             .map_err(|error| std::io::Error::other(error.to_string()))
     }
