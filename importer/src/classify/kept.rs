@@ -37,6 +37,9 @@ struct Records {
     /// Whether each crate's stable crate id is read.
     resolved: bool,
     loaded: super::records::Loaded,
+    /// The importer's keys of each package its classifications reached,
+    /// as last kept in the project (D1153.10).
+    wheel_keys: rawr_location::env::Keys,
 }
 
 #[cfg(feature = "rustc-driver")]
@@ -54,6 +57,9 @@ impl Records {
     fn load(&mut self, graph: &api::Graph<impl api::Phase>) {
         self.sources();
         self.sources.load(&mut self.loaded, graph);
+        if self.sources.wheel_keys(graph, &mut self.wheel_keys) {
+            self.sources.keep_wheel_keys(&self.wheel_keys);
+        }
     }
 }
 
@@ -131,6 +137,7 @@ impl Kept {
                     sources,
                     resolved: false,
                     loaded: super::records::Loaded::default(),
+                    wheel_keys: rawr_location::env::Keys::default(),
                 });
             }
         }

@@ -4,15 +4,19 @@
 //! resolution that starts with no lock of its own, so projects on the same
 //! crates resolve to the same versions and share what was built for them.
 
+mod atomic;
 mod error;
 mod generation;
 mod home;
 mod installed;
+mod keys;
 mod locality;
 mod profile;
 mod rustflags;
 mod toolchain;
 mod update;
+mod users;
+mod wheel;
 
 #[cfg(test)]
 mod update_tests;
@@ -21,8 +25,11 @@ pub use error::Error;
 pub use generation::{BuildDir, Generation};
 pub use home::{cargo_home, home, home_in};
 pub use installed::{Growth, Installed, Package};
+pub use keys::{Keys, Kind};
 pub use locality::{Env, Local};
 pub use profile::Profile;
 pub use rustflags::rustflags;
 pub use toolchain::RustVersion;
 pub use update::Settled;
+pub use users::Registration;
+pub use wheel::{Fields, Id, Wheel};

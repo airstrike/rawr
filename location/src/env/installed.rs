@@ -312,7 +312,7 @@ impl Env {
             let mut installed = read(&file)?;
             changed = installed.apply(&changes, growth);
             if changed != 0 {
-                write_atomic(&file, &installed.render())?;
+                super::atomic::write(&file, &installed.render())?;
             }
         }
         if growth == Growth::Lockless {
@@ -330,7 +330,7 @@ impl Env {
         };
         let seeded = directory.join(SEEDED);
         fs::create_dir_all(&seeded).map_err(|error| Error::io("create", &seeded, error))?;
-        write_atomic(&seeded.join(seeded_name(lock)), &lock_digest(text))
+        super::atomic::write(&seeded.join(seeded_name(lock)), &lock_digest(text))
     }
 }
 
@@ -349,15 +349,6 @@ fn read(file: &Path) -> Result<Installed, Error> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Installed::default()),
         Err(error) => Err(Error::io("read", file, error)),
     }
-}
-
-/// Write `text` to `path` through a temporary file beside it, so a reader
-/// sees the old text or the new, never part of either.
-fn write_atomic(path: &Path, text: &str) -> Result<(), Error> {
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(format!(".{}.tmp", std::process::id()));
-    fs::write(&temporary, text).map_err(|error| Error::io("write", &temporary, error))?;
-    fs::rename(&temporary, path).map_err(|error| Error::io("replace", path, error))
 }
 
 /// Every name and range the Cargo lock `lock` holds, path packages too.

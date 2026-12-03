@@ -205,6 +205,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
     };
     let (within, mut roots) = linked_roots(&graph, root, linked);
     let directory = program.manifest().parent().unwrap_or(Path::new("."));
+    super::wheel::record(&graph, root, &within, directory);
     let file = crate::package::manifest::script::home()
         .join("prepared")
         .join(key(&graph, &within, directory));

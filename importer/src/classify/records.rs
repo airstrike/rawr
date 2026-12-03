@@ -71,6 +71,9 @@ pub struct Sources {
     /// The registry and git packages whose closure reaches a path package,
     /// by Cargo id: a crate of one is kept with the project (D608.4).
     local_closures: BTreeSet<Box<str>>,
+    /// The project's Rawr directory, which keeps the importer's keys of
+    /// each package for its wheel (D1153.10).
+    rawr: Option<PathBuf>,
     /// The project's classified directory.
     project: Option<PathBuf>,
     /// The classified directory in rawr's home, beside its bindings.
@@ -349,6 +352,7 @@ impl Sources {
         Self {
             crates,
             local_closures: local_closures.into_vec().into_iter().collect(),
+            rawr: rawr.map(Path::to_path_buf),
             project,
             home: bindings.map(crate::bindings::format::classified_beside),
             flags,
@@ -370,6 +374,7 @@ impl Sources {
     /// Add the entries of `other` these don't name.
     pub(crate) fn join(&mut self, other: Self) {
         if other.project.is_some() {
+            self.rawr = other.rawr;
             self.project = other.project;
         }
         if other.home.is_some() {
@@ -445,6 +450,48 @@ impl Sources {
             }
         };
         unit_key(unit, &self.flags).map_or(Entry::Project, |key| Entry::Crate { key, shared })
+    }
+
+    /// Add to `keys` the keys of each Cargo package a classification of
+    /// `graph` reaches (D1153.10): its crate's records entry, the table
+    /// its selected crate's records come with, and the formats they cover.
+    /// Whether any key was new.
+    pub(crate) fn wheel_keys(
+        &self,
+        graph: &api::Graph<impl api::Phase>,
+        keys: &mut rawr_location::env::Keys,
+    ) -> bool {
+        use rawr_location::env::Kind;
+        keys.set_format("protocol", &crate::extract::protocol::SCHEMA.to_string());
+        let [records, facade] = versions();
+        keys.set_format("records", &records);
+        keys.set_format("facade", &facade);
+        let mut grew = false;
+        for unit in graph.definition_units() {
+            let Some(package) = unit.package() else {
+                continue;
+            };
+            if let Some(key) = unit_key(unit, &self.flags) {
+                grew |= keys.insert(package.cargo_id(), Kind::Records, &key);
+            }
+            let selected = self.crates.iter().find(|krate| {
+                krate.crate_name == unit.crate_name()
+                    && krate.stable_crate_id.as_deref() == Some(unit.stable_crate_id())
+            });
+            if let Some(krate) = selected {
+                grew |= keys.insert(package.cargo_id(), Kind::Extraction, &krate.key);
+            }
+        }
+        grew
+    }
+
+    /// Keep `keys` in the project's Rawr directory, for core to record as
+    /// its wheels' fields. Best effort: the next classification writes
+    /// them again.
+    pub(crate) fn keep_wheel_keys(&self, keys: &rawr_location::env::Keys) {
+        if let Some(rawr) = &self.rawr {
+            drop(keys.write(rawr));
+        }
     }
 
     /// The entries a classification of `graph` may read: the crate's of

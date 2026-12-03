@@ -73,6 +73,8 @@ pub(crate) mod provided;
 )]
 pub(crate) mod reach;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+mod wheel;
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 #[cfg_attr(
     not(test),
     allow(
