@@ -9,6 +9,8 @@ mod generation;
 mod home;
 mod installed;
 mod locality;
+mod profile;
+mod rustflags;
 mod toolchain;
 mod update;
 
@@ -20,5 +22,7 @@ pub use generation::{BuildDir, Generation};
 pub use home::{cargo_home, home, home_in};
 pub use installed::{Growth, Installed, Package};
 pub use locality::{Env, Local};
+pub use profile::Profile;
+pub use rustflags::rustflags;
 pub use toolchain::RustVersion;
 pub use update::Settled;

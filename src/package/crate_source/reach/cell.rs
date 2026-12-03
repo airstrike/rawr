@@ -19,7 +19,7 @@ use crate::package::crate_source::index::store;
 
 /// The format of a cell, which each key covers.
 /// Format 2 keeps each row's imports (`Row::imports`).
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 /// The cells of a walk's crates, each read once and written back when it
 /// grew.

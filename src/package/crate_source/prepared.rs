@@ -108,7 +108,7 @@ fn producer_of(
 /// fixes no instance at a private type that runs from source (D1143.2).
 /// Format 47 spells each module through the crates a linked crate
 /// depends on, as its body run from source names them.
-const FORMAT: u32 = 47;
+const FORMAT: u32 = 48;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -787,21 +787,17 @@ fn key(graph: &super::located::Graph, within: &BTreeSet<usize>, directory: &Path
 }
 
 /// The toolchain rustc names from `directory`, where rustup picks it: its
-/// commit and target (`rustc -vV`) and the target's options (`rustc
-/// --print cfg`), asked once per directory and process. Empty when rustc
-/// can't be asked.
+/// commit and target (`rustc -vV`), the flags Cargo passes it there (the
+/// effective rustflags and the profile's debug assertions, overflow checks
+/// and panic strategy), and the target's options under those flags (`rustc
+/// --print cfg`), asked once per directory, flags and process (D1153.7).
+/// Empty when rustc can't be asked.
 pub(super) fn toolchain(directory: &Path) -> std::sync::Arc<str> {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};
-    static TOOLCHAINS: OnceLock<Mutex<HashMap<std::path::PathBuf, Arc<str>>>> = OnceLock::new();
-    let toolchains = TOOLCHAINS.get_or_init(Mutex::default);
-    if let Some(known) = toolchains
-        .lock()
-        .ok()
-        .and_then(|known| known.get(directory).cloned())
-    {
-        return known;
-    }
+    type Known = HashMap<(std::path::PathBuf, Vec<String>), Arc<str>>;
+    static BASES: OnceLock<Mutex<HashMap<std::path::PathBuf, (String, String)>>> = OnceLock::new();
+    static TOOLCHAINS: OnceLock<Mutex<Known>> = OnceLock::new();
     let rustc = std::env::var_os("RUSTC")
         .filter(|rustc| !rustc.is_empty())
         .unwrap_or_else(|| "rustc".into());
@@ -816,19 +812,87 @@ pub(super) fn toolchain(directory: &Path) -> std::sync::Arc<str> {
             .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
             .unwrap_or_default()
     };
-    let version = printed(&["-vV"]);
-    let mut text = version
+    let bases = BASES.get_or_init(Mutex::default);
+    let known_base = bases
+        .lock()
+        .ok()
+        .and_then(|known| known.get(directory).cloned());
+    let (version, cfg) = known_base.unwrap_or_else(|| {
+        let version = printed(&["-vV"])
+            .lines()
+            .filter(|line| line.starts_with("commit-hash:") || line.starts_with("host:"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let base = (version, printed(&["--print", "cfg"]));
+        if let Ok(mut known) = bases.lock() {
+            known.insert(directory.to_path_buf(), base.clone());
+        }
+        base
+    });
+    let host = version
         .lines()
-        .filter(|line| line.starts_with("commit-hash:") || line.starts_with("host:"))
-        .collect::<Vec<_>>()
-        .join("\n");
+        .find_map(|line| line.strip_prefix("host: "))
+        .unwrap_or_default();
+    let flags = compile_flags(directory, host, &cfg);
+    let toolchains = TOOLCHAINS.get_or_init(Mutex::default);
+    let key = (directory.to_path_buf(), flags);
+    if let Some(known) = toolchains
+        .lock()
+        .ok()
+        .and_then(|known| known.get(&key).cloned())
+    {
+        return known;
+    }
+    let mut text = version;
     text.push('\n');
-    text.push_str(&printed(&["--print", "cfg"]));
+    for flag in &key.1 {
+        text.push_str(flag);
+        text.push('\n');
+    }
+    if key.1.is_empty() {
+        text.push_str(&cfg);
+    } else {
+        let mut arguments = vec!["--print", "cfg"];
+        arguments.extend(key.1.iter().map(String::as_str));
+        text.push_str(&printed(&arguments));
+    }
     let text = Arc::<str>::from(text);
     if let Ok(mut known) = toolchains.lock() {
-        known.insert(directory.to_path_buf(), Arc::clone(&text));
+        known.insert(key, Arc::clone(&text));
     }
     text
+}
+
+/// The flags Cargo passes rustc for the project in `directory`, whose host
+/// is `host` and whose cfgs without flags are `cfg`: its effective
+/// rustflags and its `dev` profile's (D1153.7).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn compile_flags(directory: &Path, host: &str, cfg: &str) -> Vec<String> {
+    let variables: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .collect();
+    let lookup = |key: &str| {
+        variables
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+    };
+    let cargo_home = rawr_location::env::cargo_home();
+    let target = rawr_location::build_target(directory, lookup, Some(&cargo_home))
+        .unwrap_or_else(|| host.to_owned());
+    let cfgs: Vec<&str> = cfg.lines().collect();
+    let mut flags =
+        rawr_location::env::rustflags(directory, lookup, Some(&cargo_home), &target, &cfgs);
+    flags.extend(
+        rawr_location::env::Profile::new(directory, lookup, Some(&cargo_home), "dev").flags(),
+    );
+    flags
+}
+
+/// An embedding build reads no Cargo config: the toolchain alone keys it.
+#[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
+fn compile_flags(_directory: &Path, _host: &str, _cfg: &str) -> Vec<String> {
+    Vec::new()
 }
 
 /// The key of the configuration of the program `program`: the prepared
@@ -1271,5 +1335,41 @@ mod tests {
         assert!(refused.modules[&module[..]].is_empty());
         assert_eq!(refused.refused_text.as_deref(), Some(text));
         assert_eq!(refused.refusals.as_deref(), Some(checked.as_path()));
+    }
+
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_profile_flag_or_a_rustflags_cfg_gives_another_toolchain_key() {
+        let root = std::env::temp_dir().join(format!("rawr-toolchain-key-{}", std::process::id()));
+        drop(std::fs::remove_dir_all(&root));
+        let project = |name: &str, manifest: &str, config: Option<&str>| {
+            let directory = root.join(name);
+            std::fs::create_dir_all(directory.join(".cargo")).unwrap();
+            std::fs::write(
+                directory.join("Cargo.toml"),
+                format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{manifest}"),
+            )
+            .unwrap();
+            if let Some(config) = config {
+                std::fs::write(directory.join(".cargo/config.toml"), config).unwrap();
+            }
+            super::toolchain(&directory)
+        };
+        let plain = project("plain", "", None);
+        let unchecked = project(
+            "unchecked",
+            "[profile.dev]\ndebug-assertions = false\n",
+            None,
+        );
+        let flagged = project(
+            "flagged",
+            "",
+            Some("[build]\nrustflags = [\"--cfg\", \"rawr_key_test\"]\n"),
+        );
+        let keys: std::collections::BTreeSet<&str> = [&*plain, &*unchecked, &*flagged].into();
+        assert_eq!(keys.len(), 3);
+        assert!(plain.lines().any(|line| line == "debug_assertions"));
+        assert!(!unchecked.lines().any(|line| line == "debug_assertions"));
+        assert!(flagged.lines().any(|line| line == "rawr_key_test"));
     }
 }

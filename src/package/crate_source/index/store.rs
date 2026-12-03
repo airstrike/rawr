@@ -14,7 +14,7 @@ use crate::package::crate_source::located;
 /// Format 2 reads a function that only returns `impl Trait` as concrete.
 /// Format 3 records whether a member is written `pub`. Format 4 records
 /// whether a concrete private type is interpreted (D1143.1).
-pub(crate) const FORMAT: u32 = 4;
+pub(crate) const FORMAT: u32 = 5;
 
 /// The index of the package at `index` of `graph`: the one `store` keeps
 /// for its configuration, else read from its source and kept there. A
