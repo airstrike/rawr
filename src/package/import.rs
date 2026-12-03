@@ -479,17 +479,27 @@ impl crate::Engine {
                     None => None,
                 };
                 let hidden = hidden_member_misses(contract, &failure.error);
-                // Each later path the pass went on past, demanded with it.
+                // Each other member of the failing `use`, and each later
+                // path the pass went on past, demanded with it.
                 #[cfg(not(target_arch = "wasm32"))]
-                let hidden = hidden
-                    .into_iter()
-                    .chain(
-                        others
-                            .borrow()
-                            .iter()
-                            .filter_map(|other| demanded_miss(contract, &other.error)),
-                    )
-                    .collect::<Vec<_>>();
+                let hidden = {
+                    let members = match &failure.error {
+                        crate::resolve::Error::UnknownImports { imports } => imports.get(1..),
+                        _ => None,
+                    };
+                    let others = others.borrow();
+                    let later = others.iter().map(|other| &other.error);
+                    hidden
+                        .into_iter()
+                        .chain(
+                            members
+                                .into_iter()
+                                .flatten()
+                                .chain(later)
+                                .filter_map(|error| demanded_miss(contract, error)),
+                        )
+                        .collect::<Vec<_>>()
+                };
                 said_misses("resolve", demand.iter().chain(&hidden));
                 let error = super::Error::resolution(sources.clone(), failure);
                 return Err(match demand {
