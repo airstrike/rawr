@@ -191,27 +191,40 @@ impl<B> Candidate<super::Admitted, B> {
     /// it. A piece the runner refused says why.
     pub fn offer_piece(&mut self, piece: &std::path::Path) -> Result<[u8; 32], Error> {
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
-        let key = *inner.key.as_bytes();
-        let mut payload = key.to_vec();
-        payload.extend_from_slice(piece.as_os_str().as_encoded_bytes());
-        let response = super::guarded(inner, |inner| {
-            super::send_guarded(
-                inner,
-                &protocol::Frame::new(Tag::PieceOffer, payload.into())?,
-            )?;
-            super::receive_reply(inner, None)
-        })?;
-        let body = response
-            .payload()
-            .strip_prefix(key.as_slice())
-            .ok_or(Error::Stale)?;
-        match response.tag() {
-            Tag::PieceQueued => body.try_into().map_err(|_| Error::Stale),
-            Tag::PieceRefused => Err(Error::PieceRefused(String::from_utf8_lossy(body).into())),
-            _ => Err(super::terminal_owner_loss(inner, Error::Stale)),
-        }
+        offer_piece_to(inner, piece)
     }
+}
 
+/// Offer `inner`'s runner the grown piece at `piece`, as
+/// [`Candidate::offer_piece`] does:
+/// a running one, or a new process of a grown build's floor before it
+/// compiles (D1149).
+pub(super) fn offer_piece_to<B>(
+    inner: &mut super::Inner<B>,
+    piece: &std::path::Path,
+) -> Result<[u8; 32], Error> {
+    let key = *inner.key.as_bytes();
+    let mut payload = key.to_vec();
+    payload.extend_from_slice(piece.as_os_str().as_encoded_bytes());
+    let response = super::guarded(inner, |inner| {
+        super::send_guarded(
+            inner,
+            &protocol::Frame::new(Tag::PieceOffer, payload.into())?,
+        )?;
+        super::receive_reply(inner, None)
+    })?;
+    let body = response
+        .payload()
+        .strip_prefix(key.as_slice())
+        .ok_or(Error::Stale)?;
+    match response.tag() {
+        Tag::PieceQueued => body.try_into().map_err(|_| Error::Stale),
+        Tag::PieceRefused => Err(Error::PieceRefused(String::from_utf8_lossy(body).into())),
+        _ => Err(super::terminal_owner_loss(inner, Error::Stale)),
+    }
+}
+
+impl<B> Candidate<super::Admitted, B> {
     pub fn abort_resident(&mut self, prepared: resident::Prepared) -> Result<(), Error> {
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
         if inner.key != prepared.previous {

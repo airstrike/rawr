@@ -346,6 +346,12 @@ impl<B> Manifest<Built, B> {
             &self.native_identity(),
         );
         let carrier = self.generated.carrier()?;
+        // A build a piece grew runs the floor's executable, which holds the
+        // floor's carrier, and gets the piece again before it compiles.
+        let grown = self.grown().cloned();
+        let compiled = grown
+            .as_ref()
+            .map_or_else(|| carrier.clone(), |grown| grown.floor.clone());
         let socket = socket_path(&process.root)?;
         let listener = UnixListener::bind(&socket).map_err(|source| Error::Io {
             operation: "bind runner protocol socket",
@@ -506,7 +512,7 @@ impl<B> Manifest<Built, B> {
             stream,
             key,
             epoch,
-            resident_carrier: crate::runner::manifest::carrier_identity(&carrier),
+            resident_carrier: crate::runner::manifest::carrier_identity(&compiled),
             manifest: Some(self),
             route: None,
             sequence: crate::profile::message::Sequence::first(),
@@ -524,8 +530,18 @@ impl<B> Manifest<Built, B> {
         let authentication = guarded(&mut inner, |inner| {
             crate::protocol::receive(&mut inner.stream).map_err(Error::from)
         })?;
-        if !authenticates(&authentication, &capability, &carrier) {
+        if !authenticates(&authentication, &capability, &compiled) {
             return Err(Error::Authentication);
+        }
+        if let Some(grown) = &grown {
+            let fingerprint = resident::offer_piece_to(&mut inner, &grown.piece)?;
+            if fingerprint != *inner.manifest().request.fingerprint.as_bytes() {
+                return Err(Error::PieceRefused(
+                    "the piece's surface is not the build's".into(),
+                ));
+            }
+            inner.floor = Some(inner.manifest().files.clone());
+            inner.resident_carrier = crate::runner::manifest::carrier_identity(&carrier);
         }
         crate::metrics::record_runner_owned(&crate::metrics::runner::Owned {
             runner_pid,
@@ -1209,12 +1225,24 @@ impl<B> Candidate<Admitted, B> {
         if inner.floor.is_none() {
             inner.floor = Some(inner.manifest().files.clone());
         }
+        // The carrier the floor's executable holds, which a new process of
+        // it authenticates with before it loads the piece again.
+        let floor = match inner.manifest().grown() {
+            Some(grown) => grown.floor.clone(),
+            None => inner
+                .manifest()
+                .generated
+                .carrier()
+                .map_err(|error| Error::PieceRefused(error.to_string().into()))?,
+        };
         let fingerprint = self.offer_piece(&piece)?;
         if fingerprint != *next.request.fingerprint.as_bytes() {
             return Err(Error::PieceRefused(
                 "the piece's surface is not the build's".into(),
             ));
         }
+        let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
+        inner.manifest_mut().grew(floor, piece);
         Ok(())
     }
 

@@ -247,7 +247,11 @@ impl<B> super::Manifest<super::Generated, B> {
             files: self.files,
             chain: self.chain,
             overlay: self.overlay,
-            phase: super::Built { native, read_set },
+            phase: super::Built {
+                native,
+                read_set,
+                grown: None,
+            },
         }
     }
 }

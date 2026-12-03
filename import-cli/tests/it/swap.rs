@@ -427,3 +427,64 @@ fn a_save_that_needs_an_adapter_the_build_lacks_grows_a_piece_in_place() {
     let status = run.child.wait().unwrap();
     assert!(status.success(), "{}", run.seen.join("\n"));
 }
+
+/// A program restarted after a piece grew its runner (D1149) starts again
+/// in a new process of the floor's executable, which loads the piece before
+/// it compiles: it runs the code that needs the piece, with no new build.
+/// A save that panics once after its swap restarts it (D553.6).
+#[test]
+fn a_restart_after_a_piece_grew_the_runner_loads_the_piece_again() {
+    let root = crate::support::fresh("marked-ticker-grown-restart");
+    copy(Path::new(GROWN_FIXTURE), &root);
+    let main = root.join("src/main.rs");
+    let panic = root.join("panic");
+    let mut run = start(
+        &root,
+        &[
+            ("TICKER_STOP", root.join("stop")),
+            ("TICKER_PANIC", panic.clone()),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    let tick = |line: &str| line.split_once(' ')?.0.parse::<i64>().ok();
+    run.until(|line| line.contains(" at ") && tick(line).is_some_and(|tick| tick >= 3));
+    edit(
+        &main,
+        "format!(\"{tick} at {}\", version.patch)",
+        "format!(\"{tick} at {} minor {}\", version.patch, \
+         semver::Version::parse(\"1.2.3\").map(|parsed| parsed.minor).unwrap_or(0))",
+    );
+    run.until(|line| line.ends_with(" minor 2"));
+    assert!(run.seen.join("\n").contains("a piece grew the runner"));
+
+    // A save whose next call panics once: the program restarts with it.
+    fs::write(&panic, "").unwrap();
+    edit(
+        &main,
+        "    let version = semver::Version::new(1, 0, tick as u64);",
+        "    let version = semver::Version::new(1, 0, tick as u64);\n    \
+         if std::fs::remove_file(std::env::var(\"TICKER_PANIC\").unwrap()).is_ok() {\n        \
+         panic!(\"once\");\n    }",
+    );
+    let heard = run.seen.len();
+    // The new process says its pid, then runs the code the piece serves.
+    run.until(|line| line.starts_with("pid "));
+    run.until(|line| line.ends_with(" minor 2"));
+    let after = run.seen[heard..].join("\n");
+    assert!(after.contains("restarting the program"), "{after}");
+    assert!(after.contains("respawned its runner"), "{after}");
+    assert!(!after.contains("couldn't respawn"), "{after}");
+    assert!(!after.contains("runner build compiled"), "{after}");
+    assert_eq!(
+        run.seen
+            .iter()
+            .filter(|line| line.starts_with("pid "))
+            .count(),
+        2,
+        "{after}"
+    );
+
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+}

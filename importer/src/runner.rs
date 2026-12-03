@@ -45,6 +45,22 @@ pub struct Generated {
 pub struct Built {
     native: Native,
     read_set: Option<crate::node::read_set::Prepared>,
+    /// What a piece grew the running runner from (D1149), once one did.
+    grown: Option<Grown>,
+}
+
+/// The floor a piece grew a runner from, and the piece: a new process of
+/// the floor's executable authenticates with the floor's carrier, which its
+/// executable holds, and loads the piece again before it compiles, so a
+/// restart of a grown runner needs no new build (D553.6, D1149).
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+pub(crate) struct Grown {
+    /// The carrier the floor's executable was compiled with.
+    pub(crate) floor: Box<[u8]>,
+    /// The last piece the runner loaded, which holds every earlier one's
+    /// difference from the floor.
+    pub(crate) piece: std::path::PathBuf,
 }
 
 // One value per launched runner, held for its life; boxing would only add an allocation.
@@ -107,6 +123,17 @@ impl<B> Manifest<Generated, B> {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl<B> Manifest<Built, B> {
+    /// What a piece grew this build's runner from, once one did.
+    pub(crate) const fn grown(&self) -> Option<&Grown> {
+        self.phase.grown.as_ref()
+    }
+
+    /// Keep that a piece at `piece` grew this build's runner from the floor
+    /// whose executable carries `floor` (D1149).
+    pub(crate) fn grew(&mut self, floor: Box<[u8]>, piece: std::path::PathBuf) {
+        self.phase.grown = Some(Grown { floor, piece });
+    }
+
     /// Bind the startup snapshot and retain its complete Prepared allocation.
     /// This is ownership only; watcher and pre-spawn current checks still apply.
     pub fn retain_startup(

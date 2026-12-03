@@ -7041,6 +7041,12 @@ fn run_protocol(
                 response.extend_from_slice(&nonce);
                 send_frame(&mut stream, 4, &response)?;
             }
+            // A new process of a build a piece grew loads the piece before
+            // it compiles, so its compile has the piece's surface (D1149).
+            51 if !prepared && payload.len() > 32 && payload[..32] == key => {
+                let (tag, response) = grow(&key, &payload[32..]);
+                send_frame(&mut stream, tag, &response)?;
+            }
             5 if payload.len() == 96 && payload[..32] == key => {
                 let mut response = Vec::with_capacity(64);
                 response.extend_from_slice(&key);
