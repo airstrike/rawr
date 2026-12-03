@@ -757,6 +757,20 @@ impl Located {
 }
 
 impl Package {
+    /// A package named `name` in `directory`, from `source` (none for a
+    /// path package), with no library.
+    #[cfg(test)]
+    pub(crate) fn fixture(name: &str, directory: PathBuf, source: Option<&str>) -> Self {
+        Self {
+            id: format!("{name} 0.1.0"),
+            name: name.to_owned(),
+            directory,
+            source: source.map(str::to_owned),
+            version: "0.1.0".to_owned(),
+            library: None,
+        }
+    }
+
     /// The `[patch]` source a workspace root names this package's source
     /// by: `crates-io`, or its git repository's URL. `None` for a path
     /// package.

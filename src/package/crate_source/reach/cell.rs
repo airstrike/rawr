@@ -18,8 +18,11 @@ use crate::package::crate_source::index::scope::{Crates, ImplId, ItemId, ModuleI
 use crate::package::crate_source::index::store;
 
 /// The format of a cell, which each key covers.
-/// Format 2 keeps each row's imports (`Row::imports`).
-const FORMAT: u32 = 3;
+/// Format 2 keeps each row's imports (`Row::imports`). Format 3 keys a cell
+/// by the project's rustflags and profile flags (D1153.7). Format 4 keys
+/// it by the target Cargo builds for, never the host, and by its package's
+/// own profile flags, as its package overrides set them.
+const FORMAT: u32 = 4;
 
 /// The cells of a walk's crates, each read once and written back when it
 /// grew.
@@ -28,8 +31,8 @@ pub(crate) struct Cells {
     /// The packages whose bodies the program's runner links (D1126.2's
     /// linked status).
     linked: BTreeSet<usize>,
-    /// The toolchain rustc names: its commit, target and cfg.
-    toolchain: std::sync::Arc<str>,
+    /// The toolchain rustc names: its commit, target, flags and cfg.
+    toolchain: std::sync::Arc<super::super::prepared::Toolchain>,
     keys: BTreeMap<usize, String>,
     cells: BTreeMap<usize, Cell>,
     grown: BTreeSet<usize>,
@@ -204,9 +207,10 @@ impl Cells {
 
     /// The Merkle key of the package at `package` (D1126.2): its id, or
     /// its files' text for a path package, the features Cargo resolved for
-    /// it, the toolchain, rawr's formats, whether it is linked, and each
-    /// dependency's alias and key. A dependency already on the way, as a
-    /// dev-dependency's cycle, is named by its id alone.
+    /// it, the toolchain and the profile flags it compiles with, rawr's
+    /// formats, whether it is linked, and each dependency's alias and key.
+    /// A dependency already on the way, as a dev-dependency's cycle, is
+    /// named by its id alone.
     fn key(&mut self, crates: &Crates, package: usize, visiting: &mut BTreeSet<usize>) -> String {
         use sha2::Digest as _;
         if let Some(key) = self.keys.get(&package) {
@@ -219,7 +223,11 @@ impl Cells {
         digest.update(FORMAT.to_le_bytes());
         digest.update(store::FORMAT.to_le_bytes());
         digest.update(super::super::canonical::FORMAT.to_le_bytes());
-        digest.update(self.toolchain.as_bytes());
+        digest.update(self.toolchain.text().as_bytes());
+        for flag in self.toolchain.profile_of(entry) {
+            digest.update(flag.as_bytes());
+            digest.update([4]);
+        }
         digest.update(entry.id.as_bytes());
         digest.update([u8::from(self.linked.contains(&package))]);
         if entry.source.is_none() {
