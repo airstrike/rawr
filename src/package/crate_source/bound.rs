@@ -26,6 +26,21 @@ const DYN: &str = "dyn#";
 /// one member a recorded call makes on the opaque value.
 pub(crate) const OPAQUE: &str = "opaque#";
 
+/// What starts the key of a generic struct's or enum's touched members at
+/// one fixed instance (D1157.2), before its name: each of its sets holds
+/// the member at [`MEMBER`] (a field's or a variant's name, or none for
+/// the struct's literal) and each of the type's parameters with its type.
+pub(crate) const TOUCH: &str = "touch#";
+
+/// The entry of a [`TOUCH`] set that names its member.
+pub(crate) const MEMBER: &str = ".member";
+
+/// What starts the key of the members of a struct or enum, before its
+/// name, whose structural binding rawr's check refused (D1120.4): each
+/// set holds one member's name. A binding of a member is keyed by the
+/// type's name, a `.` and the member's.
+pub(crate) const REFUSED: &str = "refused#";
+
 /// The prefix of each function that binds a concrete item.
 pub(super) const BINDING: &str = "__rawr_bind_";
 
@@ -695,6 +710,37 @@ pub(crate) fn functions(
             for arguments in fixed {
                 bound.key = format!("{DYN}{name}");
                 bound.dyn_methods(&tokens, item, name, arguments, &unnamed, &member);
+            }
+        }
+        // A struct's or enum's structural rows (D1157.2): each public
+        // field and variant of a concrete one the module binds, and each
+        // touched member of a generic one at each fixed instance.
+        if let (Some(name), "struct" | "enum") = (item.name, item.keyword)
+            && public(&tokens, item)
+        {
+            let refused = instances
+                .get(&format!("{REFUSED}{name}"))
+                .map(|sets| {
+                    sets.iter()
+                        .filter_map(|set| set.first().map(|(member, _)| member.as_str()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if !item.generic && wanted(name) {
+                bound.structure(&tokens, item, &unnamed, &[], None, &refused);
+            }
+            for set in instances
+                .get(&format!("{TOUCH}{name}"))
+                .into_iter()
+                .flatten()
+            {
+                let Some(((MEMBER, member), arguments)) = set
+                    .split_first()
+                    .map(|((key, member), arguments)| ((key.as_str(), member), arguments))
+                else {
+                    continue;
+                };
+                bound.structure(&tokens, item, &unnamed, arguments, Some(member), &refused);
             }
         }
         if item.generic {
@@ -1550,6 +1596,156 @@ impl Bound<'_> {
         );
     }
 
+    /// One binding per selector of the struct or enum `item` (D1157.2),
+    /// at `arguments`, its parameters' types, when it is generic: a
+    /// shared borrow of each public field of a struct, and a value of
+    /// each variant of an enum, whose plan's rows the generator writes
+    /// with each structural operation of the selector, its matchers and
+    /// lenders too. With `only`, the one member it names, or a struct's
+    /// literal when that is empty. A member in `refused` is bound no more,
+    /// nor one whose type `unnamed` finds a name in, nor anything of a
+    /// type with a lifetime or a `#[non_exhaustive]` one.
+    fn structure(
+        &mut self,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
+        unnamed: &dyn Fn(&str) -> bool,
+        arguments: &[(String, String)],
+        only: Option<&str>,
+        refused: &[&str],
+    ) {
+        let Some(name) = item.name else {
+            return;
+        };
+        let Some(shape) = Shape::of(self.text, tokens, item) else {
+            return;
+        };
+        if self.text[item.bytes.clone()].contains("non_exhaustive")
+            || shape
+                .parameters
+                .iter()
+                .any(|parameter| parameter.starts_with('\''))
+        {
+            return;
+        }
+        let instance = |written: &str| substituted(written, arguments);
+        if shape.parameters.len() != arguments.len() {
+            return;
+        }
+        let ty = if arguments.is_empty() {
+            name.to_owned()
+        } else {
+            let types = shape
+                .parameters
+                .iter()
+                .map(|parameter| {
+                    arguments
+                        .iter()
+                        .find(|(own, _)| own == parameter)
+                        .map(|(_, ty)| ty.as_str())
+                })
+                .collect::<Option<Vec<_>>>();
+            let Some(types) = types else {
+                return;
+            };
+            format!("{name}<{}>", types.join(", "))
+        };
+        let usable =
+            |written: &str| !unnamed(written) && !raw_pointer(written) && !written.contains('\'');
+        match shape.form {
+            Form::Struct(fields) => {
+                // A generic struct's literal, at its instance, when every
+                // field is public: a concrete one's is `literal`'s.
+                if only == Some("") {
+                    if fields.iter().all(|field| field.public && usable(&field.ty)) {
+                        let parameters = fields
+                            .iter()
+                            .enumerate()
+                            .map(|(at, field)| format!("__a{at}: {}", instance(&field.ty)))
+                            .collect::<Vec<_>>();
+                        let values = fields
+                            .iter()
+                            .enumerate()
+                            .map(|(at, field)| format!("{}: __a{at}", field.name))
+                            .collect::<Vec<_>>();
+                        self.key = format!("{name}.");
+                        let binding = self.next_name();
+                        let opening = self.opening();
+                        let _ = writeln!(
+                            self.written,
+                            "{opening}fn {binding}({}) -> {ty} {{\n    {ty} {{ {} }}\n}}",
+                            parameters.join(", "),
+                            values.join(", "),
+                        );
+                    }
+                    return;
+                }
+                for field in fields {
+                    if !field.public
+                        || !usable(&field.ty)
+                        || only.is_some_and(|only| only != field.name)
+                        || refused.contains(&field.name.as_str())
+                    {
+                        continue;
+                    }
+                    self.key = format!("{name}.{}", field.name);
+                    let binding = self.next_name();
+                    let opening = self.opening();
+                    let _ = writeln!(
+                        self.written,
+                        "{opening}fn {binding}(__a0: &{ty}) {{\n    let _field = &__a0.{};\n}}",
+                        field.name,
+                    );
+                }
+            }
+            Form::Enum(variants) => {
+                for variant in variants {
+                    if only.is_some_and(|only| !only.is_empty() && only != variant.name)
+                        || refused.contains(&variant.name.as_str())
+                        || !variant.fields.iter().all(|field| usable(&field.ty))
+                    {
+                        continue;
+                    }
+                    let parameters = variant
+                        .fields
+                        .iter()
+                        .enumerate()
+                        .map(|(at, field)| format!("__a{at}: {}", instance(&field.ty)))
+                        .collect::<Vec<_>>();
+                    let value = match variant.record {
+                        _ if variant.fields.is_empty() => String::new(),
+                        true => format!(
+                            " {{ {} }}",
+                            variant
+                                .fields
+                                .iter()
+                                .enumerate()
+                                .map(|(at, field)| format!("{}: __a{at}", field.name))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        false => format!(
+                            "({})",
+                            (0..variant.fields.len())
+                                .map(|at| format!("__a{at}"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    };
+                    self.key = format!("{name}.{}", variant.name);
+                    let binding = self.next_name();
+                    let opening = self.opening();
+                    let _ = writeln!(
+                        self.written,
+                        "{opening}fn {binding}({}) -> {ty} {{\n    {name}::{}{value}\n}}",
+                        parameters.join(", "),
+                        variant.name,
+                    );
+                }
+            }
+        }
+    }
+
     /// A literal of the named-field struct `item`.
     /// A struct with a field that isn't `pub` has no literal other crates
     /// may write, nor one whose field's type `unnamed` finds a name in.
@@ -2058,6 +2254,202 @@ fn split(tokens: &[(Token<'_>, usize)], from: usize, to: usize) -> Vec<Range<usi
     parts
 }
 
+/// A struct's or enum's declared shape, as its text writes it: its own
+/// parameters, lifetimes too, by their names, and its fields or variants.
+struct Shape {
+    parameters: Vec<String>,
+    form: Form,
+}
+
+enum Form {
+    Struct(Vec<Field>),
+    Enum(Vec<Variant>),
+}
+
+/// A field as its declaration writes it: its name, or its place in a
+/// tuple, whether it is `pub` to every crate, and its type.
+struct Field {
+    name: String,
+    public: bool,
+    ty: String,
+}
+
+/// A variant: its name, its fields, and whether they are named.
+struct Variant {
+    name: String,
+    fields: Vec<Field>,
+    record: bool,
+}
+
+impl Shape {
+    /// The shape of the struct or enum `item` of `text`.
+    fn of(text: &str, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> Option<Self> {
+        let header = &tokens[item.header.clone()];
+        let mut parameters = Vec::new();
+        let mut after = item.header.start;
+        if let Some((Token::Punct(b'<'), _)) = header.first() {
+            let close = closing(header, 0, b'<', b'>')?;
+            for part in split(header, 1, close) {
+                let written = text[part].trim();
+                let written = written.strip_prefix("const ").unwrap_or(written);
+                let end = written
+                    .find(|character: char| {
+                        character == ':' || character == '=' || character.is_whitespace()
+                    })
+                    .unwrap_or(written.len());
+                parameters.push(written[..end].to_owned());
+            }
+            after = item.header.start + close + 1;
+        }
+        let fields = |from: usize, to: usize, record: bool| {
+            split(tokens, from, to)
+                .into_iter()
+                .enumerate()
+                .map(|(at, range)| Field::of(&text[range], at, record))
+                .collect::<Option<Vec<_>>>()
+        };
+        let form = match item.keyword {
+            "struct" => match tokens.get(after) {
+                // A tuple struct's fields are in its header.
+                Some((Token::Punct(b'('), _)) => {
+                    let close = after + closing(&tokens[after..], 0, b'(', b')')?;
+                    Form::Struct(fields(after + 1, close, false)?)
+                }
+                _ if tokens.get(item.header.end).map(|(token, _)| *token)
+                    == Some(Token::Punct(b'{')) =>
+                {
+                    Form::Struct(fields(item.header.end + 1, item.end, true)?)
+                }
+                _ => Form::Struct(Vec::new()),
+            },
+            _ => {
+                if tokens.get(item.header.end).map(|(token, _)| *token) != Some(Token::Punct(b'{'))
+                {
+                    return None;
+                }
+                let mut variants = Vec::new();
+                for range in split(tokens, item.header.end + 1, item.end) {
+                    variants.push(Variant::of(text, range)?);
+                }
+                Form::Enum(variants)
+            }
+        };
+        Some(Self { parameters, form })
+    }
+}
+
+impl Field {
+    /// The field `written`, the `at`th of its struct or variant, named
+    /// when `record`.
+    fn of(written: &str, at: usize, record: bool) -> Option<Self> {
+        let written = without_attributes(written);
+        let (head, ty) = if record {
+            let colon = top_colon(written)?;
+            (written[..colon].trim(), written[colon + 1..].trim())
+        } else {
+            let public = written
+                .strip_prefix("pub")
+                .filter(|rest| rest.starts_with(char::is_whitespace));
+            match public {
+                Some(rest) => ("pub", rest.trim()),
+                None if written.starts_with("pub(") => ("pub(..)", ""),
+                None => ("", written.trim()),
+            }
+        };
+        let name = if record {
+            head.split_whitespace().last()?.to_owned()
+        } else {
+            at.to_string()
+        };
+        let public = head == "pub"
+            || head
+                .strip_prefix("pub")
+                .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+        (!ty.is_empty() || !public).then(|| Self {
+            name,
+            public,
+            ty: ty.to_owned(),
+        })
+    }
+}
+
+impl Variant {
+    /// The variant `range` of `text` writes.
+    fn of(text: &str, range: Range<usize>) -> Option<Self> {
+        let written = without_attributes(&text[range.clone()]);
+        let end = written
+            .find(|character: char| !(character.is_alphanumeric() || character == '_'))
+            .unwrap_or(written.len());
+        let name = written[..end].to_owned();
+        if name.is_empty() {
+            return None;
+        }
+        let rest = written[end..].trim_start();
+        let (fields, record) = match rest.chars().next() {
+            Some(open @ ('(' | '{')) => {
+                let close = if open == '(' { ')' } else { '}' };
+                // The fields and the closing bracket, which ends the last.
+                let inner = rest[1..].trim_end();
+                inner.strip_suffix(close)?;
+                let inner_tokens = polyglot::placed(inner);
+                let fields = if inner_tokens.len() < 2 {
+                    Vec::new()
+                } else {
+                    split(&inner_tokens, 0, inner_tokens.len() - 1)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(at, part)| {
+                            let field = Field::of(&inner[part], at, open == '{')?;
+                            // A variant's fields are as public as it is.
+                            Some(Field {
+                                public: true,
+                                ..field
+                            })
+                        })
+                        .collect::<Option<Vec<_>>>()?
+                };
+                (fields, open == '{')
+            }
+            _ => (Vec::new(), false),
+        };
+        Some(Self {
+            name,
+            fields,
+            record,
+        })
+    }
+}
+
+/// `written` past its leading `#[..]` attributes.
+fn without_attributes(written: &str) -> &str {
+    let mut rest = written.trim_start();
+    loop {
+        let after = rest.strip_prefix('#').map(str::trim_start).unwrap_or(rest);
+        let Some(inner) = after.strip_prefix('[') else {
+            return rest;
+        };
+        let mut depth = 1_usize;
+        let mut end = None;
+        for (at, character) in inner.char_indices() {
+            match character {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(at);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else {
+            return rest;
+        };
+        rest = inner[end + 1..].trim_start();
+    }
+}
+
 /// Where the `:` that ends a parameter's pattern or a field's name is in
 /// `written`, past any `::`.
 fn top_colon(written: &str) -> Option<usize> {
@@ -2081,6 +2473,45 @@ fn top_colon(written: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    /// A concrete struct or enum the module binds binds one structural
+    /// row per public field and per variant (D1157.2), a touched member of
+    /// a generic one binds at its fixed instance, and a refused member
+    /// binds no more.
+    #[test]
+    fn a_bound_type_binds_a_row_per_public_field_and_variant() {
+        let text = "pub struct Tree {\n    pub size: Size,\n    /// Its children.\n    pub children: Vec<Tree>,\n    state: u8,\n}\n\
+                    pub struct Pair(pub u8, u8);\n\
+                    pub enum Shape { Dot, #[default] Line(u32, Size), Area { w: u32 } }\n\
+                    pub struct Size<T = f32> { pub width: T, pub height: T }\n";
+        let mut instances = super::Instances::new();
+        instances
+            .entry(format!("{}Size", super::TOUCH))
+            .or_default()
+            .insert(vec![
+                (super::MEMBER.to_owned(), "width".to_owned()),
+                ("T".to_owned(), "f32".to_owned()),
+            ]);
+        instances
+            .entry(format!("{}Shape", super::REFUSED))
+            .or_default()
+            .insert(vec![("Area".to_owned(), String::new())]);
+        let written = super::functions(text, &[], &|_| true, &instances);
+        for bound in [
+            "fn __rawr_bind_1(__a0: &Tree) {\n    let _field = &__a0.size;\n}",
+            "let _field = &__a0.children;",
+            "(__a0: &Pair) {\n    let _field = &__a0.0;\n}",
+            "() -> Shape {\n    Shape::Dot\n}",
+            "(__a0: u32, __a1: Size) -> Shape {\n    Shape::Line(__a0, __a1)\n}",
+            "(__a0: &Size<f32>) {\n    let _field = &__a0.width;\n}",
+            "// __rawr_binds Tree.children\n",
+        ] {
+            assert!(written.contains(bound), "{bound}\n{written}");
+        }
+        for unbound in ["__a0.state", "__a0.1", "Shape::Area", "__a0.height"] {
+            assert!(!written.contains(unbound), "{unbound}\n{written}");
+        }
+    }
+
     /// A concrete function or struct literal whose signature has a raw
     /// pointer binds nothing, since a program can't write the type, nor
     /// does one whose signature rawr's parser can't read, and its
@@ -2365,9 +2796,10 @@ mod tests {
         assert_eq!(super::bound_item(&written, at), Some("impl#0::count"));
         assert_eq!(super::bound_item(&written, 0), None);
         assert_eq!(super::items_writing(&written, "AllocFamily"), ["alloc"]);
+        // The field's structural binding writes the type too (D1157.2).
         assert_eq!(
             super::items_writing(&written, "Retained"),
-            ["Retained", "impl#0::count"]
+            ["Retained.count", "Retained", "impl#0::count"]
         );
     }
     /// A generic impl binds at each instance the configuration fixes, its

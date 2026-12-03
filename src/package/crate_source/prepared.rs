@@ -112,8 +112,10 @@ fn producer_of(
 /// depends on, as its body run from source names them. Format 48 keys
 /// the set by the project's rustflags and profile flags (D1153.7). Format
 /// 49 keys it by the target Cargo builds for, never the host, and by each
-/// package's own profile flags, as its package overrides set them.
-const FORMAT: u32 = 49;
+/// package's own profile flags, as its package overrides set them. Format
+/// 50 binds the structural rows of each type a crate body touches and of
+/// each public field and variant of the concrete types it binds (D1157.2).
+const FORMAT: u32 = 50;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -234,12 +236,20 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
     let mut typed = super::reach::fixed::Typed::new();
     let mut opaques = super::reach::fixed::Opaques::new();
     let mut called = Vec::new();
+    // Each touch of a type's structure the crate's generic bodies make
+    // (D1157.1), which the floor holds a structural row for.
+    let mut touches = Vec::new();
     for &package in &within {
         let file = cells.named(&crates, package, &store, "calls");
         match std::fs::read_to_string(&file) {
             Ok(text) => {
                 super::reach::fixed::typed_calls(&text, package, &mut typed);
                 super::reach::fixed::opaque_receivers(&text, &mut opaques);
+                touches.extend(
+                    super::reach::fixed::touches(&text)
+                        .into_iter()
+                        .map(|touch| (package, touch)),
+                );
             }
             Err(_) => called.push((graph.package(package).directory.clone(), file)),
         }
@@ -366,6 +376,48 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
                     .insert(member.clone());
             }
         }
+    }
+    // Each type a recorded touch reaches the structure of (D1157.2): its
+    // module binds it, so a concrete type binds a row of each public field
+    // and variant (`bound::functions`), and a generic one binds one of the
+    // touched field or variant at each fixed instance a touch names.
+    for touched in Reach::touched(&crates, &within, &touches) {
+        let Some(key) = module_key(touched.package, &touched.module) else {
+            continue;
+        };
+        prepared
+            .modules
+            .entry(key.clone())
+            .or_default()
+            .insert(touched.name.clone());
+        if touched.arguments.is_empty() {
+            continue;
+        }
+        let Some(arguments) = touched
+            .arguments
+            .iter()
+            .map(|(parameter, fixed)| {
+                Some((parameter.clone(), spelled(&crates, &roots, &direct, fixed)?))
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let member = match touched.kind.as_str() {
+            "field" | "variant" | "match" => touched.member,
+            _ => String::new(),
+        };
+        prepared
+            .instances
+            .entry(key)
+            .or_default()
+            .entry(format!("{}{}", super::bound::TOUCH, touched.name))
+            .or_default()
+            .insert(
+                std::iter::once((super::bound::MEMBER.to_owned(), member))
+                    .chain(arguments)
+                    .collect(),
+            );
     }
     // Each opaque type a recorded call makes a member call on, planned
     // as its producer with those members (D1131.3): the producer is bound

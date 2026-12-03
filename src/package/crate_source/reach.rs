@@ -188,6 +188,16 @@ impl Reach {
         reach
     }
 
+    /// Each of `touches`, a touch a generic body of a package of `within`
+    /// makes (D1157.1), at the fixed instance of its type it names.
+    pub(crate) fn touched(
+        crates: &Crates,
+        within: &BTreeSet<usize>,
+        touches: &[(usize, fixed::Touch)],
+    ) -> BTreeSet<fixed::Touched> {
+        Walk::new(crates, Follow::Generic).touched(within, touches)
+    }
+
     /// What the generic items of the packages the program's direct
     /// dependencies make nameable reach through every body that may run
     /// from source, in any package: D1121.5's linked set, a function of

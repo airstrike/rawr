@@ -2343,11 +2343,26 @@ impl<'a> Builder<'a> {
             }
             // The module's generic impls at the instances the
             // configuration fixes (D1130.2).
-            let instances = at
+            let mut instances = at
                 .as_ref()
                 .and_then(|at| prepared.instances.get(at))
                 .cloned()
                 .unwrap_or_default();
+            // The structural bindings of a type's members its check refused,
+            // each keyed by the type, a `.` and the member (D1157.2).
+            for refused in refusing
+                .as_ref()
+                .and_then(|module| prepared.refused.get(module))
+                .into_iter()
+                .flatten()
+            {
+                if let Some((ty, member)) = refused.split_once('.') {
+                    instances
+                        .entry(format!("{}{ty}", super::crate_source::bound::REFUSED))
+                        .or_default()
+                        .insert(vec![(member.to_owned(), String::new())]);
+                }
+            }
             let file = found.file;
             let bindings = if self.snapshot.is_some() {
                 super::crate_source::generic::Bindings::Left

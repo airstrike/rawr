@@ -60,6 +60,20 @@ pub(crate) struct Instanced {
     pub(crate) generic: BTreeMap<String, BTreeSet<Vec<Fixed>>>,
 }
 
+/// One touch of a type's structure (D1157.1) at a fixed instance of the
+/// type: the type by its package, module and name, each of its own
+/// parameters with the fixed type it takes (none for a type that isn't
+/// generic), what the touch does and the field's or variant's name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Touched {
+    pub(crate) package: usize,
+    pub(crate) module: Vec<String>,
+    pub(crate) name: String,
+    pub(crate) arguments: Vec<(String, Fixed)>,
+    pub(crate) kind: String,
+    pub(crate) member: String,
+}
+
 /// The calls rustc's type check recorded in the generic bodies of the
 /// linked crates (D1131.1), by their callee's path: each call's crate,
 /// by its package's index, and the generic arguments it gives the callee,
@@ -131,6 +145,42 @@ fn calls(text: &str) -> impl Iterator<Item = &str> {
             .strip_prefix(rawr_import::record::TOUCH)
             .is_some_and(|rest| rest.starts_with('\t'))
     })
+}
+
+/// One touch of a type's structure a crate's generic body makes (D1157.1):
+/// what it does (`field`, `construct`, `variant`, `match` or
+/// `discriminant`), the type's definition by its path from its crate's
+/// root, as it is declared, its generic arguments as the body writes them,
+/// and the field's or variant's name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Touch {
+    pub(crate) kind: String,
+    pub(crate) ty: String,
+    pub(crate) arguments: Vec<String>,
+    pub(crate) member: String,
+}
+
+/// Each touch row of a crate's cell of calls, `text`: `+`, the caller,
+/// the kind, the type's definition and place, its arguments and the
+/// member, apart by tabs.
+pub(crate) fn touches(text: &str) -> BTreeSet<Touch> {
+    let mut touched = BTreeSet::new();
+    for line in text.lines() {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        let [marker, _, kind, ty, arguments, member] = fields[..] else {
+            continue;
+        };
+        if marker != rawr_import::record::TOUCH {
+            continue;
+        }
+        touched.insert(Touch {
+            kind: kind.to_owned(),
+            ty: ty.split_once('@').map_or(ty, |(path, _)| path).to_owned(),
+            arguments: top_level(arguments),
+            member: member.to_owned(),
+        });
+    }
+    touched
 }
 
 /// The entries of `list`, apart at its top-level commas, each trimmed: a
@@ -210,6 +260,97 @@ impl Walk<'_> {
             }
         }
         found
+    }
+
+    /// Each of `touches`, a touch a generic body of the package by its
+    /// index makes (D1157.1), of a struct or enum of a package of
+    /// `within` at fixed arguments: each argument written in the body's
+    /// own crate, read from its root, and the type's own defaults filling
+    /// the rest. A touch at a body's own parameter or a program's type
+    /// fixes no instance.
+    pub(super) fn touched(
+        &self,
+        within: &BTreeSet<usize>,
+        touches: &[(usize, Touch)],
+    ) -> BTreeSet<Touched> {
+        let mut found = BTreeSet::new();
+        for (caller, touch) in touches {
+            let Some(item) = self.declared_at(within, &touch.ty) else {
+                continue;
+            };
+            let package = self.crates.package(item.module.package);
+            let declared = &package.modules[item.module.module].items[item.item];
+            let root = self.crates.root_of(*caller);
+            let Some(mut fixed) = touch
+                .arguments
+                .iter()
+                .filter(|argument| !argument.starts_with('\''))
+                .map(|argument| {
+                    let tokens = polyglot::placed(argument);
+                    self.resolved(root, &written(argument, &tokens), DEPTH)
+                })
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            if fixed.len() < declared.parameters.len() {
+                let Some(own) = self.defaulted(item) else {
+                    continue;
+                };
+                fixed.extend(own.into_iter().skip(fixed.len()));
+            }
+            if fixed.len() != declared.parameters.len() {
+                continue;
+            }
+            let canonical = self.crates.canonical(item);
+            found.insert(Touched {
+                package: item.module.package,
+                module: canonical.module,
+                name: canonical.name,
+                arguments: declared
+                    .parameters
+                    .iter()
+                    .cloned()
+                    .zip(fixed.iter().map(|ty| self.canonical_type(ty)))
+                    .collect(),
+                kind: touch.kind.clone(),
+                member: touch.member.clone(),
+            });
+        }
+        found
+    }
+
+    /// The struct or enum a definition's path from its crate's root names,
+    /// as rustc declares it (`iced_core::widget::tree::Tree`), in one of
+    /// the packages `within`.
+    fn declared_at(&self, within: &BTreeSet<usize>, path: &str) -> Option<ItemId> {
+        let segments = path.split("::").collect::<Vec<_>>();
+        let (name, module) = segments.split_last()?;
+        let (krate, module) = module.split_first()?;
+        let package = within.iter().copied().find(|index| {
+            self.crates
+                .graph()
+                .library(*index)
+                .is_some_and(|(library, _)| library == *krate)
+        })?;
+        let indexed = self.crates.package(package);
+        let at = indexed.modules.iter().position(|declared| {
+            declared
+                .path
+                .iter()
+                .map(String::as_str)
+                .eq(module.iter().copied())
+        })?;
+        let item = indexed.modules[at].items.iter().position(|item| {
+            item.name == *name && matches!(item.kind, Kind::Struct | Kind::Enum)
+        })?;
+        Some(ItemId {
+            module: ModuleId {
+                package,
+                module: at,
+            },
+            item,
+        })
     }
 
     /// A plan of each trait object a reached signature of a package the
