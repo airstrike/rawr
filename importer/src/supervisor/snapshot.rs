@@ -82,6 +82,61 @@ impl Bytes {
         crate::surface::Snapshot::from_rawr_digest(self.digest)
     }
 
+    /// These bytes with each carried file as it is on disk now: a check's
+    /// records of what runs from source (D1140), which a runner's round
+    /// grew as it compiled the save these bytes are. A new process of the
+    /// runner then starts from what that round read, as the instances the
+    /// save added. A carried file that can't be read keeps its framed
+    /// contents.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn carried_now(self) -> Result<Self, Error> {
+        let Some(framed) = self.recarried()? else {
+            return Ok(self);
+        };
+        validate(&framed)?;
+        let digest = Sha256::digest(&framed).into();
+        Ok(Self {
+            framed: framed.into_boxed_slice(),
+            digest,
+        })
+    }
+
+    /// The framing with each carried file's contents on disk now, `None`
+    /// when none changed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn recarried(&self) -> Result<Option<Vec<u8>>, Error> {
+        let framed = &self.framed[..];
+        let mut cursor = framed.strip_prefix(ENTRY_DOMAIN).ok_or(Error::Malformed)?;
+        take_string(&mut cursor)?;
+        take_features(&mut cursor)?;
+        take_named(&mut cursor)?;
+        let start = framed.len() - cursor.len();
+        let carried = take_carried(&mut cursor)?;
+        let end = framed.len() - cursor.len();
+        let current = carried
+            .iter()
+            .map(|&(path, contents)| {
+                let now = std::fs::read(path).ok();
+                (path, now.filter(|now| now[..] != *contents))
+            })
+            .collect::<Vec<_>>();
+        if current.iter().all(|(_, now)| now.is_none()) {
+            return Ok(None);
+        }
+        let mut next = Vec::with_capacity(framed.len());
+        next.extend_from_slice(&framed[..start]);
+        push_length(&mut next, current.len())?;
+        for ((path, now), &(_, framed)) in current.iter().zip(&carried) {
+            let contents = now.as_deref().unwrap_or(framed);
+            push_length(&mut next, path.len())?;
+            next.extend_from_slice(path.as_bytes());
+            push_length(&mut next, contents.len())?;
+            next.extend_from_slice(contents);
+        }
+        next.extend_from_slice(&framed[end..]);
+        Ok(Some(next))
+    }
+
     pub(crate) fn matches(&self, expected: crate::surface::Snapshot) -> bool {
         self.digest == *expected.as_bytes()
     }

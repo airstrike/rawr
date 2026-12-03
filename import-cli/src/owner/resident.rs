@@ -510,7 +510,13 @@ impl Respawn {
         lane: &mut super::Lane,
         unchanged: Option<rawr_watch::native::Unchanged>,
     ) -> Result<rawr_import::supervisor::GenerationKey, crate::native::Error> {
-        lane.respawn(self.snapshot, &self.observation, unchanged)
+        // The runner's rounds may have grown what runs from source as they
+        // compiled the save: the new process reads those records.
+        let snapshot = self
+            .snapshot
+            .carried_now()
+            .map_err(|error| crate::native::Error::Process(error.into()))?;
+        lane.respawn(snapshot, &self.observation, unchanged)
     }
 }
 

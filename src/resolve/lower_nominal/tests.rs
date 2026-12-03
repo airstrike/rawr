@@ -2064,3 +2064,48 @@ fn a_span_s_text_is_the_span_at_its_places_and_no_more() {
     let text = super::source_span(source, crate::Span::new(start, end));
     assert_eq!(text, "\n\n\n\n       { 2 }");
 }
+
+/// A function a save leaves as it was keeps its lowering when the save adds
+/// a type and a function with a closure before it: its closures are named
+/// by what they are, and a type's ops by the support it reaches, never by
+/// their place or the program's other types (D1141.5).
+#[test]
+fn an_unchanged_function_keeps_its_lowering_when_a_save_adds_code_before_it() {
+    let kept = r#"
+#[derive(Default, Clone)]
+struct Pad { size: i64 }
+pub fn run() -> i64 {
+    let add = |x: i64| x + Pad::default().size;
+    let pads = vec![Pad::default()];
+    pads.iter().map(|pad| pad.clone().size).sum::<i64>() + add(1)
+}
+"#;
+    let added = r#"
+#[derive(Default, Clone)]
+struct Frame { width: i64 }
+pub fn framed() -> i64 {
+    let widen = |x: i64| x + Frame::default().width;
+    widen(2)
+}
+"#;
+    let lowered = |text: &str| {
+        let ast = Engine::new().compile(text).unwrap();
+        let function = ast
+            .shared_lib()
+            .iter_script_fn()
+            .map(|(.., function)| function.clone())
+            .find(|function| function.name.ends_with("run"))
+            .expect("the program's `run`");
+        let closures = ast
+            .shared_lib()
+            .iter_script_fn()
+            .map(|(.., function)| function.name.to_string())
+            .filter(|name| crate::parser::is_anonymous_fn(name))
+            .collect::<std::collections::BTreeSet<_>>();
+        (crate::eval::machine::body_hash(&function), closures)
+    };
+    let (before, closures) = lowered(kept);
+    let (after, more) = lowered(&format!("{added}{kept}"));
+    assert_eq!(before, after);
+    assert!(closures.is_subset(&more), "{closures:?} {more:?}");
+}

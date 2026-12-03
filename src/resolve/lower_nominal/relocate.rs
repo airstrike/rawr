@@ -379,3 +379,198 @@ pub(super) fn rewrite_call(
         };
     }
 }
+
+/// Name each closure the parser named by where it was written (`anon$…`)
+/// by what it is: the function it is written in, its ordinal there, and
+/// its parameters and body, its places aside and its own closures named
+/// first. A save that moves an unchanged function, or adds code elsewhere,
+/// leaves its closures' names as they were, which an old generation's
+/// frames call (D1141.5). Runs once the bodies' names are final.
+pub(super) fn name_closures(ast: &mut AST) {
+    let mut names = Names::default();
+    ast.for_each_fn_def_mut(|function| {
+        if crate::parser::is_anonymous_fn(&function.name) {
+            return;
+        }
+        let item = function.name.clone();
+        let mut ordinal = 0;
+        each_pointer(function.body.statements_mut(), &mut |pointer| {
+            names.name(pointer, &item, &mut ordinal);
+        });
+    });
+    let mut ordinal = 0;
+    each_pointer(ast.statements_mut(), &mut |pointer| {
+        names.name(pointer, "", &mut ordinal);
+    });
+    ast.for_each_fn_def_mut(|function| {
+        let Some(name) = names.given.get(&function.name) else {
+            return;
+        };
+        function.name = name.clone();
+        let mut ordinal = 0;
+        each_pointer(function.body.statements_mut(), &mut |pointer| {
+            names.name(pointer, "", &mut ordinal);
+        });
+        relower(function);
+    });
+}
+
+/// The names `name_closures` gave, by the parser's.
+#[derive(Default)]
+struct Names {
+    given: BTreeMap<ImmutableString, ImmutableString>,
+    new: std::collections::BTreeSet<ImmutableString>,
+}
+
+impl Names {
+    /// Name `pointer`'s closure, the next of `item`'s at `ordinal`, and
+    /// the closures its body and its captures hold. A closure named
+    /// already takes that name again.
+    fn name(&mut self, pointer: &mut crate::FnPtr, item: &str, ordinal: &mut usize) {
+        let parsed = pointer.name.clone();
+        let fresh = crate::parser::is_anonymous_fn(&parsed)
+            && !self.new.contains(&parsed)
+            && !self.given.contains_key(&parsed);
+        let own = *ordinal;
+        if fresh {
+            *ordinal += 1;
+        }
+        if let crate::types::fn_ptr::FnPtrType::Script(definition) = &mut pointer.typ {
+            let definition = crate::func::shared_make_mut(definition);
+            each_pointer(definition.body.statements_mut(), &mut |inner| {
+                self.name(inner, item, ordinal);
+            });
+            if fresh {
+                let content = crate::types::position::unplaced(|| {
+                    use std::hash::{Hash, Hasher};
+                    let hasher = &mut crate::func::hashing::get_hasher();
+                    item.hash(hasher);
+                    own.hash(hasher);
+                    definition.params.hash(hasher);
+                    definition.body.hash(hasher);
+                    hasher.finish()
+                });
+                let name: ImmutableString =
+                    crate::parser::make_anonymous_fn(content).as_str().into();
+                self.given.insert(parsed.clone(), name.clone());
+                self.new.insert(name);
+            }
+            if let Some(name) = self.given.get(&parsed) {
+                definition.name = name.clone();
+            }
+            relower(definition);
+        }
+        if let Some(name) = self.given.get(&parsed) {
+            pointer.name = name.clone();
+        }
+        for value in pointer.curry.iter_mut() {
+            each_constant_pointer(value, &mut |captured| self.name(captured, item, ordinal));
+        }
+    }
+}
+
+/// A closure's state machine again, once its names changed: a step the
+/// rewrite lowered holds the names its body had.
+fn relower(definition: &mut ast::ScriptFuncDef) {
+    if definition.machine.is_some() {
+        definition.machine = None;
+        let lowered = crate::eval::machine::lower(definition, crate::eval::machine::Frames::Copied);
+        debug_assert!(lowered.is_ok(), "a step's loops are ones a machine lowers");
+    }
+}
+
+/// Call `found` with each closure constant `statements` hold, in order.
+fn each_pointer(statements: &mut [Stmt], found: &mut dyn FnMut(&mut crate::FnPtr)) {
+    for statement in statements {
+        match statement {
+            Stmt::Var(value, ..) => each_expr_pointer(&mut value.1, found),
+            Stmt::Assignment(value) => {
+                each_expr_pointer(&mut value.1.lhs, found);
+                each_expr_pointer(&mut value.1.rhs, found);
+            }
+            Stmt::FnCall(call, ..) => {
+                for arg in &mut call.args {
+                    each_expr_pointer(arg, found);
+                }
+            }
+            Stmt::Expr(expr) => each_expr_pointer(expr, found),
+            Stmt::Block(block) => each_pointer(block.statements_mut(), found),
+            Stmt::If(flow, ..) | Stmt::While(flow, ..) => {
+                each_expr_pointer(&mut flow.expr, found);
+                each_pointer(flow.body.statements_mut(), found);
+                each_pointer(flow.branch.statements_mut(), found);
+            }
+            Stmt::For(value, ..) => {
+                each_expr_pointer(&mut value.2.expr, found);
+                each_pointer(value.2.body.statements_mut(), found);
+            }
+            Stmt::Switch(value, ..) => {
+                each_expr_pointer(&mut value.0, found);
+                for expression in &mut value.1.expressions {
+                    each_expr_pointer(&mut expression.lhs, found);
+                    each_expr_pointer(&mut expression.rhs, found);
+                }
+            }
+            Stmt::Return(Some(expr), ..) | Stmt::BreakLoop(Some(expr), ..) => {
+                each_expr_pointer(expr, found);
+            }
+            Stmt::Return(None, ..)
+            | Stmt::BreakLoop(None, ..)
+            | Stmt::Noop(..)
+            | Stmt::Share(..) => {}
+        }
+    }
+}
+
+fn each_expr_pointer(expr: &mut ast::Expr, found: &mut dyn FnMut(&mut crate::FnPtr)) {
+    match expr {
+        ast::Expr::FnCall(call, ..) | ast::Expr::MethodCall(call, ..) => {
+            for arg in &mut call.args {
+                each_expr_pointer(arg, found);
+            }
+        }
+        ast::Expr::Array(values, ..) => {
+            for value in values {
+                each_expr_pointer(value, found);
+            }
+        }
+        ast::Expr::And(values, ..) | ast::Expr::Or(values, ..) => {
+            for value in values.iter_mut() {
+                each_expr_pointer(value, found);
+            }
+        }
+        ast::Expr::Map(value, ..) => {
+            for (_, value) in &mut value.0 {
+                each_expr_pointer(value, found);
+            }
+        }
+        ast::Expr::Stmt(block) => each_pointer(block.statements_mut(), found),
+        ast::Expr::Dot(binary, ..) | ast::Expr::Index(binary, ..) => {
+            each_expr_pointer(&mut binary.lhs, found);
+            each_expr_pointer(&mut binary.rhs, found);
+        }
+        ast::Expr::DynamicConstant(value, ..) => each_constant_pointer(value, found),
+        ast::Expr::Variable(..)
+        | ast::Expr::BoolConstant(..)
+        | ast::Expr::IntegerConstant(..)
+        | ast::Expr::CharConstant(..)
+        | ast::Expr::StringConstant(..)
+        | ast::Expr::Unit(..)
+        | ast::Expr::ThisPtr(..)
+        | ast::Expr::Property(..)
+        | ast::Expr::FloatConstant(..) => {}
+    }
+}
+
+/// A folded closure, or each one an array holds.
+fn each_constant_pointer(value: &mut Dynamic, found: &mut dyn FnMut(&mut crate::FnPtr)) {
+    if let Some(pointer) = value.downcast_mut::<crate::FnPtr>() {
+        found(pointer);
+        return;
+    }
+    if let Some(array) = value.downcast_mut::<crate::Array>() {
+        for element in array.iter_mut() {
+            each_constant_pointer(element, found);
+        }
+    }
+}

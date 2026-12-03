@@ -2580,12 +2580,15 @@ impl ExecutableOp {
         }
     }
 
-    pub(super) fn private_name(&self, support_id: u64) -> String {
+    /// The op's name in the runtime: what it does, and for a script
+    /// type's op, the type's schema and the support it reaches
+    /// (`Models::support_of`).
+    pub(super) fn private_name(&self, models: &Models) -> String {
         let (definition, operation) = match self {
             Self::Witnessed(op) => {
                 return format!(
                     "{}.witnessed.{}",
-                    op.template.private_name(support_id),
+                    op.template.private_name(models),
                     op.witnesses
                 );
             }
@@ -2654,7 +2657,7 @@ impl ExecutableOp {
             "{PRIVATE_PREFIX}{}.{:016x}.{:016x}.{operation}",
             definition.key(),
             definition.schema().symbol_id(),
-            support_id
+            models.support_of(definition)
         )
     }
 

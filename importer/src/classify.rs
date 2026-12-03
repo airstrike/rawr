@@ -43,7 +43,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 349;
+const CLASSIFIER_VERSION: u32 = 350;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -12423,6 +12423,17 @@ impl<'graph> Context<'graph> {
                 .map(|input| {
                     if names_self(input) {
                         return None;
+                    }
+                    // A `&str`, as a widget's `press(&self, label: &str)`
+                    // takes: the program's method takes Rawr's string of
+                    // its text, a copy made at the call.
+                    if is_str_reference(input) {
+                        return Some(representability::convert::Type::Borrowed {
+                            mutable: false,
+                            ty: Box::new(representability::convert::Type::Builtin(
+                                representability::convert::Builtin::Str,
+                            )),
+                        });
                     }
                     let input = at(input)?;
                     // A `&mut` of a trait parameter, as `draw(&self,

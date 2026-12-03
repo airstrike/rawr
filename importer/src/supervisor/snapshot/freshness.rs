@@ -231,9 +231,22 @@ mod tests {
         bytes.entry(main_path).unwrap();
         bytes.carried([(records_path, &b"read"[..])]).unwrap();
         bytes.file(main_path, b"source").unwrap();
-        let freshness = bytes.bind(snapshot).unwrap().freshness().unwrap();
+        let bound = bytes.bind(snapshot).unwrap();
+        let freshness = bound.freshness().unwrap();
         fs::write(&records, b"grown since").unwrap();
         freshness.revalidate().unwrap();
+        // A new process of the runner starts from the records the round
+        // grew, with the sources as framed.
+        let grown = bound.clone().carried_now().unwrap();
+        assert_ne!(grown.digest(), bound.digest());
+        let mut expected = super::super::Bytes::capture(&limits);
+        expected.entry(main_path).unwrap();
+        expected
+            .carried([(records_path, &b"grown since"[..])])
+            .unwrap();
+        expected.file(main_path, b"source").unwrap();
+        assert_eq!(grown.framed(), &*expected.framed);
+        grown.freshness().unwrap().revalidate().unwrap();
         fs::write(&main, b"edited").unwrap();
         assert!(matches!(
             freshness.revalidate(),

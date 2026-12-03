@@ -1511,7 +1511,6 @@ pub(super) fn lower_with_context(
     };
     let mut module = Module::new();
     let mut rewrites = symbol_rewrites;
-    let support_id = models.support_id();
     let models = Shared::new(models);
     let dependencies = ops
         .iter()
@@ -1535,7 +1534,7 @@ pub(super) fn lower_with_context(
         patterns.into_iter().collect();
 
     for (sentinel, op) in ops {
-        let private: ImmutableString = op.private_name(support_id).into();
+        let private: ImmutableString = op.private_name(&models).into();
         rewrites.insert(sentinel, private.clone());
         register(&mut module, private, op, &models);
     }
@@ -1590,6 +1589,8 @@ pub(super) fn lower_with_context(
             function.name = name.clone();
         }
     });
+    // Each closure is named by what it is, once its body's names are.
+    super::relocate::name_closures(&mut ast);
     // Each async body becomes a state machine, once its names are final,
     // with its frames as its closure's are kept.
     let copied = closures

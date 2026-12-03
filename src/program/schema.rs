@@ -175,6 +175,15 @@ impl Fingerprint {
         }
     }
 
+    /// The types its parts name, its own first: each field's or payload's
+    /// script or crate type.
+    pub(crate) fn identities(&self) -> impl Iterator<Item = &type_def::Identity> {
+        self.0.authority.iter().filter_map(|part| match part {
+            Part::Identity(identity) => Some(identity),
+            _ => None,
+        })
+    }
+
     /// A deterministic private-symbol component for this exact schema.
     ///
     /// This is not a serialized compatibility contract; it only keeps

@@ -1985,12 +1985,28 @@ impl Models {
         self.host.item_owner(path)
     }
 
-    pub(super) fn support_id(&self) -> u64 {
-        let proof: Vec<_> = self
-            .by_identity
-            .iter()
-            .map(|(identity, model)| (identity, model.definition().schema()))
-            .collect();
+    /// What names the support of `definition`'s ops: its schema and each
+    /// one its fields reach, by their types' identities. A type the
+    /// program adds elsewhere leaves it, and so the ops' names, as they
+    /// were, which an old generation's frames call by name.
+    pub(super) fn support_of(&self, definition: &type_def::Definition) -> u64 {
+        let own = type_def::Identity::Script(definition.key().clone());
+        let mut reached = BTreeMap::from([(own, Some(definition.schema()))]);
+        let mut pending = vec![definition.schema()];
+        while let Some(schema) = pending.pop() {
+            for identity in schema.identities() {
+                if reached.contains_key(identity) {
+                    continue;
+                }
+                let schema = self
+                    .by_identity
+                    .get(identity)
+                    .map(|model| model.definition().schema());
+                reached.insert(identity.clone(), schema);
+                pending.extend(schema);
+            }
+        }
+        let proof = reached.into_iter().collect::<Vec<_>>();
         crate::program::schema::symbol_id(&proof)
     }
 }

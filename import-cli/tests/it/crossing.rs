@@ -4190,10 +4190,12 @@ fn a_save_that_boxes_a_container_by_the_elements_constructor_takes_effect() {
 /// .padding(20)` to a `column![..]` of text and a button. `column!` boxes
 /// each widget by `Widget::boxed`, whose provided body calls the generic
 /// `Element::new(self)`. The container is a crate type the program uses
-/// first, so it runs from source from birth and crosses as a stand-in,
-/// while the text, the button and `Element` stay native (D1152.5): the
-/// resident text and button box natively, and no round opens `Element`'s
-/// module, so `Element` keeps one representation.
+/// first, so it runs from source from birth and crosses as `Widget`'s
+/// stand-in, while the text, the button and `Element` stay native
+/// (D1152.5): the resident text and button box natively, and no round
+/// opens `Element`'s module, so `Element` keeps one representation. The
+/// floor holds `boxed` at the stand-in from the start, as the native
+/// boxes anticipate it (D1156.3), so the save prepares no native build.
 #[test]
 fn a_save_that_adds_a_container_to_a_boxed_column_takes_effect() {
     let text = CROSSING.read("variants/tinted_boxed.rs");
@@ -4211,6 +4213,7 @@ fn a_save_that_adds_a_container_to_a_boxed_column_takes_effect() {
         ],
     );
     run.until(|line| line.starts_with("2 view "));
+    let heard = run.seen.len();
     let saved = text.replace(
         shown,
         &format!("{shown}\n            container(text(\"framed\")).padding(20),"),
@@ -4223,6 +4226,11 @@ fn a_save_that_adds_a_container_to_a_boxed_column_takes_effect() {
     fs::write(root.join("stop"), "").unwrap();
     let status = run.child.wait().unwrap();
     assert!(status.success(), "{}", run.seen.join("\n"));
+    let rebuilt = run.seen[heard..]
+        .iter()
+        .filter(|line| line.contains("preparing again") || line.contains("rawr_proxies"))
+        .collect::<Vec<_>>();
+    assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
     // A use of the resident `Element`'s constructor is native, never one a
     // round runs from source.
     let opened = run
