@@ -226,7 +226,7 @@ fn authority(
     let retained = DOMAIN
         .len()
         .checked_add(32 * 3)
-        .and_then(|length| length.checked_add(12 + level.len()))
+        .and_then(|length| length.checked_add(13 + level.len()))
         .ok_or(node::Error::Allocation)?;
     let mut bytes = Vec::new();
     bytes
@@ -240,6 +240,8 @@ fn authority(
     bytes.extend_from_slice(&parallelism.schema().to_le_bytes());
     bytes.extend_from_slice(&(parallelism.jobs().get() as u32).to_le_bytes());
     bytes.extend_from_slice(level.trim().as_bytes());
+    // A runner on a floor links apart from one that links statically.
+    bytes.push(u8::from(super::floor::applies(context.target())));
     Ok(bytes.into_boxed_slice())
 }
 
