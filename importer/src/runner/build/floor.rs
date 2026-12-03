@@ -145,12 +145,16 @@ impl Floor {
             source,
         })?;
         crate::store::bundle::freeze_file(&copy)?;
-        let bytes = fs::read(&copy).map_err(|source| node::Error::Io {
-            operation: "read the runner's floor for its digest",
-            path: copy.clone(),
-            source,
-        })?;
-        let digest = self.digest(messages, &bytes, environment);
+        // Streamed: a floor is hundreds of megabytes.
+        let mut hasher = Sha256::new();
+        fs::File::open(&copy)
+            .and_then(|mut file| std::io::copy(&mut file, &mut hasher))
+            .map_err(|source| node::Error::Io {
+                operation: "read the runner's floor for its digest",
+                path: copy.clone(),
+                source,
+            })?;
+        let digest = self.digest(messages, hasher.finalize().into(), environment);
         let file = destination.join(DIGEST_FILE);
         fs::write(&file, digest).map_err(|source| node::Error::Io {
             operation: "write the runner's floor digest",
@@ -160,7 +164,7 @@ impl Floor {
         crate::store::bundle::freeze_file(&file)
     }
 
-    /// The digest of the floor whose bytes are `floor` (D1149.3): of the
+    /// The digest of the floor whose own digest is `floor` (D1149.3): of the
     /// compiler, every flag the build passed, the target's cfgs under them
     /// (its target-cpu features, panic strategy and debug assertions among
     /// them), each resident unit's package, profile settings and files,
@@ -168,7 +172,7 @@ impl Floor {
     fn digest(
         &self,
         messages: &crate::cargo::messages::Messages<'_>,
-        floor: &[u8],
+        floor: [u8; 32],
         environment: &[(OsString, OsString)],
     ) -> String {
         let mut units = messages
@@ -209,7 +213,7 @@ impl Floor {
             hasher.update(unit.as_bytes());
             hasher.update([0]);
         }
-        hasher.update(Sha256::digest(floor));
+        hasher.update(floor);
         hasher
             .finalize()
             .iter()
@@ -322,6 +326,7 @@ mod tests {
         let backward = [unit("b"), unit("a")].concat();
         let digest = |output: &str, floor: &[u8]| {
             let messages = crate::cargo::messages::Messages::parse(output.as_bytes());
+            let floor = <sha2::Sha256 as sha2::Digest>::digest(floor).into();
             super::Floor::digest(&self::floor(), &messages, floor, &[])
         };
         assert_eq!(digest(&forward, b"floor"), digest(&backward, b"floor"));
