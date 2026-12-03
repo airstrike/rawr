@@ -1092,6 +1092,13 @@ impl Settlement {
         };
         for entry in entries {
             if entry.reruns(&verdicts) {
+                if crate::progress::verbose() {
+                    crate::progress::say(&format!(
+                        "rawr-import: the table {} is extracted again: a build script in its \
+                         closure runs again",
+                        entry.key(),
+                    ));
+                }
                 entry.evict(&staged);
                 continue;
             }
@@ -1101,26 +1108,47 @@ impl Settlement {
                     packages,
                     nightly,
                     mut publish,
+                    unshared,
                     ..
                 } => {
                     // A table stays with the project, and the run says
-                    // nothing, when its build inputs were not recorded
-                    // (the project's own crates and those that reach them
-                    // among them, D608.4), when the nightly's build-script
-                    // outputs are missing, or when a build script gave the
-                    // nightly other output than this project's build, which
-                    // the project's drift record keeps (`rerun`).
+                    // nothing unless it is verbose, when its build inputs
+                    // were not recorded (the project's own crates and those
+                    // that reach them among them, D608.4), when the
+                    // nightly's build-script outputs are missing, or when a
+                    // build script gave the nightly other output than this
+                    // project's build, which the project's drift record
+                    // keeps (`rerun`).
+                    let crate_name = &publish.meta.crate_name;
                     if publish.meta.inputs.is_none() {
+                        kept_local(
+                            crate_name,
+                            &unshared.map_or_else(
+                                || "its build inputs were not captured".to_owned(),
+                                |unshared| unshared.to_string(),
+                            ),
+                        );
                         continue;
                     }
                     let Some(nightly) = nightly else {
+                        kept_local(crate_name, "the nightly's build-script outputs are missing");
                         continue;
                     };
-                    let differs = packages.iter().any(|package| match nightly.get(package) {
-                        Some(recorded) => difference(recorded, project(package)).is_some(),
-                        None => true,
-                    });
-                    if differs {
+                    let differs = packages
+                        .iter()
+                        .find_map(|package| match nightly.get(package) {
+                            Some(recorded) => difference(recorded, project(package))
+                                .map(|difference| (package, difference)),
+                            None => Some((package, Difference::Missing)),
+                        });
+                    if let Some((package, difference)) = differs {
+                        kept_local(
+                            crate_name,
+                            &format!(
+                                "the build script of `{}` gave the nightly other output: {difference}",
+                                package_name(package),
+                            ),
+                        );
                         continue;
                     }
                     publish.meta.scripts = nightly;
@@ -1138,6 +1166,10 @@ impl Settlement {
                     // confirmed or outputs it cannot compare: extracting
                     // again would give it back.
                     if directory == staged {
+                        kept_local(
+                            &crate_name,
+                            "it was read from the tables this project staged",
+                        );
                         continue;
                     }
                     let differs = scripts.iter().find_map(|(package, recorded)| {
@@ -1304,6 +1336,16 @@ fn names(names: &[Box<str>]) -> String {
         .map(|name| format!("`{name}`"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Under `RAWR_VERBOSE`, say that the table of `crate_name` stays with the
+/// project, and why.
+fn kept_local(crate_name: &str, why: &str) {
+    if crate::progress::verbose() {
+        crate::progress::say(&format!(
+            "rawr-import: the table of `{crate_name}` stays with the project: {why}"
+        ));
+    }
 }
 
 fn runner_scripts(rawr: &Path) -> Option<BTreeMap<String, Vec<Script>>> {

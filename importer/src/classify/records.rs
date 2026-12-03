@@ -622,6 +622,14 @@ impl Sources {
             |id| owners.definition(id),
             |export, record| owners.export(export.root_alias(), record.target()),
         );
+        if crate::progress::verbose() {
+            let crates = fresh.keys().filter(|entry| **entry != Entry::Project);
+            let shared = crates.clone().filter(|entry| entry.shared()).count();
+            crate::progress::say(&format!(
+                "rawr-import: classified anew the records of {} crates, {shared} of them shared",
+                crates.count(),
+            ));
+        }
         // Each owner's part is made as it is published, and dropped once
         // it is: no copy of every record is held at once.
         let parts = fresh
