@@ -106,7 +106,11 @@ impl Configuration {
     }
 
     fn find(&self, path: &[String], namespace: Namespace) -> Option<Fetched> {
-        let (from, path) = match self.crates.macro_crate(path) {
+        let through = self
+            .crates
+            .macro_crate(path)
+            .or_else(|| self.crates.hidden_crate(path));
+        let (from, path) = match through {
             Some(found) => found,
             None => (self.crates.program_root()?, path),
         };

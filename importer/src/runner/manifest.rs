@@ -446,12 +446,18 @@ impl Carrier {
         coverage::cover(self, used, functions, mappers)
     }
 
-    /// Whether the carrier holds the item `used` names at a trait's
-    /// stand-in where `used` gives a type of its own, the same use at every
-    /// other fact (D1156.2, D1156.3). It is no match: the use runs native
-    /// once the value it gives crosses as the stand-in.
+    /// The positions of `used`'s types at which the carrier holds the item
+    /// `used` names at a trait's stand-in where `used` gives a type of its
+    /// own, the same use at every other fact (D1156.2, D1156.3). It is no
+    /// match: the use runs native once the values of those types cross as
+    /// the stand-in. `None` when the carrier holds it at no stand-in.
     #[doc(hidden)]
-    pub fn stands_in<'u, F, M>(&self, used: coverage::Use<'u>, functions: F, mappers: M) -> bool
+    pub fn stands_in<'u, F, M>(
+        &self,
+        used: coverage::Use<'u>,
+        functions: F,
+        mappers: M,
+    ) -> Option<Box<[usize]>>
     where
         F: ExactSizeIterator<Item = coverage::Function<'u>> + Clone,
         M: ExactSizeIterator<Item = coverage::Mapper<'u>> + Clone,
@@ -589,9 +595,12 @@ mod tests {
         let carrier = Carrier::transform(&bytes).expect("the fixture's carrier reads");
         let stands_in =
             |types| carrier.stands_in(used(types), std::iter::empty(), std::iter::empty());
-        assert!(stands_in(Box::leak(Box::new([nominal(1), nominal(2)]))));
-        assert!(!stands_in(Box::leak(Box::new([nominal(3), nominal(2)]))));
-        assert!(!stands_in(held));
+        assert_eq!(
+            stands_in(Box::leak(Box::new([nominal(1), nominal(2)]))).as_deref(),
+            Some(&[1][..])
+        );
+        assert!(stands_in(Box::leak(Box::new([nominal(3), nominal(2)]))).is_none());
+        assert!(stands_in(held).is_none());
     }
 
     #[test]

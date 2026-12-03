@@ -2232,16 +2232,13 @@ impl<'a> Builder<'a> {
                 None => (None, std::collections::BTreeSet::new()),
             };
             places.insert(place);
-            let Ok(text) = self.read_to_string(&found.file) else {
-                // A snapshot holds each module its check opened, so one it
-                // lacks is a module a save's edit opens (D1152.1).
-                if self.snapshot.is_some() {
-                    return Err(self.input_error(
-                        "read crate module",
-                        found.file,
-                        io::ErrorKind::NotFound,
-                    ));
-                }
+            // A crate's sources are an immutable checkout, so a module a
+            // save's snapshot lacks, one its edit opens, is read from there:
+            // it is never a native miss (D1152.1, D1152.4).
+            let Ok(text) = self
+                .read_to_string(&found.file)
+                .or_else(|_| fs::read_to_string(&found.file))
+            else {
                 continue;
             };
             // The crate's items as its own features select them, kept by

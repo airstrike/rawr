@@ -146,10 +146,11 @@ pub(crate) fn of_uses(
     store: impl FnOnce() -> Option<PathBuf>,
     crosses: impl Fn(&ImportedUse) -> bool,
     covered: impl Fn(&ImportedUse) -> bool,
+    resident: impl Fn(&ImportedUse) -> bool,
 ) -> Vec<Instance> {
     let generic = uses
         .iter()
-        .filter(|using| !using.types.is_empty())
+        .filter(|using| !using.types.is_empty() && !resident(using))
         .collect::<Vec<_>>();
     if generic.is_empty() {
         return Vec::new();
@@ -414,6 +415,18 @@ pub(crate) fn of_types(
         });
     }
     instances
+}
+
+/// Whether `using` names a crate type itself, its declaration,
+/// constructor, field or variant, of a type `registry`, the build's, holds
+/// natively: the type is resident, so no round runs its module from
+/// source (D1156.1), as iced's `Size<f32>` an opened `Container` makes
+/// stays the floor's. [`of_uses`] takes it from each caller's registry.
+pub(crate) fn resident(using: &ImportedUse, registry: &crate::host::Registry) -> bool {
+    matches!(namespace(&using.selector), Namespace::Type)
+        && registry
+            .type_(&crate::host::path::public(&using.path))
+            .is_some()
 }
 
 /// The path of the crate item `using` names, by its segments: a trait's

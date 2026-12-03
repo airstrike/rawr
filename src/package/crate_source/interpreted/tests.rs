@@ -90,7 +90,10 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
             .map(|instance| instance.item.canonical.name.clone())
             .collect::<Vec<_>>()
     };
-    let started = of_uses(&program, &uses, || None, crosses, |_| true);
+    let started = of_uses(&program, &uses, || None, crosses, |_| true, |_| false);
+    // A use the build holds natively as a resident type never runs from
+    // source (D1156.1).
+    assert!(of_uses(&program, &uses, || None, crosses, |_| false, |_| true).is_empty());
     assert_eq!(names(&started), ["shade", "draw", "impl#2::retinted"]);
     assert_eq!(*started[0].types, *std::slice::from_ref(&mood));
     let saved = of_uses(
@@ -99,13 +102,22 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
         || None,
         crosses,
         |using| using.path.as_str() != "events::tinted::shade",
+        |_| false,
     );
     assert_eq!(
         names(&saved),
         ["shade", "shade", "draw", "impl#2::retinted"]
     );
     assert_eq!(*saved[0].types, [Type::Builtin(Builtin::U8)]);
-    assert!(of_uses(&program, &uses[5..6], || None, |_| true, |_| false).is_empty());
+    assert!(of_uses(
+        &program,
+        &uses[5..6],
+        || None,
+        |_| true,
+        |_| false,
+        |_| false
+    )
+    .is_empty());
     // A use at a type the check left to rustc to infer that no input
     // names has no exact instance in the runner, so it runs from source
     // though covered. One an input names, as an opaque value's, is
@@ -118,7 +130,7 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
         open: true,
         ..given.clone()
     };
-    let inferred = of_uses(&program, &[open], || None, |_| false, |_| true);
+    let inferred = of_uses(&program, &[open], || None, |_| false, |_| true, |_| false);
     assert_eq!(names(&inferred), ["tallied"]);
     // A use whose bound asks of a program type what the runner's class
     // can't answer runs from source though covered (D1136).
@@ -127,13 +139,20 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
         unlent: false,
         ..given.clone()
     };
-    let beyond = of_uses(&program, &[defaulted], || None, |_| false, |_| true);
+    let beyond = of_uses(
+        &program,
+        &[defaulted],
+        || None,
+        |_| false,
+        |_| true,
+        |_| false,
+    );
     assert_eq!(names(&beyond), ["tallied"]);
-    assert!(of_uses(&program, &[given], || None, |_| false, |_| true).is_empty());
+    assert!(of_uses(&program, &[given], || None, |_| false, |_| true, |_| false).is_empty());
     // A module `events` re-exports from `parts` is read as `parts`' own,
     // in `parts`' scope, never as a module of `events`.
     let tally = called("events::tally::tallied", &[Type::Builtin(Builtin::U8)]);
-    let reexported = of_uses(&program, &[tally], || None, |_| false, |_| false);
+    let reexported = of_uses(&program, &[tally], || None, |_| false, |_| false, |_| false);
     assert_eq!(names(&reexported), ["tallied"]);
     assert_eq!(&*reexported[0].module, ["parts", "tally"]);
     // A trait's provided member over its `Self`, as `column!`'s
@@ -150,8 +169,28 @@ fn a_round_gives_the_next_the_crate_generic_instances_it_runs_from_source() {
         || None,
         |_| false,
         |_| false,
+        |_| false,
     );
     assert_eq!(names(&provided), ["Shown::held", "Shown::held"]);
+    // A first-used crate type is the same item whichever path spells it:
+    // the program's own, or the runner's hidden dependency on its crate,
+    // as the registry names it (D1152.5).
+    let first = |path: &str| super::FirstUsed {
+        path: path.into(),
+        arguments: Box::default(),
+        source: crate::program::source::Id::ROOT,
+        span: Span::NONE,
+    };
+    let opened = super::of_types(
+        &program,
+        &[
+            first("events::widgets::Container"),
+            first("__rawr_source_events::widgets::Container"),
+        ],
+        || None,
+    );
+    assert_eq!(names(&opened), ["Container", "Container"]);
+    assert_eq!(opened[0].item.canonical, opened[1].item.canonical);
     let _ = std::fs::remove_dir_all(&root);
 }
 

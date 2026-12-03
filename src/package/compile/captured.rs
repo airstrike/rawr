@@ -153,21 +153,31 @@ impl Output {
 
     /// Whether the crate generic uses `carrier` doesn't cover grew what
     /// runs from source (D1140.2): the runner compiles the save again,
-    /// in its own round, rather than preparing it.
+    /// in its own round, rather than preparing it. A use `carrier` holds at
+    /// a trait's stand-in grows the crate types it gives there instead,
+    /// which `registry` names: each is first used, so it runs from source
+    /// and its value crosses at the stand-in (D1152.5).
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn grew(&self, carrier: &manifest::Carrier) -> bool {
-        let uncovered = self
+    pub(crate) fn grew(&self, carrier: &manifest::Carrier, registry: &host::Registry) -> bool {
+        let mut uncovered = Vec::new();
+        let mut first = Vec::new();
+        for used in self
             .imported
             .uses
             .iter()
-            .filter(|used| {
-                !used.types.is_empty()
-                    && matched(used, &self.imported, carrier).is_none()
-                    && !stands_in(used, &self.imported, carrier)
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        !uncovered.is_empty() && self.rounds.grew(&self.sources, &uncovered)
+            .filter(|used| !used.types.is_empty())
+        {
+            if matched(used, &self.imported, carrier).is_some() {
+                continue;
+            }
+            match stands_in(used, &self.imported, carrier) {
+                Some(positions) => first.extend(first_used(used, &positions, registry)),
+                None => uncovered.push(used.clone()),
+            }
+        }
+        let opened = !first.is_empty() && self.rounds.opened(&self.sources, &first);
+        let grew = !uncovered.is_empty() && self.rounds.grew(&self.sources, &uncovered, registry);
+        opened || grew
     }
 
     /// `snapshot`, this compile's, with the records its rounds kept where
@@ -521,19 +531,19 @@ fn matched<'c>(
     )
 }
 
-/// Whether `carrier` holds `used`'s item at a trait's stand-in where
-/// `used` gives a crate type of its own, as round one of a save that adds
-/// a `container(..)` to a `column![..]` sees `Widget::boxed` at the native
-/// `Container` before the round that opens it: the container's value runs
-/// from source next round and crosses there as `Widget`'s stand-in, which
-/// the floor holds `boxed` at (D1156.2, D1156.3), so `boxed` runs from
-/// source for no round.
+/// The positions of `used`'s types at which `carrier` holds its item at a
+/// trait's stand-in where `used` gives a crate type of its own, as a save
+/// that adds a `container(..)` to a `column![..]` sees `Widget::boxed` at
+/// a `Container` the floor never held: the container runs from source
+/// next round and its value crosses as `Widget`'s stand-in, which the
+/// floor holds `boxed` at (D1156.2, D1156.3), so `boxed` runs from source
+/// for no round. `None` when `carrier` holds it at no stand-in.
 #[cfg(not(target_arch = "wasm32"))]
 fn stands_in(
     used: &resolve::lower_nominal::ImportedUse,
     imported: &resolve::lower_nominal::ImportedOutput,
     carrier: &manifest::Carrier,
-) -> bool {
+) -> Option<Box<[usize]>> {
     let path = host::path::public(&used.path);
     let impls = package::import::crossing_impls(
         &used.types,
@@ -560,13 +570,42 @@ fn stands_in(
             seal: &mapper.seal,
         }),
     );
-    if held && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+    if held.is_some() && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
         eprintln!(
             "rawr: crate use {} is held at a trait's stand-in, which its value crosses as once it runs from source",
             used.path
         );
     }
     held
+}
+
+/// The crate types `used` gives at `positions`, the stand-in's, each by
+/// the path `registry` holds it at: the types the floor holds no instance
+/// at, which are first used (D1152.5).
+#[cfg(not(target_arch = "wasm32"))]
+fn first_used(
+    used: &resolve::lower_nominal::ImportedUse,
+    positions: &[usize],
+    registry: &host::Registry,
+) -> Vec<package::crate_source::interpreted::FirstUsed> {
+    positions
+        .iter()
+        .filter_map(|position| match used.types.get(*position)? {
+            convert::Type::Nominal {
+                definition,
+                arguments,
+            } => {
+                let identity = host::type_def::import::Identity::new(*definition.as_bytes());
+                Some(package::crate_source::interpreted::FirstUsed {
+                    path: registry.imported_type_name(&identity)?.to_string().into(),
+                    arguments: arguments.clone(),
+                    source: used.source,
+                    span: used.span,
+                })
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The program `snapshot` holds, compiled as a save compiles it against

@@ -735,6 +735,7 @@ impl crate::Engine {
                     ))
                 },
                 |using| !prepared_only || symbolic.prepared.binary_search(using).is_ok(),
+                |using| super::crate_source::interpreted::resident(using, &registry),
             );
             if prepared_only
                 && let Some(outside) = super::crate_source::interpreted::outside(
@@ -1013,6 +1014,7 @@ impl crate::Engine {
                 || crate_indexes.and_then(|find| find()),
                 |_| false,
                 |_| false,
+                |using| super::crate_source::interpreted::resident(using, &registry),
             );
             if let Some(grew) = next_round(&project, &crate_source_records, &sources, &interpreted)
             {
@@ -1258,6 +1260,7 @@ impl Rounds {
         &self,
         sources: &[diagnostic::Source],
         uncovered: &[crate::resolve::lower_nominal::ImportedUse],
+        registry: &crate::host::Registry,
     ) -> bool {
         let Some(program) = &self.program else {
             return false;
@@ -1271,7 +1274,28 @@ impl Rounds {
             || std::env::var_os("RAWR_CRATE_INDEXES").map(std::path::PathBuf::from),
             |_| false,
             |_| false,
+            |using| super::crate_source::interpreted::resident(using, registry),
         );
+        next_round(&self.project, &self.records, sources, &interpreted).is_some()
+    }
+
+    /// Whether `first`, the crate types the compile's uses reach at a
+    /// trait's stand-in the runner holds where it holds no instance at
+    /// them (D1152.5), grew what runs from source: each type's declaration
+    /// and the impls reach includes with it are kept by the use's program
+    /// item, so the next round makes its values interpreted and they cross
+    /// at the stand-in, with no preparation (D1152.4).
+    pub(crate) fn opened(
+        &self,
+        sources: &[diagnostic::Source],
+        first: &[super::crate_source::interpreted::FirstUsed],
+    ) -> bool {
+        let Some(program) = &self.program else {
+            return false;
+        };
+        let interpreted = super::crate_source::interpreted::of_types(program, first, || {
+            std::env::var_os("RAWR_CRATE_INDEXES").map(std::path::PathBuf::from)
+        });
         next_round(&self.project, &self.records, sources, &interpreted).is_some()
     }
 

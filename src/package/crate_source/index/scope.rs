@@ -305,6 +305,19 @@ impl Crates {
         Some((self.root_of(package), rest))
     }
 
+    /// Where a path through the program's hidden dependency on a crate
+    /// starts, and the rest of it: `__rawr_source_iced_widget::Container`
+    /// is `Container` from the root of `iced_widget`, the same item its
+    /// `$crate` alias reaches ([`Self::macro_crate`]). `None` for any other
+    /// path.
+    pub(crate) fn hidden_crate<'p>(&self, path: &'p [String]) -> Option<(ModuleId, &'p [String])> {
+        let [segment, rest @ ..] = path else {
+            return None;
+        };
+        let library = located::Graph::hidden_library(segment)?;
+        Some((self.root_of(self.graph.library_named(library)?), rest))
+    }
+
     /// Whether `package` is the program's own.
     pub(crate) fn is_program(&self, package: usize) -> bool {
         package == self.root

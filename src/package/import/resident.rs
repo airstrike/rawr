@@ -158,7 +158,7 @@ impl Engine {
             #[cfg(not(target_arch = "wasm32"))]
             if rounds
                 && let Ok(output) = &output
-                && output.grew(native.carrier())
+                && output.grew(native.carrier(), &self.host_registry)
                 && let Ok(next) = output.grown(current)
             {
                 grown = Some(next);

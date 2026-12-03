@@ -478,6 +478,23 @@ impl Graph {
         Some((&library.name, &library.root))
     }
 
+    /// The package whose library is named `name`, as the program's hidden
+    /// dependency on it names it ([`hidden_name`]).
+    pub(crate) fn library_named(&self, name: &str) -> Option<usize> {
+        self.packages.iter().position(|package| {
+            package
+                .library
+                .as_ref()
+                .is_some_and(|library| *library.name == *name)
+        })
+    }
+
+    /// The crate the program's hidden dependency `segment` names, by its
+    /// library's name: `iced_widget` of `__rawr_source_iced_widget`.
+    pub(crate) fn hidden_library(segment: &str) -> Option<&str> {
+        segment.strip_prefix(HIDDEN)
+    }
+
     /// The package the package `from` names `name` by.
     pub(crate) fn dependency_named(&self, from: usize, name: &str) -> Option<usize> {
         self.dependency(from, name)
