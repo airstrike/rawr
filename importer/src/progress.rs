@@ -1550,8 +1550,12 @@ impl State {
         });
     }
 
+    /// Enter `stage`, `now`: stages only move forward, but a stage's
+    /// work after a later step it named, as a round's next dependencies'
+    /// build after its check, is that stage again.
     fn advance(&mut self, stage: usize, now: Instant) {
-        if self.launch.is_some() && stage > self.stage && stage <= STAGES.len() {
+        let again = stage == self.stage && self.step.is_some();
+        if self.launch.is_some() && (stage > self.stage || again) && stage <= STAGES.len() {
             self.enter(stage, now);
         }
     }
@@ -2839,6 +2843,10 @@ mod tests {
         );
         // The check's step counts nothing the dependencies' build counted.
         state.name_step("checking", at(60));
+        // A round's next dependencies' build goes on with its own step.
+        state.name_step("resolving", at(61));
+        state.advance(2, at(62));
+        state.name_step("checking", at(63));
         let block = state.block(at(72));
         let lines = block
             .tasks
@@ -2850,13 +2858,13 @@ mod tests {
         assert_eq!(
             lines,
             [
-                (false, format!("{} · 3.0s", name("resolving dependencies"))),
+                (false, format!("{} · 4.0s", name("resolving dependencies"))),
                 (true, format!("{} · 1m11s · 0 crates · wgpu", name(RUNTIME))),
                 (
                     false,
-                    format!("{} · 57s · 1 crates", name("reading the dependencies' API"))
+                    format!("{} · 58s · 1 crates", name("reading the dependencies' API"))
                 ),
-                (true, format!("{} · 12s", name("checking your code"))),
+                (true, format!("{} · 10s", name("checking your code"))),
             ]
         );
         assert_eq!(
@@ -2869,8 +2877,8 @@ mod tests {
         state.advance(4, at(86));
         assert_eq!(
             state.summary(at(90)),
-            "rawr: ready in 1m30s: resolving dependencies 4.0s, reading the dependencies' API 57s, \
-             checking your code 25s, starting your program 4.0s; alongside, compiling rawr's runtime 1m19s"
+            "rawr: ready in 1m30s: resolving dependencies 5.0s, reading the dependencies' API 58s, \
+             checking your code 23s, starting your program 4.0s; alongside, compiling rawr's runtime 1m19s"
         );
     }
 
