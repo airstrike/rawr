@@ -6,6 +6,7 @@ use std::process::Command;
 
 mod cached;
 mod call_site;
+mod directory;
 pub(crate) mod floor;
 
 pub(crate) use cached::EXECUTION_SCHEMA;

@@ -433,9 +433,10 @@ const HOSTS_KEPT: usize = 3;
 /// `rawr cache clean`: retire idle hosts beyond the most recently used ones,
 /// idle compiled runtimes the same way, the wheels nothing reaches and the
 /// entries of the rawr half's stores no live wheel names, the protocols no
-/// installed rawr uses, idle nightly check build
-/// directories and drivers built from other sources (everything else a
-/// project derives lives in its own target directory).
+/// installed rawr uses, idle nightly check build directories, the global
+/// env's build directories no project's record names and drivers built
+/// from other sources (everything else a project derives lives in its own
+/// target directory).
 pub fn clean(cargo_home: &Path) {
     prune(
         &crate::store::runtime_home(cargo_home).join("hosts"),
@@ -451,6 +452,7 @@ pub fn clean(cargo_home: &Path) {
     );
     crate::runner::runtime::clean(cargo_home);
     crate::deps::clean_nightly(&crate::store::home(cargo_home));
+    crate::deps::generations::clean(&crate::store::home(cargo_home));
     #[cfg(feature = "rustc-driver")]
     crate::bindings::clean(cargo_home);
     #[cfg(feature = "rustc-driver")]

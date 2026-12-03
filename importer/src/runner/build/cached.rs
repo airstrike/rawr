@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 
+use super::directory::Directory;
 use crate::node;
 use crate::runner::artifact::retained;
 
@@ -280,12 +281,6 @@ fn compile<B>(
     let generated = attempt.generated();
     materialize(manifest, &inputs.carrier, &attempt)?;
     let target = attempt.target();
-    let project_build = crate::location::build_directory(context.project(), context.environment());
-    let build = crate::deps::directory(&project_build).map_err(|source| node::Error::Io {
-        operation: "create the project's Cargo build directory",
-        path: project_build.clone(),
-        source,
-    })?;
     let work = work_directory(context.rawr());
     // Cargo builds the project's one runner in place; the sealed bundle
     // receives a copy of the executable it produced. Its final artifacts go
@@ -294,22 +289,20 @@ fn compile<B>(
     // The project's own Cargo builds the runner as `cargo build` builds the
     // project (D609.1): the rustup proxy picks the project's toolchain from
     // the project root, with the shell's environment and the project's Cargo
-    // config, no `--target` and the project's profile. Its units are the ones
-    // `cargo build` compiles, in the project's build directory, and Cargo
-    // decides which are fresh.
+    // config, no `--target` and the project's profile. Its units are those
+    // of the project's generation in its env's build directory, or, in a
+    // local env, the ones `cargo build` compiles in the project's own, and
+    // Cargo decides which are fresh.
     let mut environment = context
         .environment()
         .entries()
         .map(|(key, value)| (OsString::from(key), OsString::from(value)))
         .collect::<Vec<_>>();
-    let build_value = toml_edit::Value::from(build.to_string_lossy().as_ref()).to_string();
-    let prefix = vec![
-        OsString::from("--config"),
-        OsString::from(format!("build.build-dir={build_value}")),
-    ];
+    let toolchain = crate::runner::runtime::project_toolchain(lane.compilers(), context)?;
     // The runner links its resident crates from one floor (D1149).
-    let floor = crate::runner::runtime::project_toolchain(lane.compilers(), context)?
-        .and_then(|toolchain| super::floor::Floor::new(&toolchain, context.target()));
+    let floor = toolchain
+        .as_ref()
+        .and_then(|toolchain| super::floor::Floor::new(toolchain, context.target()));
     if let Some(floor) = &floor {
         floor.configure(
             context.project(),
@@ -319,6 +312,23 @@ fn compile<B>(
         );
     }
     let flags = environment.clone();
+    let directory = Directory::new(
+        context,
+        toolchain
+            .as_ref()
+            .map(crate::runner::runtime::Toolchain::version),
+        &flags,
+    );
+    let build = crate::deps::directory(directory.path()).map_err(|source| node::Error::Io {
+        operation: "create the runner's Cargo build directory",
+        path: directory.path().to_path_buf(),
+        source,
+    })?;
+    let build_value = toml_edit::Value::from(build.to_string_lossy().as_ref()).to_string();
+    let prefix = vec![
+        OsString::from("--config"),
+        OsString::from(format!("build.build-dir={build_value}")),
+    ];
     let tail = vec![
         // Artifacts as JSON name every unit this build used; rustc's
         // diagnostics still render on stderr.
@@ -337,12 +347,7 @@ fn compile<B>(
         environment.into_boxed_slice(),
     )?;
     before_cargo()?;
-    let shared =
-        crate::deps::lock(context.rawr(), context.project()).map_err(|source| node::Error::Io {
-            operation: "lock shared runner build directory",
-            path: context.rawr().join("build.lock"),
-            source,
-        })?;
+    let shared = directory.lock(context)?;
     let carrier = &inputs.carrier;
     let file_of = |path: &str| {
         manifest
@@ -375,11 +380,12 @@ fn compile<B>(
     // under the project's key in a shared target, so they hash apart from
     // every other project's there (#2423).
     let workspace = rawr_location::workspace_root(context.project());
-    let key = crate::runner::mirror::key(context.rawr(), context.project());
+    let keyed = directory.keyed(context);
+    let key = keyed.as_deref().and_then(crate::runner::mirror::key_of);
     let mirrored = std::str::from_utf8(generated_manifest)
         .ok()
         .map(|text| crate::runner::mirror::mirror(&workspace, &work, key.as_deref(), text));
-    let version = runner_version(context);
+    let version = keyed.as_deref().map(super::directory::runner_version);
     // The project's own lock, which the runner starts from (#1912, #2142),
     // and rawr's, whose floors a runner that compiles rawr raises it to
     // (#2144).
@@ -514,13 +520,18 @@ fn compile<B>(
         #[cfg(feature = "rustc-driver")]
         crate::bindings::record_runner_scripts(&work, messages);
         // Cargo's JSON names the rawr crate's sources and the executable.
-        crate::deps::prune_rawr(&build, bytes);
+        // What another project's last build named is that project's.
+        let kept = crate::deps::project::named_elsewhere(&build, &work);
+        crate::deps::prune_rawr(&build, bytes, &kept);
         // Linked to the shared runtime, the copies of rawr that earlier
         // builds compiled in the project are stale.
         if linked {
-            crate::deps::prune_rawr_from(&build, &crate::runner::runtime::host_sources());
+            crate::deps::prune_rawr_from(&build, &crate::runner::runtime::host_sources(), &kept);
         }
         crate::deps::project::prune(&build, messages, &before, &work);
+        if let Directory::Env(env) = &directory {
+            crate::deps::generations::retire(env, &work);
+        }
         let destination = target.join("debug");
         let executable = runner_executable(messages).ok_or_else(|| {
             node::Error::Transform("the runner build named no runner executable".into())
@@ -706,7 +717,7 @@ struct Rewrites<'a, 'r> {
 /// The runner's sources as Cargo builds them: the generated files with the
 /// mirrored manifest, linked to the shared `runtime` when there is one, else
 /// with the `rawr` crate at the opt-level setting (T302), and with the
-/// runner at `version` when it has one ([`runner_version`]). The runner starts
+/// runner at `version` when it has one (`directory::runner_version`). The runner starts
 /// from the project's own lock when it has one (#1912, #2142). Each
 /// member's manifest and lock entry take the runner's dependencies and
 /// version from the runner's as rewritten (`bridge::generate::member`).
@@ -848,24 +859,6 @@ fn runner_lock(
     let filled = crate::bridge::generate::member::fill_lock(&mut document, without);
     (raised.is_some() || pruned.is_some() || versioned.is_some() || filled.is_some())
         .then(|| document.to_string())
-}
-
-/// The runner's version for the project of `context`: `0.0.0+<digest>` of
-/// what tells its Rawr directory apart from the others in its target
-/// directory ([`rawr_location::shared_path`]), and none for a workspace
-/// root's runner in its own. Cargo keys a package that roots its own
-/// workspace by its name and version alone, so without a version of its
-/// own a workspace member's runner (#1421), or a runner of any project
-/// that shares the target directory (#1984), would take another's build
-/// scripts and units as its own, and with them the runtime they link.
-fn runner_version(context: &crate::context::Context) -> Option<String> {
-    let shared = rawr_location::shared_path(context.rawr(), context.project())?;
-    let digest = Sha256::digest(shared.as_os_str().as_encoded_bytes());
-    let mut version = String::from("0.0.0+");
-    for byte in &digest[..8] {
-        version.push_str(&format!("{byte:02x}"));
-    }
-    Some(version)
 }
 
 /// The runner's manifest or lockfile `document`, as `path` names it, with

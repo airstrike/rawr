@@ -59,13 +59,21 @@ impl Exclusive {
         what: &str,
         project: &Path,
     ) -> io::Result<Self> {
-        take(
-            &file,
-            path,
-            Wording::Rawr(what),
-            Mode::Exclusive,
-            crate::progress::say,
-        )?;
+        Self::in_rawr_words(file, path, what, project, crate::progress::say)
+    }
+
+    /// Hold `file`, the lock at `path` on `what`, a directory of rawr's
+    /// own, for a build of `project`. A wait says, through `say` and in
+    /// rawr's own words, what it waits for, with the process that holds it
+    /// and the project it builds (D664).
+    pub(crate) fn in_rawr_words(
+        file: File,
+        path: &Path,
+        what: &str,
+        project: &Path,
+        say: impl FnOnce(&str),
+    ) -> io::Result<Self> {
+        take(&file, path, Wording::Rawr(what), Mode::Exclusive, say)?;
         Self::record(file, project)
     }
 

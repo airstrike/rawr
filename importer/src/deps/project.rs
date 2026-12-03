@@ -109,7 +109,7 @@ pub(crate) fn prune(
         return;
     };
     let records = shared.join(RECORDS);
-    let own = records.join(format!("{}.json", digest(work)));
+    let own = records.join(record_file(work));
     let mut made = BTreeSet::new();
     let mut protected = BTreeSet::new();
     for entry in fs::read_dir(&records).into_iter().flatten().flatten() {
@@ -428,6 +428,51 @@ fn remove(path: &Path) {
     } else {
         fs::remove_file(path)
     };
+}
+
+/// The units the live records of workspaces other than `work` name in
+/// `shared`: what another project's last build there used, which no prune
+/// of this one's removes, whichever rawr built it.
+pub(crate) fn named_elsewhere(shared: &Path, work: &Path) -> BTreeSet<String> {
+    let own = record_file(work);
+    live(shared)
+        .filter(|(file, _)| *file != own)
+        .flat_map(|(_, record)| record.named)
+        .collect()
+}
+
+/// Whether a live record in `shared` names any unit there.
+pub(super) fn named_any(shared: &Path) -> bool {
+    live(shared).next().is_some()
+}
+
+/// The records in `shared` of this format whose workspaces are still
+/// there, with their file names. A record of a gone workspace counts as
+/// absent.
+fn live(shared: &Path) -> impl Iterator<Item = (String, Record)> {
+    fs::read_dir(shared.join(RECORDS))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let record = fs::read(entry.path())
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Record>(&bytes).ok())
+                .filter(|record| {
+                    record.version == VERSION && record.workspace.join("Cargo.toml").is_file()
+                })?;
+            Some((entry.file_name().to_str()?.to_owned(), record))
+        })
+}
+
+/// The path of `work`'s record in the build directory `shared`.
+pub(super) fn record_path(shared: &Path, work: &Path) -> PathBuf {
+    shared.join(RECORDS).join(record_file(work))
+}
+
+/// The file name of the workspace `work`'s record.
+fn record_file(work: &Path) -> String {
+    format!("{}.json", digest(work))
 }
 
 /// The record name of the workspace `work`.
