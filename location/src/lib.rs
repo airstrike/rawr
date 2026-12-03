@@ -265,18 +265,24 @@ pub fn rawr_directory_in(target: &Path, project: &Path) -> PathBuf {
 /// another worktree of its repository (#2423).
 #[must_use]
 pub fn shared_path(rawr: &Path, project: &Path) -> Option<PathBuf> {
-    let member = member_path(project);
-    let keyed = Path::new(PROJECTS)
-        .join(project_key(&physical(&workspace_root(project))))
-        .join(
-            member
-                .as_deref()
-                .map_or_else(PathBuf::new, |member| Path::new(MEMBERS).join(member)),
-        );
+    let keyed = keyed_path(project);
     if rawr.ends_with(&keyed) {
         Some(keyed)
     } else {
-        member
+        member_path(project)
+    }
+}
+
+/// What tells `project` apart from every other project in a build
+/// directory they all share, as an env's is (D1153.3):
+/// `projects/<name>-<key>`, with `members/<path>` after it for a member,
+/// the path its Rawr directory has in a shared target directory.
+#[must_use]
+pub fn keyed_path(project: &Path) -> PathBuf {
+    let keyed = Path::new(PROJECTS).join(project_key(&physical(&workspace_root(project))));
+    match member_path(project) {
+        Some(member) => keyed.join(MEMBERS).join(member),
+        None => keyed,
     }
 }
 

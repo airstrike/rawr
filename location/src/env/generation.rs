@@ -35,10 +35,29 @@ impl Generation {
         }
     }
 
+    /// The generation a build directory's name `name` gives, when it is
+    /// one: `<profile>-<16 hex digits>`.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        let (profile, digest) = name.rsplit_once('-')?;
+        let digest_shaped =
+            digest.len() == 16 && digest.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let profile_shaped = !profile.is_empty() && !profile.starts_with('.');
+        (profile_shaped && digest_shaped).then(|| Self { name: name.into() })
+    }
+
     /// The generation's directory name.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.name
+    }
+
+    /// The Cargo profile its units are built with.
+    #[must_use]
+    pub fn profile(&self) -> &str {
+        self.name
+            .rsplit_once('-')
+            .map_or(&*self.name, |(profile, _)| profile)
     }
 }
 
@@ -55,6 +74,47 @@ impl BuildDir {
     #[must_use]
     pub fn as_path(&self) -> &Path {
         &self.0
+    }
+
+    /// The generation the directory holds.
+    #[must_use]
+    pub fn generation(&self) -> Option<Generation> {
+        Generation::parse(self.0.file_name()?.to_str()?)
+    }
+
+    /// Every build directory of the env that holds this one, this one
+    /// among them.
+    #[must_use]
+    pub fn siblings(&self) -> Vec<Self> {
+        self.0.parent().map_or_else(Vec::new, Self::in_directory)
+    }
+
+    /// Every build directory of the global env in the Rawr home `home`.
+    #[must_use]
+    pub fn all(home: &Path) -> Vec<Self> {
+        Self::in_directory(&super::locality::global_directory(home).join(BUILD))
+    }
+
+    /// The build directories in `directory`, an env's [`BUILD`], each named
+    /// by its generation.
+    fn in_directory(directory: &Path) -> Vec<Self> {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return Vec::new();
+        };
+        let mut directories: Vec<Self> = entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .and_then(Generation::parse)
+                    .is_some()
+            })
+            .map(|entry| Self(entry.path()))
+            .collect();
+        directories.sort_by(|left, right| left.0.cmp(&right.0));
+        directories
     }
 }
 
@@ -76,5 +136,27 @@ mod tests {
             directory.as_path().parent(),
             Some(Path::new("/home/envs/global/build"))
         );
+        assert_eq!(directory.generation(), Some(plain.clone()));
+        assert_eq!(plain.profile(), "dev");
+    }
+
+    /// A generation's name is its profile, which may hold dashes, and a
+    /// digest; any other directory in an env's build directory is none.
+    #[test]
+    fn a_generation_parses_from_its_name_alone() {
+        let custom = Generation::new("abc", &[], "release-lto");
+        assert_eq!(Generation::parse(custom.as_str()), Some(custom.clone()));
+        assert_eq!(custom.profile(), "release-lto");
+        let unnamed = [
+            ".retired-dev-0123456789abcdef",
+            "dev",
+            "dev-xyz",
+            "-0123456789abcdef",
+        ];
+        let parsed = unnamed
+            .into_iter()
+            .filter(|name| Generation::parse(name).is_some())
+            .count();
+        assert_eq!(parsed, 0, "none of them is `<profile>-<16 hex digits>`");
     }
 }
