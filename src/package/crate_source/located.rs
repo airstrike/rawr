@@ -842,16 +842,32 @@ impl Graph {
     }
 
     /// `cargo metadata` of the program whose manifest is `manifest`, read
-    /// offline.
+    /// offline for the platform its build targets. Unfiltered, Cargo needs
+    /// every platform's packages on disk, and a lock that names one no build
+    /// here downloaded (an Android-only crate on a Mac) fails the read.
     fn read(manifest: &Path) -> Option<Self> {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let output = Command::new(cargo)
+        let mut command = Command::new(cargo);
+        command
             .args(["metadata", "--format-version", "1", "--offline"])
             .arg("--manifest-path")
-            .arg(manifest)
-            .output()
-            .ok()?;
+            .arg(manifest);
+        if let Some(platform) = platform(manifest) {
+            command.arg("--filter-platform").arg(platform);
+        }
+        let output = command.output().ok()?;
         if !output.status.success() {
+            // A program whose crate graph can't be read keeps every crate
+            // use native, so say why rather than fail later in rustc.
+            let reason = String::from_utf8_lossy(&output.stderr);
+            let reason = reason
+                .lines()
+                .find(|line| line.starts_with("error"))
+                .unwrap_or("cargo metadata failed");
+            eprintln!(
+                "rawr: couldn't read the crate graph of {}: {reason}",
+                manifest.display()
+            );
             return None;
         }
         let json: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
@@ -1597,6 +1613,35 @@ fn package(package: &serde_json::Value) -> Option<Package> {
 /// dependencies, never through a build script or a proc macro, whose
 /// dependencies Cargo resolves for the host apart. `None` when Cargo
 /// can't say offline.
+/// The target triple the build of `manifest`'s project targets: Cargo's
+/// configured `build.target`, else the host `rustc` reports there.
+fn platform(manifest: &Path) -> Option<String> {
+    let project = manifest.parent()?;
+    let cargo_home = rawr_location::env::cargo_home();
+    let configured = std::env::var("CARGO_BUILD_TARGET").ok();
+    if let Some(target) = rawr_location::build_target(
+        project,
+        |name| {
+            (name == "CARGO_BUILD_TARGET")
+                .then_some(configured.as_deref())
+                .flatten()
+        },
+        Some(&cargo_home),
+    ) {
+        return Some(target);
+    }
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let output = Command::new(rustc)
+        .arg("-vV")
+        .current_dir(project)
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .map(str::to_owned)
+}
+
 fn built_features(manifest: &Path) -> Option<BTreeMap<String, Vec<String>>> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(cargo)
