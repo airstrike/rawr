@@ -504,6 +504,28 @@ fn executable_use_collection_requires_and_retains_exact_structural_adapters() {
 }
 
 #[test]
+fn a_missing_structural_row_names_its_operation() {
+    use host::structural::Kind;
+    let field: identity::Selector =
+        serde_json::from_str(r#"{"StructField":{"index":0,"name":"children"}}"#).unwrap();
+    let variant: identity::Selector =
+        serde_json::from_str(r#"{"EnumVariant":{"index":0,"name":"Leaf","form":"Unit"}}"#).unwrap();
+    for (kind, selector, said) in [
+        (Kind::LendMut, &field, "lending this field mutably (`&mut`)"),
+        (
+            Kind::Borrow { field: 0 },
+            &field,
+            "borrowing this field (`&`)",
+        ),
+        (Kind::Store, &field, "assigning to this field"),
+        (Kind::Match, &variant, "matching on this variant"),
+        (Kind::Constructor, &field, "constructing it"),
+    ] {
+        assert_eq!(super::structural_use(kind, selector), said);
+    }
+}
+
+#[test]
 fn executable_use_collection_waits_for_return_and_outer_call_inference() {
     let mut engine = Engine::new();
     engine.register_host_facade(call_facade()).unwrap();

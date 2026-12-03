@@ -84,7 +84,7 @@ impl<'a> Parser<'a> {
                             item: path.clone(),
                             reason: format!(
                                 "{} is not supported in Rawr yet",
-                                structural_use(operation.kind)
+                                structural_use(operation.kind, &selector)
                             )
                             .into(),
                             operation: span,

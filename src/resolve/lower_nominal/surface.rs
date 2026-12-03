@@ -873,21 +873,30 @@ pub(super) fn unnamed_signature_type(item: &str, operation: Span, ty: Option<&st
     }
 }
 
-/// What the program does with a crate's struct or enum, in Rust's words.
+/// What the program does with a crate's struct or enum, in Rust's words:
+/// the operation's kind, and whether it reaches a field or a variant, which
+/// the selector tells for the kinds both share.
 #[cfg(feature = "rust-import")]
-pub(super) const fn structural_use(kind: crate::host::structural::Kind) -> &'static str {
+pub(super) const fn structural_use(
+    kind: crate::host::structural::Kind,
+    selector: &rawr_import::surface::identity::Selector,
+) -> &'static str {
     use crate::host::structural::Kind;
+    use rawr_import::surface::identity::Selector;
+    let field = matches!(selector, Selector::StructField(_));
     match kind {
         Kind::Constructor => "constructing it",
-        Kind::Field { .. } => "reading this field",
+        Kind::Field { copy: true } => "reading this field",
+        Kind::Field { copy: false } => "moving this field out",
         Kind::Variant => "constructing this variant",
-        Kind::Match
-        | Kind::Test
-        | Kind::Take
-        | Kind::Lend
-        | Kind::LendMut
-        | Kind::Read { .. }
-        | Kind::Borrow { .. } => "matching on this variant",
+        Kind::Match | Kind::Test => "matching on this variant",
+        Kind::Take => "moving this variant's fields out in a pattern",
+        Kind::Lend => "borrowing this variant's fields in a pattern",
+        Kind::LendMut if field => "lending this field mutably (`&mut`)",
+        Kind::LendMut => "borrowing this variant's fields mutably in a pattern",
+        Kind::Read { .. } => "copying this variant's field in a pattern",
+        Kind::Borrow { .. } if field => "borrowing this field (`&`)",
+        Kind::Borrow { .. } => "borrowing this variant's field in a pattern",
         Kind::Store => "assigning to this field",
     }
 }
