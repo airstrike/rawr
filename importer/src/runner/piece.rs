@@ -74,6 +74,11 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
+    /// The piece defines a symbol of another crate than its own, as one
+    /// the floor holds would be, which the loader could bind in place of
+    /// the floor's (D1155.2).
+    #[error("the piece defines `{0}`, which is not its own")]
+    Foreign(Box<str>),
     /// rustc didn't build the piece.
     #[error("the piece didn't build: {0}")]
     Build(Box<str>),
@@ -183,6 +188,9 @@ pub(crate) fn grow(
             .find(|line| line.starts_with("error"))
             .unwrap_or("rustc failed");
         return Err(Error::Build(first.into()));
+    }
+    if let Some(symbol) = foreign_symbol(&building, &crate_name) {
+        return Err(Error::Foreign(symbol.into()));
     }
     fs::rename(&building, &library).map_err(|source| Error::Io {
         operation: "name the piece",
@@ -436,6 +444,28 @@ impl Changed {
         }
         Ok(externs.into_iter().collect())
     }
+}
+
+/// A symbol the library at `library`, the piece `crate_name`, defines and
+/// exports that is not its own: neither its registration nor of its crate,
+/// as every monomorphization it makes is named with it. Read with `nm`;
+/// where `nm` isn't there, none is found.
+fn foreign_symbol(library: &Path, crate_name: &str) -> Option<String> {
+    let output = Command::new("nm")
+        .args(["-g", "-U", "-j"])
+        .arg(library)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .find(|symbol| {
+            !symbol.is_empty()
+                && !symbol.contains(crate_name)
+                && symbol.trim_start_matches('_') != "rawr_piece_register"
+        })
+        .map(str::to_owned)
 }
 
 /// The root and file of an adapter module's path, as
