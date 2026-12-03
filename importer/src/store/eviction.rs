@@ -430,10 +430,14 @@ fn recover_unrooted(store: &Path, budget: &mut recovery::Budget) -> Result<bool,
 /// holds the build outputs it relocated or the executable it built (#577).
 /// A retired runner takes its generation with it (`generation`), so the
 /// other kinds are kept as long as a kept runner's generation is (#1358).
+/// Each kind keeps its newest alone: a resolution holds its relocated
+/// check outputs and extraction tables, about 700 MB for iced, and each
+/// demand round of a cold start publishes one, so keeping four held about
+/// 3 GB in the project before its first bind; a runner holds its floor.
 pub(super) const KEPT: [(Kind, usize); 3] = [
-    (Kind::Resolution, 4),
-    (Kind::Runner, 4),
-    (Kind::NativeProduct, 4),
+    (Kind::Resolution, 1),
+    (Kind::Runner, 1),
+    (Kind::NativeProduct, 1),
 ];
 
 /// The executed kinds with none kept unrooted: what [`retire_superseded`]

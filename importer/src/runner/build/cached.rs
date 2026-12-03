@@ -528,7 +528,11 @@ fn compile<B>(
         if linked {
             crate::deps::prune_rawr_from(&build, &crate::runner::runtime::host_sources(), &kept);
         }
-        crate::deps::project::prune(&build, messages, &before, &work);
+        let holder = match &directory {
+            Directory::Env(_) => crate::deps::project::Holder::Env,
+            Directory::Project(_) => crate::deps::project::Holder::Project,
+        };
+        crate::deps::project::prune(&build, messages, &before, &work, holder);
         if let Directory::Env(env) = &directory {
             crate::deps::generations::retire(env, &work);
         }

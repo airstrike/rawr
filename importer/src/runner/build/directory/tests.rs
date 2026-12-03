@@ -110,7 +110,16 @@ fn build(directory: &Directory, context: &crate::context::Context, call: &str) -
         String::from_utf8_lossy(&output.stderr)
     );
     let messages = crate::cargo::messages::Messages::parse(&output.stdout);
-    crate::deps::project::prune(&build, &messages, &before, &runner);
+    crate::deps::project::prune(
+        &build,
+        &messages,
+        &before,
+        &runner,
+        match directory {
+            Directory::Env(_) => crate::deps::project::Holder::Env,
+            Directory::Project(_) => crate::deps::project::Holder::Project,
+        },
+    );
     if let Directory::Env(env) = directory {
         crate::deps::generations::retire(env, &runner);
     }

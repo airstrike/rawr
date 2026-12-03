@@ -272,8 +272,20 @@ const CANDIDATES: usize = 4;
 /// One addition to a root's facade.
 #[derive(Clone, Deserialize, Serialize)]
 enum Op {
-    Item(Item),
-    Type(TypeDefinition),
+    Item(
+        #[serde(
+            serialize_with = "super::bodies::serialize_item",
+            deserialize_with = "super::bodies::deserialize_item"
+        )]
+        Item,
+    ),
+    Type(
+        #[serde(
+            serialize_with = "super::bodies::serialize_type",
+            deserialize_with = "super::bodies::deserialize_type"
+        )]
+        TypeDefinition,
+    ),
     /// A trait or module Rawr code names, by its path.
     Trait(Box<str>),
     /// A builtin's alias: its path and the builtin's Rust name.

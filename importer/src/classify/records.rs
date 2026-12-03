@@ -9,7 +9,8 @@
 //! another project has the same key there, so its entry is the same
 //! whichever crates select or reach it (#2223). A path that names no
 //! definition is its root's: the crate its root alias selects keeps it
-//! (#2233). An entry is in a directory of the classification's version, or
+//! (#2233). So is a path from a root the project keeps, as its own crate:
+//! a shared crate's entry never grows by one project's paths. An entry is in a directory of the classification's version, or
 //! of the facade plan's. A crate shared per machine (D608.4), and one a
 //! registry, a git commit or the toolchain gives that a project sharing
 //! any reaches, keeps its entry in rawr's home beside the shared tables;
@@ -46,20 +47,24 @@ use super::items::Items;
 use super::wanted::{self, Wanted};
 use super::{api, Policy};
 use crate::extract::engine::home;
+use crate::surface::facade::bodies::{self, Bodies};
 use crate::surface::facade::contribution::{Contributions, Owner};
 
 /// The format of a records entry's file: bump it when what a record holds
 /// changes. 2: an entry is a stack of layers (#2224). 3: a record keeps
 /// its item's canonical bytes (#2221). 4: a Cargo crate's entry is keyed
-/// by the project's rustflags and profile flags too (D1153.7).
-const RECORDS_SCHEMA: u32 = 4;
+/// by the project's rustflags and profile flags too (D1153.7). 5: a path
+/// from a root the project keeps is kept in the root's entry, never in a
+/// shared crate's (`Owners::export`).
+const RECORDS_SCHEMA: u32 = 5;
 /// The format of a facade entry's file: bump it when what a contribution
 /// or a header unit holds changes. 2: the entry keeps its plan's header
 /// units (#2222). 3: an entry is a stack of layers (#2224), and a
 /// contribution of a path naming no definition keeps the path (#2233).
 /// 4: a contribution is kept by the digest of its outcome's canonical bytes
-/// and its plans' (#2221).
-const FACADE_SCHEMA: u32 = 4;
+/// and its plans' (#2221). 5: a layer writes each item and type body once,
+/// and its paths name their bodies' places (`facade::bodies`).
+const FACADE_SCHEMA: u32 = 5;
 /// The project's own entry, under its classified directory.
 const PROJECT: &str = "project";
 
@@ -117,13 +122,17 @@ enum Kind {
     Facade,
 }
 
-/// An entry's layer: the compiler units its contents name once, and the
-/// contents, naming each unit by its place. A layer is written with its
-/// contents' text and read from its file as it is parsed ([`Reading`]).
+/// An entry's layer: the compiler units its contents name once, the item
+/// and type bodies a facade layer's contributions name once, and the
+/// contents, naming each unit and body by its place. A layer is written
+/// with its contents' text and read from its file as it is parsed
+/// ([`Reading`]).
 #[derive(Serialize)]
 struct Stored<C> {
     schema: u32,
     units: Box<[Arc<api::identity::Unit>]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bodies: Option<Box<serde_json::value::RawValue>>,
     contents: C,
 }
 
@@ -188,7 +197,8 @@ impl<'de, T: Layer> DeserializeSeed<'de> for Contents<'_, T> {
 }
 
 /// A layer as [`Stored`] writes it, read as it is parsed: its schema, its
-/// units, then its contents, each unit read as its place in the units. No
+/// units, its bodies, then its contents, each unit and body read as its
+/// place in the units or the bodies. No
 /// copy of the file is held, so a read that skips most of a large layer
 /// holds only what it keeps. `None` for a layer of another schema.
 struct Reading<'w, T> {
@@ -213,9 +223,11 @@ impl<'de, T: Layer> de::Visitor<'de> for Reading<'_, T> {
 
     fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Option<T>, A::Error> {
         // The layer's fields are written in this order: a schema, the
-        // units, then the contents that name them.
+        // units, the bodies the contents name, then the contents that name
+        // them. The bodies name units too.
         let mut current = false;
         let mut units = None;
+        let mut bodies = None;
         let mut contents = Some(self.contents);
         let mut read = None;
         while let Some(field) = map.next_key::<Box<str>>()? {
@@ -224,11 +236,20 @@ impl<'de, T: Layer> de::Visitor<'de> for Reading<'_, T> {
                 "units" if current => {
                     units = Some(map.next_value::<Box<[Arc<api::identity::Unit>]>>()?);
                 }
+                "bodies" if current => {
+                    let Some(units) = units.clone() else {
+                        return Err(de::Error::missing_field("units"));
+                    };
+                    bodies = Some(api::units::read(units, || map.next_value::<Bodies>())?);
+                }
                 "contents" if current => {
                     let (Some(units), Some(contents)) = (units.take(), contents.take()) else {
                         return Err(de::Error::missing_field("units"));
                     };
-                    read = Some(api::units::read(units, || map.next_value_seed(contents))?);
+                    let bodies = bodies.take().unwrap_or_default();
+                    read = Some(api::units::read(units, || {
+                        bodies::read(bodies, || map.next_value_seed(contents))
+                    })?);
                 }
                 _ => {
                     map.next_value::<de::IgnoredAny>()?;
@@ -275,6 +296,13 @@ enum Entry {
     Crate { key: Box<str>, shared: bool },
     /// What no crate keeps, in the project's Rawr directory.
     Project,
+}
+
+impl Entry {
+    /// Whether rawr's home keeps the entry, for every project.
+    const fn shared(&self) -> bool {
+        matches!(self, Self::Crate { shared: true, .. })
+    }
 }
 
 /// The directories of this rawr's classification and facade versions under
@@ -754,12 +782,20 @@ impl<'g> Owners<'g> {
     }
 
     /// The entry that keeps a path from the root `alias` naming `target`:
-    /// its definition's, or its root's when it names none.
+    /// its root's when the project keeps the root, as its own crates and
+    /// path crates are, else its definition's, or its root's when it names
+    /// none. A shared crate's entry so keeps only the paths to its items
+    /// from shared crates, never one project's: those grew core's entry by
+    /// every project's paths to its items, read again by none of the others.
     fn export(&self, alias: &str, target: Option<&crate::surface::identity::Definition>) -> Entry {
+        let root = self.root(alias);
+        if !root.shared() {
+            return root;
+        }
         target
             .and_then(|target| self.surface.get(target))
             .cloned()
-            .unwrap_or_else(|| self.root(alias))
+            .unwrap_or(root)
     }
 
     /// The entry that keeps a contribution belonging to `owner`.
@@ -832,12 +868,22 @@ fn read_layer<T: Layer>(path: &Path, kind: Kind, wanted: Option<&Wanted>) -> Opt
 /// `contents` as a layer of `kind`.
 fn encode<T: Serialize>(kind: Kind, contents: &T) -> io::Result<Vec<u8>> {
     // The text serde_json writes is JSON: it is kept as written, never
-    // parsed again.
-    let (encoded, units) = api::units::write(|| serde_json::value::to_raw_value(contents));
-    let contents = encoded?;
+    // parsed again. The bodies are written inside the units' table, as
+    // their units take places there too.
+    let (encoded, units) = api::units::write(|| {
+        let (contents, bodies) = bodies::write(|| serde_json::value::to_raw_value(contents));
+        let bodies = if bodies.is_empty() {
+            None
+        } else {
+            Some(serde_json::value::to_raw_value(&bodies)?)
+        };
+        Ok::<_, serde_json::Error>((contents?, bodies))
+    });
+    let (contents, bodies) = encoded?;
     Ok(serde_json::to_vec(&Stored {
         schema: kind.schema(),
         units,
+        bodies,
         contents,
     })?)
 }
@@ -879,7 +925,7 @@ fn publish<T: Layer>(directory: &Path, key: &str, kind: Kind, part: &T) -> io::R
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
     use std::os::unix::fs::MetadataExt as _;
     use std::path::PathBuf;
 
@@ -934,6 +980,28 @@ mod tests {
             assert_eq!(contributions.fresh(), graph.exports().len());
             super::publish(&directory, &key, Kind::Facade, &contributions)
                 .expect("the facade entry publishes");
+            // Each item's body is written once, in the layer's bodies, and
+            // its paths name its place there.
+            let layer = std::fs::read(directory.join(&key).join(Kind::Facade.layer(0)))
+                .expect("the facade layer is written");
+            let layer: serde_json::Value =
+                serde_json::from_slice(&layer).expect("the facade layer is JSON");
+            let ops = layer["contents"]["by_digest"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|kept| kept[1]["contribution"]["ops"].as_array())
+                .flatten()
+                .filter_map(|op| op.get("Item").or_else(|| op.get("Type")))
+                .collect::<Vec<_>>();
+            assert!(
+                ops.iter().all(|op| op["body"].is_u64()),
+                "no body is written beside a path"
+            );
+            assert!(
+                index > 0 || !ops.is_empty(),
+                "the iced fixture's contributions hold items"
+            );
             let read: super::Contributions = super::read(&directory, &key, Kind::Facade, &wanted)
                 .expect("the facade entry reads back");
             let (again, kept) =
@@ -1104,6 +1172,54 @@ mod tests {
         ));
     }
 
+    /// A path from a root the project keeps is kept in the root's entry,
+    /// though the item it names is a shared crate's: no shared entry grows
+    /// by one project's paths. A path from a shared crate's root is kept
+    /// in the entry of the item's crate, and one naming no item in its
+    /// root's.
+    #[test]
+    fn a_projects_own_paths_are_kept_in_its_own_entry() {
+        use crate::api::identity::{Authority, Compilation, Definition, Namespace, Package, Unit};
+        let source = "registry+https://github.com/rust-lang/crates.io-index";
+        let unit = Unit::new(
+            Authority::Cargo(Package::new(
+                format!("{source}#iced_core@1.0.0").into(),
+                "iced_core".into(),
+                "1.0.0".into(),
+                source.into(),
+            )),
+            "/iced_core/src/lib.rs".into(),
+            "lib".into(),
+            "iced_core".into(),
+            Compilation::Target,
+            Box::default(),
+            "0123456789abcdef".into(),
+        );
+        let sources = super::Sources::new(
+            Vec::new(),
+            Box::default(),
+            Some(std::path::Path::new("/project/target/rawr")),
+            Some(std::path::Path::new("/home/rawr/bindings")),
+            super::super::Flags::default(),
+        );
+        let shared = sources.unit_entry(&unit);
+        assert!(shared.shared(), "a registry crate's entry is shared");
+        let item = crate::surface::identity::Definition::of(&Definition::new(
+            unit,
+            "1".into(),
+            Namespace::Type,
+        ));
+        let owners = super::Owners {
+            units: HashMap::new(),
+            surface: BTreeMap::from([(item, shared.clone())]),
+            roots: BTreeMap::from([("program", super::Entry::Project), ("iced", shared.clone())]),
+            sources: &sources,
+        };
+        assert_eq!(owners.export("program", Some(&item)), super::Entry::Project);
+        assert_eq!(owners.export("iced", Some(&item)), shared);
+        assert_eq!(owners.export("iced", None), shared);
+    }
+
     /// A Cargo crate's entry is keyed by the flags its project compiles
     /// with, which its compiler unit doesn't name: another project's `--cfg`
     /// rustflags or profile flags read another entry, and so does a crate
@@ -1272,6 +1388,7 @@ mod tests {
         let stale = serde_json::to_vec(&super::Stored {
             schema: Kind::Records.schema() + 1,
             units: Box::default(),
+            bodies: None,
             contents: named(&[("a", "stale"), ("b", "stale")]),
         })
         .unwrap();

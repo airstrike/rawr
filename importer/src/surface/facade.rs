@@ -5,6 +5,9 @@ use sha2::{Digest as _, Sha256};
 
 use crate::classify::representability::{self, Representability};
 
+// Only a classification writes or reads a kept facade layer.
+#[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
+pub(crate) mod bodies;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod cached;
 pub(crate) mod contribution;
