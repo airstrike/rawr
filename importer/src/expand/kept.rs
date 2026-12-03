@@ -72,23 +72,21 @@ pub fn prune(project: &Path, named: &mut Named) -> io::Result<()> {
     Ok(())
 }
 
-/// The path and identity (`Basis::identity`) of the basis the kept
-/// sources of the project at `project` are current against, when it keeps
-/// one. A kept expansion is its call's or item's text expanded against the
-/// artifact of its macro's crate the basis names, so the program's
-/// snapshot holds the basis beside the sources that hold the calls
-/// (#2156): a build of the macro's crate that changes an expansion keys
-/// the next check apart from a check of the old one. A build that only
-/// moves the artifacts changes neither.
+/// The path and bytes of the file that keeps the identity
+/// (`Basis::identity`) of the basis the kept sources of the project at
+/// `project` are current against, when it keeps one: the snapshot reads
+/// that file back from disk as it reads any other. A kept expansion is
+/// its call's or item's text expanded against the artifact of its macro's
+/// crate the basis names, so the program's snapshot holds the basis's
+/// identity beside the sources that hold the calls (#2156): a build of the
+/// macro's crate that changes an expansion keys the next check apart from
+/// a check of the old one. A build that only moves the artifacts changes
+/// neither.
 #[must_use]
 pub fn basis(project: &Path) -> Option<(PathBuf, Vec<u8>)> {
-    let path = super::directory(project).join(super::BASIS);
+    let path = super::directory(project).join(super::IDENTITY);
     let bytes = fs::read(&path).ok()?;
-    let identity = match serde_json::from_slice::<super::Basis>(&bytes) {
-        Ok(basis) => basis.identity().into_bytes(),
-        Err(_) => bytes,
-    };
-    Some((path, identity))
+    Some((path, bytes))
 }
 
 /// What [`retire`] retired.

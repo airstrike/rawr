@@ -247,6 +247,12 @@ fn hex(bytes: &[u8]) -> String {
 /// expansion ran against.
 const BASIS: &str = "basis.json";
 
+/// Where it keeps that basis's identity (`Basis::identity`), which the
+/// program's snapshot holds in place of the basis: a resolution that only
+/// moves the artifacts rewrites the basis and leaves its identity as it
+/// was.
+const IDENTITY: &str = "basis.identity";
+
 impl Basis {
     /// The digest of the artifact of the crate the macro at `path`
     /// (`serde::Serialize`) comes from, when this basis names it.
@@ -342,7 +348,15 @@ impl Basis {
         let bytes = serde_json::to_vec(self).map_err(std::io::Error::other)?;
         let staged = directory.join(format!(".{BASIS}.{}", std::process::id()));
         std::fs::write(&staged, bytes)?;
-        std::fs::rename(&staged, directory.join(BASIS))
+        std::fs::rename(&staged, directory.join(BASIS))?;
+        let identity = self.identity();
+        let path = directory.join(IDENTITY);
+        if std::fs::read_to_string(&path).is_ok_and(|kept| kept == identity) {
+            return Ok(());
+        }
+        let staged = directory.join(format!(".{IDENTITY}.{}", std::process::id()));
+        std::fs::write(&staged, identity)?;
+        std::fs::rename(&staged, path)
     }
 }
 
