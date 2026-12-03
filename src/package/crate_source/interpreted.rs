@@ -249,7 +249,8 @@ pub(crate) fn outside(
 
 /// The instance a round's check refused at the crate item `path`, in
 /// `namespace`, at the types the refusal names and its `span` in
-/// `source`, when the item runs from source (D1120.2). The refusal is the
+/// `source`, when the item runs from source (D1120.2). `why` is the
+/// refusal's reason, which the verbose log prints. The refusal is the
 /// runner's, never the program's: a native signature the check refuses,
 /// as a slice of `impl Trait`, or a native instance the runner can't hold
 /// exactly. The next round runs it from source, as a use the runner
@@ -259,6 +260,7 @@ pub(crate) fn refused(
     store: impl FnOnce() -> Option<PathBuf>,
     path: &str,
     namespace: Namespace,
+    why: &str,
     types: Box<[Type]>,
     source: crate::program::source::Id,
     span: Span,
@@ -270,12 +272,12 @@ pub(crate) fn refused(
         .filter(|item| item.from_source);
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
         eprintln!(
-            "rawr: refused crate item {} at {types:?}: {}",
+            "rawr: refused crate item {} at {types:?}, which runs {}: {why}",
             path.join("::"),
             if item.is_some() {
-                "from source"
+                "from source next round"
             } else {
-                "native"
+                "native, so the refusal stands"
             }
         );
     }

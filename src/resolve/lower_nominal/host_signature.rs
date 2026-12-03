@@ -375,13 +375,18 @@ impl<'a> Parser<'a> {
         // at: `.theme(App::theme)` takes the form of iced's `impl
         // ThemeFn<State, Theme>` read as `Fn(&State)`, and
         // `.theme(Theme::Dark)` the one that keeps the bound
-        // (`callable::Item::values`).
+        // (`callable::Item::values`). The forms that read the most of the
+        // call's callables as callables are kept, so a parameter no form
+        // reads as one leaves the choice to the others: iced's
+        // `application(boot, update, view)` keeps `view`'s `ViewFn` as a
+        // bound in both forms and reads `update` as `Fn` in one.
         let callable_forms;
         let items = if items.len() > 1 && !facade {
-            callable_forms = items
-                .iter()
-                .filter(|item| {
-                    !arguments.iter().enumerate().any(|(index, argument)| {
+            let unread = |item: &crate::host::item::Definition| {
+                arguments
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, argument)| {
                         matches!(
                             self.inference.resolve(&argument.ty),
                             Ty::Callable { .. }
@@ -391,19 +396,20 @@ impl<'a> Parser<'a> {
                         ) && matches!(
                             item.signature()
                                 .parameters()
-                                .get(index)
+                                .get(*index)
                                 .map(crate::host::type_ref::Type::shape),
                             Some(crate::host::type_ref::Shape::Parameter(_))
                         )
                     })
-                })
+                    .count()
+            };
+            let fewest = items.iter().map(unread).min().unwrap_or_default();
+            callable_forms = items
+                .iter()
+                .filter(|item| unread(item) == fewest)
                 .cloned()
                 .collect::<Vec<_>>();
-            if callable_forms.is_empty() {
-                items
-            } else {
-                &callable_forms[..]
-            }
+            &callable_forms[..]
         } else {
             items
         };

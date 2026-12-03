@@ -430,23 +430,24 @@ impl crate::Engine {
                     }
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                if let Some(grew) = unincluded_miss(&crate_unincluded, &failure.error)
-                    .or_else(|| {
-                        failed_natives(
-                            &crate_natives,
-                            &sources,
-                            failure.primary.index(),
-                            &failure.error,
-                        )
-                    })
-                    .and_then(|failed| {
-                        let cause = crate_source_records.cause(
-                            &sources,
-                            failure.primary.index(),
-                            failure.error.primary_span(),
-                        )?;
-                        grown(&project, &crate_source_records, &cause, &failed)
-                    })
+                if !at_resident_type(&failure.error)
+                    && let Some(grew) = unincluded_miss(&crate_unincluded, &failure.error)
+                        .or_else(|| {
+                            failed_natives(
+                                &crate_natives,
+                                &sources,
+                                failure.primary.index(),
+                                &failure.error,
+                            )
+                        })
+                        .and_then(|failed| {
+                            let cause = crate_source_records.cause(
+                                &sources,
+                                failure.primary.index(),
+                                failure.error.primary_span(),
+                            )?;
+                            grown(&project, &crate_source_records, &cause, &failed)
+                        })
                 {
                     return Err(grew);
                 }
@@ -665,18 +666,24 @@ impl crate::Engine {
                         {
                             return Err(proving(grew));
                         }
-                        if let Some(grew) = unincluded_miss(&crate_unincluded, resolution)
-                            .or_else(|| {
-                                failed_natives(&crate_natives, &sources, source.index(), resolution)
-                            })
-                            .and_then(|failed| {
-                                let cause = crate_source_records.cause(
-                                    &sources,
-                                    source.index(),
-                                    resolution.primary_span(),
-                                )?;
-                                grown(&project, &crate_source_records, &cause, &failed)
-                            })
+                        if !at_resident_type(resolution)
+                            && let Some(grew) = unincluded_miss(&crate_unincluded, resolution)
+                                .or_else(|| {
+                                    failed_natives(
+                                        &crate_natives,
+                                        &sources,
+                                        source.index(),
+                                        resolution,
+                                    )
+                                })
+                                .and_then(|failed| {
+                                    let cause = crate_source_records.cause(
+                                        &sources,
+                                        source.index(),
+                                        resolution.primary_span(),
+                                    )?;
+                                    grown(&project, &crate_source_records, &cause, &failed)
+                                })
                         {
                             return Err(proving(grew));
                         }
@@ -1233,12 +1240,7 @@ impl Rounds {
         ) {
             return None;
         }
-        // A body that builds a native struct it can't write a literal of,
-        // as `text()` builds the resident `Text`, can't run from source:
-        // the type is resident (D1152.5), so the instance is the build's
-        // miss, and its native callees never run from source for it, which
-        // would open a resident type's module, as `Element::new`'s.
-        if matches!(error, crate::resolve::Error::InvalidConstruction { .. }) {
+        if at_resident_type(error) {
             return None;
         }
         let failed = unincluded_miss(&self.unincluded, error)
@@ -1384,6 +1386,19 @@ fn unincluded_miss(
 ) -> Option<Vec<(Box<[ImmutableString]>, String)>> {
     let (path, _) = diagnostic_path(error)?;
     unincluded.of(&path).map(|found| vec![found])
+}
+
+/// Whether `error`, a from-source body's failure, is at a resident type:
+/// a body that builds a native struct it can't write a literal of, as
+/// `text()` builds the resident `Text` and `application` builds
+/// `Application`. Such a body can't run from source. The type is resident
+/// (D1152.5), so the failure is reported at that operation, and the body's
+/// native callees never run from source for it, which would open a
+/// resident type's module, as `Element::new`'s or `iced_winit`'s. A start
+/// and a save stop here alike.
+#[cfg(not(target_arch = "wasm32"))]
+fn at_resident_type(error: &crate::resolve::Error) -> bool {
+    matches!(error, crate::resolve::Error::InvalidConstruction { .. })
 }
 
 /// The native callees of the from-source body `error` failed in, at
@@ -1712,51 +1727,63 @@ fn refused_instances(
         let path = format!("{owner}::{member}");
         named.extend(paths.outcomes(&path).map(|outcome| (path.clone(), outcome)));
     }
+    // Each item carries why the check refused it, for the verbose log:
+    // its classification's refusal, or the check's own error.
+    let failure = format!("{error:?}");
+    let failure = failure
+        .get(..failure.floor_char_boundary(600))
+        .unwrap_or(&failure);
     let mut items = named
         .into_iter()
-        .filter(|(_, outcome)| refusal(*outcome, paths).is_some())
-        .map(|(path, outcome)| match outcome.representability() {
-            Representability::Struct(_) | Representability::Enum(_) => (path, Namespace::Type),
-            // A trait is in the type namespace, as `canvas::Program` of a
-            // program's impl is.
-            Representability::Rejected(reason)
-                if matches!(
-                    reason.kind(),
-                    representability::reject::Kind::Trait | representability::reject::Kind::Union
-                ) =>
-            {
-                (path, Namespace::Type)
-            }
-            _ => (path, Namespace::Value),
+        .filter_map(|(path, outcome)| {
+            let why = refusal(outcome, paths)?;
+            let namespace = match outcome.representability() {
+                Representability::Struct(_) | Representability::Enum(_) => Namespace::Type,
+                // A trait is in the type namespace, as `canvas::Program` of
+                // a program's impl is.
+                Representability::Rejected(reason)
+                    if matches!(
+                        reason.kind(),
+                        representability::reject::Kind::Trait
+                            | representability::reject::Kind::Union
+                    ) =>
+                {
+                    Namespace::Type
+                }
+                _ => Namespace::Value,
+            };
+            Some((path, namespace, format!("{why}, at {failure}")))
         })
         .collect::<Vec<_>>();
     // A use whose type argument Rust can't take fails at its own types
     // (D1137.1), as a trait's provided method called at a program type
     // whose signature projects its `Self` (D1138.5).
     if let Some(path) = crate::resolve::lower_nominal::keyless_item(error) {
-        items.push((path, Namespace::Value));
+        items.push((path, Namespace::Value, failure.to_owned()));
     }
     // A native instance of a crate generic type the runner can't hold.
     // The calls that made its value run from source with it.
     if let crate::resolve::Error::UnsupportedNominalSyntax { construct, .. } = error
         && let Some(path) = construct.instance()
     {
-        items.push((path.to_owned(), Namespace::Type));
-        items.extend(
-            construct
-                .producers()
-                .iter()
-                .map(|producer| (producer.to_string(), Namespace::Value)),
-        );
+        items.push((path.to_owned(), Namespace::Type, failure.to_owned()));
+        items.extend(construct.producers().iter().map(|producer| {
+            (
+                producer.to_string(),
+                Namespace::Value,
+                format!("it makes `{path}`'s value, at {failure}"),
+            )
+        }));
     }
     items
         .into_iter()
-        .filter_map(|(path, namespace)| {
+        .filter_map(|(path, namespace, why)| {
             super::crate_source::interpreted::refused(
                 program,
                 || store.and_then(|find| find()),
                 &path,
                 namespace,
+                &why,
                 Box::default(),
                 source,
                 error.primary_span(),
