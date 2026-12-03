@@ -21917,6 +21917,22 @@ fn render_take_input(
         )
         .map_err(request::unwritable);
     }
+    // `Box<dyn Fn(A..) -> B + Send + Sync>` where the call's form has no
+    // `Call` for its callable parameter, as iced's `application(boot: impl
+    // BootFn<State, Message>, ..)` takes the program's `State::default`:
+    // the box native code made, or a closure calling the program's
+    // callable, boxed.
+    if let Some((inputs, returned)) = bare_callable(&lent)
+        && let Some(rust) = concrete_type(&lent)
+    {
+        let value = format!("argument_{local}_value");
+        let made = render_boxed_closure(inputs, returned, &rust, &value)?;
+        return writeln!(
+            output,
+            "    let {value} = (**arguments.values.get_mut({index}).ok_or(Error::MissingArgument)?).take().flatten();\n    let argument_{local}: {rust} = {made}?;"
+        )
+        .map_err(request::unwritable);
+    }
     // `&[Option<&dyn Value>]`, as tracing-core's `value_set_all` takes:
     // the objects native code makes of the program's values, each held for
     // as long as the slice lends it (#1591).
@@ -25394,10 +25410,42 @@ fn dyn_callable_type(ty: &convert::Type) -> Option<String> {
 /// code gave, moved out of its slot, or a closure calling the program's
 /// callable `value` holds, boxed.
 fn render_dyn_callable(ty: &convert::Type, value: &str) -> Result<String, request::Error> {
-    use crate::classify::representability::{callable, signature};
     let unwritten = || request::drift("a boxed closure's type");
     let (inputs, output) = dyn_callable(ty).ok_or_else(unwritten)?;
     let rust = dyn_callable_type(ty).ok_or_else(unwritten)?;
+    render_boxed_closure(inputs, output, &rust, value)
+}
+
+/// The inputs and output of `ty` when it is the boxed closure type a use
+/// fills a call's callable parameter with where the call's form has no
+/// `Call` for it, as iced's `application(boot: impl BootFn<State,
+/// Message>, ..)` bounds `boot` by a trait the classifier keeps.
+fn bare_callable(ty: &convert::Type) -> Option<(&[convert::Type], &convert::Type)> {
+    let convert::Type::Nominal {
+        definition,
+        arguments,
+    } = ty
+    else {
+        return None;
+    };
+    if *definition != crate::surface::identity::Definition::callable() {
+        return None;
+    }
+    let (output, inputs) = arguments.split_last()?;
+    Some((inputs, output))
+}
+
+/// A generated `Result<rust, Error>` expression of the boxed closure type
+/// `rust`, of `inputs` and `output`, from the `Dynamic` named `value`: the
+/// box native code gave, moved out of its slot, or a closure calling the
+/// program's callable `value` holds, boxed.
+fn render_boxed_closure(
+    inputs: &[convert::Type],
+    output: &convert::Type,
+    rust: &str,
+    value: &str,
+) -> Result<String, request::Error> {
+    use crate::classify::representability::{callable, signature};
     let call = callable::Call::new(0, inputs.into(), output.clone());
     let signature = signature::Signature::new(Box::default(), inputs.into(), output.clone());
     let closure = render_callable_closure(
@@ -31873,6 +31921,50 @@ mod tests {
             take.contains("*input_0 = (|| ") && take.contains("std::mem::take(&mut values[0])"),
             "{take}"
         );
+    }
+
+    /// A parameter whose form has no `Call`, which a use fills with the
+    /// boxed closure type, as iced's `application` takes `boot: impl
+    /// BootFn<State, Message>`: the program's callable is boxed in a
+    /// closure, or the box native code made is taken, never only the box.
+    #[test]
+    fn a_boxed_closure_type_with_no_call_takes_the_programs_callable() {
+        use crate::surface::identity::Definition;
+        let signature = Signature::new(
+            Box::from([Parameter::new(0, "B".into(), Kind::Type)]),
+            Box::from([Type::Parameter(0)]),
+            Type::Unit,
+        );
+        let value = Type::Nominal {
+            definition: Definition::value(),
+            arguments: Box::default(),
+        };
+        let boot = Type::Nominal {
+            definition: Definition::callable(),
+            arguments: Box::from([value]),
+        };
+        let mut take = Vec::new();
+        super::render_take_input(
+            0,
+            0,
+            &Type::Parameter(0),
+            &signature,
+            &[boot],
+            None,
+            &mut take,
+        )
+        .unwrap();
+        let take = String::from_utf8(take).unwrap();
+        assert!(take.contains("let argument_0: Box<dyn Fn() -> "), "{take}");
+        assert!(
+            take.contains("arguments.arena.take::<Box<dyn Fn() -> "),
+            "{take}"
+        );
+        assert!(
+            take.contains("Callable::new(argument_0_value.clone())"),
+            "{take}"
+        );
+        assert!(!take.contains("take_native(arguments, 0)"), "{take}");
     }
 
     /// A script closure fills `F: FnOnce() -> R`: a Rust closure that calls
