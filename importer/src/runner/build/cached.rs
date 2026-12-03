@@ -301,9 +301,9 @@ fn compile<B>(
         .environment()
         .entries()
         .map(|(key, value)| (OsString::from(key), OsString::from(value)))
-        .collect::<Box<[_]>>();
+        .collect::<Vec<_>>();
     let build_value = toml_edit::Value::from(build.to_string_lossy().as_ref()).to_string();
-    let mut prefix = vec![
+    let prefix = vec![
         OsString::from("--config"),
         OsString::from(format!("build.build-dir={build_value}")),
     ];
@@ -311,7 +311,12 @@ fn compile<B>(
     let floor = crate::runner::runtime::project_toolchain(lane.compilers(), context)?
         .and_then(|toolchain| super::floor::Floor::new(&toolchain, context.target()));
     if let Some(floor) = &floor {
-        floor.configure(&mut prefix, &mut environment);
+        floor.configure(
+            context.project(),
+            context.cargo_home(),
+            context.target(),
+            &mut environment,
+        );
     }
     let flags = environment.clone();
     let tail = vec![
@@ -329,7 +334,7 @@ fn compile<B>(
         crate::process::CargoAction::RunnerBuild(parallelism),
         tail,
         context.project().to_path_buf(),
-        environment,
+        environment.into_boxed_slice(),
     )?;
     before_cargo()?;
     let shared =
@@ -535,7 +540,7 @@ fn compile<B>(
         crate::store::bundle::freeze_file(&copy)?;
         // The floor goes beside it, where the runner's rpath finds it.
         if let Some(floor) = &floor {
-            floor.seal(messages, &destination, &flags)?;
+            floor.seal(messages, &destination, &copy, &flags)?;
         }
         first_exec(&copy);
         clear_uplifted(&work.join("target"), &executable);

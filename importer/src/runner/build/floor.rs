@@ -88,43 +88,35 @@ impl Floor {
         })
     }
 
-    /// Give the runner's Cargo build the floor's flags: in the
-    /// `environment`'s own flags when it sets them, which Cargo reads before
-    /// any config, else in `build.rustflags` among the `arguments`, which
-    /// Cargo joins with the project's config.
+    /// Give the runner's Cargo build the floor's flags after the ones
+    /// Cargo would pass `project`'s units for `target` anyway (D1155.1):
+    /// its environment's own, else its config's `target.<triple>`, else
+    /// its `build.rustflags`, which a `target` table overrides. They go in
+    /// `CARGO_ENCODED_RUSTFLAGS`, which Cargo reads before any config.
     pub(super) fn configure(
         &self,
-        arguments: &mut Vec<OsString>,
-        environment: &mut [(OsString, OsString)],
+        project: &Path,
+        cargo_home: &Path,
+        target: &str,
+        environment: &mut Vec<(OsString, OsString)>,
     ) {
-        let set = |name: &str| {
-            environment
-                .iter()
-                .position(|(key, _)| key.to_str() == Some(name))
+        let cfgs = self.cfgs_without_flags();
+        let cfgs = cfgs.lines().collect::<Vec<_>>();
+        let mut flags = {
+            let value = |name: &str| {
+                environment
+                    .iter()
+                    .find(|(key, _)| key.to_str() == Some(name))
+                    .and_then(|(_, value)| value.to_str())
+            };
+            rawr_location::env::rustflags(project, value, Some(cargo_home), target, &cfgs)
         };
-        if let Some(at) = set(ENCODED_RUSTFLAGS) {
-            let value = &mut environment[at].1;
-            for flag in &self.flags {
-                if !value.is_empty() {
-                    value.push("\u{1f}");
-                }
-                value.push(flag);
-            }
-        } else if let Some(at) = set(RUSTFLAGS) {
-            let value = &mut environment[at].1;
-            for flag in &self.flags {
-                value.push(" ");
-                value.push(flag);
-            }
-        } else {
-            let flags = self
-                .flags
-                .iter()
-                .map(String::as_str)
-                .collect::<toml_edit::Array>();
-            arguments.push(OsString::from("--config"));
-            arguments.push(OsString::from(format!("build.rustflags={flags}")));
-        }
+        flags.extend(self.flags.iter().cloned());
+        environment.retain(|(key, _)| !matches!(key.to_str(), Some(RUSTFLAGS | ENCODED_RUSTFLAGS)));
+        environment.push((
+            OsString::from(ENCODED_RUSTFLAGS),
+            OsString::from(flags.join("\u{1f}")),
+        ));
     }
 
     /// Copy the floor that the build whose JSON is `messages` linked into
@@ -135,6 +127,7 @@ impl Floor {
         &self,
         messages: &crate::cargo::messages::Messages<'_>,
         destination: &Path,
+        runner: &Path,
         environment: &[(OsString, OsString)],
     ) -> Result<(), node::Error> {
         let Some(built) = messages
@@ -149,6 +142,7 @@ impl Floor {
         let name = built
             .file_name()
             .ok_or_else(|| node::Error::Transform("the runner's floor has no file name".into()))?;
+        loads(runner, &name.to_string_lossy())?;
         let copy = destination.join(name);
         fs::copy(built, &copy).map_err(|source| node::Error::Io {
             operation: "copy the runner's floor into its bundle",
@@ -293,9 +287,19 @@ impl Floor {
     /// `rustc --print cfg` under the floor's flags. Empty when it fails, as
     /// the floor's bytes still differ with any cfg that changes its code.
     fn cfgs(&self) -> String {
+        self.print_cfgs(&self.flags)
+    }
+
+    /// `rustc --print cfg` with no flags, which a config's
+    /// `target.<cfg>.rustflags` keys are matched against.
+    fn cfgs_without_flags(&self) -> String {
+        self.print_cfgs(&[])
+    }
+
+    fn print_cfgs(&self, flags: &[String]) -> String {
         Command::new(&self.rustc)
             .args(["--print", "cfg"])
-            .args(&self.flags)
+            .args(flags)
             .stdin(std::process::Stdio::null())
             .output()
             .ok()
@@ -303,6 +307,42 @@ impl Floor {
             .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
             .unwrap_or_default()
     }
+}
+
+/// Check that the runner at `runner` loads the floor named `floor` and
+/// std's dylib (D1155.1): a build whose flags lost `-C prefer-dynamic`
+/// links its crates statically, beside a floor no piece can grow. Read
+/// with `otool -L` on macOS; elsewhere, and where `otool` isn't there, it
+/// isn't checked.
+fn loads(runner: &Path, floor: &str) -> Result<(), node::Error> {
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    let Ok(output) = Command::new("otool").arg("-L").arg(runner).output() else {
+        return Ok(());
+    };
+    if !output.status.success() {
+        return Ok(());
+    }
+    let listed = String::from_utf8_lossy(&output.stdout);
+    let named = |name: &str| {
+        listed.lines().skip(1).any(|line| {
+            line.trim_start()
+                .split(' ')
+                .next()
+                .is_some_and(|path| path.ends_with(name))
+        })
+    };
+    let std = listed
+        .lines()
+        .skip(1)
+        .any(|line| line.contains("/libstd-") || line.contains("@rpath/libstd-"));
+    if named(floor) && std {
+        return Ok(());
+    }
+    Err(node::Error::Transform(
+        format!("the runner doesn't load its floor `{floor}` and std's dylib").into(),
+    ))
 }
 
 /// Whether `message` is a compiled artifact of `package`.
@@ -333,29 +373,46 @@ mod tests {
         }
     }
 
-    /// The floor's flags join the project's: in `build.rustflags`, which
-    /// Cargo merges with its config, or in the environment's own flags,
-    /// which Cargo reads instead of any config.
+    /// The floor's flags follow the ones Cargo would pass the project's
+    /// units, in `CARGO_ENCODED_RUSTFLAGS`: the environment's own, or a
+    /// config's `target.<triple>.rustflags`, which overrides its
+    /// `build.rustflags` (D1155.1).
     #[test]
-    fn the_floors_flags_join_the_projects_own() {
-        let mut arguments = Vec::new();
-        let mut environment = vec![(OsString::from("HOME"), OsString::from("/home"))];
-        floor().configure(&mut arguments, &mut environment);
-        assert_eq!(
-            arguments,
-            ["--config", "build.rustflags=[\"-C\", \"prefer-dynamic\"]"]
-        );
-        let mut arguments = Vec::new();
+    fn the_floors_flags_follow_the_projects_effective_ones() {
+        let project = std::env::temp_dir().join(format!("rawr-floor-flags-{}", std::process::id()));
+        let home = project.join("home");
+        std::fs::create_dir_all(project.join(".cargo")).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let encoded = |environment: &[(OsString, OsString)]| {
+            environment
+                .iter()
+                .filter(|(key, _)| key == "CARGO_ENCODED_RUSTFLAGS")
+                .map(|(_, value)| value.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        let configure = |environment: &mut Vec<(OsString, OsString)>| {
+            floor().configure(&project, &home, "aarch64-apple-darwin", environment);
+        };
         let mut environment = vec![(OsString::from("RUSTFLAGS"), OsString::from("-Dwarnings"))];
-        floor().configure(&mut arguments, &mut environment);
-        assert!(arguments.is_empty());
-        assert_eq!(environment[0].1, "-Dwarnings -C prefer-dynamic");
-        let mut environment = vec![(
-            OsString::from("CARGO_ENCODED_RUSTFLAGS"),
-            OsString::from(""),
-        )];
-        floor().configure(&mut Vec::new(), &mut environment);
-        assert_eq!(environment[0].1, "-C\u{1f}prefer-dynamic");
+        configure(&mut environment);
+        assert_eq!(
+            encoded(&environment),
+            ["-Dwarnings\u{1f}-C\u{1f}prefer-dynamic"]
+        );
+        assert!(environment.iter().all(|(key, _)| key != "RUSTFLAGS"));
+        std::fs::write(
+            project.join(".cargo/config.toml"),
+            "[build]\nrustflags = [\"--cfg\", \"built\"]\n\
+             [target.aarch64-apple-darwin]\nrustflags = [\"--cfg\", \"targeted\"]\n",
+        )
+        .unwrap();
+        let mut environment = Vec::new();
+        configure(&mut environment);
+        assert_eq!(
+            encoded(&environment),
+            ["--cfg\u{1f}targeted\u{1f}-C\u{1f}prefer-dynamic"]
+        );
+        let _ = std::fs::remove_dir_all(&project);
     }
 
     /// A package id names its package after `#`, or by its directory when
