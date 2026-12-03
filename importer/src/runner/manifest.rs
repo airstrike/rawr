@@ -446,6 +446,19 @@ impl Carrier {
         coverage::cover(self, used, functions, mappers)
     }
 
+    /// Whether the carrier holds the item `used` names at a trait's
+    /// stand-in where `used` gives a type of its own, the same use at every
+    /// other fact (D1156.2, D1156.3). It is no match: the use runs native
+    /// once the value it gives crosses as the stand-in.
+    #[doc(hidden)]
+    pub fn stands_in<'u, F, M>(&self, used: coverage::Use<'u>, functions: F, mappers: M) -> bool
+    where
+        F: ExactSizeIterator<Item = coverage::Function<'u>> + Clone,
+        M: ExactSizeIterator<Item = coverage::Mapper<'u>> + Clone,
+    {
+        coverage::stands_in(self, used, functions, mappers)
+    }
+
     /// Borrow the canonical inventory digest; this is metadata, not authority.
     #[doc(hidden)]
     #[must_use]
@@ -541,6 +554,45 @@ fn take_u32(bytes: &mut &[u8]) -> Result<u32, Error> {
 #[cfg(test)]
 mod tests {
     use super::{carrier_fixture, Carrier};
+
+    /// The floor's `boxed` at `Widget`'s stand-in serves a use of `boxed`
+    /// at a crate type of its own, and no use that differs elsewhere.
+    #[test]
+    fn a_use_at_a_type_of_its_own_stands_in_where_the_floor_holds_the_stand_in() {
+        use super::coverage::Use;
+        use crate::classify::representability::{convert::Type, object};
+        use crate::surface::identity::{Definition, Selector};
+        let nominal = |byte| Type::Nominal {
+            definition: Definition::authenticated([byte; 32]),
+            arguments: Box::default(),
+        };
+        let stand_in = Type::Object(Box::new(object::Object::new(
+            object::Pointer::StandIn,
+            Definition::authenticated([9; 32]),
+            Box::new([nominal(1)]),
+            Vec::new(),
+        )));
+        let selector = Selector::Function {
+            item: Definition::authenticated([41; 32]),
+        };
+        let used = |types: &'static [Type]| Use {
+            path: "widgets::boxed",
+            selector: &selector,
+            endpoint: None,
+            types,
+            constants: &[],
+            slots: &[],
+            impls: &[],
+        };
+        let held: &'static [Type] = Box::leak(Box::new([nominal(1), stand_in]));
+        let bytes = super::carrier_fixture_covering(&[([42; 32], [43; 32], 1)], &[(0, used(held))]);
+        let carrier = Carrier::transform(&bytes).expect("the fixture's carrier reads");
+        let stands_in =
+            |types| carrier.stands_in(used(types), std::iter::empty(), std::iter::empty());
+        assert!(stands_in(Box::leak(Box::new([nominal(1), nominal(2)]))));
+        assert!(!stands_in(Box::leak(Box::new([nominal(3), nominal(2)]))));
+        assert!(!stands_in(held));
+    }
 
     #[test]
     fn generated_carrier_authenticates_only_exact_rows_and_rejects_duplicate_or_tamper() {

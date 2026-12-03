@@ -161,7 +161,9 @@ impl Output {
             .uses
             .iter()
             .filter(|used| {
-                !used.types.is_empty() && matched(used, &self.imported, carrier).is_none()
+                !used.types.is_empty()
+                    && matched(used, &self.imported, carrier).is_none()
+                    && !stands_in(used, &self.imported, carrier)
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -517,6 +519,54 @@ fn matched<'c>(
             seal: &mapper.seal,
         }),
     )
+}
+
+/// Whether `carrier` holds `used`'s item at a trait's stand-in where
+/// `used` gives a crate type of its own, as round one of a save that adds
+/// a `container(..)` to a `column![..]` sees `Widget::boxed` at the native
+/// `Container` before the round that opens it: the container's value runs
+/// from source next round and crosses there as `Widget`'s stand-in, which
+/// the floor holds `boxed` at (D1156.2, D1156.3), so `boxed` runs from
+/// source for no round.
+#[cfg(not(target_arch = "wasm32"))]
+fn stands_in(
+    used: &resolve::lower_nominal::ImportedUse,
+    imported: &resolve::lower_nominal::ImportedOutput,
+    carrier: &manifest::Carrier,
+) -> bool {
+    let path = host::path::public(&used.path);
+    let impls = package::import::crossing_impls(
+        &used.types,
+        &imported.impls,
+        imported.programs.source(used.source),
+    );
+    let held = carrier.stands_in(
+        coverage::Use {
+            path: &*path,
+            selector: &used.selector,
+            endpoint: None,
+            types: &used.types,
+            constants: &used.constants,
+            slots: &used.slots,
+            impls: &impls,
+        },
+        used.functions.iter().map(|function| coverage::Function {
+            position: function.position,
+            path: &*function.path,
+            selector: &function.selector,
+        }),
+        used.mappers.iter().map(|mapper| coverage::Mapper {
+            position: mapper.position,
+            seal: &mapper.seal,
+        }),
+    );
+    if held && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+        eprintln!(
+            "rawr: crate use {} is held at a trait's stand-in, which its value crosses as once it runs from source",
+            used.path
+        );
+    }
+    held
 }
 
 /// The program `snapshot` holds, compiled as a save compiles it against

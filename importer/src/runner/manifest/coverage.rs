@@ -815,6 +815,84 @@ where
     })
 }
 
+/// Whether `carrier` holds the item `used` names at a trait's stand-in
+/// where `used` gives a type of its own, and is the same use at every
+/// other fact, as the floor holds `Widget::boxed` at `Widget`'s stand-in
+/// beside the program's `boxed` of a `Text` (D1156.3). A save's value of a
+/// type that runs from source crosses there as the stand-in (D1156.2), so
+/// a use of it needs no source of its own.
+pub(super) fn stands_in<'u, F, M>(
+    carrier: &super::Carrier,
+    used: Use<'u>,
+    functions: F,
+    mappers: M,
+) -> bool
+where
+    F: ExactSizeIterator<Item = Function<'u>> + Clone,
+    M: ExactSizeIterator<Item = Mapper<'u>> + Clone,
+{
+    let facts = Facts {
+        used,
+        functions: Sequence(functions),
+        mappers: Sequence(mappers),
+    };
+    let Ok(wanted) = serde_json::to_value(&facts) else {
+        return false;
+    };
+    let Some(index) = carrier.coverage.index.as_deref() else {
+        return false;
+    };
+    index.iter().any(|row| {
+        let Some(bytes) = carrier.coverage.bytes.get(row.facts.clone()) else {
+            return false;
+        };
+        matches!(row.binding, Bound::Adapter(_))
+            && bytes
+                .windows(STAND_IN.len())
+                .any(|window| window == STAND_IN)
+            && serde_json::from_slice::<serde_json::Value>(bytes)
+                .is_ok_and(|held| standing(held, &wanted))
+    })
+}
+
+/// How a stand-in's pointer is written in a row's facts.
+const STAND_IN: &[u8] = b"\"StandIn\"";
+
+/// Whether `held`, a row's facts, are `wanted`'s but for types `held` takes
+/// at a trait's stand-in where `wanted` gives a type of its own.
+fn standing(mut held: serde_json::Value, wanted: &serde_json::Value) -> bool {
+    let types = |facts: &serde_json::Value| {
+        facts
+            .pointer("/used/types")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+    };
+    let (Some(held_types), Some(wanted_types)) = (types(&held), types(wanted)) else {
+        return false;
+    };
+    let stand_in = |ty: &serde_json::Value| {
+        ty.pointer("/Object/pointer")
+            .is_some_and(|pointer| pointer == "StandIn")
+    };
+    let mut filled = false;
+    for (held_type, wanted_type) in held_types.iter().zip(&wanted_types) {
+        if held_type == wanted_type {
+            continue;
+        }
+        if !stand_in(held_type) || wanted_type.get("Object").is_some() {
+            return false;
+        }
+        filled = true;
+    }
+    if !filled || held_types.len() != wanted_types.len() {
+        return false;
+    }
+    if let Some(types) = held.pointer_mut("/used/types") {
+        *types = serde_json::Value::Array(wanted_types);
+    }
+    held == *wanted
+}
+
 fn scan(mut bytes: &[u8], entries: &[super::Entry]) -> Result<usize, super::Error> {
     if super::take_u32(&mut bytes)? != VERSION {
         return Err(super::Error::Carrier);
