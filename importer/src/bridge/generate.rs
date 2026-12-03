@@ -28046,14 +28046,26 @@ fn family(text: String, lifetimes: Lifetimes) -> Option<family::Family> {
     }
     Some(family::Family::Named(FAMILIES.with_borrow_mut(
         |families| {
-            let next = families.len();
+            let name = format!("RawrFamily{}", content_name(text.as_bytes()));
             families
                 .entry(text)
-                .or_insert_with(|| (format!("RawrFamily{next}"), lifetimes))
+                .or_insert_with(|| (name, lifetimes))
                 .0
                 .clone()
         },
     )))
+}
+
+/// The suffix of the name of a generated item whose defining shape is
+/// `key`: the first eight bytes of the shape's SHA-256, in hex. An item is
+/// named by what it is, never by its position among the others, so a
+/// build that adds or drops items leaves every other item's name, and the
+/// crate that declares them, as they were.
+pub(super) fn content_name(key: &[u8]) -> String {
+    Sha256::digest(key)[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// The type at `'x` of the family struct `name` declares.
@@ -31520,6 +31532,55 @@ fn raw_path(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A scope family is named by the type it holds, so a build that adds a
+    /// family leaves every other family's name and declaration as they were:
+    /// a save that needs one more leaves the floor's base crate alone.
+    #[test]
+    fn adding_a_family_leaves_the_others_as_they_were() {
+        let lifetimes = super::Lifetimes {
+            count: 1,
+            covariant: true,
+            debug: false,
+            clone: false,
+            partial_eq: false,
+        };
+        let rendered = |texts: &[&str]| {
+            super::FAMILIES.with_borrow_mut(std::collections::BTreeMap::clear);
+            let names = texts
+                .iter()
+                .map(|text| {
+                    let family = super::family((*text).to_owned(), lifetimes)
+                        .expect("a family of a type with no `_`");
+                    ((*text).to_owned(), family.named().map(str::to_owned))
+                })
+                .collect::<std::collections::BTreeMap<_, _>>();
+            let mut output = Vec::new();
+            super::render_families(&mut output).expect("families render");
+            super::FAMILIES.with_borrow_mut(std::collections::BTreeMap::clear);
+            (
+                names,
+                String::from_utf8(output).expect("families are UTF-8"),
+            )
+        };
+        let (before, running) = rendered(&["Row<'x, Text<'x>>", "Text<'x>"]);
+        let (after, next) = rendered(&["Column<'x, Text<'x>>", "Row<'x, Text<'x>>", "Text<'x>"]);
+        for (text, name) in &before {
+            assert_eq!(after.get(text), Some(name), "{text}");
+        }
+        // Each declaration the running build has is in the next one whole.
+        let declarations = |text: &str| {
+            text.split("pub struct ")
+                .skip(1)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let next = declarations(&next);
+        for declaration in declarations(&running) {
+            assert!(next.contains(&declaration), "{declaration}");
+        }
+        assert_eq!(next.len(), 3);
+    }
+
     /// A keyword segment of a trait's or a type's path is written raw
     /// (naga's `r#type`), and a raw segment stays as it is, since a type's
     /// spelling is raw before a trait's re-export writes it (#2698).

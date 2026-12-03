@@ -211,7 +211,8 @@ pub(super) fn policy(ty: &convert::Type) -> Result<String, request::Error> {
         }
         _ => return Err(drift()),
     };
-    let name = POLICIES.with_borrow(|policies| format!("NativePlace{}", policies.len()));
+    let key = serde_json::to_vec(ty).expect("a concrete conversion type serializes");
+    let name = format!("NativePlace{}", super::content_name(&key));
     let mut decoded = String::new();
     super::render_from_dynamic(ty, "value", 0, &mut decoded)?;
     let decoded = arena(&decoded);

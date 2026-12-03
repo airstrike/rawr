@@ -41,7 +41,7 @@ thread_local! {
         const { std::cell::RefCell::new(BTreeMap::new()) };
     /// The runner's name of each opaque type a script type's proxy takes
     /// as an argument, by the type spelled at `'x` ([`named`]).
-    static NAMES: std::cell::RefCell<BTreeMap<String, usize>> =
+    static NAMES: std::cell::RefCell<BTreeMap<String, String>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
     /// The witness of each opaque type a crate function gives outside any
     /// region, by the type spelled at `'x` ([`witness`]).
@@ -56,8 +56,8 @@ thread_local! {
 /// opaque type takes a name no other type has.
 pub(super) fn named(key: String) -> String {
     NAMES.with_borrow_mut(|names| {
-        let next = names.len();
-        format!("RawrOpaqueName{}", names.entry(key).or_insert(next))
+        let name = super::content_name(key.as_bytes());
+        format!("RawrOpaqueName{}", names.entry(key).or_insert(name))
     })
 }
 
@@ -74,7 +74,8 @@ pub(super) struct Shape {
 /// makes on a value of it, as `fn rawr_0(self: Box<Self>) -> Element<'x,
 /// ..>` for `.boxed()`.
 pub(super) struct Ops {
-    index: usize,
+    /// Its name's suffix, of the type it holds (`super::content_name`).
+    index: String,
     /// The types it is implemented for.
     shape: Shape,
     methods: Vec<Method>,
@@ -107,8 +108,9 @@ pub(super) enum Family {
     /// A family struct the runner declares, as `RawrFamily2`.
     Named(String),
     /// What the runner's wrapper function `rawr_given_{0}` gives for the
-    /// inputs `RawrGiven{0}`.
-    Given(usize),
+    /// inputs `RawrGiven{0}`, by its name's suffix
+    /// (`super::content_name`).
+    Given(String),
 }
 
 /// How a region's value is reached.
@@ -126,7 +128,9 @@ pub(super) enum Reach {
 /// The function a call is made through, in a region, when its output is
 /// an opaque type that borrows.
 pub(super) struct Wrapper {
-    index: usize,
+    /// Its name's suffix, of the opaque type it gives
+    /// (`super::content_name`).
+    index: String,
     /// Each input's name in the call and its type at `'x`.
     inputs: Vec<(String, String)>,
     /// The call, of the inputs by their names.
@@ -204,7 +208,7 @@ impl Wrapper {
     /// whose output has `bounds`.
     pub(super) fn new(inputs: Vec<(String, String)>, call: String, bounds: String) -> Self {
         Self {
-            index: 0,
+            index: String::new(),
             inputs,
             call,
             bounds,
@@ -215,12 +219,12 @@ impl Wrapper {
     /// one is, and give its family.
     pub(super) fn declare(mut self, key: String) -> Family {
         WRAPPERS.with_borrow_mut(|wrappers| {
-            let next = wrappers.len();
+            let index = super::content_name(key.as_bytes());
             let wrapper = wrappers.entry(key).or_insert_with(|| {
-                self.index = next;
+                self.index = index;
                 self
             });
-            Family::Given(wrapper.index)
+            Family::Given(wrapper.index.clone())
         })
     }
 }
@@ -231,7 +235,7 @@ pub(super) fn of(key: &str) -> Option<Family> {
     WRAPPERS.with_borrow(|wrappers| {
         wrappers
             .get(key)
-            .map(|wrapper| Family::Given(wrapper.index))
+            .map(|wrapper| Family::Given(wrapper.index.clone()))
     })
 }
 
@@ -325,14 +329,14 @@ impl Ops {
     /// it as, `Box<dyn RawrOpaque0<'x> + 'x>`, and whether it is new.
     pub(super) fn declare(key: String, shape: Shape) -> (String, bool) {
         OPS.with_borrow_mut(|ops| {
-            let next = ops.len();
+            let index = super::content_name(key.as_bytes());
             let mut new = false;
-            let index = ops
+            let index = &ops
                 .entry(key)
                 .or_insert_with(|| {
                     new = true;
                     Self {
-                        index: next,
+                        index,
                         shape,
                         methods: Vec::new(),
                         forwards: None,
@@ -700,11 +704,12 @@ mod tests {
             Family::Named("RawrFamily2".to_owned()).call(Reach::Take, "scoped"),
             "take::<RawrFamily2>(scoped)"
         );
+        let given = Family::Given("0f3a".to_owned());
         assert_eq!(
-            Family::Given(3).call(Reach::GetMut, "scoped"),
-            "get_mut_given(RawrGiven3, rawr_given_3, scoped)"
+            given.call(Reach::GetMut, "scoped"),
+            "get_mut_given(RawrGiven0f3a, rawr_given_0f3a, scoped)"
         );
-        assert_eq!(Family::Given(3).named(), None);
+        assert_eq!(given.named(), None);
     }
 
     /// A type that holds opaque types is held boxed through a trait
@@ -718,9 +723,13 @@ mod tests {
             vec!["Widget<Message>".to_owned()],
         );
         let (held, new) = Ops::declare("container".to_owned(), shape);
+        let index = super::super::content_name(b"container");
         assert_eq!(
             (held.as_str(), new),
-            ("Box<dyn RawrOpaque0<'x> + 'x>", true)
+            (
+                format!("Box<dyn RawrOpaque{index}<'x> + 'x>").as_str(),
+                true
+            )
         );
         assert_eq!(
             Ops::shown(&held).as_deref(),
@@ -739,7 +748,7 @@ mod tests {
         );
         assert_eq!(
             Ops::call("container", 2, "receiver", 1).as_deref(),
-            Some("RawrOpaque0::rawr_2(receiver, argument_0)")
+            Some(format!("RawrOpaque{index}::rawr_2(receiver, argument_0)").as_str())
         );
         // A script closure the call takes is passed boxed, as the method's
         // input takes it (#955).
@@ -757,14 +766,14 @@ mod tests {
         );
         assert_eq!(
             Ops::call("container", 3, "receiver", 1).as_deref(),
-            Some("RawrOpaque0::rawr_3(receiver, Box::new(argument_0))")
+            Some(format!("RawrOpaque{index}::rawr_3(receiver, Box::new(argument_0))").as_str())
         );
         let mut rendered = String::new();
         super::render(&mut rendered);
         assert!(
-            rendered.contains(
-                "impl<'x, RawrHeld0: Widget<Message> + 'x> RawrOpaque0<'x> for Container<'x, RawrHeld0, Theme> {"
-            ) && rendered.contains(&format!("fn rawr_3(self: Box<Self>, argument_0: {boxed})")),
+            rendered.contains(&format!(
+                "impl<'x, RawrHeld0: Widget<Message> + 'x> RawrOpaque{index}<'x> for Container<'x, RawrHeld0, Theme> {{"
+            )) && rendered.contains(&format!("fn rawr_3(self: Box<Self>, argument_0: {boxed})")),
             "{rendered}"
         );
         super::clear();
