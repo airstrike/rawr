@@ -774,6 +774,16 @@ pub(crate) fn functions(
                 let at = impls - 1;
                 let member = |name: &str| wanted(&format!("impl#{at}::{name}"));
                 bound.methods(&tokens, item, &unnamed, &member, &format!("impl#{at}::"));
+                // Its generic members at each set of their own arguments a
+                // recorded call fixes, as a generic impl's at its instance
+                // (D1131.2, D1157.2): `Limits::width` at `Length`.
+                if instances.contains_key(&format!("impl#{at}")) {
+                    let recorded = |name: &str| {
+                        member(name) && instances.contains_key(&format!("impl#{at}::{name}"))
+                    };
+                    bound.key = format!("impl#{at}");
+                    bound.instance_methods(&tokens, item, &[], &unnamed, &recorded, instances);
+                }
             }
             _ => {}
         }
@@ -2481,6 +2491,33 @@ fn top_colon(written: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    /// A concrete impl's generic member binds at each set of its own
+    /// arguments a recorded call fixes (D1157.2), beside its concrete
+    /// members, which bind once.
+    #[test]
+    fn a_concrete_impls_generic_member_binds_at_each_recorded_set() {
+        let text = "pub struct Limits;\n\
+                    impl Limits {\n\
+                        pub fn width(self, width: impl Into<Length>) -> Self { self }\n\
+                        pub fn loose(&self) -> Self { Limits }\n\
+                    }\n";
+        let mut instances = super::Instances::new();
+        instances
+            .entry("impl#0".to_owned())
+            .or_default()
+            .insert(Vec::new());
+        instances
+            .entry("impl#0::width".to_owned())
+            .or_default()
+            .insert(vec![("0".to_owned(), "crate::Length".to_owned())]);
+        let written = super::functions(text, &[], &|_| true, &instances);
+        assert!(
+            written.contains("__a1: crate::Length) -> Limits {\n    Limits::width(__a0, __a1)"),
+            "{written}"
+        );
+        assert_eq!(written.matches("Limits::loose(").count(), 1, "{written}");
+    }
+
     /// A concrete struct or enum the module binds binds one structural
     /// row per public field and per variant (D1157.2), a touched member of
     /// a generic one binds at its fixed instance, and a refused member

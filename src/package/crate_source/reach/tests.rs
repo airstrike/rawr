@@ -997,3 +997,80 @@ fn a_cell_of_calls_reads_its_touches() {
         ]
     );
 }
+
+/// A recorded call of an inherent impl's member holds the impl at the
+/// instance its first arguments fix and the member at the rest (D1131.2,
+/// D1157.2): `Limits::width` at `Length`, `Vector::<f32>::new`. A
+/// caller's parameter fixes none.
+#[test]
+fn a_recorded_call_fixes_an_inherent_member_at_its_instance() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-inherent", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("shapes/src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"inherent\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nshapes = { path = \"shapes\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/Cargo.toml"),
+        "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("shapes/src/lib.rs"),
+        "pub struct Length;\npub struct Limits;\n\
+         impl Limits {\n    pub fn width(self, _: impl Into<Length>) -> Self { self }\n}\n\
+         pub struct Vector<T>(pub T);\n\
+         impl<T> Vector<T> {\n    pub fn new(x: T) -> Self { Vector(x) }\n}\n\
+         pub fn lay<T>(limits: Limits, x: T) -> Vector<T> {\n    \
+             let _ = limits.width(Length);\n    Vector::new(x)\n}\n",
+    )
+    .unwrap();
+    let main = "fn main() {\n    let _ = shapes::lay(shapes::Limits, 1.0_f32);\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let within = (0..crates.graph().package_ids().count())
+        .filter(|index| !crates.is_program(*index))
+        .collect::<std::collections::BTreeSet<_>>();
+    let shapes = *within.first().unwrap();
+    let mut typed = super::fixed::Typed::new();
+    super::fixed::typed_calls(
+        "shapes::lay@src/lib.rs:7:1\tshapes::{impl#0}::width@src/lib.rs:3:5\tcrate::Length\tcrate::Limits\t\n\
+         shapes::lay@src/lib.rs:7:1\tshapes::{impl#1}::new@src/lib.rs:6:5\tf32\t\t\n\
+         shapes::lay@src/lib.rs:7:1\tshapes::{impl#1}::new@src/lib.rs:6:5\tT\t\t\n",
+        shapes,
+        &mut typed,
+    );
+    let reach = Reach::prepared(&crates, &within, None, Some(typed));
+    let _ = std::fs::remove_dir_all(&root);
+    let width = reach
+        .instances
+        .iter()
+        .find(|instanced| instanced.generic.contains_key("impl#0::width"))
+        .unwrap_or_else(|| panic!("no width: {:?}", reach.instances));
+    assert!(width.arguments.is_empty(), "{width:?}");
+    assert!(
+        format!("{:?}", width.generic["impl#0::width"]).contains("name: \"Length\""),
+        "{width:?}"
+    );
+    let new = reach
+        .instances
+        .iter()
+        .filter(|instanced| instanced.members.contains("impl#1::new"))
+        .collect::<Vec<_>>();
+    assert_eq!(new.len(), 1, "{:?}", reach.instances);
+    assert_eq!(
+        new[0].arguments,
+        [(
+            "T".to_owned(),
+            super::fixed::Fixed::Primitive("f32".to_owned())
+        )]
+    );
+}

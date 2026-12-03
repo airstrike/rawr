@@ -115,7 +115,9 @@ fn producer_of(
 /// package's own profile flags, as its package overrides set them. Format
 /// 50 binds the structural rows of each type a crate body touches and of
 /// each public field and variant of the concrete types it binds (D1157.2).
-const FORMAT: u32 = 50;
+/// Format 51 holds each inherent impl's member a recorded call names at
+/// the instance and own arguments the call fixes (D1157.2).
+const FORMAT: u32 = 51;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).

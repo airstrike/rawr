@@ -259,7 +259,139 @@ impl Walk<'_> {
                 }
             }
         }
+        found.extend(self.called_inherent());
         found
+    }
+
+    /// Each inherent impl of a package the walk reads at each instance a
+    /// recorded call of one of its members fixes (D1131.2, D1157.2): the
+    /// call's first arguments are the impl's parameters, and the rest the
+    /// member's own, as rustc orders them, each read from the caller's
+    /// crate root. A member with arguments of its own is held at each set
+    /// of them; one without, at the impl's instance. A call that gives one
+    /// a caller's parameter, a closure or a program's type fixes none:
+    /// it runs from source with its caller, or at a stand-in (rule C).
+    fn called_inherent(&self) -> Vec<Instanced> {
+        let mut found = Vec::new();
+        let Some(typed) = self.typed.as_ref() else {
+            return found;
+        };
+        for (callee, calls) in typed {
+            let Some((impl_, member)) = self.inherent_member(callee) else {
+                continue;
+            };
+            let package = self.crates.package(impl_.module.package);
+            let block = &package.modules[impl_.module.module].impls[impl_.impl_];
+            let Some(declared) = block
+                .members
+                .iter()
+                .find(|declared| declared.kind == Kind::Fn && declared.name == member)
+            else {
+                continue;
+            };
+            let canonical = self.crates.member_canonical(impl_, member);
+            let Some((impl_name, _)) = canonical.name.split_once("::") else {
+                continue;
+            };
+            for (caller, arguments) in calls {
+                let root = self.crates.root_of(*caller);
+                let Some(fixed) = arguments
+                    .iter()
+                    .filter(|argument| !argument.starts_with('\''))
+                    .map(|argument| {
+                        let tokens = polyglot::placed(argument);
+                        self.resolved(root, &written(argument, &tokens), DEPTH)
+                            .map(|ty| self.canonical_type(&ty))
+                    })
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                let Some((own, rest)) = fixed
+                    .split_at_checked(block.parameters.len())
+                    .map(|(own, rest)| (own.to_vec(), rest.to_vec()))
+                else {
+                    continue;
+                };
+                let mut instanced = Instanced {
+                    package: impl_.module.package,
+                    module: canonical.module.clone(),
+                    impl_: impl_name.to_owned(),
+                    arguments: block.parameters.iter().cloned().zip(own).collect(),
+                    members: BTreeSet::new(),
+                    generic: BTreeMap::new(),
+                };
+                if declared.generic && !rest.is_empty() {
+                    instanced
+                        .generic
+                        .entry(canonical.name.clone())
+                        .or_default()
+                        .insert(rest);
+                } else if !declared.generic && rest.is_empty() {
+                    instanced.members.insert(canonical.name.clone());
+                } else {
+                    continue;
+                }
+                found.push(instanced);
+            }
+        }
+        found
+    }
+
+    /// The inherent impl and member a recorded callee's path names, as
+    /// rustc writes it: `iced_core::layout::limits::{impl#0}::width`, of a
+    /// package the walk reads.
+    fn inherent_member<'p>(&self, callee: &'p str) -> Option<(ImplId, &'p str)> {
+        let (path, rest) = callee.split_once("::{impl#")?;
+        let (at, member) = rest.split_once("}::")?;
+        if member.contains("::") {
+            return None;
+        }
+        let at = at.parse::<usize>().ok()?;
+        let mut segments = path.split("::");
+        let krate = segments.next()?;
+        let module = segments.collect::<Vec<_>>();
+        let package = self.within.as_ref()?.iter().copied().find(|index| {
+            self.crates
+                .graph()
+                .library(*index)
+                .is_some_and(|(library, _)| library == krate)
+        })?;
+        let indexed = self.crates.package(package);
+        let index = indexed.modules.iter().position(|declared| {
+            declared
+                .path
+                .iter()
+                .map(String::as_str)
+                .eq(module.iter().copied())
+        })?;
+        let module = ModuleId {
+            package,
+            module: index,
+        };
+        // rustc's `impl#N` counts the impls macros and derives write too,
+        // which the module's text doesn't hold: the impl is the inherent
+        // one that declares the member, rustc's place telling two apart. A
+        // trait impl's members are held through the trait's
+        // (`generic_members`).
+        let declaring = indexed.modules[index]
+            .impls
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| {
+                block.trait_path.is_none()
+                    && block
+                        .members
+                        .iter()
+                        .any(|declared| declared.kind == Kind::Fn && declared.name == member)
+            })
+            .map(|(impl_, _)| impl_)
+            .collect::<Vec<_>>();
+        let impl_ = match declaring[..] {
+            [only] => only,
+            _ => *declaring.iter().find(|impl_| **impl_ == at)?,
+        };
+        Some((ImplId { module, impl_ }, member))
     }
 
     /// Each of `touches`, a touch a generic body of the package by its
