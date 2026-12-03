@@ -504,6 +504,15 @@ fn covered(
                 **held.entry(*entry.identity()).or_insert(&*used.fillers) != *used.fillers
             });
         let Some(matched) = matched.filter(|_| !shared) else {
+            // A use the carrier holds at a trait's stand-in is covered: the
+            // crate type it gives there runs from source, and its value
+            // crosses as the stand-in (D1156.2, D1152.5).
+            #[cfg(not(target_arch = "wasm32"))]
+            if !shared && stands_in(used, imported, carrier).is_some() {
+                digest.update(b"stand-in");
+                digest.update(path.as_bytes());
+                continue;
+            }
             let what = if shared {
                 format!("`{path}`: its adapter already holds other script functions")
             } else {
