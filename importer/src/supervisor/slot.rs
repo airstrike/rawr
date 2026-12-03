@@ -1,5 +1,8 @@
 //! Move-only whole-process last-good admission.
 
+use crate::process::hot;
+use crate::runner::{Generated, Manifest};
+
 /// The supervisor's current admitted runner, separate from in-process reload.
 pub struct Slot<B> {
     current: Option<crate::process::Candidate<crate::process::Admitted, B>>,
@@ -50,7 +53,7 @@ impl<B> Slot<B> {
 
     pub fn prepare_resident(
         &mut self,
-        started: crate::process::hot::Started,
+        started: hot::Started,
         revision: super::Revision,
         snapshot: &super::snapshot::Bytes,
         freshness: super::snapshot::attempt::Freshness,
@@ -164,24 +167,20 @@ impl<B> Slot<B> {
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: super::snapshot::Bytes,
-    ) -> Result<crate::process::hot::Outcome<B>, crate::process::RunnerError>
+    ) -> Result<hot::Outcome<B>, crate::process::RunnerError>
     where
         B: crate::surface::Runner,
     {
         match self.prepare_compile(request, snapshot)? {
-            crate::process::hot::Preparation::Prepared(prepared) => self
-                .commit_compile(prepared)
-                .map(crate::process::hot::Outcome::Hit),
-            crate::process::hot::Preparation::Miss(miss) => {
-                Ok(crate::process::hot::Outcome::Miss(miss))
+            hot::Preparation::Prepared(prepared) => {
+                self.commit_compile(prepared).map(hot::Outcome::Hit)
             }
+            hot::Preparation::Miss(miss) => Ok(hot::Outcome::Miss(miss)),
         }
     }
 
     /// Begin on the current live owner unless a cold replacement is already pending.
-    pub fn begin_compile(
-        &mut self,
-    ) -> Result<Option<crate::process::hot::Started>, crate::process::RunnerError> {
+    pub fn begin_compile(&mut self) -> Result<Option<hot::Started>, crate::process::RunnerError> {
         if self.newest_miss.is_some() {
             return Ok(None);
         }
@@ -199,7 +198,7 @@ impl<B> Slot<B> {
     /// Cancel the original early request, if this lane had a reusable owner.
     pub fn cancel_compile(
         &mut self,
-        started: Option<crate::process::hot::Started>,
+        started: Option<hot::Started>,
     ) -> Result<(), crate::process::RunnerError> {
         let Some(started) = started else {
             return Ok(());
@@ -220,7 +219,7 @@ impl<B> Slot<B> {
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: super::snapshot::Bytes,
-    ) -> Result<crate::process::hot::Preparation<B>, crate::process::RunnerError>
+    ) -> Result<hot::Preparation<B>, crate::process::RunnerError>
     where
         B: crate::surface::Runner,
     {
@@ -231,11 +230,11 @@ impl<B> Slot<B> {
     /// Bind prepared inputs to the child request captured before parent work.
     pub fn prepare_started_compile(
         &mut self,
-        started: Option<crate::process::hot::Started>,
+        started: Option<hot::Started>,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: super::snapshot::Bytes,
         observation: Option<&[u8]>,
-    ) -> Result<crate::process::hot::Preparation<B>, crate::process::RunnerError>
+    ) -> Result<hot::Preparation<B>, crate::process::RunnerError>
     where
         B: crate::surface::Runner,
     {
@@ -257,11 +256,9 @@ impl<B> Slot<B> {
                     }
                 }
             }
-            None => crate::process::hot::Preparation::Miss(crate::process::hot::Miss::new(
-                request, snapshot,
-            )),
+            None => hot::Preparation::Miss(hot::Miss::new(request, snapshot)),
         };
-        if matches!(outcome, crate::process::hot::Preparation::Miss(_)) {
+        if matches!(outcome, hot::Preparation::Miss(_)) {
             self.newest_miss = self.newest_miss.max(Some(revision));
         }
         Ok(outcome)
@@ -271,7 +268,7 @@ impl<B> Slot<B> {
     /// `directory` (D1149).
     pub fn grow(
         &mut self,
-        next: &crate::runner::Manifest<crate::runner::Generated, B>,
+        next: &Manifest<Generated, B>,
         directory: &std::path::Path,
     ) -> Result<(), crate::process::RunnerError> {
         let result = self
@@ -293,25 +290,27 @@ impl<B> Slot<B> {
     }
 
     /// Compile a save against the build [`Self::grow`] grew the current
-    /// runner to.
+    /// runner to. A compile that fails gives the build back.
     pub fn prepare_grown_compile(
         &mut self,
-        started: crate::process::hot::Started,
-        manifest: crate::runner::Manifest<crate::runner::Generated, B>,
+        started: hot::Started,
+        manifest: Manifest<Generated, B>,
         snapshot: super::snapshot::Bytes,
         observation: Option<&[u8]>,
-    ) -> Result<crate::process::hot::Prepared<B>, crate::process::RunnerError>
+    ) -> Result<hot::Prepared<B>, hot::Ungrown<B>>
     where
         B: crate::surface::Runner,
     {
-        let result = self
-            .current
-            .as_mut()
-            .ok_or(crate::process::RunnerError::NoCurrent)?
-            .prepare_grown_compile(started, manifest, snapshot, observation);
+        let Some(current) = self.current.as_mut() else {
+            return Err(hot::Ungrown {
+                error: crate::process::RunnerError::NoCurrent,
+                manifest: Box::new(manifest),
+            });
+        };
+        let result = current.prepare_grown_compile(started, manifest, snapshot, observation);
         if result
             .as_ref()
-            .is_err_and(crate::process::RunnerError::is_owner_lost)
+            .is_err_and(|ungrown| ungrown.error.is_owner_lost())
         {
             drop(self.current.take());
         }
@@ -321,7 +320,7 @@ impl<B> Slot<B> {
     /// Commit one externally admitted same-process preparation.
     pub fn commit_compile(
         &mut self,
-        prepared: crate::process::hot::Prepared<B>,
+        prepared: hot::Prepared<B>,
     ) -> Result<super::GenerationKey, crate::process::RunnerError> {
         let result = self
             .current
@@ -341,7 +340,7 @@ impl<B> Slot<B> {
     /// the current generation.
     pub fn abort_compile(
         &mut self,
-        prepared: crate::process::hot::Prepared<B>,
+        prepared: hot::Prepared<B>,
     ) -> Result<(), crate::process::RunnerError> {
         let result = self
             .current

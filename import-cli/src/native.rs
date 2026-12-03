@@ -2,6 +2,9 @@
 
 use std::path::Path;
 
+use rawr_import::process::hot;
+use rawr_import::runner::{Built, Generated, Manifest};
+
 /// CLI-owned native process slot and its exact cache/process authorities,
 /// with the run's native Cargo lane, which it lends to each preparation
 /// and runner build.
@@ -56,7 +59,7 @@ impl<B> Lane<B> {
     /// naming no path under `outputs`, the directories builds write.
     pub(crate) fn native_change(
         &self,
-        miss: &rawr_import::process::hot::Miss<B>,
+        miss: &hot::Miss<B>,
         outputs: &[std::path::PathBuf],
     ) -> Option<String> {
         self.slot.native_change(miss.request(), outputs)
@@ -64,7 +67,7 @@ impl<B> Lane<B> {
 
     pub(crate) fn prepare_resident(
         &mut self,
-        started: rawr_import::process::hot::Started,
+        started: hot::Started,
         revision: rawr_import::supervisor::Revision,
         snapshot: &rawr_import::supervisor::snapshot::Bytes,
         freshness: rawr_import::supervisor::snapshot::attempt::Freshness,
@@ -154,7 +157,7 @@ impl<B> Lane<B> {
     /// staged admission, then directly replace the process route.
     pub fn replace(
         &mut self,
-        generated: rawr_import::runner::Manifest<rawr_import::runner::Generated, B>,
+        generated: Manifest<Generated, B>,
         snapshot: rawr_import::supervisor::snapshot::Bytes,
     ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
         let built = self.build(generated)?;
@@ -166,7 +169,7 @@ impl<B> Lane<B> {
     /// so a startup rejection leaves the current last-good child untouched.
     pub fn replace_started(
         &mut self,
-        generated: rawr_import::runner::Manifest<rawr_import::runner::Generated, B>,
+        generated: Manifest<Generated, B>,
         snapshot: rawr_import::supervisor::snapshot::Bytes,
     ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
         let built = self.build(generated)?;
@@ -175,7 +178,7 @@ impl<B> Lane<B> {
 
     pub(crate) fn replace_built_started(
         &mut self,
-        built: rawr_import::runner::Manifest<rawr_import::runner::Built, B>,
+        built: Manifest<Built, B>,
         snapshot: rawr_import::supervisor::snapshot::Bytes,
     ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
         let mut admitted = self.admit_built(built, snapshot)?;
@@ -188,7 +191,7 @@ impl<B> Lane<B> {
 
     pub(crate) fn replace_built(
         &mut self,
-        built: rawr_import::runner::Manifest<rawr_import::runner::Built, B>,
+        built: Manifest<Built, B>,
         snapshot: rawr_import::supervisor::snapshot::Bytes,
     ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
         let admitted = self.admit_built(built, snapshot)?;
@@ -197,8 +200,8 @@ impl<B> Lane<B> {
 
     pub(crate) fn build(
         &mut self,
-        generated: rawr_import::runner::Manifest<rawr_import::runner::Generated, B>,
-    ) -> Result<rawr_import::runner::Manifest<rawr_import::runner::Built, B>, Error> {
+        generated: Manifest<Generated, B>,
+    ) -> Result<Manifest<Built, B>, Error> {
         let built = generated
             .build(&mut self.cargo, &self.cache)
             .map_err(Error::Build)?;
@@ -208,7 +211,7 @@ impl<B> Lane<B> {
 
     fn admit_built(
         &mut self,
-        built: rawr_import::runner::Manifest<rawr_import::runner::Built, B>,
+        built: Manifest<Built, B>,
         snapshot: rawr_import::supervisor::snapshot::Bytes,
     ) -> Result<rawr_import::process::Candidate<rawr_import::process::Admitted, B>, Error> {
         self.supervisor
@@ -218,7 +221,7 @@ impl<B> Lane<B> {
 
     fn admit_built_observed(
         &mut self,
-        built: rawr_import::runner::Manifest<rawr_import::runner::Built, B>,
+        built: Manifest<Built, B>,
         snapshot: rawr_import::supervisor::snapshot::Bytes,
         observation: &[u8],
         current: rawr_import::supervisor::bootstrap::Current,
@@ -237,7 +240,7 @@ impl<B> Lane<B> {
 
     pub(crate) fn replace_built_started_watched(
         &mut self,
-        built: rawr_import::runner::Manifest<rawr_import::runner::Built, B>,
+        built: Manifest<Built, B>,
         snapshot: rawr_import::supervisor::snapshot::Bytes,
         adapter: &mut rawr_watch::Adapter,
         observation: &[u8],
@@ -264,7 +267,7 @@ impl<B> Lane<B> {
 
     pub(crate) fn replace_built_started_request(
         &mut self,
-        built: rawr_import::runner::Manifest<rawr_import::runner::Built, B>,
+        built: Manifest<Built, B>,
         snapshot: rawr_import::supervisor::snapshot::Bytes,
         adapter: &mut rawr_watch::Adapter,
         observation: &[u8],
@@ -451,7 +454,7 @@ impl<B> Lane<B> {
         &mut self,
         request: rawr_import::bridge::GenerationRequestKey<B>,
         snapshot: rawr_import::supervisor::snapshot::Bytes,
-    ) -> Result<rawr_import::process::hot::Outcome<B>, Error>
+    ) -> Result<hot::Outcome<B>, Error>
     where
         B: rawr_import::surface::Runner,
     {
@@ -465,16 +468,11 @@ impl<B> Lane<B> {
     }
 
     /// Capture the child's request before mutable native preparation.
-    pub(crate) fn begin_compile(
-        &mut self,
-    ) -> Result<Option<rawr_import::process::hot::Started>, Error> {
+    pub(crate) fn begin_compile(&mut self) -> Result<Option<hot::Started>, Error> {
         self.slot.begin_compile().map_err(Error::Process)
     }
 
-    pub(crate) fn cancel_compile(
-        &mut self,
-        started: Option<rawr_import::process::hot::Started>,
-    ) -> Result<(), Error> {
+    pub(crate) fn cancel_compile(&mut self, started: Option<hot::Started>) -> Result<(), Error> {
         self.slot.cancel_compile(started).map_err(Error::Process)
     }
 
@@ -482,36 +480,35 @@ impl<B> Lane<B> {
     /// `directory` (D1149), in place of a new runner.
     pub(crate) fn grow(
         &mut self,
-        next: &rawr_import::runner::Manifest<rawr_import::runner::Generated, B>,
+        next: &Manifest<Generated, B>,
         directory: &Path,
     ) -> Result<(), Error> {
         self.slot.grow(next, directory).map_err(Error::Process)
     }
 
     /// Compile a save against the build [`Self::grow`] grew the running
-    /// runner to.
+    /// runner to. A compile that fails gives the build back.
     pub(crate) fn prepare_grown_compile(
         &mut self,
-        started: rawr_import::process::hot::Started,
-        manifest: rawr_import::runner::Manifest<rawr_import::runner::Generated, B>,
+        started: hot::Started,
+        manifest: Manifest<Generated, B>,
         snapshot: rawr_import::supervisor::snapshot::Bytes,
         observation: &[u8],
-    ) -> Result<rawr_import::process::hot::Prepared<B>, Error>
+    ) -> Result<hot::Prepared<B>, hot::Ungrown<B>>
     where
         B: rawr_import::surface::Runner,
     {
         self.slot
             .prepare_grown_compile(started, manifest, snapshot, Some(observation))
-            .map_err(Error::Process)
     }
 
     pub(crate) fn prepare_started_compile(
         &mut self,
-        started: Option<rawr_import::process::hot::Started>,
+        started: Option<hot::Started>,
         request: rawr_import::bridge::GenerationRequestKey<B>,
         snapshot: rawr_import::supervisor::snapshot::Bytes,
         observation: &[u8],
-    ) -> Result<rawr_import::process::hot::Preparation<B>, Error>
+    ) -> Result<hot::Preparation<B>, Error>
     where
         B: rawr_import::surface::Runner,
     {
@@ -523,8 +520,8 @@ impl<B> Lane<B> {
     /// Revalidate after watcher registration and abort a rejected preparation.
     pub(crate) fn revalidate_compile(
         &mut self,
-        prepared: rawr_import::process::hot::Prepared<B>,
-    ) -> Result<rawr_import::process::hot::Prepared<B>, Error> {
+        prepared: hot::Prepared<B>,
+    ) -> Result<hot::Prepared<B>, Error> {
         if let Err(failure) = prepared.revalidate_prepared() {
             return match self.slot.abort_compile(prepared) {
                 Ok(()) => Err(Error::Node(failure)),
@@ -537,16 +534,13 @@ impl<B> Lane<B> {
     /// Commit one watcher-admitted same-process generation.
     pub(crate) fn commit_compile(
         &mut self,
-        prepared: rawr_import::process::hot::Prepared<B>,
+        prepared: hot::Prepared<B>,
     ) -> Result<rawr_import::supervisor::GenerationKey, Error> {
         self.slot.commit_compile(prepared).map_err(Error::Process)
     }
 
     /// Abort one watcher-obsolete same-process generation.
-    pub(crate) fn abort_compile(
-        &mut self,
-        prepared: rawr_import::process::hot::Prepared<B>,
-    ) -> Result<(), Error> {
+    pub(crate) fn abort_compile(&mut self, prepared: hot::Prepared<B>) -> Result<(), Error> {
         self.slot.abort_compile(prepared).map_err(Error::Process)
     }
 

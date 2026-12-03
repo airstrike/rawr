@@ -8,6 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use super::hot;
+use crate::runner::{Built, Generated, Manifest};
+
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt as _;
 #[cfg(unix)]
@@ -172,7 +175,7 @@ struct Inner<B> {
     epoch: crate::supervisor::Epoch,
     // `None` only once [`Candidate::retire_keeping_manifest`] took it, as
     // that consumes the candidate.
-    manifest: Option<crate::runner::Manifest<crate::runner::Built, B>>,
+    manifest: Option<Manifest<Built, B>>,
     // The embedded carrier cannot change when ordinary hot metadata advances.
     resident_carrier: [u8; 32],
     route: Option<crate::profile::activation::Route>,
@@ -324,7 +327,7 @@ impl Drop for Owner {
     }
 }
 
-impl<B> crate::runner::Manifest<crate::runner::Built, B> {
+impl<B> Manifest<Built, B> {
     /// Spawn and authenticate one new whole-process epoch.
     #[cfg(unix)]
     pub fn spawn(
@@ -982,23 +985,23 @@ impl<B> Candidate<Admitted, B> {
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: crate::supervisor::snapshot::Bytes,
-    ) -> Result<super::hot::Outcome<B>, Error>
+    ) -> Result<hot::Outcome<B>, Error>
     where
         B: crate::surface::Runner,
     {
         match self.prepare_compile(request, snapshot)? {
-            super::hot::Preparation::Prepared(prepared) => {
-                self.commit_compile(prepared).map(super::hot::Outcome::Hit)
+            hot::Preparation::Prepared(prepared) => {
+                self.commit_compile(prepared).map(hot::Outcome::Hit)
             }
-            super::hot::Preparation::Miss(miss) => Ok(super::hot::Outcome::Miss(miss)),
+            hot::Preparation::Miss(miss) => Ok(hot::Outcome::Miss(miss)),
         }
     }
 
     /// Capture child authority before any mutable preparation in the parent.
-    pub fn begin_compile(&mut self) -> Result<super::hot::Started, Error> {
+    pub fn begin_compile(&mut self) -> Result<hot::Started, Error> {
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
         let sequence = inner.hot_sequence.checked_add(1).ok_or(Error::Stale)?;
-        let started = super::hot::Started {
+        let started = hot::Started {
             previous: inner.key,
             nonce: transition_nonce()?,
             sequence,
@@ -1026,7 +1029,7 @@ impl<B> Candidate<Admitted, B> {
     }
 
     /// Cancel an early request whose native/source preparation did not finish.
-    pub fn cancel_compile(&mut self, started: super::hot::Started) -> Result<(), Error> {
+    pub fn cancel_compile(&mut self, started: hot::Started) -> Result<(), Error> {
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
         cancel_started(inner, &started)
     }
@@ -1036,7 +1039,7 @@ impl<B> Candidate<Admitted, B> {
         &mut self,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: crate::supervisor::snapshot::Bytes,
-    ) -> Result<super::hot::Preparation<B>, Error>
+    ) -> Result<hot::Preparation<B>, Error>
     where
         B: crate::surface::Runner,
     {
@@ -1048,11 +1051,11 @@ impl<B> Candidate<Admitted, B> {
     /// Every failure before child preparation cancels that exact early request.
     pub fn prepare_started_compile(
         &mut self,
-        started: super::hot::Started,
+        started: hot::Started,
         request: crate::bridge::GenerationRequestKey<B>,
         snapshot: crate::supervisor::snapshot::Bytes,
         observation: Option<&[u8]>,
-    ) -> Result<super::hot::Preparation<B>, Error>
+    ) -> Result<hot::Preparation<B>, Error>
     where
         B: crate::surface::Runner,
     {
@@ -1062,9 +1065,7 @@ impl<B> Candidate<Admitted, B> {
         }
         let outcome = (|| {
             if inner.manifest().generated.build_request_key() != request.build_request_key() {
-                return Ok(super::hot::Preparation::Miss(super::hot::Miss::new(
-                    request, snapshot,
-                )));
+                return Ok(hot::Preparation::Miss(hot::Miss::new(request, snapshot)));
             }
             if !snapshot.matches(request.snapshot()) {
                 return Err(Error::Snapshot(
@@ -1132,7 +1133,7 @@ impl<B> Candidate<Admitted, B> {
             if response.tag() != crate::protocol::Tag::Prepared || response.payload() != expected {
                 return Err(terminal_owner_loss(inner, Error::Stale));
             }
-            Ok(super::hot::Preparation::Prepared(super::hot::Prepared {
+            Ok(hot::Preparation::Prepared(hot::Prepared {
                 previous: inner.key,
                 next,
                 nonce,
@@ -1142,9 +1143,7 @@ impl<B> Candidate<Admitted, B> {
             }))
         })();
         match outcome {
-            Ok(super::hot::Preparation::Prepared(prepared)) => {
-                Ok(super::hot::Preparation::Prepared(prepared))
-            }
+            Ok(hot::Preparation::Prepared(prepared)) => Ok(hot::Preparation::Prepared(prepared)),
             Ok(miss) => {
                 cancel_started(inner, &started)?;
                 Ok(miss)
@@ -1169,7 +1168,7 @@ impl<B> Candidate<Admitted, B> {
     /// new runner builds as before.
     pub fn grow(
         &mut self,
-        next: &crate::runner::Manifest<crate::runner::Generated, B>,
+        next: &Manifest<Generated, B>,
         directory: &std::path::Path,
     ) -> Result<(), Error> {
         let carrier = next
@@ -1221,22 +1220,33 @@ impl<B> Candidate<Admitted, B> {
 
     /// Compile a save against the build `manifest`, which [`Self::grow`]
     /// grew the running runner to, as [`Self::prepare_started_compile`]
-    /// compiles one against the running build.
+    /// compiles one against the running build. A compile that fails gives
+    /// the build back as the save prepared it, for a new runner to build
+    /// from.
     pub fn prepare_grown_compile(
         &mut self,
-        started: super::hot::Started,
-        mut manifest: crate::runner::Manifest<crate::runner::Generated, B>,
+        started: hot::Started,
+        mut manifest: Manifest<Generated, B>,
         snapshot: crate::supervisor::snapshot::Bytes,
         observation: Option<&[u8]>,
-    ) -> Result<super::hot::Prepared<B>, Error>
+    ) -> Result<hot::Prepared<B>, hot::Ungrown<B>>
     where
         B: crate::surface::Runner,
     {
-        let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
+        let ungrown = |error, manifest| hot::Ungrown {
+            error,
+            manifest: Box::new(manifest),
+        };
+        let Some(inner) = self.inner.as_mut() else {
+            return Err(ungrown(Error::Consumed, manifest));
+        };
         if inner.key != started.previous || inner.hot_sequence != started.sequence {
-            return Err(Error::Stale);
+            return Err(ungrown(Error::Stale, manifest));
         }
-        let outcome = (|| {
+        // The replay takes the running build's chain, which a new runner
+        // must not inherit.
+        let chain = manifest.chain.clone();
+        let outcome = (|manifest: &mut Manifest<Generated, B>| {
             if !snapshot.matches(manifest.request.snapshot) {
                 return Err(Error::Snapshot(
                     crate::supervisor::snapshot::Error::Mismatch,
@@ -1297,32 +1307,36 @@ impl<B> Candidate<Admitted, B> {
             if response.tag() != crate::protocol::Tag::Prepared || response.payload() != expected {
                 return Err(terminal_owner_loss(inner, Error::Stale));
             }
-            Ok(super::hot::Prepared {
-                previous: inner.key,
-                next,
-                nonce,
-                route: next_route,
-                manifest,
-                read_set,
-            })
-        })();
-        match outcome {
-            Ok(prepared) => Ok(prepared),
-            Err(failure) if failure.is_owner_lost() => Err(failure),
+            Ok((next, nonce, next_route, read_set))
+        })(&mut manifest);
+        let failure = match outcome {
+            Ok((next, nonce, route, read_set)) => {
+                return Ok(hot::Prepared {
+                    previous: inner.key,
+                    next,
+                    nonce,
+                    route,
+                    manifest,
+                    read_set,
+                });
+            }
+            Err(failure) if failure.is_owner_lost() => failure,
             Err(failure) => match cancel_started(inner, &started) {
-                Ok(()) => Err(failure),
-                Err(cleanup) => Err(Error::HotCleanup {
+                Ok(()) => failure,
+                Err(cleanup) => Error::HotCleanup {
                     failure: Box::new(failure),
                     cleanup: Box::new(cleanup),
-                }),
+                },
             },
-        }
+        };
+        manifest.chain = chain;
+        Err(ungrown(failure, manifest))
     }
 
     /// Commit one externally admitted hot preparation into the live runner.
     pub fn commit_compile(
         &mut self,
-        mut prepared: super::hot::Prepared<B>,
+        mut prepared: hot::Prepared<B>,
     ) -> Result<crate::supervisor::GenerationKey, Error> {
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
         if inner.key != prepared.previous {
@@ -1335,10 +1349,10 @@ impl<B> Candidate<Admitted, B> {
             let result = match transition {
                 // A program blocked reading the terminal draws again with
                 // the generation it just got (D534.4).
-                super::hot::Transition::Commit => {
+                hot::Transition::Commit => {
                     hot_commit_exchange(inner, &identity).inspect(|()| inner.child.wake())
                 }
-                super::hot::Transition::Abort => exchange(
+                hot::Transition::Abort => exchange(
                     inner,
                     crate::protocol::Tag::HotAbort,
                     identity.to_vec(),
@@ -1347,8 +1361,7 @@ impl<B> Candidate<Admitted, B> {
                 ),
             };
             result.map_err(|error| {
-                if transition == super::hot::Transition::Commit && error.is_hot_consumed_rejection()
-                {
+                if transition == hot::Transition::Commit && error.is_hot_consumed_rejection() {
                     error
                 } else {
                     terminal_owner_loss(inner, error)
@@ -1372,7 +1385,7 @@ impl<B> Candidate<Admitted, B> {
 
     /// Drop one externally revoked hot preparation without changing the live
     /// generation.
-    pub fn abort_compile(&mut self, prepared: super::hot::Prepared<B>) -> Result<(), Error> {
+    pub fn abort_compile(&mut self, prepared: hot::Prepared<B>) -> Result<(), Error> {
         let inner = self.inner.as_mut().ok_or(Error::Consumed)?;
         if inner.key != prepared.previous {
             return Err(Error::Stale);
@@ -1404,9 +1417,7 @@ impl<B> Candidate<Admitted, B> {
     /// needs no native build (D553.6). Nothing of the old process carries
     /// over. Once this returns its process group is gone, and with it the
     /// terminal, a port or a lock it held.
-    pub fn retire_keeping_manifest(
-        mut self,
-    ) -> Result<crate::runner::Manifest<crate::runner::Built, B>, Error> {
+    pub fn retire_keeping_manifest(mut self) -> Result<Manifest<Built, B>, Error> {
         let mut inner = self.take()?;
         inner.end()?;
         inner.manifest.take().ok_or(Error::Consumed)
@@ -1478,13 +1489,13 @@ impl<P, B> Drop for Candidate<P, B> {
 }
 
 impl<B> Inner<B> {
-    fn manifest(&self) -> &crate::runner::Manifest<crate::runner::Built, B> {
+    fn manifest(&self) -> &Manifest<Built, B> {
         self.manifest
             .as_ref()
             .unwrap_or_else(|| unreachable!("a runner keeps its manifest while it is owned"))
     }
 
-    fn manifest_mut(&mut self) -> &mut crate::runner::Manifest<crate::runner::Built, B> {
+    fn manifest_mut(&mut self) -> &mut Manifest<Built, B> {
         self.manifest
             .as_mut()
             .unwrap_or_else(|| unreachable!("a runner keeps its manifest while it is owned"))
@@ -1629,7 +1640,7 @@ fn observation_payload<const N: usize>(identity: &[u8; N], bytes: &[u8]) -> Resu
 }
 
 /// Cancellation acknowledges the exact early request or loses the owner.
-fn cancel_started<B>(inner: &mut Inner<B>, started: &super::hot::Started) -> Result<(), Error> {
+fn cancel_started<B>(inner: &mut Inner<B>, started: &hot::Started) -> Result<(), Error> {
     if inner.key != started.previous || inner.hot_sequence != started.sequence {
         return Err(Error::Stale);
     }
@@ -1846,7 +1857,7 @@ fn ended(status: std::process::ExitStatus) -> Result<bool, Error> {
     Err(Error::Exit(code))
 }
 
-fn abort_hot<B>(inner: &mut Inner<B>, prepared: &super::hot::Prepared<B>) -> Result<(), Error> {
+fn abort_hot<B>(inner: &mut Inner<B>, prepared: &hot::Prepared<B>) -> Result<(), Error> {
     let mut payload = Vec::from(prepared.next.as_bytes().as_slice());
     payload.extend_from_slice(&prepared.nonce);
     exchange(

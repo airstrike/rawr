@@ -1,5 +1,7 @@
 //! Move-only surface hit or cold-rebuild continuation.
 
+use crate::runner::{Generated, Manifest};
+
 /// Result of comparing one complete request with the admitted runner surface.
 // The miss owns the allocation-free cold continuation; boxing it would add a
 // heap allocation on the surface-change path solely to shrink this enum.
@@ -49,6 +51,26 @@ pub struct Prepared<B> {
     pub(crate) route: Option<crate::profile::activation::Route>,
     pub(crate) manifest: crate::runner::Manifest<crate::runner::Generated, B>,
     pub(crate) read_set: crate::node::read_set::Prepared,
+}
+
+/// A compile against a grown build (D1149) that failed, with the build it
+/// compiled, as the save prepared it, for a new runner to build from.
+pub struct Ungrown<B> {
+    pub error: super::RunnerError,
+    pub manifest: Box<Manifest<Generated, B>>,
+}
+
+impl<B> Ungrown<B> {
+    /// Whether a new runner builds from the build: not when the running
+    /// runner is gone, nor when a newer save supersedes this one.
+    #[must_use]
+    pub fn rebuilds(&self) -> bool {
+        !self.error.is_owner_lost()
+            && !matches!(
+                self.error,
+                super::RunnerError::Node(crate::node::Error::SourceChanged(_))
+            )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

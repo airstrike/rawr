@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use rawr::diagnostic;
 use rawr_cli::color;
+use rawr_import::runner::{Generated, Manifest};
 
 use crate::report::Task;
 
@@ -1077,7 +1078,14 @@ fn session(
                                         }
                                         break 'miss grown
                                             .map(|_| crate::native::Watched::Installed)
-                                            .map_err(|error| framework(error, source.clone()));
+                                            .or_else(|error| {
+                                                // A newer save supersedes it.
+                                                if error.source_changed() {
+                                                    Ok(crate::native::Watched::Obsolete)
+                                                } else {
+                                                    Err(framework(error, source.clone()))
+                                                }
+                                            });
                                     }
                                     Err(generated) => Ok(*generated),
                                 }
@@ -1278,17 +1286,18 @@ fn session(
 /// Grow the running runner to `generated`, the build a save prepared, with
 /// a piece built under the project's `target/rawr/pieces` (D1149), and
 /// compile and commit the save against it. The build comes back when no
-/// piece holds it, or the piece doesn't build or load, for a new runner to
-/// build from, and `RAWR_VERBOSE` says why.
+/// piece holds it, the piece doesn't build or load, or the save doesn't
+/// compile against it, for a new runner to build from, and `RAWR_VERBOSE`
+/// says why.
 fn grow<B: rawr_import::surface::Runner>(
     lane: &mut crate::native::Lane<B>,
-    generated: rawr_import::runner::Manifest<rawr_import::runner::Generated, B>,
+    generated: Manifest<Generated, B>,
     snapshot: &rawr_import::supervisor::snapshot::Bytes,
     observation: &[u8],
     project: &Path,
 ) -> Result<
     Result<rawr_import::supervisor::GenerationKey, crate::native::Error>,
-    Box<rawr_import::runner::Manifest<rawr_import::runner::Generated, B>>,
+    Box<Manifest<Generated, B>>,
 > {
     let began = Instant::now();
     let Some(outputs) = rawr_import::location::outputs_here(project)
@@ -1316,9 +1325,24 @@ fn grow<B: rawr_import::surface::Runner>(
             began.elapsed().as_secs_f64()
         ));
     }
+    // A save that doesn't compile against the grown runner builds a new
+    // one, as a save no piece holds does.
+    let prepared =
+        match lane.prepare_grown_compile(started, generated, snapshot.clone(), observation) {
+            Ok(prepared) => prepared,
+            Err(ungrown) if ungrown.rebuilds() => {
+                if rawr_cli::cells::verbose() {
+                    rawr_import::process::say(format_args!(
+                        "rawr: the save didn't compile against the grown runner: {}",
+                        ungrown.error
+                    ));
+                }
+                return Err(ungrown.manifest);
+            }
+            Err(ungrown) => return Ok(Err(crate::native::Error::Process(ungrown.error))),
+        };
     Ok(lane
-        .prepare_grown_compile(started, generated, snapshot.clone(), observation)
-        .and_then(|prepared| lane.revalidate_compile(prepared))
+        .revalidate_compile(prepared)
         .and_then(|prepared| lane.commit_compile(prepared)))
 }
 
