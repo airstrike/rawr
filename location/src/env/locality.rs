@@ -1,7 +1,15 @@
+use std::fmt;
+use std::fs;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
+use super::{Error, Installed};
+
 /// The env a project resolves and builds in: the global env in Rawr's
-/// home, or a local one, which no installed set seeds (D1153.4).
+/// home, or a local one (D1153.4). A `.renv` folder is a local env with an
+/// installed set and build directories of its own. A local env that
+/// Cargo's own settings place has neither: no set seeds it, and it builds
+/// where Cargo is told.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Env {
     place: Place,
@@ -17,7 +25,9 @@ enum Place {
 /// Why a project keeps a local env.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Local {
-    /// The project's `.renv` folder, at its workspace root.
+    /// The project's `.renv` folder, at its workspace root. It holds the
+    /// env's installed set and its build directories, as the global env's
+    /// directory does.
     Renv(PathBuf),
     /// A variable that places Cargo's output: `CARGO_TARGET_DIR`,
     /// `CARGO_BUILD_TARGET_DIR` or `CARGO_BUILD_BUILD_DIR`.
@@ -33,6 +43,9 @@ const ENVS: &str = "envs";
 const GLOBAL: &str = "global";
 /// A local env's folder at a workspace root, found as Python finds `.venv`.
 const RENV: &str = ".renv";
+/// The `.gitignore` Rawr writes in a `.renv` it creates, as `venv` does:
+/// nothing in it is the project's source.
+const GITIGNORE: &str = "*\n";
 /// The variables that place Cargo's output for a project.
 const VARIABLES: [&str; 3] = [
     "CARGO_TARGET_DIR",
@@ -128,13 +141,67 @@ impl Env {
         }
     }
 
-    /// The global env's directory: its installed set and its build
-    /// directories. `None` for a local env.
+    /// The env's directory, which holds its installed set and its build
+    /// directories: the global env's, or a `.renv` folder. `None` for a
+    /// local env that Cargo's own settings place.
     #[must_use]
     pub fn directory(&self) -> Option<&Path> {
         match &self.place {
-            Place::Global(directory) => Some(directory),
-            Place::Local(_) => None,
+            Place::Global(directory) | Place::Local(Local::Renv(directory)) => Some(directory),
+            Place::Local(Local::Variable(_) | Local::Config(_)) => None,
+        }
+    }
+
+    /// Give the workspace of `project` a local env: a `.renv` folder at its
+    /// workspace root, never at a member, with a `.gitignore` that ignores
+    /// all of it and an empty installed set. A `.renv` that is there
+    /// already keeps its set, and gains whichever of the two files it
+    /// lacks.
+    pub fn create_local(project: &Path) -> Result<Self, Error> {
+        let renv = crate::workspace_root(project).join(RENV);
+        fs::create_dir_all(&renv).map_err(|error| Error::io("create", &renv, error))?;
+        let files = [
+            (renv.join(".gitignore"), GITIGNORE.to_owned()),
+            (
+                renv.join(super::installed::FILE),
+                Installed::default().render(),
+            ),
+        ];
+        for (file, text) in files {
+            let created = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&file);
+            match created {
+                Ok(mut created) => created
+                    .write_all(text.as_bytes())
+                    .map_err(|error| Error::io("write", &file, error))?,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(Error::io("create", &file, error)),
+            }
+        }
+        Ok(Self::local(Local::Renv(renv)))
+    }
+}
+
+impl fmt::Display for Local {
+    /// Why the env is local, as a sentence.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Renv(renv) => {
+                let root = renv.parent().unwrap_or(renv);
+                write!(
+                    formatter,
+                    "Its workspace root {} holds `{RENV}`.",
+                    root.display()
+                )
+            }
+            Self::Variable(variable) => write!(formatter, "`{variable}` is set."),
+            Self::Config(config) => write!(
+                formatter,
+                "{} sets `build.target-dir` or `build.build-dir`.",
+                config.display()
+            ),
         }
     }
 }
@@ -214,7 +281,66 @@ mod tests {
             env(&renv, &[]).as_local(),
             Some(&Local::Renv(renv.join(".renv")))
         );
-        assert_eq!(env(&renv, &[]).directory(), None);
+        assert_eq!(
+            env(&renv, &[]).directory(),
+            Some(renv.join(".renv").as_path())
+        );
+    }
+
+    /// `.renv` counts only at the workspace root: a member's is ignored,
+    /// and a member is in the root's.
+    #[test]
+    fn only_the_workspace_root_s_renv_counts() {
+        let root = project("workspace");
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"member\"]\n",
+        )
+        .unwrap();
+        let member = root.join("member");
+        fs::create_dir_all(member.join(".renv")).unwrap();
+        fs::write(
+            member.join("Cargo.toml"),
+            "[package]\nname = \"member\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        assert_eq!(env(&member, &[]).as_local(), None);
+        assert_eq!(env(&root, &[]).as_local(), None);
+        fs::create_dir_all(root.join(".renv")).unwrap();
+        let renvs = [&member, &root]
+            .into_iter()
+            .filter(|project| env(project, &[]).directory() == Some(root.join(".renv").as_path()))
+            .count();
+        assert_eq!(renvs, 2);
+    }
+
+    /// `rawr env local` in a member makes the workspace root's `.renv`,
+    /// with a `.gitignore` of `*` and an empty set, and a second run keeps
+    /// what the first wrote.
+    #[test]
+    fn creating_a_local_env_writes_its_gitignore_at_the_workspace_root() {
+        let root = project("create");
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"member\"]\n",
+        )
+        .unwrap();
+        let member = root.join("member");
+        fs::create_dir_all(&member).unwrap();
+        let created = Env::create_local(&member).unwrap();
+        let renv = root.join(".renv");
+        assert_eq!(created.as_local(), Some(&Local::Renv(renv.clone())));
+        assert_eq!(fs::read_to_string(renv.join(".gitignore")).unwrap(), "*\n");
+        assert_eq!(created.installed().unwrap().len(), 0);
+        assert!(!member.join(".renv").exists());
+        fs::write(renv.join(".gitignore"), "*\n!keep\n").unwrap();
+        Env::create_local(&root).unwrap();
+        assert_eq!(
+            fs::read_to_string(renv.join(".gitignore")).unwrap(),
+            "*\n!keep\n"
+        );
+        let entries = fs::read_dir(&renv).unwrap().count();
+        assert_eq!(entries, 2, "the `.gitignore` and `installed.lock`");
     }
 
     #[test]

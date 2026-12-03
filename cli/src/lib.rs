@@ -16,6 +16,7 @@ pub mod cells;
 pub mod color;
 pub mod dap;
 pub mod diagnostic;
+pub mod env;
 pub mod events;
 #[cfg(unix)]
 pub mod gui;
@@ -105,6 +106,7 @@ pub fn main(arguments: Vec<OsString>) -> ExitCode {
             codex,
             path,
         }) => register(claude, codex, path),
+        Ok(Request::Env(request)) => environment(request),
         Ok(Request::Other) => forward(&arguments),
         Err(message) => {
             eprintln!(
@@ -288,8 +290,19 @@ enum Request {
         codex: bool,
         path: Option<PathBuf>,
     },
+    /// `rawr env [path]` and `rawr env local [path]`.
+    Env(EnvRequest),
     /// A command another binary may provide.
     Other,
+}
+
+/// What `rawr env` asks for.
+#[derive(Debug, Eq, PartialEq)]
+enum EnvRequest {
+    /// Which env the project at the path is in, and why.
+    Show(Option<PathBuf>),
+    /// A `.renv` at the workspace root of the project at the path.
+    Local(Option<PathBuf>),
 }
 
 /// What `rawr new` asks for.
@@ -489,11 +502,9 @@ fn parse_command(arguments: &[OsString]) -> Result<Request, String> {
         }),
         Some("-h" | "--help" | "help") => Ok(Request::Help),
         Some("-V" | "--version") => Ok(Request::Version),
-        Some("run" | "check" | "doctor" | "mcp" | "dap" | "lsp" | "tui" | "gui" | "init")
-            if asks_help =>
-        {
-            Ok(Request::Help)
-        }
+        Some(
+            "run" | "check" | "doctor" | "mcp" | "dap" | "lsp" | "tui" | "gui" | "init" | "env",
+        ) if asks_help => Ok(Request::Help),
         Some("run") => path(&arguments[1..]).map(|path| Request::Program {
             check: false,
             path,
@@ -521,6 +532,11 @@ fn parse_command(arguments: &[OsString]) -> Result<Request, String> {
         Some("tui") => parse_shell(&arguments[1..]).map(|(path, pid)| Request::Tui { path, pid }),
         Some("gui") => parse_shell(&arguments[1..]).map(|(path, pid)| Request::Gui { path, pid }),
         Some("init") => parse_init(&arguments[1..]),
+        Some("env") => match words.get(1).map(AsRef::as_ref) {
+            Some("local") => path(&arguments[2..]).map(EnvRequest::Local),
+            _ => path(&arguments[1..]).map(EnvRequest::Show),
+        }
+        .map(Request::Env),
         Some(word) if word.starts_with('-') => Err(format!("unknown argument `{word}`")),
         Some(_) if is_path(&arguments[0]) => path(arguments).map(|path| Request::Program {
             check: false,
@@ -575,7 +591,10 @@ fn help(installed: &[layer::Installed]) -> String {
          starting one when none is going\n  \
          rawr tui|gui --pid <pid>      Attach to the run of that pid, of several\n  \
          rawr init [--claude] [--codex] [path]\n                                \
-         Register `rawr mcp` in the project's agent config\n",
+         Register `rawr mcp` in the project's agent config\n  \
+         rawr env [path]               Say which env the project resolves and builds in, and why\n  \
+         rawr env local [path]         Give the project's workspace a local env, a `.renv`\n                                \
+         at its root with its own installed set and builds\n",
     );
     for binary in installed {
         help.push_str(&format!(
@@ -1059,6 +1078,29 @@ fn language(path: Option<PathBuf>) -> ExitCode {
     }
 }
 
+/// `rawr env`: say which env the project is in, or give its workspace a
+/// `.renv`.
+fn environment(request: EnvRequest) -> ExitCode {
+    let said = match request {
+        EnvRequest::Show(path) => {
+            env::Project::find(path.as_deref()).map(|project| project.describe().to_string())
+        }
+        EnvRequest::Local(path) => env::Project::find(path.as_deref())
+            .and_then(env::Project::make_local)
+            .map(|made| made.to_string()),
+    };
+    match said {
+        Ok(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{}: rawr env: {error}", color::label(color::Level::Error));
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// `rawr init`: register `rawr mcp` for the agents asked for, else for
 /// those the project's directories name.
 fn register(claude: bool, codex: bool, path: Option<PathBuf>) -> ExitCode {
@@ -1127,6 +1169,21 @@ mod tests {
 
     fn request(words: &[&str]) -> Result<Request, String> {
         parse(&words.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn env_and_env_local_take_a_path() {
+        use super::EnvRequest;
+        assert_eq!(request(&["env"]), Ok(Request::Env(EnvRequest::Show(None))));
+        assert_eq!(
+            request(&["env", "local", "app"]),
+            Ok(Request::Env(EnvRequest::Local(Some(PathBuf::from("app")))))
+        );
+        assert_eq!(
+            request(&["env", "app"]),
+            Ok(Request::Env(EnvRequest::Show(Some(PathBuf::from("app")))))
+        );
+        assert_eq!(request(&["env", "--help"]), Ok(Request::Help));
     }
 
     #[test]

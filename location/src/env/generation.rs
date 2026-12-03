@@ -62,8 +62,9 @@ impl Generation {
 }
 
 impl BuildDir {
-    /// `env`'s build directory for `generation`. `None` for a local env,
-    /// whose build directory is the project's own.
+    /// `env`'s build directory for `generation`: the global env's or a
+    /// `.renv`'s. `None` for a local env that Cargo's settings place,
+    /// which builds where Cargo is told.
     #[must_use]
     pub fn new(env: &Env, generation: &Generation) -> Option<Self> {
         let directory = env.directory()?;

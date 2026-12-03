@@ -48,7 +48,7 @@ pub enum Growth {
 }
 
 /// The installed set's file in an env's directory.
-const FILE: &str = "installed.lock";
+pub(super) const FILE: &str = "installed.lock";
 /// The file whose lock guards a change to [`FILE`].
 const GUARD: &str = ".lock";
 /// The directory in an env that names the locks Rawr seeded, by the
@@ -262,7 +262,7 @@ impl Installed {
         changed
     }
 
-    fn render(&self) -> String {
+    pub(super) fn render(&self) -> String {
         let mut text = String::from(
             "# The packages Rawr's env installed: one for each name and compatible\n\
              # range, which seed a project's lock (D1153). Rawr writes this file.\n\
@@ -292,8 +292,9 @@ fn id_parts(id: &str) -> Option<(&str, &str, &str)> {
 }
 
 impl Env {
-    /// The env's installed set. A local env's is empty, and so is one no
-    /// project has grown.
+    /// The env's installed set: the global env's, or a `.renv`'s own. A
+    /// local env that Cargo's settings place has an empty one, and so does
+    /// an env no project has grown.
     pub fn installed(&self) -> Result<Installed, Error> {
         let Some(directory) = self.directory() else {
             return Ok(Installed::default());
@@ -306,7 +307,8 @@ impl Env {
     /// Rawr seeded it and Cargo hasn't changed it since, and under
     /// [`Growth::Locked`] otherwise. `rust_versions` gives the
     /// `rust-version` of each package that changes, and runs only when one
-    /// does. How many packages changed. A local env grows nothing.
+    /// does. How many packages changed. A `.renv` grows its own set, and
+    /// a local env that Cargo's settings place grows nothing.
     pub fn grow(
         &self,
         lock: &Path,

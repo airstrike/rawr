@@ -14,8 +14,8 @@ pub enum Settled {
     /// The project's lock was older than its manifest, and Cargo resolved
     /// what the manifest added from the installed set.
     Merged,
-    /// Cargo resolved it with no help from the set: the env is local, its
-    /// set is empty or a seeded update failed.
+    /// Cargo resolved it with no help from the set: Cargo's settings
+    /// place the env, its set is empty or a seeded update failed.
     Plain,
 }
 
@@ -27,7 +27,8 @@ impl Env {
     /// gains the set's packages for the names and ranges it lacks
     /// ([`merged`](super::Installed::merged)), and Cargo keeps every
     /// version it locks. When that update fails, the lock goes back to what
-    /// it was, byte for byte, and Cargo updates it plainly. A local env is
+    /// it was, byte for byte, and Cargo updates it plainly. A `.renv` seeds
+    /// from its own set, and a local env that Cargo's settings place is
     /// never seeded (D1153.4).
     pub fn update(&self, manifest: &Path, cargo: impl Fn() -> Command) -> Result<Settled, Error> {
         let directory = manifest.parent().unwrap_or(Path::new("."));

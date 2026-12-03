@@ -1,6 +1,7 @@
-//! Where a runner build compiles (D1153.3): the global env's build
-//! directory for the project's toolchain generation, which every project in
-//! the env shares, or the project's own for a project in a local env.
+//! Where a runner build compiles (D1153.3): its env's build directory for
+//! the project's toolchain generation, the global env's, which every
+//! project in it shares, or a `.renv`'s; or the project's own, for a local
+//! env that Cargo's settings place.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -12,10 +13,10 @@ use crate::node;
 
 /// The Cargo build directory a runner build compiles in.
 pub(super) enum Directory {
-    /// The global env's, for the project's generation.
+    /// The env's, global or a `.renv`'s, for the project's generation.
     Env(BuildDir),
-    /// The project's own, the one `cargo build` uses: a local env's, or a
-    /// project's whose compiler isn't known.
+    /// The project's own, the one `cargo build` uses: a local env's that
+    /// Cargo's settings place, or a project's whose compiler isn't known.
     Project(PathBuf),
 }
 
@@ -27,9 +28,9 @@ impl Directory {
     /// The directory of the runner build of `context`'s project with the
     /// compiler its Cargo selects, whose `rustc -vV` is `version`, and the
     /// variables
-    /// `environment`, which hold the flags the build passes: the global
-    /// env's for their generation, the rustc commit, the effective
-    /// rustflags and the profile, unless the project keeps a local env.
+    /// `environment`, which hold the flags the build passes: its env's for
+    /// their generation, the rustc commit, the effective rustflags and the
+    /// profile, unless Cargo's settings place the project's env.
     pub(super) fn new(
         context: &crate::context::Context,
         version: Option<&str>,

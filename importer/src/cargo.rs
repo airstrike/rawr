@@ -4499,8 +4499,9 @@ fn revalidate_harness(
     Ok(())
 }
 
-/// The installed set of the env of the project at `project_root`, without
-/// the packages its toolchain can't build. Empty for a local env.
+/// The installed set of the env of the project at `project_root`, global or
+/// a `.renv`'s, without the packages its toolchain can't build. Empty for a
+/// local env that Cargo's settings place.
 fn installed(
     project_root: &Path,
     config: &config::Provenance,

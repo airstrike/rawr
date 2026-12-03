@@ -203,20 +203,64 @@ fn a_second_project_reuses_the_registry_units_and_keeps_its_own_packages() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// A project with a `.renv` folder keeps a local env, whose runner builds
-/// in the project's own build directory, as `cargo build` does, and holds
-/// the project's own lock (D1153.4).
+/// A project with a `.renv` folder builds its runner in the `.renv`'s
+/// generation, never the global env's, and records and retires there as
+/// the global env does (D1153.4).
 #[test]
-fn a_local_env_builds_in_its_own_directory() {
-    let root = scratch("local");
+fn a_renv_builds_in_its_own_generation() {
+    let root = scratch("renv");
     let local = root.join("local");
     project(&local, "old");
-    fs::create_dir_all(local.join(".renv")).unwrap();
+    rawr_location::env::Env::create_local(&local).unwrap();
     let context = context(&root, &local);
+    let version = format!("rustc test {}", root.display());
+    let directory = Directory::new(&context, Some(&version), &[]);
+    let Directory::Env(generation) = &directory else {
+        panic!("a `.renv` builds in its own generation");
+    };
+    assert_eq!(
+        generation.as_path().parent(),
+        Some(local.join(".renv/build").as_path())
+    );
+    let built = build(&directory, &context, "old");
+    assert!(built.compiled_registry > 0);
+    let records = fs::read_dir(directory.path().join("rawr-units"))
+        .unwrap()
+        .count();
+    assert_eq!(records, 1);
+    let home = crate::store::home(context.cargo_home());
+    assert!(
+        !home.join("envs/global/build").exists(),
+        "the global env is untouched"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// A project whose Cargo output a variable places builds in its own build
+/// directory, as `cargo build` does, and holds the project's own lock
+/// (D1153.4).
+#[test]
+fn a_placed_env_builds_in_its_own_directory() {
+    let root = scratch("placed");
+    let local = root.join("local");
+    project(&local, "old");
+    let cargo_home = root.join("cargo-home");
+    fs::create_dir_all(&cargo_home).unwrap();
+    let target = root.join("elsewhere");
+    let context = crate::context::Context::capture(
+        &local,
+        crate::cargo::config::Environment::from_pairs([
+            ("CARGO_HOME", cargo_home.to_str().unwrap()),
+            ("CARGO_TARGET_DIR", target.to_str().unwrap()),
+        ])
+        .unwrap(),
+        crate::cargo::toolchain::HOST,
+        &crate::cargo::Limits::standard(),
+    )
+    .unwrap();
     let directory = Directory::new(&context, Some("rustc test"), &[]);
     assert!(matches!(directory, Directory::Project(_)));
-    assert_eq!(directory.path(), local.join("target"));
-    assert_eq!(directory.keyed(&context), None);
+    assert_eq!(directory.path(), target);
     drop(directory.lock(&context).unwrap());
     assert!(context.rawr().join("build.lock").is_file());
     let _ = fs::remove_dir_all(&root);

@@ -144,16 +144,45 @@ fn a_failed_merge_restores_the_lock_byte_for_byte_and_a_failed_seed_leaves_none(
     assert_eq!(fs::read(fixture.lock()).unwrap(), before);
 }
 
+/// A `.renv` resolves from its own set, never the global one, and a start
+/// grows its set alone: the global set keeps its bytes (D1153.4).
 #[test]
-fn a_local_env_is_never_seeded() {
-    let fixture = Fixture::new("local", &set(&[("itoa", "1.0.0", REGISTRY)]));
+fn a_renv_resolves_from_its_own_set_and_grows_it_alone() {
+    let itoa = rawrs("itoa");
+    let fixture = Fixture::new("renv", &set(&[("itoa", &itoa, REGISTRY)]));
+    let global = fs::read(fixture.env.directory().unwrap().join("installed.lock")).unwrap();
     let manifest = fixture.manifest("itoa = \"1\"\n");
-    fs::create_dir_all(fixture.root.join("app/.renv")).unwrap();
+    let app = fixture.root.join("app");
+    let env = Env::create_local(&app).unwrap();
+    assert_eq!(env.directory(), Some(app.join(".renv").as_path()));
+    assert_eq!(env.update(&manifest, offline).unwrap(), Settled::Plain);
+    assert_eq!(env.grow(&fixture.lock(), |_| {}).unwrap(), 1);
+    assert_eq!(env.installed().unwrap().len(), 1);
+    fs::remove_file(fixture.lock()).unwrap();
+    assert_eq!(env.update(&manifest, offline).unwrap(), Settled::Seeded);
+    let local = env.installed().unwrap();
+    let local = local.package("itoa", "1.0.0").unwrap().version().to_owned();
+    assert_eq!(
+        fixture.locked().package("itoa", "1.0.0").unwrap().version(),
+        local
+    );
+    let after = fs::read(fixture.env.directory().unwrap().join("installed.lock")).unwrap();
+    assert_eq!(after, global);
+}
+
+/// A local env that a variable places has no set: it is never seeded, and
+/// grows nothing.
+#[test]
+fn a_placed_local_env_is_never_seeded() {
+    let fixture = Fixture::new("placed", &set(&[("itoa", "1.0.0", REGISTRY)]));
+    let manifest = fixture.manifest("itoa = \"1\"\n");
     let env = Env::new(
         &fixture.root.join("app"),
-        |_| None,
+        |key| (key == "CARGO_TARGET_DIR").then_some("elsewhere"),
         None,
         &fixture.root.join("home"),
     );
+    assert_eq!(env.directory(), None);
     assert_eq!(env.update(&manifest, offline).unwrap(), Settled::Plain);
+    assert_eq!(env.grow(&fixture.lock(), |_| {}).unwrap(), 0);
 }
