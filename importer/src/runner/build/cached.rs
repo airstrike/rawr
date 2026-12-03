@@ -15,7 +15,7 @@ const MAGIC: &[u8; 8] = b"RAWRRUN3";
 const BUNDLE_MAGIC: &[u8; 8] = b"RAWRBNDL";
 const SCHEMA: u32 = 3;
 const BUNDLE_SCHEMA: u32 = 2;
-const COMMAND_SCHEMA: u32 = 7;
+const COMMAND_SCHEMA: u32 = 8;
 /// The generated runner's package.
 const RUNNER: &str = "rawr-generated-runner";
 
