@@ -11886,7 +11886,7 @@ fn render_projected_fields(
     )
     .map_err(request::unwritable)?;
     let mut values = String::new();
-    let mut copied = false;
+    let mut copied = Vec::new();
     for (index, field) in fields.iter().enumerate() {
         let ty = field.ty();
         if let Some(element) = lent_elements(ty) {
@@ -11912,9 +11912,9 @@ fn render_projected_fields(
             let mut converted = String::new();
             render_to_dynamic(ty, "copied", 0, &mut converted)?;
             values.push_str(&format!(
-                "\n        let value_{index} = {{ let copied = Clone::clone(&*field_{index}); {converted} }}.map_err(place_error)?;"
+                "\n        let value_{index} = {{ let copied = copied_{index}; {converted} }}?;"
             ));
-            copied = true;
+            copied.push(index);
         }
     }
     let array = (0..fields.len())
@@ -11922,25 +11922,43 @@ fn render_projected_fields(
         .collect::<Vec<_>>()
         .join(", ");
     // Only a copy reads the value now; a projection reads it at its uses.
-    if !copied {
+    if copied.is_empty() {
         return writeln!(
             output,
             "    {{{values}\n        Ok(Dynamic::from_array(vec![{array}]))\n    }}\n}}\n"
         )
         .map_err(request::unwritable);
     }
-    // The copies are read with the call's arena lent, as a projection of
-    // the value reaches it.
+    // The copies are taken with the call's arena lent, as a projection of
+    // the value reaches it, and enter the arena once it is back: a copy of
+    // a crate value, as an `Option<Size>` field, is a native value the
+    // arena holds.
     let pattern = variant_pattern(&path, name, form, fields);
+    let taken = copied
+        .iter()
+        .map(|index| format!("copied_{index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let clones = copied
+        .iter()
+        .map(|index| format!("Clone::clone(&*field_{index})"))
+        .collect::<Vec<_>>()
+        .join(", ");
     writeln!(
         output,
         "    let lender = Lender::of(&parent)?;
+    let mut copies = None;
     lend(arguments.arena, || reach_lender::<{ty}>(&lender, &mut |input| {{
         #[allow(irrefutable_let_patterns, unused_variables)]
-        let {pattern} = input else {{ return Err(place_error(Error::TypeMismatch)); }};{values}
-        Ok(Dynamic::from_array(vec![{array}]))
+        let {pattern} = input else {{ return Err(place_error(Error::TypeMismatch)); }};
+        copies = Some(({clones},));
+        Ok(Dynamic::UNIT)
     }}))
-    .map_err(unreached)
+    .map_err(unreached)?;
+    let ({taken},) = copies.ok_or(Error::TypeMismatch)?;
+    {{{values}
+        Ok(Dynamic::from_array(vec![{array}]))
+    }}
 }}
 "
     )
