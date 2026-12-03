@@ -7994,6 +7994,37 @@ fn validate_method_signature(
     let Some(output) = function.output.as_ref() else {
         return Ok(());
     };
+    let receiver = if free {
+        function.parameters.iter().any(|parameter| {
+            matches!(
+                parameter.ty,
+                type_ref::Type::Reference { mutable: true, .. }
+            ) && !direct_mutable_invocation(&parameter.ty)
+        })
+    } else {
+        matches!(function.receiver, Some(crate::item::Receiver::Mutable(_)))
+    };
+    match unsupported_mutable_output(output, receiver) {
+        Some(reason) => Err(Error::InvalidMethodSignature {
+            owner: owner.into(),
+            method: function.name.text.clone(),
+            reason: reason.into(),
+            signature: type_span(output),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Why rawr can't take a function whose output is `output`, when it holds
+/// a `&mut`: `receiver` says whether the function has a `&mut` receiver,
+/// or a free function's `&mut` parameter, for a returned `&mut T` or
+/// `Option<&mut T>` to borrow. The check and the writer of a crate
+/// module's bindings ask it alike, so the writer leaves out a binding the
+/// check would refuse (D1156.4).
+pub(crate) fn unsupported_mutable_output(
+    output: &type_ref::Type,
+    receiver: bool,
+) -> Option<&'static str> {
     let borrowed = match output {
         type_ref::Type::Reference { mutable: true, .. } => true,
         type_ref::Type::Path(path) if path.name == "Option" => matches!(
@@ -8005,36 +8036,19 @@ fn validate_method_signature(
         ),
         _ => false,
     };
-    let receiver = if free {
-        function.parameters.iter().any(|parameter| {
-            matches!(
-                parameter.ty,
-                type_ref::Type::Reference { mutable: true, .. }
-            ) && !direct_mutable_invocation(&parameter.ty)
-        })
-    } else {
-        matches!(function.receiver, Some(crate::item::Receiver::Mutable(_)))
-    };
     if borrowed && receiver {
-        return Ok(());
+        return None;
     }
-    if borrowed || borrows_mutably(output) {
-        return Err(Error::InvalidMethodSignature {
-            owner: owner.into(),
-            method: function.name.text.clone(),
-            reason: if borrowed {
-                "a `&mut` output that borrows anything other than a `&mut self` receiver or a \
-                 free function's `&mut` parameter is not supported in Rawr yet"
-                    .into()
-            } else {
-                "outputs holding `&mut` other than `&mut T` and `Option<&mut T>` are not \
-                 supported in Rawr yet"
-                    .into()
-            },
-            signature: type_span(output),
-        });
+    if borrowed {
+        return Some(
+            "a `&mut` output that borrows anything other than a `&mut self` receiver or a \
+             free function's `&mut` parameter is not supported in Rawr yet",
+        );
     }
-    Ok(())
+    borrows_mutably(output).then_some(
+        "outputs holding `&mut` other than `&mut T` and `Option<&mut T>` are not supported in \
+         Rawr yet",
+    )
 }
 
 /// Whether a value of type `ty` holds a `&mut` (a callable's inputs are

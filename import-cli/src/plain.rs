@@ -724,6 +724,14 @@ fn carried_paths(
     carried
 }
 
+/// Says, when verbose, why the start's check runs again: each repeat
+/// names its cause in the log (D1156.1, D1156.4).
+fn again(reason: impl std::fmt::Display) {
+    if rawr_import::progress::verbose() {
+        rawr_import::progress::print(format!("rawr: the check runs again: {reason}"));
+    }
+}
+
 /// One round of [`prepare_resolving`].
 #[allow(
     clippy::too_many_arguments,
@@ -898,15 +906,18 @@ fn prepare_round(
             }
             // The last runner's paths no longer resolve: the program's own.
             Err(_) if last.is_some() => {
+                again("the last runner's paths no longer resolve");
                 last = None;
                 continue;
             }
             // Nor do the last round's.
             Err(_) if !carrying.is_empty() => {
+                again("the last round's paths no longer resolve");
                 carrying.clear();
                 continue;
             }
             Err(_) if remembered => {
+                again("the remembered demand no longer resolves");
                 remembered = false;
                 crate_demand.clear();
                 rawr_import::crate_demand::store_in(&rawr, &crate_demand);
@@ -967,6 +978,7 @@ fn prepare_round(
                     && opens_a_handle(&error.to_string())
                     && rawr::package::called::forget_opaque_in(&rawr).map_err(Error::other)? =>
             {
+                again("a copy that holds a marked type by its handle failed");
                 layout_retried = true;
                 continue;
             }
@@ -1026,6 +1038,11 @@ fn prepare_round(
             return Ok(Round::Again(Resolve::Last));
         }
         if new_instances || new_bodies {
+            again(match (new_instances, new_bodies) {
+                (true, true) => "the check recorded new instances and bodies",
+                (true, false) => "the check recorded new instances",
+                _ => "the check recorded new bodies",
+            });
             instances_retried |= new_instances;
             called_retried |= new_bodies;
             continue;
@@ -1044,6 +1061,7 @@ fn prepare_round(
                 keep_calls(&graph, &retired.calls, Some(basis.clone()), cargo, &limits)?;
             }
             if retired.basis {
+                again("the expansions' basis changed");
                 return Ok(Round::Again(Resolve::Last));
             }
         }
@@ -1223,11 +1241,13 @@ fn prepare_round(
                             );
                             rawr_import::crate_demand::store_in(&rawr, &crate_demand);
                             if !refused {
+                                again(&error);
                                 continue;
                             }
                         } else if !error.refuse_missed() && !refused {
                             return Err(Error::Rawr(error));
                         }
+                        again(&error);
                         return Ok(Round::Again(Resolve::Last));
                     }
                     // A round found crate generic instances the program runs
@@ -1236,6 +1256,7 @@ fn prepare_round(
                     Err(rawr_import::checked::Evaluation::Transform(Error::Rawr(error)))
                         if error.crate_sources_grew() =>
                     {
+                        again(&error);
                         return Ok(Round::Again(Resolve::Last));
                     }
                     // rustc expands a crate's derive on a program type, and
@@ -1247,6 +1268,7 @@ fn prepare_round(
                         if !expand(&graph, &error, basis, cargo, &limits)? {
                             return Err(Error::Rawr(error));
                         }
+                        again("rustc expanded a crate's derive");
                         return Ok(Round::Again(Resolve::Last));
                     }
                     // So does a crate macro's call in a body (#1125): kept
@@ -1267,6 +1289,7 @@ fn prepare_round(
                         if !expand_calls(&graph, &error, basis, cargo, &limits)? {
                             return Err(Error::Rawr(error));
                         }
+                        again("rustc expanded a crate macro's call");
                         return Ok(Round::Again(Resolve::Last));
                     }
                     Err(rawr_import::checked::Evaluation::Transform(Error::Rawr(error)))
@@ -1304,6 +1327,7 @@ fn prepare_round(
                                 // the next attempt is keyed by them already,
                                 // so the next run replays it (#400).
                                 mark(&applied);
+                                again("a crate call's application was proved");
                                 continue;
                             }
                             Err(Proof::Failed(failure)) => return Err(failure),
@@ -1319,6 +1343,7 @@ fn prepare_round(
                                 )
                                 .is_some() =>
                             {
+                                again(&error);
                                 demand_more(
                                     &error,
                                     &request_demand,
@@ -1344,6 +1369,7 @@ fn prepare_round(
                         if crate::new_demand(&error, &request_demand, Level::Selected, &graph)
                             .is_some() =>
                     {
+                        again(&error);
                         demand_more(
                             &error,
                             &request_demand,
@@ -1407,6 +1433,7 @@ fn prepare_round(
             if !last.kept().names(&request.build_request_key())
                 && resolved != crate::runner_demand::own(&crate_demand, &seed)
             {
+                again("the last runner holds more than the program names");
                 return Ok(Round::Again(Resolve::Own));
             }
             request

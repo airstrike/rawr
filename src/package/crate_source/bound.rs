@@ -602,6 +602,30 @@ fn raw_pointer(written: &str) -> bool {
     })
 }
 
+/// Whether rawr's check refuses `binding`'s output, a `&mut` it holds as
+/// no `&mut` parameter's borrow, as iced_graphics' `(&mut Layer,
+/// Transformation)` (`resolve::unsupported_mutable_output`).
+fn refuses_output(binding: &Binding) -> bool {
+    use crate::item::type_ref::Type;
+    if binding.output.is_empty() {
+        return false;
+    }
+    let Some(output) = crate::parser::item::type_of_text(&binding.output) else {
+        return false;
+    };
+    let output = crate::resolve::type_ref::shape(&output);
+    let receiver = binding.parameters.iter().any(|parameter| {
+        let ty = parameter
+            .split_once(": ")
+            .map_or(parameter.as_str(), |(_, ty)| ty);
+        matches!(
+            crate::parser::item::type_of_text(ty),
+            Some(Type::Reference { mutable: true, .. })
+        )
+    });
+    crate::resolve::unsupported_mutable_output(&output, receiver).is_some()
+}
+
 /// Whether the parameter `written`, `name: Type`, borrows for `'static`.
 fn lends_for_static(written: &str) -> bool {
     let ty = written.split_once(": ").map_or(written, |(_, ty)| ty);
@@ -1316,6 +1340,11 @@ impl Bound<'_> {
             binding.parameters.join(", "),
             binding.output
         )) {
+            return;
+        }
+        // Nor does one whose output holds a `&mut` rawr's check can't take:
+        // the check refused it, and the program prepared again (D1156.4).
+        if refuses_output(binding) {
             return;
         }
         let name = self.next_name();
@@ -2139,6 +2168,20 @@ mod tests {
             "{bound}"
         );
         assert!(bound.contains("widened("), "{bound}");
+    }
+
+    /// A method whose output holds a `&mut` rawr's check refuses, as
+    /// iced_graphics' `Stack::current_mut` gives `(&mut T, Transformation)`,
+    /// binds nothing, and a `&mut self` method that gives `&mut T` binds
+    /// (D1156.4).
+    #[test]
+    fn a_method_whose_output_holds_a_refused_mut_binds_nothing() {
+        let text = "pub struct Stack { layer: u8, scale: f32 }\n\
+                    impl Stack { pub fn current_mut(&mut self) -> (&mut u8, f32) { (&mut self.layer, self.scale) }\n\
+                    pub fn layer_mut(&mut self) -> &mut u8 { &mut self.layer } }\n";
+        let bound = super::functions(text, &[], &|_| true, &Default::default());
+        assert!(!bound.contains("current_mut"), "{bound}");
+        assert!(bound.contains("layer_mut"), "{bound}");
     }
 
     /// A method that borrows its receiver at an elided lifetime and gives

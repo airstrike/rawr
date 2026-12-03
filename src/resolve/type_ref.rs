@@ -2912,3 +2912,50 @@ pub(crate) fn substitute_parameters(ty: &Type, types: &[(ImmutableString, Type)]
         Type::Unit(span) => Type::Unit(*span),
     }
 }
+
+/// `ty`'s shape, each path named by its last segment and held as a
+/// builtin: what a predicate of a type's shape alone reads, as
+/// `unsupported_mutable_output` does, of a type written outside any
+/// program, as a crate module's binding writes one (D1156.4).
+pub(crate) fn shape(ty: &item::type_ref::Type) -> Type {
+    match ty {
+        item::type_ref::Type::Unit(span) => Type::Unit(*span),
+        item::type_ref::Type::Tuple { members, span } => Type::Tuple {
+            members: members.iter().map(shape).collect(),
+            span: *span,
+        },
+        item::type_ref::Type::Reference {
+            mutable,
+            lifetime,
+            target,
+            span,
+        } => Type::Reference {
+            mutable: *mutable,
+            lifetime: lifetime.as_ref().map(|lifetime| lifetime.span),
+            target: Box::new(shape(target)),
+            span: *span,
+        },
+        item::type_ref::Type::Path(path) => {
+            let last = path.segments.last();
+            Type::Path(Path {
+                name: last.map_or_else(ImmutableString::new, |segment| segment.name.text.clone()),
+                target: Target::Builtin,
+                arguments: last
+                    .map(|segment| {
+                        segment
+                            .arguments
+                            .iter()
+                            .map(|argument| match argument {
+                                item::type_ref::Argument::Type(ty) => Argument::Type(shape(ty)),
+                                item::type_ref::Argument::Lifetime(lifetime) => {
+                                    Argument::Lifetime(lifetime.span)
+                                }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                span: path.span,
+            })
+        }
+    }
+}

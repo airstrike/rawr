@@ -5527,6 +5527,19 @@ fn parse_output_type_split(
     }))
 }
 
+/// The type the Rust text `text` writes, parsed as a signature's type is,
+/// so a writer of Rust text asks the check's own predicates of it
+/// (D1156.4). `None` when `text` is no one type.
+pub(crate) fn type_of_text(text: &str) -> Option<type_ref::Type> {
+    let engine = Engine::new_raw();
+    let inputs = [text];
+    let (stream, control) = engine.lex(&inputs);
+    control.borrow_mut().rust = true;
+    let mut input = stream.peekable();
+    let ty = parse_type(&mut input).ok()?;
+    matches!(input.peek(), Some((Token::EOF, _))).then_some(ty)
+}
+
 fn parse_type(input: &mut TokenStream) -> ParseResult<type_ref::Type> {
     let mut split = None;
     let ty = parse_type_split(input, &mut split)?;
