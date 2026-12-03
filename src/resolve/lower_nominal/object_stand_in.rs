@@ -136,6 +136,13 @@ impl Parser<'_> {
                 _ => continue,
             };
             let Some((relation, trait_name)) = self.stand_in_bound(relations, &name) else {
+                skipped(|| {
+                    (
+                        item_path.to_string(),
+                        name.clone(),
+                        "no one bound on it is a trait with an object",
+                    )
+                });
                 continue;
             };
             let mentions = signature
@@ -145,6 +152,13 @@ impl Parser<'_> {
                 .filter(|ty| mentions(ty, &name))
                 .count();
             if mentions != 1 || !self.models.native_trait(&trait_name) {
+                skipped(|| {
+                    (
+                        item_path.to_string(),
+                        name.clone(),
+                        "its parameter is named more than once, or its trait isn't native",
+                    )
+                });
                 continue;
             }
             let Some(argument) = arguments.get_mut(position) else {
@@ -155,6 +169,13 @@ impl Parser<'_> {
                 super::without_references(&filled),
                 Ty::Script(..) | Ty::Infer(_)
             ) {
+                skipped(|| {
+                    (
+                        item_path.to_string(),
+                        name.clone(),
+                        "its value is a native type",
+                    )
+                });
                 continue;
             }
             let Some(ty) = parameters.get(name.as_str()).cloned() else {
@@ -292,6 +313,13 @@ impl Parser<'_> {
                 .collect::<Vec<_>>();
             let Some(members) = self.native_object_members(&ty, (&trait_name, &arguments), span)?
             else {
+                skipped(|| {
+                    (
+                        trait_name.to_string(),
+                        parameter.to_string(),
+                        "the program holds no impl of the trait for its value's type",
+                    )
+                });
                 continue;
             };
             let object = Ty::Dyn(
@@ -341,6 +369,16 @@ impl Parser<'_> {
             });
         }
         Ok(())
+    }
+}
+
+/// Says, under `RAWR_VERBOSE=1`, why an argument passes as it is rather
+/// than as its trait's stand-in: `said` gives the item, its parameter and
+/// why, made only when the log is verbose (D1156.1).
+fn skipped(said: impl FnOnce() -> (String, String, &'static str)) {
+    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+        let (item, parameter, why) = said();
+        eprintln!("rawr: {item}'s `{parameter}` is no stand-in: {why}");
     }
 }
 
