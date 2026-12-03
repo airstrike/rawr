@@ -515,12 +515,19 @@ impl Sources {
     /// Read each entry of both kinds a classification of `graph` may read
     /// that `loaded` has not tried. Records are read for the items of
     /// `graph` whose records `loaded` has not read, and only theirs: an
-    /// entry read for other items is read again for these.
+    /// entry read for other items is read again for these when it keeps
+    /// one of them ([`Self::keeping`]). The others are left as they were
+    /// read: `core`'s entry alone holds gigabytes, and a round that reaches
+    /// a few more items of another crate reads none of it again.
     pub(crate) fn load(&self, loaded: &mut Loaded, graph: &api::Graph<impl api::Phase>) {
         let entries = self.entries(graph);
         let wanted = loaded.wanted.missing(graph);
         if !wanted.is_empty() {
-            loaded.records.tried.clear();
+            let keeping = self.keeping(graph, &wanted);
+            loaded
+                .records
+                .tried
+                .retain(|entry| !keeping.contains(entry));
             self.load_kind(&entries, Kind::Records, &mut loaded.records, &wanted);
             loaded.wanted.extend(wanted);
         }
@@ -530,6 +537,26 @@ impl Sources {
             &mut loaded.facade,
             &Wanted::default(),
         );
+    }
+
+    /// The entries that keep a record of an item `wanted` holds of
+    /// `graph`, as [`Self::publish`] places them: a definition's in its
+    /// crate's, and a path's in the crate of the definition it reaches or
+    /// its root's. The project's entry is always one.
+    fn keeping(&self, graph: &api::Graph<impl api::Phase>, wanted: &Wanted) -> BTreeSet<Entry> {
+        let owners = Owners::of(self, &Items::default(), graph);
+        let mut keeping = wanted
+            .definitions()
+            .map(|id| owners.definition(id))
+            .collect::<BTreeSet<_>>();
+        for (export, target) in graph.export_targets() {
+            if wanted.holds_export(export) {
+                keeping.extend(target.map(|target| owners.definition(target)));
+                keeping.insert(owners.root(export.root_alias()));
+            }
+        }
+        keeping.insert(Entry::Project);
+        keeping
     }
 
     fn load_kind<T: Layer>(

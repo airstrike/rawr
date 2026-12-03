@@ -677,6 +677,9 @@ fn prepare_resolving(
     cargo: &mut rawr_import::cargo::Lane,
     mut kept: Option<&mut crate::Kept>,
 ) -> Result<crate::Prepared, crate::Error> {
+    // The paths the last round resolved the API for, which the next round
+    // resolves again while its program names no path they don't cover.
+    let mut carried = Vec::new();
     loop {
         let round = prepare_round(
             build,
@@ -687,12 +690,38 @@ fn prepare_resolving(
             resolve,
             cargo,
             kept.as_deref_mut(),
+            &mut carried,
         )?;
         match round {
             Round::Prepared(prepared) => return Ok(*prepared),
             Round::Again(next) => resolve = next,
         }
     }
+}
+
+/// The paths the last round resolved the API for, `carried`, which a
+/// round that resolves `resolve` for its program's `seed` and remembered
+/// `demand` resolves again: none for the program's own paths, nor when
+/// the program names a path they don't cover. A round after one that
+/// refused prepared items names fewer paths, those the refused bindings
+/// wrote (D1120.4): resolving the last round's again reads the API that
+/// round read, where its own paths would probe, read and classify an API
+/// a few paths smaller, at each refusal of a cold start.
+fn carried_paths(
+    mut carried: Vec<Demanded>,
+    resolve: Resolve,
+    seed: &[Demanded],
+    demand: &[Demanded],
+) -> Vec<Demanded> {
+    let covered = |paths: &[Demanded]| {
+        paths
+            .iter()
+            .all(|path| rawr_import::crate_demand::covers(&carried, path))
+    };
+    if resolve == Resolve::Own || !(covered(seed) && covered(demand)) {
+        carried.clear();
+    }
+    carried
 }
 
 /// One round of [`prepare_resolving`].
@@ -709,6 +738,7 @@ fn prepare_round(
     resolve: Resolve,
     cargo: &mut rawr_import::cargo::Lane,
     mut kept: Option<&mut crate::Kept>,
+    carried: &mut Vec<Demanded>,
 ) -> Result<Round, crate::Error> {
     use crate::Error;
     // The program's parses, read from its cells and remembered: each round's
@@ -796,6 +826,9 @@ fn prepare_round(
     let mut last = crate::runner_demand::load_in(&rawr).filter(|last| {
         resolve == Resolve::Last && last.resolves(&seed) && last.resolves(&crate_demand)
     });
+    // The last round's paths, while this round's program names none they
+    // don't cover.
+    let mut carrying = carried_paths(std::mem::take(carried), resolve, &seed, &crate_demand);
     // Proof-backed applications of imported calls whose candidate depends
     // on the call's receiver and lexical scope (D650), proved from the
     // dependencies' intrinsic facts, acquired once.
@@ -836,12 +869,14 @@ fn prepare_round(
         if let Some(last) = &last {
             request_demand.extend(last.paths().iter().cloned());
         }
+        request_demand.extend(carrying.iter().cloned());
         // The record a retry stored names types of its own (D869).
         if instances_retried {
             request_demand.extend(graph.rust_demand_seed());
         }
         rawr_import::crate_demand::join(&mut request_demand);
         resolved.clone_from(&request_demand);
+        carried.clone_from(&request_demand);
         let environment = Environment::capture().map_err(Error::other)?;
         let universe = rawr_import::cargo::universe::Catalog::plain().map_err(Error::other)?;
         let copies = match kept.as_deref_mut() {
@@ -864,6 +899,11 @@ fn prepare_round(
             // The last runner's paths no longer resolve: the program's own.
             Err(_) if last.is_some() => {
                 last = None;
+                continue;
+            }
+            // Nor do the last round's.
+            Err(_) if !carrying.is_empty() => {
+                carrying.clear();
                 continue;
             }
             Err(_) if remembered => {
@@ -1386,6 +1426,27 @@ fn prepare_round(
 
 #[cfg(test)]
 mod tests {
+    /// A round after one that refused prepared items, whose program names
+    /// fewer paths, resolves the last round's again; one whose program
+    /// names a path they don't cover, or that resolves the program's own,
+    /// resolves its own.
+    #[test]
+    fn a_round_resolves_the_last_rounds_paths_while_they_cover_its_own() {
+        use rawr_import::crate_demand::{Demanded, Level};
+        let last = vec![
+            Demanded::new("iced_core::Point", Level::Headers),
+            Demanded::new("iced_core::Size", Level::Selected),
+        ];
+        let fewer = [Demanded::new("iced_core::Size", Level::Selected)];
+        let more = [Demanded::new("iced_core::Vector", Level::Selected)];
+        let carried = |resolve, seed: &[Demanded]| {
+            super::carried_paths(last.clone(), resolve, seed, &[]).len()
+        };
+        assert_eq!(carried(super::Resolve::Last, &fewer), 2);
+        assert_eq!(carried(super::Resolve::Last, &more), 0);
+        assert_eq!(carried(super::Resolve::Own, &fewer), 0);
+    }
+
     /// A check is keyed by the build of rawr that made it, so a start
     /// never replays one another build's lowering made: that check named
     /// iced's `Color::into` where this build's lowering of

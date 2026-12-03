@@ -47,6 +47,16 @@ impl Wanted {
         self.definitions.is_empty() && self.exports.is_empty()
     }
 
+    /// The definitions these hold.
+    pub(crate) fn definitions(&self) -> impl Iterator<Item = &api::identity::Definition> {
+        self.definitions.iter()
+    }
+
+    /// Whether these hold the export `export`.
+    pub(crate) fn holds_export(&self, export: &api::identity::Export) -> bool {
+        self.exports.contains(export)
+    }
+
     /// Add `other`'s items to these.
     pub(crate) fn extend(&mut self, other: Self) {
         self.definitions.extend(other.definitions);

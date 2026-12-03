@@ -1722,6 +1722,19 @@ impl<P: Phase> Graph<P> {
         self.exports.iter().map(ledger::Path::key)
     }
 
+    /// Each export's path with the definition it reaches, none for a path
+    /// policy excluded or the compiler rejected. Where work on the graph is
+    /// kept, not a read of it.
+    #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
+    pub(crate) fn export_targets(
+        &self,
+    ) -> impl Iterator<Item = (&identity::Export, Option<&identity::Definition>)> {
+        self.exports.iter().map(|path| match path {
+            ledger::Path::Imported(export) => (export.key(), Some(export.target())),
+            ledger::Path::Excluded { key, .. } | ledger::Path::Rejected { key, .. } => (key, None),
+        })
+    }
+
     /// Each definition's semantic identity, by its index, digested once for
     /// the graph and its copies.
     pub(crate) fn surface_definitions(&self) -> &[crate::surface::identity::Definition] {
