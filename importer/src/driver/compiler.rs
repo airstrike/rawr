@@ -143,10 +143,12 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // (#2698). Schema 113 gives a sysroot trait its public path. Schema 115
 // carries each demanded path's level (D1127.1). Schema 116 reads a
 // middle-level path's trait impl headers (`Unit::Headers`) and its
-// inherent items of one name (`Unit::InherentMember`, D1127.2). `driver.rs`,
+// inherent items of one name (`Unit::InherentMember`, D1127.2). Schema 119
+// records beside a crate's calls each touch of a type's structure its
+// generic bodies make (D1157.1). `driver.rs`,
 // `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
 // move with it.
-const PROTOCOL_SCHEMA: u32 = 118;
+const PROTOCOL_SCHEMA: u32 = 119;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,

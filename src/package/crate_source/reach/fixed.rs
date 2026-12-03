@@ -70,7 +70,7 @@ pub(crate) type Typed = BTreeMap<String, Vec<(usize, Vec<String>)>>;
 /// crate is the package at `package`: its caller, callee, arguments,
 /// receiver and opaques, apart by tabs, the callee's place after an `@`.
 pub(crate) fn typed_calls(text: &str, package: usize, typed: &mut Typed) {
-    for line in text.lines() {
+    for line in calls(text) {
         let mut fields = line.split('\t');
         let (Some(_), Some(callee), Some(arguments)) =
             (fields.next(), fields.next(), fields.next())
@@ -95,7 +95,7 @@ pub(crate) type Opaques = BTreeMap<String, BTreeSet<String>>;
 /// its last field names and whose callee takes no generic argument but
 /// its `Self`.
 pub(crate) fn opaque_receivers(text: &str, opaques: &mut Opaques) {
-    for line in text.lines() {
+    for line in calls(text) {
         let fields = line.split('\t').collect::<Vec<_>>();
         let [_, callee, arguments, receiver, opaque, ..] = fields[..] else {
             continue;
@@ -121,6 +121,16 @@ pub(crate) fn opaque_receivers(text: &str, opaques: &mut Opaques) {
             .or_default()
             .insert(member.to_owned());
     }
+}
+
+/// The rows of a crate's cell of calls, `text`, that record a call, never
+/// a touch of a type's structure ([`touches`]).
+fn calls(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter(|line| {
+        !line
+            .strip_prefix(rawr_import::record::TOUCH)
+            .is_some_and(|rest| rest.starts_with('\t'))
+    })
 }
 
 /// The entries of `list`, apart at its top-level commas, each trimmed: a

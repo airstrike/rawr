@@ -956,3 +956,18 @@ fn an_inclusion_keeps_the_reexport_a_signature_names_a_trait_by() {
         operate.names
     );
 }
+
+/// A crate's cell of calls holds each touch of a type's structure its
+/// generic bodies make beside its calls (D1157.1), which never read as
+/// calls.
+#[test]
+fn a_cell_of_calls_reads_no_touch_as_a_call() {
+    let text = "+\tshapes::grow@src/lib.rs:5:1\tfield\tshapes::Tree@src/lib.rs:1:1\t\tchildren\n\
+                shapes::grow@src/lib.rs:5:1\tshapes::Pair::{constructor#0}@src/lib.rs:4:1\tu8\t\t\n";
+    let mut typed = super::fixed::Typed::new();
+    super::fixed::typed_calls(text, 0, &mut typed);
+    assert_eq!(
+        typed.keys().collect::<Vec<_>>(),
+        ["shapes::Pair::{constructor#0}"]
+    );
+}

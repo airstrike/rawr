@@ -22,8 +22,9 @@ use crate::package::crate_source::located;
 /// Format 2 keeps each row's imports (`Row::imports`). Format 3 keys a cell
 /// by the project's rustflags and profile flags (D1153.7). Format 4 keys
 /// it by the target Cargo builds for, never the host, and by its package's
-/// own profile flags, as its package overrides set them.
-pub(crate) const FORMAT: u32 = 4;
+/// own profile flags, as its package overrides set them. Format 5 holds,
+/// in a cell of calls, each touch of a type's structure (D1157.1).
+pub(crate) const FORMAT: u32 = 5;
 
 /// The name a cell's file of the package at `package` in `graph` starts
 /// with: its package's name, in the characters a file name keeps.

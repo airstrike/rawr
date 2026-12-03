@@ -14,11 +14,20 @@
 //! `receiver` the method call's adjusted receiver, empty for a path call,
 //! and `opaques` the identity of each opaque type the arguments or the
 //! receiver name.
+//!
+//! The same pass records each touch of a type's structure the bodies make
+//! (D1157.1), as a row that starts with [`crate::record::TOUCH`]: `+
+//! caller kind type arguments member`, where `type` is the struct's or
+//! enum's definition as `callee` is, `arguments` its generic arguments
+//! written in the body's own parameters, and `member` the field's or
+//! variant's name. A body run from source that touches a type the runner
+//! holds natively needs that type's structural rows, which only code
+//! compiled for the type has.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use rustc_hir::def::DefKind;
+use rustc_hir::def::{CtorOf, DefKind, Res};
 use rustc_hir::intravisit::{self, Visitor};
 use rustc_middle::hir::nested_filter;
 use rustc_middle::ty::{self, TyCtxt};
@@ -141,6 +150,7 @@ impl<'tcx> Visitor<'tcx> for Calls<'tcx, '_> {
                 .type_dependent_def_id(expr.hir_id)
                 .map(|def_id| (def_id, self.results.node_args(expr.hir_id), None)),
         };
+        self.touched(expr);
         if let Some((callee, args, receiver)) = call {
             let arguments = args
                 .iter()
@@ -172,5 +182,144 @@ impl<'tcx> Visitor<'tcx> for Calls<'tcx, '_> {
             ));
         }
         intravisit::walk_expr(self, expr);
+    }
+
+    fn visit_pat(&mut self, pat: &'tcx rustc_hir::Pat<'tcx>) {
+        self.matched(pat);
+        intravisit::walk_pat(self, pat);
+    }
+}
+
+impl<'tcx> Calls<'tcx, '_> {
+    /// The touch row of `kind` of the struct or enum `adt` at `args`, at
+    /// its `member`. A std type's structure is rawr's own, so it is never
+    /// recorded.
+    fn touch(&mut self, kind: &str, adt: DefId, args: ty::GenericArgsRef<'tcx>, member: &str) {
+        if matches!(
+            self.tcx.crate_name(adt.krate).as_str(),
+            "core" | "alloc" | "std"
+        ) {
+            return;
+        }
+        let arguments = args
+            .iter()
+            .filter(|argument| argument.as_region().is_none())
+            .map(written)
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.rows.insert(format!(
+            "{}\t{}\t{kind}\t{}\t{arguments}\t{member}",
+            crate::record::TOUCH,
+            self.caller,
+            identity(self.tcx, adt),
+        ));
+    }
+
+    /// The touch of `ty`, a struct or enum through any references, by its
+    /// definition and arguments.
+    fn touch_type(&mut self, kind: &str, ty: ty::Ty<'tcx>, member: &str) {
+        if let ty::Adt(adt, args) = ty.peel_refs().kind() {
+            self.touch(kind, adt.did(), args, member);
+        }
+    }
+
+    /// What `expr` touches of a type's structure: a field it reads,
+    /// borrows, lends or stores, a struct or variant it builds, and an
+    /// enum it casts to its discriminant.
+    fn touched(&mut self, expr: &'tcx rustc_hir::Expr<'tcx>) {
+        match expr.kind {
+            rustc_hir::ExprKind::Field(base, field) => {
+                if let Some(ty) = self.results.expr_ty_adjusted_opt(base)
+                    && let ty::Adt(adt, _) = ty.peel_refs().kind()
+                    && adt.is_struct()
+                {
+                    self.touch_type("field", ty, field.name.as_str());
+                }
+            }
+            rustc_hir::ExprKind::Struct(qpath, ..) => {
+                let Some(ty) = self.results.node_type_opt(expr.hir_id) else {
+                    return;
+                };
+                match self.results.qpath_res(qpath, expr.hir_id) {
+                    Res::Def(DefKind::Variant, variant) => {
+                        let name = self.tcx.item_name(variant);
+                        self.touch_type("variant", ty, name.as_str());
+                    }
+                    _ => self.touch_type("construct", ty, ""),
+                }
+            }
+            // A tuple variant's or struct's constructor, or a unit
+            // variant, named as a value.
+            rustc_hir::ExprKind::Path(ref qpath) => {
+                if let Res::Def(DefKind::Ctor(of, _), ctor) =
+                    self.results.qpath_res(qpath, expr.hir_id)
+                {
+                    let args = self.results.node_args(expr.hir_id);
+                    match of {
+                        CtorOf::Variant => {
+                            let variant = self.tcx.parent(ctor);
+                            let name = self.tcx.item_name(variant);
+                            self.touch("variant", self.tcx.parent(variant), args, name.as_str());
+                        }
+                        CtorOf::Struct => self.touch("construct", self.tcx.parent(ctor), args, ""),
+                    }
+                }
+            }
+            rustc_hir::ExprKind::Cast(operand, _) => {
+                if let Some(ty) = self.results.expr_ty_opt(operand)
+                    && let ty::Adt(adt, _) = ty.kind()
+                    && adt.is_enum()
+                {
+                    self.touch_type("discriminant", ty, "");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// What `pat` touches: the variant it tests or binds, and the fields a
+    /// struct's pattern binds.
+    fn matched(&mut self, pat: &'tcx rustc_hir::Pat<'tcx>) {
+        let (qpath, hir_id) = match pat.kind {
+            rustc_hir::PatKind::Struct(ref qpath, ..)
+            | rustc_hir::PatKind::TupleStruct(ref qpath, ..) => (qpath, pat.hir_id),
+            rustc_hir::PatKind::Expr(rustc_hir::PatExpr {
+                kind: rustc_hir::PatExprKind::Path(qpath),
+                hir_id,
+                ..
+            }) => (qpath, *hir_id),
+            _ => return,
+        };
+        let Some(ty) = self.results.node_type_opt(pat.hir_id) else {
+            return;
+        };
+        match self.results.qpath_res(qpath, hir_id) {
+            Res::Def(DefKind::Variant, variant) => {
+                let name = self.tcx.item_name(variant);
+                self.touch_type("match", ty, name.as_str());
+            }
+            Res::Def(DefKind::Ctor(CtorOf::Variant, _), ctor) => {
+                let name = self.tcx.item_name(self.tcx.parent(ctor));
+                self.touch_type("match", ty, name.as_str());
+            }
+            // A struct's pattern binds its fields, as reads of them.
+            _ => match pat.kind {
+                rustc_hir::PatKind::Struct(_, fields, _) => {
+                    for field in fields {
+                        self.touch_type("field", ty, field.ident.name.as_str());
+                    }
+                }
+                // Each of the struct's fields, as a `..` leaves out some
+                // the pattern's own count doesn't place.
+                rustc_hir::PatKind::TupleStruct(..) => {
+                    if let ty::Adt(adt, _) = ty.peel_refs().kind() {
+                        for at in 0..adt.non_enum_variant().fields.len() {
+                            self.touch_type("field", ty, &at.to_string());
+                        }
+                    }
+                }
+                _ => {}
+            },
+        }
     }
 }

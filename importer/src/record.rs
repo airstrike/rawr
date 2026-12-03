@@ -25,6 +25,16 @@ pub const ROOTS: &str = "RAWR_IMPORT_RECORD";
 /// directory of each crate whose calls the wrapper records (D1131.1).
 pub const CALLS: &str = "RAWR_IMPORT_CALLS";
 
+/// What starts a row of a crate's cell of calls that records a touch of a
+/// type's structure rather than a call (D1157.1), which no caller's path
+/// starts with: `+`, the caller, the touch's kind, the type, its
+/// arguments and the member, apart by tabs. The kind is `field` (a field
+/// read, borrowed, lent or stored, by its name), `construct` (a struct
+/// built by its fields), `variant` (an enum's variant built), `match` (a
+/// pattern that tests or binds a variant) or `discriminant` (an enum cast
+/// to its discriminant).
+pub const TOUCH: &str = "+";
+
 /// The variable a unit of the crate at `manifest` tracks in its env
 /// dep-info when [`CALLS`] names it, which the caller sets to `1` beside
 /// [`CALLS`]: the unit's own entry, so naming another crate checks no
