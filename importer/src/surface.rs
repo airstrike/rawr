@@ -27,6 +27,7 @@ pub mod opaque;
 mod runner;
 pub mod scalar;
 pub mod slice;
+mod stand_in;
 pub mod text;
 
 pub(crate) const SURFACE_SCHEMA: u32 = 8;
@@ -284,6 +285,14 @@ pub struct Compiler<'contract, B> {
     /// The contract's [`self_members`], found once, at the first identity
     /// the compiler asks about.
     self_members: std::cell::OnceCell<std::collections::BTreeSet<identity::Implementation>>,
+    /// The instances the floor holds at a trait's stand-in beside the
+    /// program's own (D1156.3), which [`Compiler::seal`] adds to its
+    /// entries. They stay apart before that, so [`Compiler::last_identity`]
+    /// names the program's use.
+    anticipated: Vec<Entry>,
+    /// The contract's traits with a stand-in, found once, at the first
+    /// instance a stand-in could fill.
+    stand_ins: std::cell::OnceCell<stand_in::Traits>,
 }
 
 /// A classified outcome of a contract and a selector it takes, as only
@@ -773,6 +782,8 @@ impl Contract<Classified> {
             item_limit: limits.items,
             byte_limit: limits.json_bytes,
             self_members: std::cell::OnceCell::new(),
+            anticipated: Vec::new(),
+            stand_ins: std::cell::OnceCell::new(),
         })
     }
 }
@@ -944,6 +955,11 @@ impl<'contract, B> Compiler<'contract, B> {
         let predicates = predicate_proofs(self.contract, outcome, &instance)?;
         instance.seal_predicates(predicates);
         Origin::validate(byte_start, byte_end)?;
+        let standing = if structure {
+            Vec::new()
+        } else {
+            self.standing_in(outcome, &instance)
+        };
         let retained = base
             .checked_retained_bytes_with_instance(&selector, &instance)
             .and_then(|bytes| bytes.checked_add(source.len()))
@@ -954,10 +970,71 @@ impl<'contract, B> Compiler<'contract, B> {
             })?;
         self.allocation.retain_checked(Some(1), Some(retained))?;
         self.entries.try_reserve(1).map_err(|_| Error::Allocation)?;
-        let identity = base.instantiated(selector, instance);
         let origin = Origin::retain(source, byte_start, byte_end)?;
+        for instance in standing {
+            self.anticipate(outcome, &selector, instance, &origin);
+        }
+        let identity = base.instantiated(selector, instance);
         self.entries.push(Entry { identity, origin });
         Ok(())
+    }
+
+    /// The instances of `outcome` at a trait's stand-in that `instance`,
+    /// a use the program makes, anticipates ([`stand_in::Traits`]).
+    fn standing_in(
+        &self,
+        outcome: crate::classify::Outcome<'contract>,
+        instance: &instance::Arguments,
+    ) -> Vec<instance::Arguments> {
+        let Some(item) = instance.form(outcome.representability()) else {
+            return Vec::new();
+        };
+        self.stand_ins
+            .get_or_init(|| stand_in::Traits::of(self.contract))
+            .positions(item.signature(), instance.types())
+            .into_iter()
+            .filter_map(|(position, stand_in)| instance.standing_in(position, stand_in))
+            .collect()
+    }
+
+    /// Hold `instance` of `outcome` at a trait's stand-in beside the use at
+    /// `origin` that anticipates it, once its bounds are proven as a use's
+    /// are. One the contract can't prove, or the demand's limits can't
+    /// hold, is left out: the use it would serve misses the runner, as it
+    /// did before anything anticipated it.
+    fn anticipate(
+        &mut self,
+        outcome: crate::classify::Outcome<'contract>,
+        selector: &identity::Selector,
+        mut instance: instance::Arguments,
+        origin: &Origin,
+    ) {
+        if instance.matches(outcome.representability()).is_err() {
+            return;
+        }
+        let Ok(predicates) = predicate_proofs(self.contract, outcome, &instance) else {
+            return;
+        };
+        instance.seal_predicates(predicates);
+        let base = outcome.identity();
+        let Some(retained) = base
+            .checked_retained_bytes_with_instance(selector, &instance)
+            .and_then(|bytes| bytes.checked_add(origin.source().len()))
+        else {
+            return;
+        };
+        if self
+            .allocation
+            .retain_checked(Some(1), Some(retained))
+            .is_err()
+            || self.anticipated.try_reserve(1).is_err()
+        {
+            return;
+        }
+        self.anticipated.push(Entry {
+            identity: base.instantiated(selector.clone(), instance),
+            origin: origin.clone(),
+        });
     }
 
     /// The identity of the item or instance required last, which a
@@ -970,6 +1047,7 @@ impl<'contract, B> Compiler<'contract, B> {
 
     /// Canonically sort, deduplicate, encode, and seal this symbolic demand.
     pub fn seal(mut self) -> Result<Demand<Sealed, B>, Error> {
+        self.entries.append(&mut self.anticipated);
         self.entries.sort_unstable();
         self.entries.dedup();
         self.builders.sort_unstable();

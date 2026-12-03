@@ -814,6 +814,34 @@ impl Arguments {
     pub(crate) fn seal_predicates(&mut self, predicates: Box<[super::identity::Implementation]>) {
         self.predicates = predicates;
     }
+
+    /// This instance with the type argument at `position` filled by a
+    /// trait's stand-in, `stand_in`, its predicates not yet proven, for
+    /// an instance whose arguments are types alone (D1156.3). `None` for
+    /// one that passes a callable, a crate function, an event mapper or
+    /// a slot, whose shape a stand-in may change.
+    pub(crate) fn standing_in(&self, position: usize, stand_in: convert::Type) -> Option<Self> {
+        if self.callable.is_some()
+            || !self.functions.is_empty()
+            || !self.mappers.is_empty()
+            || !self.slots.is_empty()
+        {
+            return None;
+        }
+        let mut types = self.types.clone();
+        *types.get_mut(position)? = stand_in;
+        Some(Self {
+            types,
+            constants: self.constants.clone(),
+            binders: self.binders.clone(),
+            callable: None,
+            functions: Box::default(),
+            mappers: Box::default(),
+            predicates: Box::default(),
+            slots: Box::default(),
+            impls: self.impls.clone(),
+        })
+    }
 }
 
 impl FunctionItem {
