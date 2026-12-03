@@ -409,12 +409,14 @@ impl<'build> Capture<'build> {
                                     name == key && Some(output.as_ref()) == value.as_deref()
                                 })
                             }));
-                    // The roots rawr's wrapper records (D866) are rawr's own
-                    // variable, set for every check of this request: they
-                    // decide where a record is written and are in the unit's
-                    // fingerprint, but no compiled API reads them. A
-                    // generated crate's table is bound by its files.
-                    if generated || key.as_ref() == crate::record::ROOTS {
+                    // The roots rawr's wrapper records (D866) and each
+                    // unit's own calls entry (D1132.3) are rawr's own
+                    // variables, set for its checks: they decide where a
+                    // record is written and are in the unit's fingerprint,
+                    // but no compiled API reads them. A generated crate's
+                    // table is bound by its files, and a crate's whose calls
+                    // rawr records is shared as any other's.
+                    if generated || crate::record::is_tracked_by_wrapper(key) {
                         continue;
                     }
                     if current.environment.get(key.as_ref()).map(String::as_str) != value.as_deref()
@@ -923,6 +925,28 @@ mod tests {
             .unwrap();
         assert!(!staged.environment.contains_key(crate::record::ROOTS));
         assert!(staged.validate(&current).is_some());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A crate whose calls rawr records (D1131.1) tracks its own calls
+    /// entry, which only rawr's build sets: its table is still shared.
+    #[test]
+    fn a_calls_entry_rawr_sets_is_no_input_of_a_shared_table() {
+        let (root, mut baseline, build, current) = fixture();
+        let entry = crate::record::calls_entry(&root);
+        let mut recipes = std::mem::take(&mut baseline.recipes).into_vec();
+        recipes.push(proof::Recipe::Environment {
+            package_id: PACKAGE.into(),
+            execution: "library.d".into(),
+            key: entry.as_str().into(),
+            value: Some("1".into()),
+        });
+        baseline.recipes = recipes.into_boxed_slice();
+        let inputs = Capture::new(&baseline, &build, &current)
+            .inputs(&[PACKAGE.to_owned()])
+            .unwrap();
+        assert!(!inputs.environment.contains_key(&entry));
+        assert!(inputs.validate(&current).is_some());
         fs::remove_dir_all(root).unwrap();
     }
 

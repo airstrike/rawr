@@ -50,6 +50,21 @@ pub fn calls_entry(manifest: &Path) -> String {
     entry
 }
 
+/// Whether `key` is a variable rawr's wrapper tracks in a unit's env
+/// dep-info: [`ROOTS`] or a unit's own [`calls_entry`]. Rawr sets them for
+/// its own checks; they decide which record the wrapper writes and are in
+/// the unit's fingerprint, but no compiled API reads them.
+#[must_use]
+pub fn is_tracked_by_wrapper(key: &str) -> bool {
+    key == ROOTS
+        || key
+            .strip_prefix(CALLS)
+            .and_then(|rest| rest.strip_prefix('_'))
+            .is_some_and(|digest| {
+                digest.len() == 16 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+}
+
 /// The file the calls of the unit whose artifact is `artifact` go to,
 /// beside it, so a replayed check keeps them (D1132.2).
 #[must_use]
@@ -209,6 +224,7 @@ mod tests {
         assert_ne!(iced, super::calls_entry(Path::new("/w/iced/widget")));
         assert!(iced.starts_with("RAWR_IMPORT_CALLS_"), "{iced}");
         assert_eq!(iced.len(), "RAWR_IMPORT_CALLS_".len() + 16);
+        assert!(super::is_tracked_by_wrapper(&iced));
     }
 
     #[test]
