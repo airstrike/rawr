@@ -3761,11 +3761,17 @@ fn prepare_harness(request: &Request) -> Result<PathBuf> {
 /// Start a harness resolution from the project's own `Cargo.lock`, as the
 /// versioned harness does (`Request::starting_lock`). Cargo then keeps every
 /// version that lock pins and adds only the packages the harness brings, so
-/// rawr compiles what `cargo build` compiles (#1635). A project without a
-/// lock starts from none, and a lock an earlier resolution left is retired.
+/// rawr compiles what `cargo build` compiles (#1635). The harness resolves
+/// the project's dependencies, so a project without a lock starts from its
+/// env's installed set, whose versions Cargo prefers wherever they meet the
+/// requirements (D1153.2). One whose env has none, as a local env, starts
+/// from none, and a lock an earlier resolution left is retired.
 fn seed_harness_lock(request: &Request, lock: &Path) -> Result<()> {
     if let Some(seed) = request.authority.lock.as_deref() {
         return write_atomic(lock, seed);
+    }
+    if !request.installed.is_empty() {
+        return write_atomic(lock, request.installed.seed(None).as_bytes());
     }
     match fs::symlink_metadata(lock) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -6311,6 +6317,48 @@ mod project_lock_tests {
             fs::read_to_string(&lock).expect("the harness lock is reseeded"),
             PROJECT_LOCK
         );
+    }
+
+    /// A project without a lock starts its harness from the env's installed
+    /// set, as `settle_lock` and the versioned harness start theirs, and one
+    /// whose env holds none starts from none (D1153.2).
+    #[test]
+    fn a_lockless_harness_starts_from_the_installed_set() {
+        crate::store::isolate_for_tests();
+        let project = crate::store::TestProject::new("rawr-installed-harness");
+        let root = project.path();
+        fs::create_dir_all(root.join("src")).expect("source directory creates");
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"lockless\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [dependencies]\nlibc = \"0.2\"\n",
+        )
+        .expect("manifest writes");
+        fs::write(root.join("src/lib.rs"), "").expect("source writes");
+        let limits = Limits::standard();
+        let mut request = Request::builder(root, &root.join("target/rawr/cache"), &limits)
+            .expect("request builder seals")
+            .environment(config::Environment::capture().expect("environment captures"))
+            .cargo_authority(&root.join("Cargo.toml"))
+            .policy(crate::extract::Policy::manifest().seal())
+            .dependency(config::Dependency::path("lockless", root).expect("package seals"))
+            .build()
+            .expect("request seals");
+        assert!(request.authority.lock.is_none());
+        let registry = "registry+https://github.com/rust-lang/crates.io-index";
+        request.installed = rawr_location::env::Installed::parse(&format!(
+            "version = 4\n\n\
+             [[package]]\nname = \"libc\"\nversion = \"0.2.170\"\nsource = \"{registry}\"\n\n\
+             [[package]]\nname = \"memchr\"\nversion = \"2.7.0\"\nsource = \"{registry}\"\n"
+        ));
+        let harness = prepare_harness(&request).expect("the harness prepares");
+        let lock = harness.join("Cargo.lock");
+        let seeded = fs::read_to_string(&lock).expect("the harness lock is seeded");
+        assert_eq!(locked_versions(&seeded, "libc"), ["0.2.170"]);
+        assert_eq!(locked_versions(&seeded, "memchr"), ["2.7.0"]);
+        request.installed = rawr_location::env::Installed::default();
+        seed_harness_lock(&request, &lock).expect("an empty set seeds nothing");
+        assert!(!lock.exists());
     }
 }
 
