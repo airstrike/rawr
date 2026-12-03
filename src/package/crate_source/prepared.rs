@@ -560,9 +560,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
 /// that predicate, never of the build of rawr that found it (D1156.4): a
 /// rebuild finds no refusal again. A build whose check takes an item an
 /// earlier one refused bumps it, and each configuration then starts with
-/// none. Version 2 demands a binding's member of another crate's type
-/// through the binding's own crate, as read_fonts' `impl Domain for
-/// GlyphId` gives `GlyphId::from_u32`.
+/// none. Version 2 starts again after the first refusals were kept.
 const REFUSALS: u32 = 2;
 
 /// The file that keeps the refusals of the check of the prepared set kept

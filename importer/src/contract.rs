@@ -267,41 +267,6 @@ impl Contract<Classified> {
         hidden
     }
 
-    /// The crate that defines the type `owner` (`alias::a::Type`) names, and
-    /// the type's path under that crate's hidden segment
-    /// (`__rawr_crate_<name>_<id>::a::Type`), which any other crate's table
-    /// reaches the type by. `None` for a path that names no definition.
-    #[must_use]
-    pub fn defining_segment(&self, owner: &str) -> Option<(String, String)> {
-        let mut segments = owner.split("::");
-        let root = segments.next()?;
-        let rest = segments.collect::<Vec<_>>();
-        let target = self.graph.exports().find_map(|outcome| match outcome {
-            api::ledger::Path::Imported(export)
-                if export.key().root_alias() == root
-                    && export.key().path().eq(rest.iter().copied()) =>
-            {
-                Some(export.target())
-            }
-            _ => None,
-        })?;
-        let definition = self
-            .graph
-            .definitions()
-            .find(|definition| definition.id() == target)?;
-        let unit = target.unit();
-        let below = definition.display_path().collect::<Vec<_>>().join("::");
-        Some((
-            unit.crate_name().to_owned(),
-            format!(
-                "{}{}_{}::{below}",
-                api::ledger::CRATE_SEGMENT,
-                unit.crate_name(),
-                unit.stable_crate_id()
-            ),
-        ))
-    }
-
     /// What the name index of the dependency `path` (`alias::a::b`)
     /// starts with says about it, or `None` when that dependency was extracted
     /// whole (its exports are then complete) or is not a dependency.
