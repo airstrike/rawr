@@ -4197,11 +4197,13 @@ fn cargo_authoritative_environment(
     request: &Request,
     plan: &crate::extract::plan::Plan,
 ) -> Result<Box<[(OsString, OsString)]>> {
+    let rawr = crate::location::rawr_directory(&request.project_root, request.config.environment());
     request.config.recording_environment(
         plan.target_directory(),
         native,
         &request.recorded,
         &request.called,
+        &crate::bindings::replays(&rawr),
     )
 }
 

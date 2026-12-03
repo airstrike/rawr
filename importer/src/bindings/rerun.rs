@@ -7,11 +7,14 @@
 //! declare keeps the output of whichever project last ran it, as in any
 //! shared `CARGO_TARGET_DIR`. rawr treats a difference as a miss once: the
 //! next nightly build cleans the package (`cargo clean -p`), so Cargo runs
-//! its script again, and extraction runs again. A difference that survives
-//! that run is the toolchains' own (D608.3). The nightly directory keeps it
-//! with both outputs, for every project that builds there, and the project
-//! keeps it too. A later run cleans again only for a pair of outputs no run
-//! again has confirmed there.
+//! its script again, and extraction runs again. That build compiles the
+//! package with the project's output in place of the nightly's
+//! (`super::replays`, D609.4), so a script that asks its toolchain what it
+//! supports agrees then. A difference that survives that run is one the
+//! replay can't carry, such as a generated file. The nightly directory
+//! keeps it with both outputs, for every project that builds there, and the
+//! project keeps it too. A later run cleans again only for a pair of
+//! outputs no run again has confirmed there.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -21,14 +24,16 @@ use serde::{Deserialize, Serialize};
 
 use super::Script;
 
-/// Where the project's record lives, in its Rawr directory.
-pub(super) const RECORD: &str = "build-scripts-differ.json";
+/// Where the project's record lives, in its Rawr directory. Its name
+/// counts only differences found since the nightly takes the project's
+/// output.
+pub(super) const RECORD: &str = "build-scripts-differ-replayed.json";
 /// Where a shared nightly directory keeps the packages its next build
 /// cleans first.
 const STALE: &str = ".rawr-stale";
 /// Where a shared nightly directory keeps the differences a run again
-/// confirmed there.
-const CONFIRMED: &str = ".rawr-build-scripts-differ.json";
+/// confirmed there, since the nightly takes the project's output.
+const CONFIRMED: &str = ".rawr-build-scripts-differ-replayed.json";
 
 /// The packages whose runs in one shared nightly directory are stale for a
 /// project: one empty file per package name. The next build there cleans

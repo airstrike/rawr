@@ -1189,11 +1189,16 @@ impl Provenance {
     }
 
     /// [`Self::command_environment`] for the check whose units extraction
-    /// reads, with rawr's own driver as the rustc wrapper when generated
-    /// crates are `recorded` (D866): it records their native instances of
-    /// marked generics and runs rustc itself for every other unit, so no
-    /// other unit's fingerprint or output changes. The user's wrappers are
-    /// refused ([`validate_config_authority`]), so it is the only one.
+    /// reads, with rawr's own driver as the rustc wrapper: it records the
+    /// native instances of marked generics of the generated crates
+    /// `recorded` (D866) and the calls of the crates `called` (D1131.1),
+    /// gives a unit each build-script output of `scripts` (a
+    /// [`crate::record::script_entry`] and its value) in place of the
+    /// nightly's (D609.4), and runs rustc itself for every other unit, so no
+    /// other unit's fingerprint or output changes. Every unit goes through
+    /// it, so the note of a replayed output is always its last compile's.
+    /// The user's wrappers are refused ([`validate_config_authority`]), so
+    /// it is the only one.
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn recording_environment(
         &self,
@@ -1201,11 +1206,9 @@ impl Provenance {
         native: &impl ToolPaths,
         recorded: &[PathBuf],
         called: &[PathBuf],
+        scripts: &[(String, String)],
     ) -> Result<Box<[(OsString, OsString)]>> {
         let environment = self.command_environment(target_dir, native)?;
-        if recorded.is_empty() && called.is_empty() {
-            return Ok(environment);
-        }
         let roots = |crates: &[PathBuf]| {
             crates
                 .iter()
@@ -1220,11 +1223,13 @@ impl Provenance {
                 .join("\n")
         };
         let mut environment = environment.into_vec();
-        // The wrapper is on whenever a unit is recorded (D1132.3).
         environment.push((
             OsString::from("RUSTC_WRAPPER"),
             native.driver().as_os_str().to_owned(),
         ));
+        for (entry, script) in scripts {
+            environment.push((OsString::from(entry), OsString::from(script)));
+        }
         if !recorded.is_empty() {
             environment.push((
                 OsString::from(crate::record::ROOTS),

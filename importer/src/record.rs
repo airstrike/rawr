@@ -50,19 +50,65 @@ pub fn calls_entry(manifest: &Path) -> String {
     entry
 }
 
+/// The prefix of the variable that gives a unit of one package the
+/// project build's output of the package's build script, as a [`Script`]
+/// in JSON ([`script_entry`]). The wrapper compiles the unit with that
+/// output in place of the nightly's own (D609.4).
+pub const SCRIPT: &str = "RAWR_IMPORT_SCRIPT";
+
+/// The variable [`SCRIPT`] names for the package `name` at `version`, as
+/// Cargo gives a unit `CARGO_PKG_NAME` and `CARGO_PKG_VERSION`. A unit
+/// tracks it in its env dep-info, so another output compiles it again.
+#[must_use]
+pub fn script_entry(name: &str, version: &str) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(format!("{name}@{version}"));
+    let mut entry = format!("{SCRIPT}_");
+    for byte in &digest[..8] {
+        entry.push_str(&format!("{byte:02x}"));
+    }
+    entry
+}
+
+/// One build script's `cfg`s and `rustc-env` values, as the project's
+/// build gave them. In a [`script_entry`] a value under the script's
+/// `OUT_DIR` starts with `$OUT_DIR`; in the note beside a run
+/// ([`replayed_beside`]) each value is as the unit was given it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Script {
+    pub cfgs: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+/// Where the wrapper notes the [`Script`] a unit was compiled with in place
+/// of the output of the build-script run whose `OUT_DIR` is `out_dir`:
+/// beside the run's own `output`, so Cargo's message of the run can be
+/// read as the compile took it. Each compile of the unit replaces or
+/// removes it.
+#[must_use]
+pub fn replayed_beside(out_dir: &Path) -> Option<PathBuf> {
+    Some(out_dir.parent()?.join(REPLAYED))
+}
+
+/// The name of the note [`replayed_beside`] gives.
+const REPLAYED: &str = "rawr-replayed.json";
+
 /// Whether `key` is a variable rawr's wrapper tracks in a unit's env
-/// dep-info: [`ROOTS`] or a unit's own [`calls_entry`]. Rawr sets them for
-/// its own checks; they decide which record the wrapper writes and are in
-/// the unit's fingerprint, but no compiled API reads them.
+/// dep-info: [`ROOTS`], a unit's own [`calls_entry`] or its
+/// [`script_entry`]. Rawr sets them for its own checks; they decide which
+/// record the wrapper writes and are in the unit's fingerprint, but no
+/// compiled API reads them.
 #[must_use]
 pub fn is_tracked_by_wrapper(key: &str) -> bool {
-    key == ROOTS
-        || key
-            .strip_prefix(CALLS)
+    let entry = |prefix: &str| {
+        key.strip_prefix(prefix)
             .and_then(|rest| rest.strip_prefix('_'))
             .is_some_and(|digest| {
                 digest.len() == 16 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
             })
+    };
+    key == ROOTS || entry(CALLS) || entry(SCRIPT)
 }
 
 /// The file the calls of the unit whose artifact is `artifact` go to,

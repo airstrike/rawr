@@ -9,9 +9,12 @@
 //! extraction's results. A table whose build scripts gave the nightly other
 //! results than the project's build, whether this run extracted it, staged it
 //! or read it from the home, is a miss once: the nightly's run of the package
-//! is cleaned and extraction runs again (`rerun`, D742). A difference that
-//! survives that run is drift between the toolchains, which leaves the table
-//! local, as missing evidence does. The run says nothing of either: the
+//! is cleaned and extraction runs again (`rerun`, D742). The nightly then
+//! compiles each package with the project's build-script output in place of
+//! its own ([`replays`], D609.4), so a script that asks its toolchain what
+//! it supports gives the table the project's answer. A difference that
+//! survives that run is drift the replay can't carry, which leaves the
+//! table local, as missing evidence does. The run says nothing of either: the
 //! project's drift record keeps the outputs that differ, and only a build
 //! that fails names them.
 
@@ -1348,6 +1351,42 @@ fn kept_local(crate_name: &str, why: &str) {
     }
 }
 
+/// The project build's output of each build script that ran once there, by
+/// the variable that gives it to the units of its package in the nightly's
+/// build ([`crate::record::script_entry`]), with the output as JSON. The
+/// nightly compiles each such unit with it in place of its own run's
+/// (D609.4), so a script that asks its toolchain what it supports gives
+/// the nightly's table the project's answer. A package the project's build
+/// ran twice, or that two sources give at one version, is left to the
+/// nightly's own run.
+pub(crate) fn replays(rawr: &Path) -> Vec<(String, String)> {
+    let Some(scripts) = runner_scripts(rawr) else {
+        return Vec::new();
+    };
+    let mut replays = BTreeMap::<String, Option<String>>::new();
+    for (package, runs) in &scripts {
+        let Some(version) = package_version(package) else {
+            continue;
+        };
+        let script = match runs.as_slice() {
+            [run] => serde_json::to_string(&crate::record::Script {
+                cfgs: run.cfgs.clone(),
+                env: run.env.clone(),
+            })
+            .ok(),
+            _ => None,
+        };
+        replays
+            .entry(crate::record::script_entry(package_name(package), version))
+            .and_modify(|kept| *kept = None)
+            .or_insert(script);
+    }
+    replays
+        .into_iter()
+        .filter_map(|(entry, script)| Some((entry, script?)))
+        .collect()
+}
+
 fn runner_scripts(rawr: &Path) -> Option<BTreeMap<String, Vec<Script>>> {
     let bytes = fs::read(rawr.join("runner").join(RUNNER_SCRIPTS)).ok()?;
     serde_json::from_slice(&bytes).ok()
@@ -1395,6 +1434,17 @@ fn same_bytes(left: &Path, right: &Path) -> bool {
 
 /// A package's name, from its cargo package id: `…#name@version`, or
 /// `…/name?…#version` where the name is the source's last segment.
+/// The version a Cargo package id names, after its `#` as `name@version`
+/// or, when the source's last segment is the name, alone.
+fn package_version(package: &str) -> Option<&str> {
+    let (_, fragment) = package.rsplit_once('#')?;
+    Some(
+        fragment
+            .split_once('@')
+            .map_or(fragment, |(_, version)| version),
+    )
+}
+
 fn package_name(package: &str) -> &str {
     let (source, fragment) = package.rsplit_once('#').unwrap_or((package, package));
     match fragment.split_once('@') {

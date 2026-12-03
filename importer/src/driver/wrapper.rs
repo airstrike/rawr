@@ -5,12 +5,16 @@
 //! artifact ([`walk`]), with what its native code uses of the marked
 //! modules ([`used`]); every other unit, and every query Cargo makes of
 //! rustc, runs rustc itself, so dependencies build exactly as Cargo builds
-//! them and the shared cache is untouched.
+//! them and the shared cache is untouched. A unit whose package's build
+//! script the project's build ran is compiled with that run's output in
+//! place of the nightly's ([`script`], D609.4).
 
 #[path = "wrapper/calls.rs"]
 mod calls;
 #[path = "wrapper/rule_c.rs"]
 mod rule_c;
+#[path = "wrapper/script.rs"]
+mod script;
 #[path = "wrapper/used.rs"]
 mod used;
 #[path = "wrapper/walk.rs"]
@@ -44,18 +48,27 @@ pub(crate) fn run(arguments: &[String]) -> Result<ExitCode, String> {
     let Some(unit) = unit(compiler) else {
         return pass(compiler);
     };
+    let script = script::Replay::of()?;
     let recorded = named(record::ROOTS, &unit.manifest);
     let called = calls::named(&unit.manifest);
-    if !recorded && called.is_none() {
+    if !recorded && called.is_none() && script.is_none() {
         return pass(compiler);
     }
+    let arguments = script
+        .as_ref()
+        .map_or_else(|| compiler.to_vec(), |script| script.arguments(compiler));
+    // A record depends on this driver; a replay doesn't.
+    let driver = (recorded || called.is_some())
+        .then(env::current_exe)
+        .and_then(Result::ok);
     check(
-        compiler,
+        &arguments,
         Checked {
             artifact: unit.artifact,
             recorded,
             called,
-            driver: env::current_exe().ok(),
+            script,
+            driver,
             result: None,
         },
     )
@@ -183,12 +196,15 @@ fn check(compiler: &[String], mut checked: Checked) -> Result<ExitCode, String> 
 
 /// The compiler callbacks of a unit checked in this process: a generated
 /// crate whose native instances are recorded (D866), a crate whose calls
-/// are recorded (D1131.1), or both, in one check (D1132.3).
+/// are recorded (D1131.1), a unit given its project's build-script output
+/// (D609.4), or any of them together, in one check (D1132.3).
 struct Checked {
     artifact: PathBuf,
     recorded: bool,
     /// The variable that names this unit's calls, when they are recorded.
     called: Option<String>,
+    /// The build-script output the unit takes in place of the nightly's.
+    script: Option<script::Replay>,
     /// This driver, a file the unit's fingerprint depends on, so a new
     /// driver checks the unit again.
     driver: Option<PathBuf>,
@@ -212,6 +228,9 @@ impl rustc_driver::Callbacks for Checked {
         }
         if let Some(called) = &self.called {
             tracked.insert((Symbol::intern(called), Some(Symbol::intern("1"))));
+        }
+        if let Some((entry, value)) = self.script.as_ref().map(script::Replay::tracked) {
+            tracked.insert((Symbol::intern(entry), Some(Symbol::intern(value))));
         }
         drop(tracked);
         if let Some(driver) = self.driver.as_deref().and_then(Path::to_str) {
@@ -237,6 +256,11 @@ impl rustc_driver::Callbacks for Checked {
             let calls = record::calls_beside(&self.artifact);
             result = fs::write(&calls, calls::recorded(tcx))
                 .map_err(|error| format!("writing {}: {error}", calls.display()));
+        }
+        if result.is_ok()
+            && let Some(script) = &self.script
+        {
+            result = script.note();
         }
         self.result = Some(result);
         rustc_driver::Compilation::Continue

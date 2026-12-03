@@ -1495,12 +1495,13 @@ fn main() {
     finish(&mut remembered);
 }
 
-/// A real adapter build reports the selected crate when its nightly API
-/// differs from the API that the project's stable compiler provides. The
-/// program prints the value, which either API's type can, so the project's
-/// `cargo check` passes and only the adapter the nightly's API shaped fails.
+/// A dependency whose build script gives a `cfg` only on a nightly
+/// toolchain, which changes its API, is compiled by rawr's nightly with the
+/// project's own output (D609.4): the adapter builds against the API the
+/// project's stable compiler sees, the program prints the stable value, and
+/// the crate's table is shared in rawr's home.
 #[test]
-fn an_adapter_build_names_a_crate_whose_api_differs_between_toolchains() {
+fn a_build_script_cfg_only_the_nightly_gives_compiles_as_the_projects_build() {
     let root = crate::support::fresh("shared-adapter-drift");
     let dependency = root.join("dependency");
     fs::create_dir_all(dependency.join("src")).unwrap();
@@ -1580,41 +1581,8 @@ fn an_adapter_build_names_a_crate_whose_api_differs_between_toolchains() {
         .env_remove("RAWR_VERBOSE")
         .output()
         .unwrap();
-    let diagnostic = text(&output.stderr);
-    assert!(!output.status.success(), "{}", text(&output.stdout));
-    assert!(
-        diagnostic.contains("the API of `adapter_drift_fixture` differs between the extraction nightly and the project's build"),
-        "{diagnostic}"
-    );
-    assert!(
-        diagnostic
-            .contains("could not compile `rawr-generated-runner-adapters-adapter_drift_fixture`"),
-        "{diagnostic}"
-    );
-    // The first failure may be a stale run in the shared nightly directory:
-    // it runs again once, silently, and the same difference after that is
-    // drift (D742), which the project's record keeps and the failure
-    // names once.
-    assert!(
-        !diagnostic.contains("running it again in rawr's nightly build"),
-        "{diagnostic}"
-    );
-    let record: serde_json::Value = serde_json::from_slice(
-        &fs::read(project.join("target/rawr/build-scripts-differ.json")).unwrap(),
-    )
-    .unwrap();
-    let drift = record
-        .as_object()
-        .unwrap()
-        .iter()
-        .find(|(package, _)| package.contains("adapter-drift-fixture"))
-        .map(|(_, seen)| seen.get("Drift").is_some());
-    assert_eq!(drift, Some(true), "{record}");
-    assert_eq!(
-        diagnostic.matches("after running it again too").count(),
-        1,
-        "{diagnostic}"
-    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout).trim(), "seven");
     let published = fs::read_dir(home_format(&home, "bindings"))
         .into_iter()
         .flatten()
@@ -1624,7 +1592,7 @@ fn an_adapter_build_names_a_crate_whose_api_differs_between_toolchains() {
             (meta["crate_name"] == "adapter_drift_fixture").then_some(meta)
         })
         .count();
-    assert_eq!(published, 0, "a divergent API was shared");
+    assert_eq!(published, 1, "the project's API was not shared");
 }
 
 /// A dependency's build script that reads an environment variable it never

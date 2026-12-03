@@ -124,12 +124,25 @@ pub(in crate::cargo) fn relocate(
                 }
             }
             Some("build-script-executed") => {
-                if let Some(run) = message
+                let out_dir = message
                     .get("out_dir")
                     .and_then(Value::as_str)
-                    .and_then(|out_dir| Path::new(out_dir).parent())
-                {
+                    .map(Path::new);
+                if let Some(run) = out_dir.and_then(Path::parent) {
                     copy(&run.to_string_lossy())?;
+                }
+                // The run's package was compiled with the project's output
+                // in place of the run's own (D609.4): the message says what
+                // the compile took.
+                if let Some(script) = out_dir.and_then(replayed) {
+                    message["cfgs"] = Value::from(script.cfgs);
+                    message["env"] = Value::from(
+                        script
+                            .env
+                            .into_iter()
+                            .map(|(name, value)| Value::from(vec![name, value]))
+                            .collect::<Vec<_>>(),
+                    );
                 }
             }
             _ => {}
@@ -145,6 +158,14 @@ pub(in crate::cargo) fn relocate(
         }
     }
     Ok(relocated.into_boxed_slice())
+}
+
+/// The build-script output the wrapper noted that it compiled a unit with,
+/// beside the run whose `OUT_DIR` is `out_dir`: none when the unit took
+/// the run's own.
+fn replayed(out_dir: &Path) -> Option<crate::record::Script> {
+    let note = fs::read(crate::record::replayed_beside(out_dir)?).ok()?;
+    serde_json::from_slice(&note).ok()
 }
 
 /// Remove the fingerprint of each unit of a crate `called` names whose
