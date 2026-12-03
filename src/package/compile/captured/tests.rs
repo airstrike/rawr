@@ -279,6 +279,7 @@ fn an_uncovered_use_names_its_types_by_path() {
     let unbound = super::Unbound {
         at: None,
         miss: None,
+        resident: None,
         what: Some("`crt::widget::draw`".to_owned()),
         types: Box::from([
             Type::Script {

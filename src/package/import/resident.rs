@@ -93,6 +93,12 @@ impl Engine {
     ) -> Result<Outcome, Error> {
         Ok(match self.compile_covered(snapshot, Some(cache), true)? {
             Ok(compiled) => Outcome::Compiled(compiled),
+            // A miss at a type the running build holds natively is refused
+            // at its operation, and the previous generation keeps running:
+            // a save never prepares for it (D1157.3).
+            Err(unbound) if unbound.is_resident() => {
+                return Err(Error::Source(unbound.refused()));
+            }
             Err(unbound) => {
                 // Under `RAWR_VERBOSE=1`, which use the running build lacks:
                 // what `rawr run` prepares again for.
@@ -182,6 +188,9 @@ impl Engine {
             Ok(output) => output,
             Err(captured::Error::NativeMiss(error)) => {
                 return Ok(Err(captured::Unbound::missed(error)));
+            }
+            Err(captured::Error::ResidentMiss { error, what }) => {
+                return Ok(Err(captured::Unbound::resident(error, what)));
             }
             Err(captured::Error::Source(error)) => return Err(Error::Source(error)),
             Err(captured::Error::Resource(error)) => return Err(Error::Resource(error)),

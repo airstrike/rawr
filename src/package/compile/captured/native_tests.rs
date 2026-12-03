@@ -186,7 +186,7 @@ fn absent_structural_adapter_is_a_miss_but_wrong_adapter_kind_panics() {
     let constructor = structure(&mut engine);
     let source = "use structure::Cell; pub fn sample() -> i64 { let value = Cell(1); value.0 }";
     let error = failure(&engine, source);
-    assert!(matches!(error, Error::NativeMiss(_)), "{error}");
+    assert!(matches!(error, Error::ResidentMiss { .. }), "{error}");
     let definition = host::structural::Definition::new(
         engine
             .host_registry

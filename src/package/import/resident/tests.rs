@@ -583,6 +583,32 @@ fn resident_actual_snapshot_matches_checked_generated_inventory_and_misses_chang
     assert_eq!(owners(&engine), before);
 }
 
+/// A save that misses a structural row of a type the running build holds
+/// natively is refused at that operation, which it names, and never
+/// prepares: the program keeps running its previous generation (D1157.3).
+#[test]
+fn a_save_that_misses_a_resident_row_is_refused_at_its_operation() {
+    let mut engine = compiler();
+    crate::package::compile::captured::native_tests::structure(&mut engine);
+    let engine = engine
+        .retain_imported_native(account::Native::transform(account::tests::carrier()))
+        .unwrap();
+    let mut cache = Cache::new();
+    let source = "use structure::Cell; pub fn sample() -> i64 { let value = Cell(1); value.0 }";
+    let Err(Error::Source(error)) =
+        engine.compile_package_snapshot_resident_plain(&native_snapshot(source), &mut cache)
+    else {
+        panic!("a resident miss on a save is refused, never prepared");
+    };
+    let report = error.to_string();
+    assert!(
+        report.contains(
+            "the running build holds no native code for constructing it of `structure::Cell`"
+        ),
+        "{report}"
+    );
+}
+
 #[test]
 fn plain_resident_compilation_takes_a_main_with_no_application_semantics() {
     let engine = retained();

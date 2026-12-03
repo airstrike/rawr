@@ -80,17 +80,14 @@ impl<'a> Parser<'a> {
                     .structural(&path, &selector, operation.kind, instance)
                     .cloned()
                     .ok_or_else(|| {
+                        let used = structural_use(operation.kind, &selector);
                         let error = Error::InvalidHostOperation {
                             item: path.clone(),
-                            reason: format!(
-                                "{} is not supported in Rawr yet",
-                                structural_use(operation.kind, &selector)
-                            )
-                            .into(),
+                            reason: format!("{used} is not supported in Rawr yet").into(),
                             operation: span,
                         };
                         if let Some(site) = self.native_site() {
-                            site.record(&error);
+                            site.record_resident(&error, used);
                         }
                         error
                     })?;

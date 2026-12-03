@@ -47,6 +47,11 @@ pub(crate) enum Error {
     Source(#[from] package::Error),
     #[error(transparent)]
     NativeMiss(package::Error),
+    /// A miss of a structural row of a type the running build holds
+    /// natively, `what` naming the operation and the type: a save never
+    /// prepares for it (D1157.3).
+    #[error("{error}")]
+    ResidentMiss { error: package::Error, what: String },
     #[error(transparent)]
     Resource(#[from] rawr_import::surface::Error),
     /// A failure in a from-source body the check settles grew what runs
@@ -234,6 +239,22 @@ fn unheld_import(
     }
 }
 
+/// What a miss of a structural row did, `used`, to the type `error`
+/// names, by the path the program reads it at: "lending this field
+/// mutably (`&mut`) of `iced_core::widget::tree::Tree`".
+fn resident_miss(used: &str, error: &resolve::Error) -> String {
+    match error {
+        resolve::Error::InvalidHostOperation { item, .. } => {
+            let item = host::path::public(item);
+            // A type of a crate whose modules run from source is read
+            // through the crate's hidden root: `__rawr_source_iced_core`.
+            let item = item.strip_prefix("__rawr_source_").unwrap_or(&item);
+            format!("{used} of `{item}`")
+        }
+        _ => used.to_owned(),
+    }
+}
+
 /// What one compile against the retained native surface lowered, and what
 /// `read` took of its package graph first.
 struct Lowered<T> {
@@ -345,11 +366,17 @@ fn lower<A: host::ImportAllocation, T>(
                     count,
                 };
             }
+            let resident = native
+                .resident(
+                    crate::program::source::Id::from_index(failure.primary.index()),
+                    &failure.error,
+                )
+                .map(|used| resident_miss(used, &failure.error));
             let error = package::Error::resolution(sources.clone(), failure);
-            if missed {
-                Error::NativeMiss(error)
-            } else {
-                Error::Source(error)
+            match resident {
+                Some(what) => Error::ResidentMiss { error, what },
+                None if missed => Error::NativeMiss(error),
+                None => Error::Source(error),
             }
         })?;
     // A failure at a crate item in a crate module run from source, which
@@ -385,6 +412,15 @@ fn lower<A: host::ImportAllocation, T>(
                 let miss = crate::ParseErrorType::Resolution((**miss).clone());
                 error = crate::ParseError(Box::new(miss), error.position(), error.2.clone());
             }
+            let resident = match (&evidence, error.err_type()) {
+                (
+                    resolve::LoweringEvidence::Original(source),
+                    crate::ParseErrorType::Resolution(error),
+                ) => native
+                    .resident(*source, error)
+                    .map(|used| resident_miss(used, error)),
+                _ => None,
+            };
             let missed = match (&evidence, error.err_type()) {
                 // A crate macro's call an edit made: preparation
                 // expands it (#1125).
@@ -416,10 +452,10 @@ fn lower<A: host::ImportAllocation, T>(
                 _ => false,
             };
             let error = package::Error::compilation(sources.clone(), evidence, error);
-            if missed {
-                Error::NativeMiss(error)
-            } else {
-                Error::Source(error)
+            match resident {
+                Some(what) => Error::ResidentMiss { error, what },
+                None if missed => Error::NativeMiss(error),
+                None => Error::Source(error),
             }
         }
     })?;
@@ -473,6 +509,10 @@ fn covered(
             } else {
                 format!("`{path}`")
             };
+            // An instance at a crate type is one the running build holds
+            // natively, and the save's rounds couldn't run it from source.
+            let resident = (!shared && used.types.iter().any(names_crate_type))
+                .then(|| format!("{what} at its types"));
             return Err(Box::new(Unbound {
                 at: sources
                     .get(used.source.index())
@@ -484,11 +524,34 @@ fn covered(
                 } else {
                     used.types.clone()
                 },
+                resident,
             }));
         };
         digest.update(matched.digest());
     }
     Ok(digest.finalize().into())
+}
+
+/// Whether `ty` names a crate's type anywhere in it.
+fn names_crate_type(ty: &convert::Type) -> bool {
+    match ty {
+        convert::Type::Nominal { .. } => true,
+        convert::Type::Option(inner)
+        | convert::Type::Range(inner)
+        | convert::Type::Sequence { element: inner, .. }
+        | convert::Type::ConstArray { element: inner, .. }
+        | convert::Type::Borrowed { ty: inner, .. }
+        | convert::Type::ProfileMessage { payload: inner, .. } => names_crate_type(inner),
+        convert::Type::Result(ok, err) => names_crate_type(ok) || names_crate_type(err),
+        convert::Type::FunctionItem { input, output } => {
+            names_crate_type(input) || names_crate_type(output)
+        }
+        convert::Type::Tuple(members)
+        | convert::Type::Script {
+            arguments: members, ..
+        } => members.iter().any(names_crate_type),
+        _ => false,
+    }
 }
 
 /// What `carrier` holds for `used`, a native use of `imported`, or `None`
@@ -635,7 +698,9 @@ pub(crate) fn positioned(
         |_, _, _, _| None,
     ) {
         Ok(lowered) => lowered,
-        Err(Error::NativeMiss(error)) => return Err(Unbound::missed(error).running()),
+        Err(Error::NativeMiss(error) | Error::ResidentMiss { error, .. }) => {
+            return Err(Unbound::missed(error).running());
+        }
         Err(Error::Source(error)) => return Err(error),
         Err(Error::Resource(error)) => return Err(resource(error)),
         #[cfg(not(target_arch = "wasm32"))]
@@ -663,6 +728,10 @@ pub(crate) struct Unbound {
     what: Option<String>,
     /// The types it is used at, which that line names by path.
     types: Box<[convert::Type]>,
+    /// What the use does to a type the running build holds natively,
+    /// when it misses a structural row of that type or an instance at it:
+    /// a save is refused there and never prepares (D1157.3).
+    resident: Option<String>,
 }
 
 impl Unbound {
@@ -681,7 +750,39 @@ impl Unbound {
             miss: Some(error),
             what: None,
             types: Box::default(),
+            resident: None,
         }
+    }
+
+    /// A miss of a structural row of a type the running build holds
+    /// natively, `what` naming the operation and the type.
+    pub(crate) fn resident(error: package::Error, what: String) -> Self {
+        Self {
+            resident: Some(what),
+            ..Self::missed(error)
+        }
+    }
+
+    /// Whether the use misses something of a type the running build holds
+    /// natively: a structural row, or an instance at that type.
+    pub(crate) const fn is_resident(&self) -> bool {
+        self.resident.is_some()
+    }
+
+    /// The error at the use in a save the running build can't take: it
+    /// misses a structural row or an instance of a type the build holds
+    /// natively, which the save never prepares for, so the program keeps
+    /// running its previous generation (D1157.3, D1156.1).
+    pub(crate) fn refused(self) -> package::Error {
+        let what = self
+            .resident
+            .clone()
+            .unwrap_or_else(|| "this use of a crate".to_owned());
+        self.reported(
+            |_| format!("the running build holds no native code for {what}"),
+            "the running build was not compiled with this operation",
+            Some("the program keeps running its previous version; restarting it builds this in"),
+        )
     }
 
     /// Where the use is, as its file's path and the line and column it

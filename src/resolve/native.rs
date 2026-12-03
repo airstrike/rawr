@@ -28,6 +28,10 @@ pub(crate) struct Miss {
     source: program::source::Id,
     span: Span,
     kind: Discriminant<Error>,
+    /// What it did to a type the running build holds natively, when it
+    /// missed that structural row, which a save never prepares for
+    /// (D1157.3): "lending this field mutably (`&mut`)".
+    resident: Option<&'static str>,
 }
 
 #[derive(Clone, Copy)]
@@ -87,6 +91,20 @@ impl Capture {
             .get()
             .last
             .is_some_and(|miss| miss.is(source, error))
+    }
+
+    /// What the error that escapes did, when it is a miss of a structural
+    /// row of a resident type ([`Site::record_resident`]).
+    pub(crate) fn resident(
+        &self,
+        source: program::source::Id,
+        error: &Error,
+    ) -> Option<&'static str> {
+        self.terminal
+            .get()
+            .last
+            .filter(|miss| miss.is(source, error))
+            .and_then(|miss| miss.resident)
     }
 
     /// The miss recorded for `error` is the miss of `restated`, the error
@@ -186,6 +204,20 @@ impl<'a> Site<'a> {
             source: self.source,
             span: error.primary_span(),
             kind: discriminant(error),
+            resident: None,
+        });
+    }
+
+    /// Record a miss of a structural row of a type the running build
+    /// holds natively, `used` naming what the program did: its field,
+    /// variant, construction or match, which only code compiled for that
+    /// type does (D1157.3).
+    pub(crate) fn record_resident(&self, error: &Error, used: &'static str) {
+        self.capture.record(Miss {
+            source: self.source,
+            span: error.primary_span(),
+            kind: discriminant(error),
+            resident: Some(used),
         });
     }
 }
