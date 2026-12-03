@@ -11,8 +11,15 @@
 //! against the floor's own crates of adapters for the rest, and the new
 //! tables, whose lines for a changed module name the piece's. The runner
 //! loads it and compiles the save against its surface (`rawr::piece`).
-//! Any other difference, as a new dependency, new proxies or another
-//! profile, needs a new runner.
+//!
+//! The generator names the base's families, wrappers, place descriptors and
+//! the like by what they are, so a build that needs one more adds items to
+//! the base and leaves the rest as they were. A piece holds such new items
+//! too, beside the modules that name them: nothing in the floor can name
+//! an item the floor's base lacks. An item of the base that changed, or a
+//! new impl for a type the floor declares, which only the base may write,
+//! needs a new runner. So does any other difference, as a new dependency,
+//! new proxies or another profile.
 //!
 //! A piece builds with bare rustc against the exact files the floor's
 //! build linked, which the build sealed beside the runner (D1155.2). Its
@@ -30,6 +37,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::build::floor::{DIGEST_FILE, UNITS_FILE};
 use super::manifest::File;
+use crate::bridge::generate::item;
 use crate::bridge::generate::member::DIRECTORY;
 use crate::bridge::generate::TABLES_PATH;
 
@@ -50,6 +58,17 @@ const DECLARATIONS: &str = "rawr_adapters.rs";
 /// A crate of adapters' module of application helpers, private to it, which
 /// a piece compiles again beside its modules.
 const APPLICATIONS: &str = "rawr_applications.rs";
+/// The base crate's sources a piece may add items to: its families, its
+/// impls and its trait imports, under [`DIRECTORY`].
+const BASE_ITEMS: [&str; 3] = [
+    "base/src/rawr_families.rs",
+    "base/src/rawr_impls.rs",
+    "base/src/rawr_traits.rs",
+];
+/// The base crate's manifest, under [`DIRECTORY`].
+const BASE_MANIFEST: &str = "base/Cargo.toml";
+/// The piece's module of the items it adds to the base.
+const BASE_MODULE: &str = "__rawr_piece_base";
 /// What a piece's hash covers.
 const DOMAIN: &[u8] = b"rawr.piece/v1";
 
@@ -243,6 +262,8 @@ struct Changed {
     /// Each crate of adapters whose modules changed, by its directory's
     /// root, with the modules that changed or are new.
     members: BTreeMap<String, BTreeSet<String>>,
+    /// The items the new build adds to the base, each whole.
+    base: Vec<String>,
 }
 
 impl Changed {
@@ -256,6 +277,7 @@ impl Changed {
             .map(|file| (file.path(), file))
             .collect::<BTreeMap<_, _>>();
         let mut members = BTreeMap::<String, BTreeSet<String>>::new();
+        let mut base = Added::default();
         let paths = before.keys().chain(after.keys()).collect::<BTreeSet<_>>();
         for path in paths {
             let (old, new) = (before.get(path), after.get(path));
@@ -279,6 +301,14 @@ impl Changed {
                         return Err(Error::Changes(SURFACE_PATH.into()));
                     }
                 }
+                path if under_base(path) => {
+                    let text = |file: Option<&&File>| {
+                        file.map_or_else(String::new, |file| {
+                            String::from_utf8_lossy(file.bytes()).into_owned()
+                        })
+                    };
+                    base.add(path, &text(old), &text(new));
+                }
                 path => {
                     let (root, file) =
                         adapter_module(path).ok_or_else(|| Error::Changes(path.into()))?;
@@ -295,7 +325,10 @@ impl Changed {
                 }
             }
         }
-        Ok(Self { members })
+        Ok(Self {
+            members,
+            base: base.finish()?,
+        })
     }
 
     /// The piece's sources, by their paths under its `src`: its root, each
@@ -332,6 +365,27 @@ impl Changed {
              use ::rawr_generated_runner_base::*;\n",
         );
         let mut sources = Vec::new();
+        // The base's new items, which the modules beside them name through
+        // their `use super::*`.
+        let added = if self.base.is_empty() {
+            ""
+        } else {
+            root.push_str(&format!(
+                "#[path = \"{BASE_MODULE}.rs\"]\npub mod {BASE_MODULE};\n"
+            ));
+            let mut module = String::from(
+                "#[allow(unused_imports)]\n\
+                 use ::rawr_generated_runner_base::__rawr_runner::*;\n\
+                 #[allow(unused_imports)]\n\
+                 use ::rawr_generated_runner_base::__rawr_runner::rawr_traits::*;\n",
+            );
+            for item in &self.base {
+                module.push_str(item);
+                module.push('\n');
+            }
+            sources.push((format!("{BASE_MODULE}.rs"), module.into_bytes()));
+            "    pub use crate::__rawr_piece_base::*;\n"
+        };
         for (member, modules) in &self.members {
             let key = format!(
                 "rawr_generated_runner_adapters_{}",
@@ -341,7 +395,8 @@ impl Changed {
             root.push_str(&format!(
                 "pub mod {module} {{\n    \
                  use ::rawr_generated_runner_base::__rawr_runner::*;\n    \
-                 pub use ::{key}::__rawr_adapters::*;\n    \
+                 pub use ::{key}::__rawr_adapters::*;\n\
+                 {added}    \
                  #[path = \"{APPLICATIONS}\"]\n    \
                  mod rawr_applications;\n"
             ));
@@ -414,35 +469,152 @@ impl Changed {
                 unit(&package.replace('-', "_"), package)?;
             }
         }
-        for member in self.members.keys() {
-            let manifest = format!("{DIRECTORY}/{ADAPTERS}{member}/Cargo.toml");
-            let text = next
-                .iter()
-                .find(|file| file.path() == manifest)
-                .map(|file| String::from_utf8_lossy(file.bytes()).into_owned())
-                .ok_or_else(|| Error::Changes(manifest.clone().into()))?;
-            let document = text
-                .parse::<toml_edit::DocumentMut>()
-                .map_err(|_| Error::Changes(manifest.clone().into()))?;
-            if let Some(package) = document
-                .get("package")
-                .and_then(|package| package.get("name"))
-                .and_then(toml_edit::Item::as_str)
-            {
-                unit(&package.replace('-', "_"), package)?;
+        // Each crate the base names that its new items name too.
+        if !self.base.is_empty() {
+            let base = package(next, &format!("{DIRECTORY}/{BASE_MANIFEST}"))?;
+            for (name, package) in base.dependencies {
+                if self.base.iter().any(|item| names_crate(item, &name)) {
+                    unit(&name, &package)?;
+                }
             }
-            let dependencies = document
-                .get("dependencies")
-                .and_then(toml_edit::Item::as_table_like);
-            for (key, value) in dependencies.into_iter().flat_map(|table| table.iter()) {
-                let package = value
-                    .get("package")
-                    .and_then(toml_edit::Item::as_str)
-                    .unwrap_or(key);
-                unit(&key.replace('-', "_"), package)?;
+        }
+        for member in self.members.keys() {
+            let member = package(next, &format!("{DIRECTORY}/{ADAPTERS}{member}/Cargo.toml"))?;
+            if let Some(name) = member.name {
+                unit(&name.replace('-', "_"), &name)?;
+            }
+            for (name, package) in member.dependencies {
+                unit(&name, &package)?;
             }
         }
         Ok(externs.into_iter().collect())
+    }
+}
+
+/// What a crate's manifest says a piece needs of it.
+struct Package {
+    /// Its package's name.
+    name: Option<String>,
+    /// Each crate it depends on, by the name its code gives it, with its
+    /// package.
+    dependencies: Vec<(String, String)>,
+}
+
+/// What the manifest at `path` of the build `next` says.
+fn package(next: &[File], path: &str) -> Result<Package, Error> {
+    let unreadable = || Error::Changes(path.into());
+    let text = next
+        .iter()
+        .find(|file| file.path() == path)
+        .map(|file| String::from_utf8_lossy(file.bytes()).into_owned())
+        .ok_or_else(unreadable)?;
+    let document = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|_| unreadable())?;
+    let name = document
+        .get("package")
+        .and_then(|package| package.get("name"))
+        .and_then(toml_edit::Item::as_str)
+        .map(str::to_owned);
+    let dependencies = document
+        .get("dependencies")
+        .and_then(toml_edit::Item::as_table_like)
+        .into_iter()
+        .flat_map(|table| table.iter())
+        .map(|(key, value)| {
+            let package = value
+                .get("package")
+                .and_then(toml_edit::Item::as_str)
+                .unwrap_or(key);
+            (key.replace('-', "_"), package.to_owned())
+        })
+        .collect();
+    Ok(Package { name, dependencies })
+}
+
+/// Whether `text` names the crate `name` as a path's first segment.
+fn names_crate(text: &str, name: &str) -> bool {
+    let ident = |character: char| character.is_ascii_alphanumeric() || character == '_';
+    text.match_indices(name)
+        .any(|(at, _)| !text[..at].ends_with(ident) && text[at + name.len()..].starts_with("::"))
+}
+
+/// Whether `path` is a source of the base a piece may add items to.
+fn under_base(path: &str) -> bool {
+    path.strip_prefix(DIRECTORY)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|file| BASE_ITEMS.contains(&file))
+}
+
+/// The items a new build adds to the base's sources, as a piece holds them.
+#[derive(Default)]
+struct Added {
+    /// Each new item's text, with the path of its source.
+    items: Vec<(String, String)>,
+    /// The names the running base's items declare.
+    declared: BTreeSet<String>,
+}
+
+impl Added {
+    /// Add what the base's source `path` gains from `old` to `new`: each
+    /// item `new` has that `old` lacks.
+    fn add(&mut self, path: &str, old: &str, new: &str) {
+        let old = item::split(old);
+        let kept = old
+            .iter()
+            .map(|found| found.text.trim())
+            .collect::<BTreeSet<_>>();
+        self.declared.extend(
+            old.iter()
+                .filter(|found| found.declares)
+                .filter_map(|found| found.name.clone()),
+        );
+        for found in item::split(new) {
+            if !kept.contains(found.text.trim()) {
+                self.items
+                    .push((found.text.trim().to_owned(), path.to_owned()));
+            }
+        }
+    }
+
+    /// The new items. One that declares a name the running base declares
+    /// changed that item, which the base must hold. An impl among them must
+    /// be for a type or of a trait a new item declares: one for the floor's
+    /// type of its trait is the base's to write, as the orphan rule says.
+    fn finish(self) -> Result<Vec<String>, Error> {
+        let parsed = self
+            .items
+            .iter()
+            .map(|(text, path)| (item::split(text), path))
+            .collect::<Vec<_>>();
+        let declared = parsed
+            .iter()
+            .flat_map(|(items, _)| items)
+            .filter(|found| found.declares)
+            .filter_map(|found| found.name.as_deref())
+            .collect::<BTreeSet<_>>();
+        for (items, path) in &parsed {
+            if let Some(name) = items
+                .iter()
+                .filter(|found| found.declares)
+                .filter_map(|found| found.name.as_deref())
+                .find(|name| self.declared.contains(*name))
+            {
+                return Err(Error::Changes(format!("`{name}` in {path}").into()));
+            }
+            for found in items.iter().filter(|found| !found.declares) {
+                let own = |name: &Option<String>| {
+                    name.as_deref().is_some_and(|name| declared.contains(name))
+                };
+                if !own(&found.name) && !own(&found.implements) {
+                    let name = found.name.as_deref().unwrap_or("a type");
+                    return Err(Error::Changes(
+                        format!("an impl for `{name}` in {path}").into(),
+                    ));
+                }
+            }
+        }
+        Ok(self.items.into_iter().map(|(text, _)| text).collect())
     }
 }
 

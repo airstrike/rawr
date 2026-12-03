@@ -122,3 +122,98 @@ fn an_adapter_module_is_named_by_its_crates_root_and_file() {
     assert_eq!(adapter_module("rawr-crates/adapters-iced/src/lib.rs"), None);
     assert_eq!(adapter_module("rawr-crates/base/src/rawr_runner.rs"), None);
 }
+
+const FAMILIES: &str = "#![allow(dead_code, unused_imports)]\nuse super::*;\n\n\
+     pub struct RawrFamily5d1a;\n\n\
+     impl __rawr_internal::scope::Family for RawrFamily5d1a {\n    type Of<'x> = Text<'x>;\n}\n\n";
+const IMPLS: &str = "pub struct NativePlace0b2c;\n\n\
+     impl __rawr_internal::place::Policy for NativePlace0b2c {\n    type Value = f32;\n}\n";
+
+/// A running build whose base holds a family and a place descriptor.
+fn with_base() -> Vec<File> {
+    let mut files = running();
+    files.push(file("rawr-crates/base/Cargo.toml", "[package]\nname = \"rawr-generated-runner-base\"\n\n[dependencies]\n__rawr_source_iced_widget = { package = \"iced_widget\", version = \"=0.14.0\" }\n__rawr_source_bytes = { package = \"bytes\", version = \"=1.0.0\" }\n"));
+    files.push(file("rawr-crates/base/src/rawr_families.rs", FAMILIES));
+    files.push(file("rawr-crates/base/src/rawr_impls.rs", IMPLS));
+    files
+}
+
+/// A build that adds a family to the base leaves the base the floor's: the
+/// piece holds the new family beside the modules that name it, and names
+/// only the crates the family does.
+#[test]
+fn a_family_a_build_adds_to_the_base_is_the_piece_s() {
+    let mut next = with_base();
+    let added = "pub struct RawrFamily9e07;\n\n\
+         impl __rawr_internal::scope::Family for RawrFamily9e07 {\n    \
+         type Of<'x> = __rawr_source_iced_widget::Column<'x, Text<'x>>;\n}";
+    let families = format!("{FAMILIES}{added}\n\n");
+    let at = next.len() - 2;
+    next[at] = file("rawr-crates/base/src/rawr_families.rs", &families);
+    next[5] = file(
+        "rawr-crates/adapters-semver/src/rawr_adapters_semver_3.rs",
+        "use super::*;\nfn new() -> RawrFamily9e07 { RawrFamily9e07 }\n",
+    );
+    let changed = Changed::between(&with_base(), &next).expect("a piece holds it");
+    assert_eq!(changed.base.join("\n\n"), added);
+    let sources = changed
+        .sources(&next, b"carrier")
+        .expect("its sources render");
+    let source = |path: &str| {
+        let (_, bytes) = sources.iter().find(|(at, _)| at == path).expect(path);
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    let root = source("lib.rs");
+    assert!(root.contains("pub mod __rawr_piece_base;"), "{root}");
+    assert!(
+        root.contains("pub use crate::__rawr_piece_base::*;"),
+        "{root}"
+    );
+    let base = source("__rawr_piece_base.rs");
+    assert!(base.contains("pub struct RawrFamily9e07;"), "{base}");
+    assert!(!base.contains("RawrFamily5d1a"), "{base}");
+
+    let units = Units::parse(
+        "extern\trawr-generated-runner-base\trawr_generated_runner_base\t/t/b.rmeta\n\
+         extern\trawr-generated-runner-adapters-semver\trawr_generated_runner_adapters_semver\t/t/a.rmeta\n\
+         extern\ticed_widget\ticed_widget\t/t/w.rmeta\n\
+         extern\tbytes\tbytes\t/t/x.rmeta\nextern\tbytes\tbytes\t/t/y.rmeta\n\
+         extern\tsemver\tsemver\t/t/s.rmeta\n",
+    );
+    let externs = changed
+        .externs(&next, &units)
+        .expect("each crate it names is one unit");
+    assert!(
+        externs
+            .iter()
+            .any(|(name, path)| name == "__rawr_source_iced_widget"
+                && path.as_os_str() == "/t/w.rmeta"),
+        "{externs:?}"
+    );
+}
+
+/// A build that changes an item the base holds, or adds an impl for a type
+/// the floor declares, needs a new runner, which says which.
+#[test]
+fn a_build_that_changes_a_base_item_grows_no_piece() {
+    let mut next = with_base();
+    let at = next.len() - 2;
+    next[at] = file(
+        "rawr-crates/base/src/rawr_families.rs",
+        &FAMILIES.replace("Text<'x>", "Text<'x, Theme>"),
+    );
+    assert!(matches!(
+        Changed::between(&with_base(), &next),
+        Err(Error::Changes(why)) if why.contains("RawrFamily5d1a")
+    ));
+    let mut next = with_base();
+    let at = next.len() - 1;
+    next[at] = file(
+        "rawr-crates/base/src/rawr_impls.rs",
+        &format!("{IMPLS}\nimpl Clone for NativePlace0b2c {{\n}}\n"),
+    );
+    assert!(matches!(
+        Changed::between(&with_base(), &next),
+        Err(Error::Changes(why)) if why.contains("an impl for `NativePlace0b2c`")
+    ));
+}

@@ -16,7 +16,7 @@ mod around;
 pub(crate) mod cached;
 mod family;
 mod frame;
-mod item;
+pub(crate) mod item;
 mod lends;
 mod locked;
 pub(crate) mod member;

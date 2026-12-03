@@ -4,17 +4,17 @@
 //! name (`program`).
 
 /// One top-level item of a generated source.
-pub(super) struct Item<'a> {
+pub(crate) struct Item<'a> {
     /// Its text, from the end of the item before it.
-    pub(super) text: &'a str,
+    pub(crate) text: &'a str,
     /// The name it declares, or the type its `impl` is for.
-    pub(super) name: Option<String>,
+    pub(crate) name: Option<String>,
     /// Whether it declares its name, where an `impl` names a type declared
     /// elsewhere.
-    pub(super) declares: bool,
+    pub(crate) declares: bool,
     /// The last segment of the trait an `impl` implements, as `RawrOpaque0`
     /// of `impl<'x> RawrOpaque0<'x> for Hover<..>`.
-    pub(super) implements: Option<String>,
+    pub(crate) implements: Option<String>,
 }
 
 /// The words before an item's keyword: its visibility and qualifiers.
@@ -23,7 +23,7 @@ const QUALIFIERS: [&str; 8] = [
 ];
 
 /// The items of `source` in order. Their texts join to `source`.
-pub(super) fn split(source: &str) -> Vec<Item<'_>> {
+pub(crate) fn split(source: &str) -> Vec<Item<'_>> {
     let mut items = Vec::new();
     let mut start = 0;
     let mut depth = 0_usize;
