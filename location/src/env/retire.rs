@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::store::{
     BINDINGS, CALLS, CANONICAL, CLASSIFIED, CRATE_INDEX, EDGES, FORMATS, INVENTORIES,
 };
-use super::wheel::WHEELS;
+use super::wheel::{Held, WHEELS};
 use super::{Entry, Env, Id, Registration, Registry, Wheel};
 
 /// What a retirement removed.
@@ -251,14 +251,9 @@ fn remove(entry: &Entry) -> Removal {
                 return Removal::Absent;
             }
             // The guard stays: a reader may hold its inode (`evict`).
-            let guard = fs::File::options()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(store.join(format!(".lock-{key}")));
-            match guard {
-                Ok(guard) if guard.try_lock().is_ok() => gone(aside(&path)),
-                _ => Removal::Busy,
+            match Held::try_exclusive(&store.join(format!(".lock-{key}"))) {
+                Some(_guard) => gone(aside(&path)),
+                None => Removal::Busy,
             }
         }
     }
@@ -474,6 +469,9 @@ mod tests {
         assert_eq!(names(&home.join("wheels")), ["01", "02", "0a", "0e"]);
         assert_eq!(names(&bindings), ["e1", "e2", "ea", "ee"]);
         assert_eq!(names(&home.join("envs/global/users")).len(), 2);
+        // The reader unlocks, not only drops: a process another test
+        // starts may hold a copy of its descriptor for a moment.
+        reader.unlock().unwrap();
         drop((lease, reader));
         let retired = registry.sweep();
         assert_eq!((retired.wheels, retired.entries), (2, 3 + 1));

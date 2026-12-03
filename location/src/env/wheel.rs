@@ -26,6 +26,33 @@ pub struct Fields {
     lines: BTreeSet<Box<str>>,
 }
 
+/// A lock on a guard file, released when this goes. A process another
+/// thread starts holds a copy of every open descriptor before it execs,
+/// and closing a descriptor releases its lock only once every copy is
+/// closed: unlocking releases it through every copy at once.
+pub(super) struct Held(fs::File);
+
+impl Held {
+    /// The guard file at `path`, made when missing, locked exclusively:
+    /// `None` while anyone else holds it. Never waits.
+    pub(super) fn try_exclusive(path: &Path) -> Option<Self> {
+        let guard = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+            .ok()?;
+        guard.try_lock().ok()?;
+        Some(Self(guard))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        drop(self.0.unlock());
+    }
+}
+
 /// The directory under Rawr's home that holds the wheels.
 pub(super) const WHEELS: &str = "wheels";
 /// A wheel's fields file.
@@ -105,15 +132,8 @@ impl Fields {
 impl Wheel {
     /// The wheel's guard, locked for its retirement: `None` when another
     /// process holds it or the wheel is gone. Never waits.
-    pub(super) fn try_hold(&self) -> Option<fs::File> {
-        let guard = fs::File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.directory.join(GUARD))
-            .ok()?;
-        guard.try_lock().ok()?;
-        Some(guard)
+    pub(super) fn try_hold(&self) -> Option<Held> {
+        Held::try_exclusive(&self.directory.join(GUARD))
     }
 
     /// The wheel `id` in Rawr's home `home`.
@@ -162,6 +182,7 @@ impl Wheel {
             guard
                 .lock()
                 .map_err(|error| Error::io("lock", &guard_path, error))?;
+            let guard = Held(guard);
             if guard_path.exists() {
                 break guard;
             }
