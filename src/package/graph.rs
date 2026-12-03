@@ -533,6 +533,13 @@ impl Package {
         &self.crate_source_demand
     }
 
+    /// The file that keeps the configuration's refused prepared items, there
+    /// or not yet.
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_source_refusals(&self) -> Option<&std::path::Path> {
+        self.crate_source_refusals.as_deref()
+    }
+
     /// The file that keeps the configuration's refused prepared items, with
     /// the text the prepared set was made without (D1120.4).
     pub(crate) fn crate_source_refused(&self) -> Option<&(PathBuf, String)> {

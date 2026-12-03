@@ -127,7 +127,14 @@ pub fn load(project: &Path) -> Vec<Demanded> {
 /// [`load`] for the project whose Rawr directory is `rawr`.
 #[must_use]
 pub fn load_in(rawr: &Path) -> Vec<Demanded> {
-    let Ok(text) = std::fs::read_to_string(file(rawr)) else {
+    load_file(&file(rawr))
+}
+
+/// The demand the file at `file` keeps, joined; empty when it is missing
+/// or malformed.
+#[must_use]
+pub fn load_file(file: &Path) -> Vec<Demanded> {
+    let Ok(text) = std::fs::read_to_string(file) else {
         return Vec::new();
     };
     let mut paths = Vec::new();
@@ -170,10 +177,14 @@ pub fn store(project: &Path, paths: &[Demanded]) {
 
 /// [`store`] for the project whose Rawr directory is `rawr`.
 pub fn store_in(rawr: &Path, paths: &[Demanded]) {
+    store_file(&file(rawr), paths);
+}
+
+/// Keep `paths`, joined, in the file at `file`, written atomically.
+pub fn store_file(file: &Path, paths: &[Demanded]) {
     let mut joined = paths.to_vec();
     join(&mut joined);
-    let file = file(rawr);
-    let temporary = file.with_extension("partial");
+    let temporary = file.with_extension(format!("partial.{}", std::process::id()));
     let mut text = String::new();
     for demanded in &joined {
         text.push_str(&line(demanded));
@@ -183,7 +194,7 @@ pub fn store_in(rawr: &Path, paths: &[Demanded]) {
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::write(&temporary, text))
-        .and_then(|()| std::fs::rename(&temporary, &file));
+        .and_then(|()| std::fs::rename(&temporary, file));
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }

@@ -258,6 +258,23 @@ impl Basis {
             .find(|(alias, ..)| **alias == *root)
             .map(|(_, _, digest)| &**digest)
     }
+
+    /// What an expansion against this basis gives depends on: its target
+    /// and each crate's alias and digest, never where a build put the
+    /// artifact. A resolution for a new demand builds the crates again in
+    /// another directory, with the same digests, which changes no kept
+    /// expansion.
+    #[must_use]
+    pub fn identity(&self) -> String {
+        let mut externs = self
+            .externs
+            .iter()
+            .map(|(alias, _, digest)| format!("{alias} {digest}\n"))
+            .collect::<Vec<_>>();
+        externs.sort_unstable();
+        externs.dedup();
+        format!("{}\n{}", self.selected_target, externs.concat())
+    }
 }
 
 #[cfg(feature = "rustc-driver")]

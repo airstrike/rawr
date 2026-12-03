@@ -140,6 +140,16 @@ impl Graph {
             || (entry.bin().is_some() && alias == super::island::BIN)
     }
 
+    /// The file that keeps the paths the program's prepared set's bindings
+    /// demand past the seed, kept by the configuration as its refusals are
+    /// (D1156.4). `None` for a program with no prepared set.
+    #[must_use]
+    pub fn rust_prepared_demand_file(&self) -> Option<std::path::PathBuf> {
+        self.entry_package()
+            .crate_source_refusals()
+            .map(super::crate_source::prepared::demand_beside)
+    }
+
     /// The Rust paths the Rawr source names, found by a cheap
     /// syntactic pass (`use` items and qualified paths, with `use` bindings
     /// expanded). Only paths below a Cargo dependency alias or the package's
@@ -267,14 +277,20 @@ impl Graph {
                         .iter()
                         .map(|name| Demanded::new(format!("{glob}::{name}"), Level::Headers)),
                 );
+                // A prepared impl member through a type the module names
+                // by no `use` of its own, as its own `Size` of a private
+                // `mod size`, which the program reaches only below the
+                // registry's glob: the check names `Size::add` there.
                 paths.extend(
                     demand
                         .relative
                         .iter()
+                        .chain(&demand.members)
                         .filter(|path| {
-                            path.split("::")
-                                .next()
-                                .is_some_and(|first| !self.rust_declares(first))
+                            path.split("::").next().is_some_and(|first| {
+                                !matches!(first, "crate" | "self" | "super")
+                                    && !self.rust_declares(first)
+                            })
                         })
                         .map(|path| Demanded::new(format!("{glob}::{path}"), Level::Headers)),
                 );
@@ -441,6 +457,19 @@ impl CrateModuleDemand {
             .into_iter()
             .filter(|path| path.last().is_some_and(|last| last != "*"))
             .map(|path| path.join("::"))
+            .collect::<Vec<_>>();
+        // Each member's type as the module's own `use` declarations name
+        // it: `Vector::from` of `impl From<Size> for Vector` after `use
+        // crate::Vector;` is `crate::Vector::from`, which no module of the
+        // program declares at the module's own path.
+        let members = members
+            .into_iter()
+            .map(|member| {
+                seed::reexported(&format!("use {member};"), scope, root)
+                    .into_iter()
+                    .next()
+                    .map_or(member, |path| path.join("::"))
+            })
             .collect::<Vec<_>>();
         reexported.sort_unstable();
         reexported.dedup();
@@ -2794,6 +2823,22 @@ fn request(
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+
+    /// A prepared impl member's type is named as the module's own `use`
+    /// declarations name it, so a type it imports is demanded where it is
+    /// declared, and one of its own stays a name the module's globs give.
+    #[test]
+    fn a_prepared_members_type_is_named_through_the_modules_uses() {
+        let demand = super::CrateModuleDemand::of(
+            "",
+            std::iter::empty(),
+            &["iced_core", "size"],
+            vec!["Vector::from".to_owned(), "Size::add".to_owned()],
+            ("", "use crate::Vector;\n"),
+            false,
+        );
+        assert_eq!(&*demand.members, ["crate::Vector::from", "Size::add"]);
+    }
 
     use crate::package::manifest::cargo::Cargo;
     use crate::package::manifest::rust::{Config, Source};

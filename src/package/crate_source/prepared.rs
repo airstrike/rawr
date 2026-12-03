@@ -212,7 +212,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
     let file = crate::package::manifest::script::home()
         .join("prepared")
         .join(&prepared_key);
-    let refusals = refusals_of(&file, crate::package::import::BUILD);
+    let refusals = refusals_of(&file);
     if let Some(kept) = kept(&file, &refusals) {
         return kept;
     }
@@ -555,12 +555,29 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
     Rc::new(without_refused(prepared, refusals))
 }
 
+/// The version of the predicate rawr's check refuses a prepared item by.
+/// A refusal is a function of the crates' API, which keys the set, and of
+/// that predicate, never of the build of rawr that found it (D1156.4): a
+/// rebuild finds no refusal again. A build whose check takes an item an
+/// earlier one refused bumps it, and each configuration then starts with
+/// none.
+const REFUSALS: u32 = 1;
+
 /// The file that keeps the refusals of the check of the prepared set kept
-/// in `file`, by the build of rawr whose check it is: a refusal's inputs
-/// are the set and the check that refused it, so another build, which may
-/// have fixed the gap, starts with none (D1120.4).
-fn refusals_of(file: &Path, build: &str) -> std::path::PathBuf {
-    file.with_extension(format!("{build}.refused"))
+/// in `file`, by the predicate's version ([`REFUSALS`]).
+fn refusals_of(file: &Path) -> std::path::PathBuf {
+    file.with_extension(format!("r{REFUSALS}.refused"))
+}
+
+/// The file that keeps what the prepared set kept in `refusals`'s
+/// configuration demands past its seed: each path a check of its bindings
+/// missed and a demand gave (D1127.3). Like its refusals, it is a function
+/// of the crates' API, so each later start of any project with the
+/// configuration demands it in its first round (D1156.4).
+#[cfg(any(test, all(feature = "rust-import", not(target_arch = "wasm32"))))]
+#[must_use]
+pub(crate) fn demand_beside(refusals: &Path) -> std::path::PathBuf {
+    refusals.with_extension("demand")
 }
 
 /// When a file was last changed and how long it is, `None` when it can't
@@ -1409,25 +1426,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    /// A refusal is kept by the build of rawr whose check refused it, so a
-    /// build that fixed its gap binds the item again.
+    /// A refusal is kept by the crates' API and the check's predicate, never
+    /// by the build of rawr that found it, so a rebuild of rawr binds the
+    /// item no more without checking it again (D1156.4), and the paths its
+    /// bindings demanded are kept beside it.
     #[test]
-    fn a_refusal_is_kept_by_the_build_that_refused_it() {
+    fn a_refusal_outlives_the_build_that_found_it() {
         let directory =
             std::env::temp_dir().join(format!("rawr-prepared-rebuilt-{}", std::process::id()));
         let file = directory.join("set");
         let module = ["iced_core".into(), "shell".into()];
         let set = "iced_core::shell\tReceipt\niced_core::shell\tShell\n";
-        let before = super::refusals_of(&file, "0123");
-        assert!(super::refuse(&before, &module, &["Receipt"]));
-        let refused = super::without_refused(super::read(set), before);
+        let refusals = super::refusals_of(&file);
+        assert!(!refusals
+            .to_string_lossy()
+            .contains(crate::package::import::BUILD));
+        assert!(super::refuse(&refusals, &module, &["Receipt"]));
+        let refused = super::without_refused(super::read(set), super::refusals_of(&file));
         assert!(refused.refused(&module, "Receipt"));
-        let after = super::refusals_of(&file, "4567");
-        let fixed = super::without_refused(super::read(set), after);
-        assert!(!fixed.refused(&module, "Receipt"));
         assert_eq!(
-            fixed.modules[&module[..]].iter().collect::<Vec<_>>(),
-            ["Receipt", "Shell"]
+            refused.modules[&module[..]].iter().collect::<Vec<_>>(),
+            ["Shell"]
+        );
+        assert_eq!(
+            super::demand_beside(&refusals),
+            directory.join(format!("set.r{}.demand", super::REFUSALS))
         );
         let _ = std::fs::remove_dir_all(&directory);
     }
@@ -1441,7 +1464,7 @@ mod tests {
         let directory = std::path::Path::new("/rawr-home/prepared");
         let module = ["events".into(), "framed".into()];
         let set = "events::framed\tFramed\n";
-        let own = super::refusals_of(&directory.join("set"), "4567");
+        let own = super::refusals_of(&directory.join("set"));
         let runner = std::rc::Rc::new(super::without_refused(super::read(set), own));
         assert!(!runner.refused(&module, "Framed"));
         let checked = directory.join("set.0123.refused");

@@ -218,6 +218,28 @@ fn demand_more(
     rawr_import::crate_demand::join(crate_demand);
 }
 
+/// Keep with the configuration each path of `demand` that `known`, the
+/// demand before a check of the prepared bindings missed it, lacked, in
+/// `file` ([`rawr::package::Graph::rust_prepared_demand_file`]): what a
+/// prepared item's binding names is a function of the crates' API, so
+/// every later start with the configuration demands it at once (D1156.4).
+fn keep_prepared_demand(file: Option<&std::path::Path>, known: &[Demanded], demand: &[Demanded]) {
+    let Some(file) = file else {
+        return;
+    };
+    let fresh = demand
+        .iter()
+        .filter(|path| !rawr_import::crate_demand::covers(known, path))
+        .cloned()
+        .collect::<Vec<_>>();
+    if fresh.is_empty() {
+        return;
+    }
+    let mut kept = rawr_import::crate_demand::load_file(file);
+    kept.extend(fresh);
+    rawr_import::crate_demand::store_file(file, &kept);
+}
+
 /// Record that a program's check depends on proved applications.
 fn mark(applied: &std::path::Path) {
     if applied.is_file() {
@@ -813,6 +835,14 @@ fn prepare_round(
     let mut current_adapter = None;
     let policy = rawr_import::classify::Policy::standard();
     let mut crate_demand = rawr_import::crate_demand::load_in(&rawr);
+    // What the configuration's prepared bindings demanded past the seed in
+    // any project's start, which this one demands from its first round
+    // (D1156.4).
+    let prepared_demand = graph.rust_prepared_demand_file();
+    if let Some(file) = &prepared_demand {
+        crate_demand.extend(rawr_import::crate_demand::load_file(file));
+        rawr_import::crate_demand::join(&mut crate_demand);
+    }
     let mut settlement = rawr_import::bindings::Settlement::default();
     let mut remembered = !crate_demand.is_empty();
     let seed = graph.rust_demand_seed();
@@ -921,6 +951,9 @@ fn prepare_round(
                 remembered = false;
                 crate_demand.clear();
                 rawr_import::crate_demand::store_in(&rawr, &crate_demand);
+                if let Some(file) = &prepared_demand {
+                    let _ = std::fs::remove_file(file);
+                }
                 continue;
             }
             Err(error) => return Err(Error::rust(&graph, error)),
@@ -1232,6 +1265,7 @@ fn prepare_round(
                             if cfg!(debug_assertions) {
                                 panic!("the classification lacks a prepared item's path: {missed}");
                             }
+                            let known = crate_demand.clone();
                             demand_more(
                                 &error,
                                 &request_demand,
@@ -1240,6 +1274,7 @@ fn prepare_round(
                                 &graph,
                             );
                             rawr_import::crate_demand::store_in(&rawr, &crate_demand);
+                            keep_prepared_demand(prepared_demand.as_deref(), &known, &crate_demand);
                             if !refused {
                                 again(&error);
                                 continue;

@@ -72,18 +72,23 @@ pub fn prune(project: &Path, named: &mut Named) -> io::Result<()> {
     Ok(())
 }
 
-/// The path and bytes of the basis the kept sources of the project at
-/// `project` are current against, when it keeps one. A kept expansion is
-/// its call's or item's text expanded against the artifact of its macro's
-/// crate the basis names, so the program's snapshot holds the basis beside
-/// the sources that hold the calls (#2156): a build of the macro's crate
-/// that changes an expansion keys the next check apart from a check of the
-/// old one.
+/// The path and identity (`Basis::identity`) of the basis the kept
+/// sources of the project at `project` are current against, when it keeps
+/// one. A kept expansion is its call's or item's text expanded against the
+/// artifact of its macro's crate the basis names, so the program's
+/// snapshot holds the basis beside the sources that hold the calls
+/// (#2156): a build of the macro's crate that changes an expansion keys
+/// the next check apart from a check of the old one. A build that only
+/// moves the artifacts changes neither.
 #[must_use]
 pub fn basis(project: &Path) -> Option<(PathBuf, Vec<u8>)> {
     let path = super::directory(project).join(super::BASIS);
     let bytes = fs::read(&path).ok()?;
-    Some((path, bytes))
+    let identity = match serde_json::from_slice::<super::Basis>(&bytes) {
+        Ok(basis) => basis.identity().into_bytes(),
+        Err(_) => bytes,
+    };
+    Some((path, identity))
 }
 
 /// What [`retire`] retired.
@@ -110,8 +115,21 @@ pub fn retire(project: &Path, basis: &super::Basis) -> io::Result<Retired> {
     if !directory.is_dir() {
         return Ok(retired);
     }
-    // The sources are current against the basis kept beside them.
-    if super::Basis::kept(&directory).is_some_and(|kept| kept.externs == basis.externs) {
+    // The sources are current against the basis kept beside them, and
+    // against one that only moved its artifacts, which is kept so the
+    // next expansion finds them.
+    // Its artifacts may be gone with the execution that built them.
+    let kept = fs::read(directory.join(super::BASIS))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<super::Basis>(&bytes).ok());
+    if kept
+        .as_ref()
+        .is_some_and(|kept| kept.externs == basis.externs)
+    {
+        return Ok(retired);
+    }
+    if kept.is_some_and(|kept| kept.identity() == basis.identity()) {
+        basis.keep(&directory)?;
         return Ok(retired);
     }
     let superseded =
@@ -219,7 +237,7 @@ mod tests {
         let call = directory.join("call-a.rs");
         let derive = directory.join("b.rs");
         let header = serde_json::to_string(&called).unwrap();
-        fs::write(&call, format!("// call a1 {header}\n((3) * 2)\n")).unwrap();
+        fs::write(&call, format!("// call a1 [] {header}\n((3) * 2)\n")).unwrap();
         fs::write(
             &derive,
             super::super::source_text("serde::Serialize", "struct A;", "s1", None),
@@ -228,6 +246,17 @@ mod tests {
         let retired = super::retire(&project, &basis("a1")).unwrap();
         assert!(!retired.derives && retired.calls.is_empty());
         assert!(call.is_file());
+        // A build for a new demand moves the artifacts and keeps their
+        // digests: nothing is retired, and the snapshot's basis stays.
+        let before = super::basis(&project).unwrap().1;
+        let mut moved = basis("a1");
+        moved.externs[0].1 = "/elsewhere/libnumerals.dylib".into();
+        let retired = super::retire(&project, &moved).unwrap();
+        assert!(!retired.basis && !retired.derives && retired.calls.is_empty());
+        assert_eq!(super::basis(&project).unwrap().1, before);
+        assert!(fs::read_to_string(directory.join(super::super::BASIS))
+            .unwrap()
+            .contains("/elsewhere/"));
         // The macro's crate built again: its call is expanded again, and
         // another crate's derive stays.
         let retired = super::retire(&project, &basis("a2")).unwrap();

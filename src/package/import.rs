@@ -1527,6 +1527,24 @@ fn refused_bindings<'e>(
                     .join(", ")
             );
             eprintln!("rawr: the first miss's error ({phase}): {}", first.1);
+            if let Some(line) = written_line(sources, first.0, first.1) {
+                eprintln!("rawr: the first miss's line: {line}");
+            }
+            for (module, items) in &deferred {
+                eprintln!(
+                    "rawr: the misses' bindings of `{}`: {}",
+                    module
+                        .iter()
+                        .map(ImmutableString::as_str)
+                        .collect::<Vec<_>>()
+                        .join("::"),
+                    items
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
+            }
         }
         let deferred = deferred
             .into_iter()
