@@ -219,6 +219,15 @@ pub enum Status {
 /// set, and an older one gains the set's packages for what the manifest
 /// added; Cargo keeps every version it locks (D1153.2). Best effort:
 /// `cargo check` reports any problem.
+/// Bring the lock of the package whose manifest is `manifest` up to date
+/// before anything else runs Cargo on it ([`settle_lock`]): a load asks
+/// Cargo for the program's metadata and unit graph, and either writes a
+/// missing lock with the newest versions, where the env's installed set
+/// would have seeded it (D1153.2).
+pub fn settle(manifest: &Path) {
+    settle_lock(&program(), manifest);
+}
+
 fn settle_lock(program: &OsString, manifest: &Path) {
     if manifest
         .extension()

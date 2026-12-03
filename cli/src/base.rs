@@ -79,6 +79,9 @@ pub fn load(
     answers: &mut project::cargo::Answers,
 ) -> Result<Loaded, diagnostic::Report> {
     let target = discover(path, answers)?;
+    if let Some(package) = target.project().and_then(project::Project::package) {
+        crate::cargo::settle(package.manifest());
+    }
     let cells = Cells::new(build.cells(&target));
     let graph = rawr::package::Graph::load_with_cells(&build.parser(), &target, &cells, answers)
         .map_err(|error| compile_report(&error, &target))?;
