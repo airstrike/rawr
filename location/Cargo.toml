@@ -8,4 +8,5 @@ description = "Where a project's Rawr products live: Cargo's target directory"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
+thiserror = "2"
 toml_edit = { package = "rawr-toml-edit", path = "../toml/edit", default-features = false, features = ["parse"] }

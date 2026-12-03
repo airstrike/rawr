@@ -1718,14 +1718,15 @@ impl<'a> Builder<'a> {
         // The package and the target it runs, as Cargo describes them. A
         // script's package is its expanded manifest in rawr's area, which
         // Cargo reads when there are tables to decide.
-        #[cfg(feature = "rust-import")]
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
         if let Some((cargo, _)) = &cargo
             && request.package.is_none()
             && script
             && self.snapshot.is_none()
             && !cargo.targets.is_empty()
         {
-            let _ = manifest::script::materialize(cargo);
+            manifest::script::materialize(cargo)
+                .map_err(|reason| Error::import(super::import::Error::Lock(reason.into())))?;
         }
         // The entry's workspace is kept for the lowering; another package's
         // is asked only when discovery did not describe it.

@@ -4513,6 +4513,7 @@ dependencies = [
  "once_cell",
  "proc-macro2",
  "rawr-import",
+ "rawr-location",
  "rawr-toml-edit",
  "rawr_codegen",
  "rmp-serde",
@@ -4637,6 +4638,7 @@ name = "rawr-location"
 version = "0.5.24"
 dependencies = [
  "rawr-toml-edit",
+ "thiserror 2.0.19",
 ]
 
 [[package]]

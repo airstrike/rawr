@@ -85,12 +85,14 @@ pub(crate) const FIXED_DIRECTORIES: &[&str] = &[
 /// among them, live in its target directory (D608.4).
 #[must_use]
 pub fn home(cargo_home: &Path) -> PathBuf {
-    if let Some(home) = std::env::var_os("RAWR_HOME") {
-        return absolute(home.into());
-    }
     match TEST_HOME.get() {
-        Some(test) if is_default_cargo_home(cargo_home) => test.clone(),
-        _ => cargo_home.join("rawr"),
+        Some(test)
+            if std::env::var_os("RAWR_HOME").is_none_or(|home| home.is_empty())
+                && is_default_cargo_home(cargo_home) =>
+        {
+            test.clone()
+        }
+        _ => rawr_location::env::home_in(cargo_home),
     }
 }
 

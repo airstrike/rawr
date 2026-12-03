@@ -86,6 +86,9 @@ pub enum Error {
     /// The canonical Rawr target can no longer be discovered.
     #[error(transparent)]
     Project(#[from] crate::project::Error),
+    /// Cargo could not lock a script's dependencies. The text says why.
+    #[error("{0}")]
+    Lock(Box<str>),
     /// Exact Rawr snapshot evidence changed during symbolic compilation.
     #[error(transparent)]
     Snapshot(#[from] crate::reload::source::Error),

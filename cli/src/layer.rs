@@ -347,7 +347,7 @@ struct Store {
 
 impl Store {
     fn open() -> Self {
-        let path = home().map(|home| home.join("manifests.toml"));
+        let path = Some(rawr_location::env::home().join("manifests.toml"));
         let document = path
             .as_ref()
             .and_then(|path| fs::read_to_string(path).ok())
@@ -419,17 +419,6 @@ impl Store {
             let _ = fs::rename(&partial, &path);
         }
     }
-}
-
-/// Rawr's home: `$RAWR_HOME`, against the current directory when relative,
-/// else `$CARGO_HOME/rawr`, else `~/.cargo/rawr`.
-fn home() -> Option<PathBuf> {
-    std::env::var_os("RAWR_HOME")
-        .map(|home| std::path::absolute(&home).unwrap_or_else(|_| home.into()))
-        .or_else(|| std::env::var_os("CARGO_HOME").map(|home| Path::new(&home).join("rawr")))
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| Path::new(&home).join(".cargo").join("rawr"))
-        })
 }
 
 /// What a binary answered when asked for its manifest.

@@ -1503,6 +1503,10 @@ fn initial_watched_program(
                         color::label(color::Level::Warning)
                     ));
                 }
+                if let Some(project) = project(target) {
+                    let home = rawr_import::store::home(&rawr_location::env::cargo_home());
+                    crate::installed::grow(&project, &home);
+                }
                 // The first save starts from the program the runner started
                 // with (D1152.1).
                 let watched = ran(&lane, initial.base, Arc::new(initial.inputs), &observation);

@@ -14,6 +14,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod command;
+mod installed;
 pub mod native;
 pub mod owner;
 pub mod plain;

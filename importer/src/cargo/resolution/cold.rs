@@ -331,7 +331,7 @@ impl Request {
                 // starts from (the project's own, else the universe's seed), so
                 // Cargo reads its index cache instead of querying the registry
                 // for every package.
-                cargo::write_atomic(provisional.lock(), self.starting_lock(definition))?;
+                cargo::write_atomic(provisional.lock(), &self.starting_lock(definition))?;
                 drop(provisional_manifest);
                 let materialized = self.materialize_fresh(
                     limits,

@@ -1,0 +1,24 @@
+//! Rawr's envs (D1153). A project shares the global env in Rawr's home
+//! unless it keeps a local one. An env holds an installed set: one locked
+//! package for each name and compatible range, which seeds every
+//! resolution that starts with no lock of its own, so projects on the same
+//! crates resolve to the same versions and share what was built for them.
+
+mod error;
+mod generation;
+mod home;
+mod installed;
+mod locality;
+mod toolchain;
+mod update;
+
+#[cfg(test)]
+mod update_tests;
+
+pub use error::Error;
+pub use generation::{BuildDir, Generation};
+pub use home::{cargo_home, home, home_in};
+pub use installed::{Growth, Installed, Package};
+pub use locality::{Env, Local};
+pub use toolchain::RustVersion;
+pub use update::Settled;

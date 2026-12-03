@@ -51,22 +51,45 @@ pub fn area() -> PathBuf {
 }
 
 /// Rawr's home: `$RAWR_HOME`, else `$CARGO_HOME/rawr`, else `~/.cargo/rawr`.
+/// A pure path function, safe on every target: it reads only variables.
 pub(crate) fn home() -> PathBuf {
-    let cargo_home = std::env::var_os("CARGO_HOME")
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".cargo")))
-        .unwrap_or_else(|| PathBuf::from(".cargo"));
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     {
-        rawr_import::store::home(&cargo_home)
+        rawr_import::store::home(&cargo_home())
     }
     #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
     {
-        std::env::var_os("RAWR_HOME")
-            .filter(|home| !home.is_empty())
-            .map_or_else(|| cargo_home.join("rawr"), PathBuf::from)
+        home_in(&cargo_home())
     }
+}
+
+/// The Cargo home: `$CARGO_HOME`, else `~/.cargo`, else `.cargo`.
+fn cargo_home() -> PathBuf {
+    std::env::var_os("CARGO_HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".cargo")))
+        .unwrap_or_else(|| PathBuf::from(".cargo"))
+}
+
+/// Rawr's home for `cargo_home`: `$RAWR_HOME`, taken against the current
+/// directory when relative, else `<cargo_home>/rawr`. The tooling build
+/// asks `rawr_import`, whose test processes keep a home of their own.
+#[cfg(any(test, not(all(feature = "rust-import", not(target_arch = "wasm32")))))]
+fn home_in(cargo_home: &Path) -> PathBuf {
+    match std::env::var_os("RAWR_HOME").filter(|home| !home.is_empty()) {
+        Some(home) => {
+            let home = PathBuf::from(home);
+            std::path::absolute(&home).unwrap_or(home)
+        }
+        None => cargo_home.join("rawr"),
+    }
+}
+
+/// The build directory every script shares in rawr's area, so cargo
+/// compiles a crate once for every script that uses it (D608 point 6).
+fn build_directory() -> PathBuf {
+    area().join("build")
 }
 
 /// The directory of the script at the canonical path `script` in rawr's
@@ -302,50 +325,42 @@ fn absolute_entries(entries: &mut dyn TableLike, base: &Path) {
 }
 
 /// Write the script's expanded manifest to its directory in rawr's area
-/// when it changed, with the area's Cargo config, and lock what the manifest
-/// declares: cargo locks a new dependency and keeps every locked one, as it
-/// does for a script it runs. The lockfile stays in the script's directory.
-#[cfg(feature = "rust-import")]
+/// when it changed, and lock what the manifest declares: a new lock starts
+/// from the global env's installed set, and a kept one gains the set's
+/// packages for what the manifest added (D1153.2). Cargo keeps every
+/// locked version, as it does for a script it runs. The lockfile stays in
+/// the script's directory. When the seeded update fails, a plain one runs,
+/// and its failure is the error.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn materialize(cargo: &Cargo) -> Result<(), String> {
     let directory = cargo
         .path
         .parent()
         .ok_or("a script's manifest has no directory")?;
-    share_build_directory(directory)?;
+    retire_area_config();
     let changed = write(&cargo.path, &cargo.text)?;
     if !changed && directory.join("Cargo.lock").is_file() {
         return Ok(());
     }
     // The user's cargo, the rustup proxy on `PATH`, as for the runner.
-    let output = std::process::Command::new("cargo")
-        .args(["update", "--workspace", "--quiet", "--manifest-path"])
-        .arg(&cargo.path)
-        .current_dir(directory)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|error| format!("cannot run cargo to lock the script's dependencies: {error}"))?;
-    if output.status.success() {
-        return Ok(());
-    }
-    Err(format!(
-        "cargo could not lock the script's dependencies:\n{}",
-        String::from_utf8_lossy(&output.stderr).trim_end()
-    ))
+    rawr_location::env::Env::with_home(directory, &home())
+        .update(&cargo.path, || {
+            let mut command = std::process::Command::new("cargo");
+            command.current_dir(directory);
+            command
+        })
+        .map(drop)
+        .map_err(|error| error.to_string())
 }
 
-/// Give the area that holds the script directory `directory` its Cargo
-/// config: one build directory for every script, so a crate one script
-/// compiled is fresh for the next (D608 point 6).
-fn share_build_directory(directory: &Path) -> Result<(), String> {
-    let area = directory
-        .parent()
-        .ok_or("a script's directory has no area")?;
-    write(
-        &area.join(".cargo/config.toml"),
-        "# Written by Rawr: scripts share one Cargo build directory.\n\
-         [build]\nbuild-dir = \"build\"\n",
-    )
-    .map(drop)
+/// Remove the Cargo config older builds wrote over rawr's area for scripts.
+/// A config there would make every script's env local (D1153.4), and each
+/// script's cargo is handed the shared build directory instead.
+fn retire_area_config() {
+    let config = area().join(".cargo/config.toml");
+    if std::fs::read_to_string(&config).is_ok_and(|text| text.starts_with("# Written by Rawr")) {
+        drop(std::fs::remove_file(&config));
+    }
 }
 
 /// Write `text` to `path` unless it holds it already. Whether it wrote.
@@ -376,6 +391,9 @@ pub struct ScriptCheck {
     pub bin: String,
     /// rustc's `--remap-path-prefix` that names the script for its copy.
     pub remap: std::ffi::OsString,
+    /// The build directory every script shares, for cargo's
+    /// `build.build-dir`.
+    pub build: PathBuf,
 }
 
 /// Write the package `cargo check` checks the script at `script` as, from
@@ -405,7 +423,7 @@ pub fn script_check(script: &Path) -> Result<ScriptCheck, String> {
         edition,
         &copy,
     )?;
-    share_build_directory(&directory)?;
+    retire_area_config();
     write(&manifest, &expanded)?;
     if let Ok(lock) = fs::read_to_string(directory.join("Cargo.lock")) {
         write(&directory.join("check/Cargo.lock"), &lock)?;
@@ -429,6 +447,7 @@ pub fn script_check(script: &Path) -> Result<ScriptCheck, String> {
         manifest,
         bin: cargo.package,
         remap,
+        build: build_directory(),
     })
 }
 
@@ -437,6 +456,30 @@ mod tests {
     use std::path::Path;
 
     use super::{cargo, directory_in, stem_name};
+
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_script_whose_plain_update_fails_too_gets_cargo_s_report() {
+        rawr_import::store::isolate_for_tests();
+        let script =
+            std::env::temp_dir().join(format!("rawr-unlockable-{}.rs", std::process::id()));
+        let text = "---cargo\n[dependencies]\nmissing = { path = \"/nowhere/missing\" }\n---\nfn main() {}\n";
+        let manifest = cargo(&script, text).unwrap().unwrap();
+        let report = super::materialize(&manifest).unwrap_err();
+        assert!(
+            report.starts_with("cargo could not lock the dependencies"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn rawrs_home_is_the_one_rawr_location_names() {
+        assert_eq!(super::cargo_home(), rawr_location::env::cargo_home());
+        assert_eq!(
+            super::home_in(&super::cargo_home()),
+            rawr_location::env::home()
+        );
+    }
 
     fn script(text: &str) -> super::Cargo {
         cargo(Path::new("/work/tools/digits.rs"), text)

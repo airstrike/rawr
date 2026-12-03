@@ -245,6 +245,10 @@ pub struct Request {
     project_root: PathBuf,
     cache_root: PathBuf,
     authority: Authority,
+    /// The env's installed set, which a resolution with no lock of the
+    /// project's starts from (D1153.2). Empty for a project with a lock or a
+    /// local env.
+    installed: rawr_location::env::Installed,
     inputs: Box<[Input]>,
     config: config::Provenance,
     toolchain: toolchain::Requirement,
@@ -1772,9 +1776,24 @@ impl Request {
     /// The lock a fresh resolution starts from: the project's own
     /// `Cargo.lock` when it has one, so every package it already locks keeps
     /// its version and Rawr's runner reuses what `cargo build` compiled, and
-    /// the universe's seed otherwise. Admission still fixes only iced (D402).
-    pub(crate) fn starting_lock<'a>(&'a self, definition: &'a universe::Definition) -> &'a [u8] {
-        self.authority.lock.as_deref().unwrap_or(definition.seed())
+    /// otherwise the universe's seed with the env's installed set's packages
+    /// for every name and range the seed lacks (D1153.2). Admission still
+    /// fixes only iced (D402).
+    pub(crate) fn starting_lock<'a>(
+        &'a self,
+        definition: &'a universe::Definition,
+    ) -> std::borrow::Cow<'a, [u8]> {
+        use std::borrow::Cow;
+        if let Some(lock) = self.authority.lock.as_deref() {
+            return Cow::Borrowed(lock);
+        }
+        let seed = definition.seed();
+        std::str::from_utf8(seed)
+            .ok()
+            .and_then(|seed| self.installed.merged(seed, None))
+            .map_or(Cow::Borrowed(seed), |merged| {
+                Cow::Owned(merged.into_bytes())
+            })
     }
 
     /// Materialize the candidate resolution. The provisional metadata is
@@ -1802,7 +1821,7 @@ impl Request {
         let manifest = render_manifest(self, Some(&internal))?;
         write_atomic(manifest_path, manifest.as_bytes())?;
         write_atomic(source_path, HARNESS_SOURCE.as_bytes())?;
-        write_atomic(lock_path, self.starting_lock(definition))?;
+        write_atomic(lock_path, &self.starting_lock(definition))?;
         // The candidate's metadata is the final metadata: Cargo wrote the lock
         // it resolved, and the `--locked` unit graph that follows refuses a
         // lock it would change. Cargo's bytes can differ when it reads that
@@ -2744,6 +2763,11 @@ impl Builder {
             });
         }
         let universe = self.universe.map(|universe| universe.for_target(&target));
+        let installed = if authority.lock.is_some() {
+            rawr_location::env::Installed::default()
+        } else {
+            installed(&project_root, &config)?
+        };
         Ok(Request {
             inventory: self.inventory,
             #[cfg(feature = "rustc-driver")]
@@ -2751,6 +2775,7 @@ impl Builder {
             project_root,
             cache_root: expected_cache,
             authority,
+            installed,
             inputs,
             config,
             toolchain,
@@ -4461,6 +4486,31 @@ fn revalidate_harness(
         }
     }
     Ok(())
+}
+
+/// The installed set of the env of the project at `project_root`, without
+/// the packages its toolchain can't build. Empty for a local env.
+fn installed(
+    project_root: &Path,
+    config: &config::Provenance,
+) -> Result<rawr_location::env::Installed> {
+    let cargo_home = config.cargo_home()?;
+    let home = cargo_home
+        .as_deref()
+        .map_or_else(rawr_location::env::home, crate::store::home);
+    let env = rawr_location::env::Env::new(
+        project_root,
+        |key| config.environment().value_of(key),
+        cargo_home.as_deref(),
+        &home,
+    );
+    let mut installed = env.installed().map_err(|error| Error::Request {
+        reason: error.to_string().into_boxed_str(),
+    })?;
+    if !installed.is_empty() {
+        installed.retain_buildable(rawr_location::env::RustVersion::of(project_root));
+    }
+    Ok(installed)
 }
 
 fn canonical_authority(path: &Path) -> Result<PathBuf> {

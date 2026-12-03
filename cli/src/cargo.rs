@@ -215,8 +215,9 @@ pub enum Status {
 /// starts, when it is missing or older, unless `manifest` is a script's
 /// file, whose check package has a lock of its own. Rawr reads the same
 /// lock to build the crate's native part, and a lock that changes under
-/// it fails that build. `cargo update --workspace` adds what the manifest
-/// added and leaves every other locked version as it is. Best effort:
+/// it fails that build. A missing lock starts from the env's installed
+/// set, and an older one gains the set's packages for what the manifest
+/// added; Cargo keeps every version it locks (D1153.2). Best effort:
 /// `cargo check` reports any problem.
 fn settle_lock(program: &OsString, manifest: &Path) {
     if manifest
@@ -225,11 +226,11 @@ fn settle_lock(program: &OsString, manifest: &Path) {
     {
         return;
     }
+    let Some(directory) = manifest.parent() else {
+        return;
+    };
     // A workspace member's lock is the workspace root's.
-    let lock = manifest.parent().map_or_else(
-        || manifest.with_file_name("Cargo.lock"),
-        |directory| rawr_location::workspace_root(directory).join("Cargo.lock"),
-    );
+    let lock = rawr_location::workspace_root(directory).join("Cargo.lock");
     let modified = |path: &Path| {
         fs::metadata(path)
             .and_then(|metadata| metadata.modified())
@@ -240,15 +241,29 @@ fn settle_lock(program: &OsString, manifest: &Path) {
         (Some(_), None) => false,
         (None, _) => true,
     };
-    if !current {
-        let _ = Command::new(program)
-            .args(["update", "--workspace", "--quiet", "--manifest-path"])
-            .arg(manifest)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+    if current {
+        return;
     }
+    let env = rawr_location::env::Env::with_home(directory, &rawr_location::env::home());
+    drop(env.update(manifest, || {
+        let mut command = Command::new(program);
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        command
+    }));
+}
+
+/// Cargo's `--config` that builds in `directory`: every script's check
+/// builds in the one build directory their runners share (D608 point 6).
+fn build_dir_config(directory: &Path) -> OsString {
+    let mut quoted = String::from("build.build-dir=\"");
+    for character in directory.to_string_lossy().chars() {
+        if matches!(character, '"' | '\\') {
+            quoted.push('\\');
+        }
+        quoted.push(character);
+    }
+    quoted.push('"');
+    quoted.into()
 }
 
 /// How cargo is asked to write: JSON whose rendered errors are in rustc's
@@ -304,11 +319,11 @@ impl Running {
                 .arg(&check.bin)
                 .arg("--manifest-path")
                 .arg(&check.manifest)
+                .arg("--config")
+                .arg(build_dir_config(&check.build))
                 .args(selection.flags())
                 .arg("--")
                 .arg(&check.remap);
-            // The script area's Cargo config gives every script one build
-            // directory, as for its runner.
             if let Some(directory) = check.manifest.parent() {
                 command.current_dir(directory);
             }
