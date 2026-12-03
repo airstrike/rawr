@@ -480,7 +480,7 @@ fn a_value_whose_frame_holds_its_receiver_keeps_the_receiver_borrowed() {
             "error[E0502]: cannot borrow `tag` as mutable because it is also borrowed as \
              immutable"
         ) && stderr.contains("main.rs:8:5")
-            && !stderr.contains("building runner"),
+            && !stderr.contains("building your program"),
         "{stderr}"
     );
 }
@@ -985,7 +985,7 @@ fn a_slice_members_value_keeps_the_slice_borrowed() {
             "error[E0502]: cannot borrow `shades` as mutable because it is also borrowed as \
              immutable"
         ) && stderr.contains("main.rs:9:5")
-            && !stderr.contains("building runner"),
+            && !stderr.contains("building your program"),
         "{stderr}"
     );
 }

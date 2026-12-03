@@ -1,26 +1,37 @@
-//! One status line on stderr while a cold launch builds its Rust dependencies.
+//! A launch's progress on stderr: a block a terminal redraws in place.
 //!
-//! The line says what the launch does, as Cargo reports it: the stage, or
-//! the step of it the launch named last, such as the check's "reading API"
-//! (#1763); the units Cargo has finished of the total; the crate that has
-//! compiled longest of those still compiling; and the time since the launch
-//! began. The total is the unit graph's count, else the previous cold
-//! launch's count for that stage (kept in `<project>/target/rawr/cache/progress`),
-//! said as "about". Counts come from Cargo's own output, read line by line:
-//! one stdout JSON line per finished unit (`--message-format json`), and one
-//! `Compiling` stderr line per package it starts. While nothing moves, only
-//! the clock does.
+//! The block's header names what the launch prepares and its whole time.
+//! Under it is one line per task, in the order each began, with the task's
+//! own time: each step of the launch's own sequence, in plain words, such
+//! as "reading the dependencies' API" or "checking your code" (#1763), and
+//! the work a thread does alongside it, such as compiling rawr's runtime
+//! ([`lane`], [`task`]). A step the launch enters again, as one that
+//! prepares again does, goes on on its own line. A task Cargo builds says
+//! the units it has finished of the total, and the crate that has compiled
+//! longest of those still compiling. The total of the dependencies' build
+//! is the unit graph's count, else the previous cold launch's count for
+//! that stage (kept in `<project>/target/rawr/cache/progress`), said as
+//! "about". Counts come from Cargo's own output, read line by line: one
+//! stdout JSON line per finished unit (`--message-format json`), and one
+//! `Compiling` stderr line per package it starts. Each count belongs to its
+//! task, so a step never shows the crates an earlier step counted. While
+//! nothing moves, only the clocks do. Once the window is up, the block
+//! gives way to one line that says where the launch's time went.
+//!
+//! A log has no block: it gets a plain line as each step begins, with the
+//! time since the launch began, and the same last line.
 //!
 //! A Cargo child that waits for a lock another Cargo holds says so on its
-//! stderr. The line then says that it waits, for which directory, and for
-//! how long, until Cargo says anything else. The wait's own line is also
-//! printed above the status line, marked as Cargo's.
+//! stderr. Its task's line then says that it waits, for which directory,
+//! and for how long, as long as Cargo says nothing else. The wait's own
+//! line is also printed above the block, marked as Cargo's.
 //!
-//! A launch whose first stage settles within [`QUIET`] prints nothing, so
-//! warm launches stay silent; once shown, the line stays up until the
-//! window appears or the launch fails. A stage begins where its work does:
-//! a Cargo child of its kind, the runner's generation (building runner) and
-//! the runner's build, a hit included (starting).
+//! A launch whose first step settles within [`QUIET`] prints nothing, so
+//! warm launches stay silent; once shown, the block stays up to the moment
+//! the window appears or the launch fails. A step begins where its work
+//! does: a Cargo child of its kind, the runner's generation (building your
+//! program) and the runner's build, a hit included (starting your
+//! program).
 //!
 //! A check shows its phase on the same line instead: the phase's name, and
 //! for extraction the units Cargo has finished of the planned total. It has
@@ -87,20 +98,24 @@ enum Said {
 
 struct State {
     launch: Option<Instant>,
+    /// What the launch prepares, as its header names it.
+    project: String,
     stage: usize,
+    /// When the launch's own task began.
     since: Option<Instant>,
-    /// Units Cargo finished in this stage.
-    finished: usize,
-    /// Packages Cargo started compiling in this stage.
-    compiling: usize,
-    /// The packages still compiling, oldest first.
-    building: Vec<Package>,
-    waiting: Option<Wait>,
+    /// Each task the launch ran, in the order each began: its own
+    /// sequence's steps and the work it does alongside them.
+    tasks: Vec<Task>,
+    /// The task of the launch's own sequence that runs now.
+    main: Option<usize>,
     units: Option<usize>,
     tick: usize,
-    drawn: bool,
-    /// What a plain line last said: the stage, and whether Cargo waited.
-    announced: Option<(usize, bool)>,
+    /// How many terminal lines the block covers while it is drawn.
+    drawn: usize,
+    /// Whether the launch was shown at all: drawn or announced.
+    shown: bool,
+    /// What a plain line last said: the task, and whether Cargo waited.
+    announced: Option<(&'static str, bool)>,
     notes: Vec<String>,
     file: Option<PathBuf>,
     /// The previous cold launch's finished units per stage.
@@ -110,11 +125,134 @@ struct State {
     /// Whether this process shows a check's phases.
     phases: bool,
     phase: Option<&'static str>,
-    /// The step of its stage a launch named last, which its line says in
-    /// place of the stage's name (#1763).
+    /// The step of its stage a launch named last, which names its task in
+    /// place of the stage (#1763).
     step: Option<&'static str>,
+    /// Units Cargo finished in a check's extracting phase.
+    extracted: usize,
     /// What the observer heard last of this launch.
     observed: Option<String>,
+}
+
+/// What a task's Cargo child said so far.
+#[derive(Clone, Debug, Default)]
+struct Counts {
+    /// Units Cargo finished.
+    finished: usize,
+    /// Packages Cargo started compiling.
+    compiling: usize,
+    /// The packages still compiling, oldest first.
+    building: Vec<Package>,
+    waiting: Option<Wait>,
+}
+
+impl Counts {
+    /// Take what a Cargo child said `at`.
+    fn hear(&mut self, said: Said, at: Instant) {
+        match said {
+            Said::Finished(package) => {
+                self.finished += 1;
+                self.waiting = None;
+                if let Some(package) = package {
+                    self.building.retain(|building| *building != package);
+                }
+            }
+            Said::Compiling(package) => {
+                self.compiling += 1;
+                self.waiting = None;
+                self.building.push(package);
+            }
+            Said::Waits { what } => {
+                if self.waiting.as_ref().is_none_or(|wait| wait.what != what) {
+                    self.waiting = Some(Wait { what, since: at });
+                }
+            }
+            Said::Moved => self.waiting = None,
+            Said::Ended => {
+                self.building.clear();
+                self.waiting = None;
+            }
+        }
+    }
+}
+
+/// One piece of a launch's work, on a line of its own: a step of the
+/// launch's own sequence, or work a thread does alongside it.
+#[derive(Clone, Debug)]
+struct Task {
+    name: &'static str,
+    /// The lane of the thread that does it: `None` for the launch's own
+    /// sequence ([`alongside`]).
+    lane: Option<&'static str>,
+    /// Its time in earlier passes, as a launch that prepares again
+    /// enters a step again.
+    spent: Duration,
+    /// When its current pass began, while it runs.
+    running: Option<Instant>,
+    counts: Counts,
+    /// The most units it finished in any pass.
+    crates: usize,
+}
+
+impl Task {
+    const fn new(name: &'static str, lane: Option<&'static str>, at: Instant) -> Self {
+        Self {
+            name,
+            lane,
+            spent: Duration::ZERO,
+            running: Some(at),
+            counts: Counts {
+                finished: 0,
+                compiling: 0,
+                building: Vec::new(),
+                waiting: None,
+            },
+            crates: 0,
+        }
+    }
+
+    /// Its time to `now`.
+    fn took(&self, now: Instant) -> Duration {
+        self.spent
+            + self
+                .running
+                .map_or(Duration::ZERO, |since| now.saturating_duration_since(since))
+    }
+
+    /// End its current pass `at`.
+    fn end(&mut self, at: Instant) {
+        if let Some(since) = self.running.take() {
+            self.spent += at.saturating_duration_since(since);
+        }
+        self.crates = self.crates.max(self.counts.finished);
+        self.counts.building.clear();
+        self.counts.waiting = None;
+    }
+
+    /// Begin another pass `at`, its counts anew.
+    fn resume(&mut self, at: Instant) {
+        self.running = Some(at);
+        self.counts = Counts::default();
+    }
+}
+
+/// What a launch's own sequence is doing, in plain words: the step of its
+/// stage it named last, else the stage.
+fn step_name(stage: usize, step: Option<&'static str>) -> &'static str {
+    match step {
+        Some("resolving") => "resolving dependencies",
+        Some("reading API") => "loading the dependencies' API",
+        Some("classifying" | "generating") => "preparing bindings",
+        Some("checking") => "checking your code",
+        Some("building runner") => "building your program",
+        Some(other) => other,
+        None => match stage {
+            2 => "reading the dependencies' API",
+            3 => "building your program",
+            4 => "starting your program",
+            _ => "resolving dependencies",
+        },
+    }
 }
 
 /// The phase whose line counts Cargo's finished units.
@@ -144,6 +282,7 @@ type Observer = fn(&str, &str);
 enum Event {
     Begin {
         at: Instant,
+        project: String,
         file: PathBuf,
         previous: Option<[usize; 4]>,
     },
@@ -164,9 +303,22 @@ enum Event {
     },
     Again(Instant),
     Plan(usize),
-    /// A line of a Cargo child's, or a wait of rawr's own, heard `at`.
+    /// A line of a Cargo child's, or a wait of rawr's own, heard `at` in
+    /// `lane` ([`alongside`]).
     Said {
+        lane: Option<&'static str>,
         said: Said,
+        at: Instant,
+    },
+    /// `lane` began the task `name` alongside the launch, `at`.
+    Alongside {
+        name: &'static str,
+        lane: &'static str,
+        at: Instant,
+    },
+    /// `lane` ended its task, `at`.
+    Done {
+        lane: &'static str,
         at: Instant,
     },
     Line {
@@ -271,17 +423,71 @@ pub fn begin(project: &Path) {
     let previous = std::fs::read_to_string(&file)
         .ok()
         .and_then(|text| parse(&text));
+    LAUNCHING.store(true, Ordering::Relaxed);
     let _ = send(Event::Begin {
         at: Instant::now(),
+        project: project
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
         file,
         previous,
     });
+}
+
+/// Whether a launch shows its progress now ([`begin`] to [`finish`]).
+static LAUNCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a launch shows its progress now, so its block names the tasks
+/// that a command without one says in a line of their own.
+pub(crate) fn launching() -> bool {
+    LAUNCHING.load(Ordering::Relaxed)
+}
+
+thread_local! {
+    /// The lane of the work this thread does alongside a launch's own
+    /// sequence ([`alongside`]), `None` on the sequence's own threads.
+    static LANE: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `work` on this thread as a lane of its own alongside the launch's
+/// sequence: what it does never moves the sequence's stage or its count,
+/// and each task it names with [`task`] is a line of its own.
+pub fn lane<T>(lane: &'static str, work: impl FnOnce() -> T) -> T {
+    let outer = LANE.replace(Some(lane));
+    let done = uncounted(work);
+    LANE.set(outer);
+    done
+}
+
+/// Run `work` as the task `name`, on a line of its own beside the launch's
+/// sequence, in this thread's lane, or a lane `name` names.
+pub(crate) fn task<T>(name: &'static str, work: impl FnOnce() -> T) -> T {
+    let own = LANE.get().is_none();
+    let lane = LANE.get().unwrap_or(name);
+    if own {
+        LANE.set(Some(lane));
+    }
+    let _ = send(Event::Alongside {
+        name,
+        lane,
+        at: Instant::now(),
+    });
+    let done = work();
+    let _ = send(Event::Done {
+        lane,
+        at: Instant::now(),
+    });
+    if own {
+        LANE.set(None);
+    }
+    done
 }
 
 /// Clear the status line: the window is up (`success`), or the launch failed.
 /// A successful launch that compiled anything records its stages for the next.
 /// It returns once the line is cleared.
 pub fn finish(success: bool) {
+    LAUNCHING.store(false, Ordering::Relaxed);
     let _ = ask(|done| Event::Finish { success, done });
 }
 
@@ -294,6 +500,9 @@ pub fn begin_phases() {
 /// its stage the line names; outside a check or a launch, nothing is
 /// shown.
 pub fn phase(phase: &'static str) {
+    if LANE.get().is_some() {
+        return;
+    }
     let _ = send(Event::Phase {
         phase,
         mark: mark_here(),
@@ -330,7 +539,7 @@ pub(crate) fn say(line: &str) {
 /// Print `line` above the status line, or hold it while a program has the
 /// terminal raw. It returns once the line is written or held, so it keeps
 /// its order against what the caller writes to stderr next.
-pub(crate) fn print(line: String) {
+pub fn print(line: String) {
     let heard = ask(|done| Event::Line {
         line: line.clone(),
         done,
@@ -615,7 +824,7 @@ fn compiled_units(messages: &[u8]) -> Vec<String> {
 }
 
 /// Whether `RAWR_VERBOSE` asks the process to say what it did.
-pub(crate) fn verbose() -> bool {
+pub fn verbose() -> bool {
     std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0")
 }
 
@@ -1002,6 +1211,9 @@ pub fn said() -> usize {
 
 /// Enter `stage` (1-based); stages only move forward.
 pub(crate) fn stage(stage: usize) {
+    if LANE.get().is_some() {
+        return;
+    }
     let _ = send(Event::Stage {
         stage,
         at: Instant::now(),
@@ -1057,6 +1269,8 @@ impl Directories {
 /// ended.
 pub(crate) struct Watch {
     stream: Stream,
+    /// The lane of the thread that started the child.
+    lane: Option<&'static str>,
     /// The start of a line whose end has not come yet.
     partial: Vec<u8>,
 }
@@ -1071,16 +1285,18 @@ enum Stream {
 }
 
 impl Watch {
-    pub(crate) const fn stdout() -> Self {
+    pub(crate) fn stdout() -> Self {
         Self {
             stream: Stream::Stdout,
+            lane: LANE.get(),
             partial: Vec::new(),
         }
     }
 
-    pub(crate) const fn stderr(directories: Directories) -> Self {
+    pub(crate) fn stderr(directories: Directories) -> Self {
         Self {
             stream: Stream::Stderr(directories),
+            lane: LANE.get(),
             partial: Vec::new(),
         }
     }
@@ -1113,6 +1329,7 @@ impl Watch {
         };
         if let Some(said) = said {
             let _ = send(Event::Said {
+                lane: self.lane,
                 said,
                 at: Instant::now(),
             });
@@ -1128,6 +1345,7 @@ impl Drop for Watch {
         }
         if matches!(self.stream, Stream::Stderr(_)) {
             let _ = send(Event::Said {
+                lane: self.lane,
                 said: Said::Ended,
                 at: Instant::now(),
             });
@@ -1208,6 +1426,7 @@ fn stderr_said(line: &str, directories: &Directories) -> Option<Said> {
 /// process 4242", to its [`waited`].
 pub(crate) fn waiting(what: String) {
     let _ = send(Event::Said {
+        lane: LANE.get(),
         said: Said::Waits { what },
         at: Instant::now(),
     });
@@ -1216,6 +1435,7 @@ pub(crate) fn waiting(what: String) {
 /// The wait [`waiting`] said is over.
 pub(crate) fn waited() {
     let _ = send(Event::Said {
+        lane: LANE.get(),
         said: Said::Moved,
         at: Instant::now(),
     });
@@ -1246,15 +1466,15 @@ impl State {
     const fn new() -> Self {
         Self {
             launch: None,
+            project: String::new(),
             stage: 0,
             since: None,
-            finished: 0,
-            compiling: 0,
-            building: Vec::new(),
-            waiting: None,
+            tasks: Vec::new(),
+            main: None,
             units: None,
             tick: 0,
-            drawn: false,
+            drawn: 0,
+            shown: false,
             announced: None,
             notes: Vec::new(),
             file: None,
@@ -1264,31 +1484,69 @@ impl State {
             phases: false,
             phase: None,
             step: None,
+            extracted: 0,
             observed: None,
         }
     }
 
-    /// What the line says the launch is doing: the step of its stage it
-    /// named last, else the stage.
+    /// What the line says the launch is doing: its own task's name.
     fn label(&self) -> &'static str {
-        self.step
-            .unwrap_or(STAGES[self.stage.clamp(1, STAGES.len()) - 1])
+        step_name(self.stage, self.step)
     }
 
     fn start(&mut self, now: Instant, file: Option<PathBuf>, previous: Option<[usize; 4]>) {
         self.launch = Some(now);
         self.stage = 1;
-        self.since = Some(now);
         self.file = file;
         self.previous = previous;
+        self.switch(now);
+    }
+
+    /// The launch's own task, as it runs.
+    fn own(&self) -> Option<&Task> {
+        self.main.and_then(|index| self.tasks.get(index))
     }
 
     /// Close the current stage's record. A stage a launch enters again
     /// keeps the most it did in any one pass.
     fn close(&mut self) {
         let index = self.stage.clamp(1, STAGES.len()) - 1;
-        self.current[index] = self.current[index].max(self.finished.max(self.compiling));
-        self.compiled |= self.compiling > 0;
+        let Some(task) = self.main.and_then(|index| self.tasks.get(index)) else {
+            return;
+        };
+        let counts = &task.counts;
+        self.current[index] = self.current[index].max(counts.finished.max(counts.compiling));
+        self.compiled |= counts.compiling > 0;
+    }
+
+    /// Move the launch's own sequence to the task its stage and step name,
+    /// `now`: the task it ran is closed, and one it ran before runs again.
+    fn switch(&mut self, now: Instant) {
+        let name = self.label();
+        if self
+            .own()
+            .is_some_and(|task| task.name == name && task.running.is_some())
+        {
+            return;
+        }
+        if let Some(task) = self.main.and_then(|index| self.tasks.get_mut(index)) {
+            task.end(now);
+        }
+        self.since = Some(now);
+        let again = self
+            .tasks
+            .iter()
+            .position(|task| task.lane.is_none() && task.name == name);
+        self.main = Some(match again {
+            Some(index) => {
+                self.tasks[index].resume(now);
+                index
+            }
+            None => {
+                self.tasks.push(Task::new(name, None, now));
+                self.tasks.len() - 1
+            }
+        });
     }
 
     fn advance(&mut self, stage: usize, now: Instant) {
@@ -1307,56 +1565,79 @@ impl State {
     fn enter(&mut self, stage: usize, now: Instant) {
         self.close();
         self.stage = stage;
-        self.since = Some(now);
-        self.finished = 0;
-        self.compiling = 0;
-        self.building.clear();
-        self.waiting = None;
         self.step = None;
+        self.switch(now);
     }
 
-    /// Take what a Cargo child said `at`.
-    fn hear(&mut self, said: Said, at: Instant) {
-        match said {
-            Said::Finished(package) => {
-                self.finished += 1;
-                self.waiting = None;
-                if let Some(package) = package {
-                    self.building.retain(|building| *building != package);
-                }
-            }
-            Said::Compiling(package) => {
-                self.compiling += 1;
-                self.waiting = None;
-                self.building.push(package);
-            }
-            Said::Waits { what } => {
-                if self.waiting.as_ref().is_none_or(|wait| wait.what != what) {
-                    self.waiting = Some(Wait { what, since: at });
-                }
-            }
-            Said::Moved => self.waiting = None,
-            Said::Ended => {
-                self.building.clear();
-                self.waiting = None;
+    /// Name `step` the launch's current step, `now`.
+    fn name_step(&mut self, step: &'static str, now: Instant) {
+        if self.launch.is_some() && self.step != Some(step) {
+            self.close();
+            self.step = Some(step);
+            self.switch(now);
+        }
+    }
+
+    /// Begin the task `name` that `lane` does alongside the launch, `at`.
+    fn begin_alongside(&mut self, name: &'static str, lane: &'static str, at: Instant) {
+        if self.launch.is_none() {
+            return;
+        }
+        let again = self
+            .tasks
+            .iter()
+            .position(|task| task.lane == Some(lane) && task.name == name);
+        match again {
+            Some(index) => self.tasks[index].resume(at),
+            None => self.tasks.push(Task::new(name, Some(lane), at)),
+        }
+    }
+
+    /// End what `lane` does alongside the launch, `at`.
+    fn end_alongside(&mut self, lane: &'static str, at: Instant) {
+        for task in &mut self.tasks {
+            if task.lane == Some(lane) && task.running.is_some() {
+                task.end(at);
             }
         }
     }
 
-    /// What the line says at `now`, its clock read as `clock` reads it.
+    /// Take what a Cargo child of `lane`'s said `at`: the launch's own
+    /// task hears its own sequence's, and a task alongside its lane's.
+    fn hear_in(&mut self, lane: Option<&'static str>, said: Said, at: Instant) {
+        let task = match lane {
+            None => self.main.and_then(|index| self.tasks.get_mut(index)),
+            Some(lane) => self
+                .tasks
+                .iter_mut()
+                .rev()
+                .find(|task| task.lane == Some(lane) && task.running.is_some()),
+        };
+        if let Some(task) = task {
+            task.counts.hear(said, at);
+        }
+    }
+
+    /// Take what a Cargo child of the launch's own sequence said `at`.
+    #[cfg(test)]
+    fn hear(&mut self, said: Said, at: Instant) {
+        self.hear_in(None, said, at);
+    }
+
+    /// What the launch's own line says at `now`, its clock read as
+    /// `clock` reads it: its task, the task's crates or wait, and the time
+    /// since the launch began.
     fn status(&self, now: Instant, clock: Clock) -> Status {
         let mut parts = vec![(self.label().to_owned(), Tone::Label)];
-        let since = match &self.waiting {
+        let counts = self.own().map(|task| &task.counts);
+        let since = match counts.and_then(|counts| counts.waiting.as_ref()) {
             Some(wait) => {
                 parts.push((format!("waiting for {}", wait.what), Tone::Label));
                 Some(wait.since)
             }
             None => {
-                if self.finished > 0 || !self.building.is_empty() {
-                    parts.push((self.crates(), Tone::Count));
-                }
-                if let Some(package) = self.building.first() {
-                    parts.push((package.name.clone(), Tone::Label));
+                if let Some(counts) = counts {
+                    parts.extend(self.progress(counts, true));
                 }
                 self.launch
             }
@@ -1368,13 +1649,33 @@ impl State {
         Status(parts)
     }
 
-    /// The units finished of the stage's total: the unit graph's count,
+    /// What `counts` say of a building task: its crates, finished of the
+    /// total when `own` is the launch's own task, and the crate that has
+    /// compiled longest of those still compiling.
+    fn progress(&self, counts: &Counts, own: bool) -> Vec<(String, Tone)> {
+        let mut parts = Vec::new();
+        if counts.finished > 0 || !counts.building.is_empty() {
+            let crates = if own {
+                self.crates(counts.finished)
+            } else {
+                format!("{} crates", counts.finished)
+            };
+            parts.push((crates, Tone::Count));
+        }
+        if let Some(package) = counts.building.first() {
+            parts.push((package.name.clone(), Tone::Label));
+        }
+        parts
+    }
+
+    /// The `finished` units of the stage's total: the unit graph's count,
     /// else about the previous launch's.
-    fn crates(&self) -> String {
+    fn crates(&self, finished: usize) -> String {
         let index = self.stage.clamp(1, STAGES.len()) - 1;
-        let planned = (self.stage == 2).then_some(self.units).flatten();
+        let planned = (self.stage == 2 && self.step.is_none())
+            .then_some(self.units)
+            .flatten();
         let previous = self.previous.map(|crates| crates[index]);
-        let finished = self.finished;
         match (planned, previous) {
             // Cargo may report more finished units than the plan listed.
             (Some(total), _) if total > 0 => format!("{} of {total} crates", finished.min(total)),
@@ -1384,6 +1685,108 @@ impl State {
             _ => format!("{finished} crates"),
         }
     }
+
+    /// The block a terminal shows at `now`: a header with the launch's
+    /// time, then one line per task, each with its own time.
+    fn block(&self, now: Instant) -> Block {
+        let header = Status(vec![
+            (format!("preparing {}", self.project), Tone::Label),
+            (
+                clock(self.launch.map_or(Duration::ZERO, |launch| {
+                    now.saturating_duration_since(launch)
+                })),
+                Tone::Quiet,
+            ),
+        ]);
+        let width = self
+            .tasks
+            .iter()
+            .map(|task| task.name.chars().count())
+            .max()
+            .unwrap_or(0);
+        let tasks = self
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(index, task)| {
+                let mut parts = vec![
+                    (format!("{:<width$}", task.name), Tone::Label),
+                    (clock(task.took(now)), Tone::Quiet),
+                ];
+                if task.running.is_some() {
+                    match &task.counts.waiting {
+                        Some(wait) => parts.push((
+                            format!(
+                                "waiting {} for {}",
+                                clock(now.saturating_duration_since(wait.since)),
+                                wait.what
+                            ),
+                            Tone::Label,
+                        )),
+                        None => parts.extend(self.progress(&task.counts, self.main == Some(index))),
+                    }
+                } else if task.crates > 0 {
+                    parts.push((format!("{} crates", task.crates), Tone::Quiet));
+                }
+                (task.running.is_some(), Status(parts))
+            })
+            .collect();
+        Block { header, tasks }
+    }
+
+    /// Where the launch's time went, once its window is up: its whole
+    /// time, then each task's that took a moment.
+    fn summary(&self, now: Instant) -> String {
+        let total = self.launch.map_or(Duration::ZERO, |launch| {
+            now.saturating_duration_since(launch)
+        });
+        let took = |task: &Task| format!("{} {}", task.name, clock(task.took(now)));
+        let moment = |task: &&Task| task.took(now) >= Duration::from_millis(500);
+        let own = self
+            .tasks
+            .iter()
+            .filter(|task| task.lane.is_none())
+            .filter(moment)
+            .map(took)
+            .collect::<Vec<_>>();
+        let alongside = self
+            .tasks
+            .iter()
+            .filter(|task| task.lane.is_some())
+            .filter(moment)
+            .map(took)
+            .collect::<Vec<_>>();
+        let mut line = format!("rawr: ready in {}", clock(total));
+        if !own.is_empty() {
+            line.push_str(": ");
+            line.push_str(&own.join(", "));
+        }
+        if !alongside.is_empty() {
+            line.push_str("; alongside, ");
+            line.push_str(&alongside.join(", "));
+        }
+        line
+    }
+}
+
+/// A duration as a line says it: tenths under ten seconds, then whole
+/// seconds, then minutes and seconds.
+fn clock(took: Duration) -> String {
+    let secs = took.as_secs();
+    if secs >= 60 {
+        format!("{}m{:02}s", secs / 60, secs % 60)
+    } else if secs >= 10 {
+        format!("{secs}s")
+    } else {
+        format!("{:.1}s", took.as_secs_f64())
+    }
+}
+
+/// What a terminal shows of a launch: its header and each task's line,
+/// with whether the task runs.
+struct Block {
+    header: Status,
+    tasks: Vec<(bool, Status)>,
 }
 
 /// How a line reads its clock.
@@ -1488,10 +1891,17 @@ impl Printer {
 
     fn hear(&mut self, event: Event) {
         match event {
-            Event::Begin { at, file, previous } => {
+            Event::Begin {
+                at,
+                project,
+                file,
+                previous,
+            } => {
+                self.clear();
                 let notes = std::mem::take(&mut self.line.notes);
                 self.line = State::new();
                 self.line.notes = notes;
+                self.line.project = project;
                 self.line.start(at, Some(file), previous);
                 self.next_draw = at + TICK;
             }
@@ -1511,13 +1921,19 @@ impl Printer {
             }
             Event::Again(at) => self.line.again(at),
             Event::Plan(units) => self.line.units = Some(units),
-            Event::Said { said, at } => {
-                let finished = matches!(said, Said::Finished(_));
-                self.line.hear(said, at);
-                if finished && self.line.phase == Some(EXTRACTING) {
+            Event::Said { lane, said, at } => {
+                if self.line.launch.is_some() {
+                    self.line.hear_in(lane, said, at);
+                } else if matches!(said, Said::Finished(_))
+                    && lane.is_none()
+                    && self.line.phase == Some(EXTRACTING)
+                {
+                    self.line.extracted += 1;
                     self.draw();
                 }
             }
+            Event::Alongside { name, lane, at } => self.line.begin_alongside(name, lane, at),
+            Event::Done { lane, at } => self.line.end_alongside(lane, at),
             Event::Line { line, done } => {
                 self.above(line);
                 let _ = done.send(());
@@ -1526,7 +1942,7 @@ impl Printer {
                 if !self.line.notes.contains(&key) {
                     self.line.notes.push(key);
                     SAID.fetch_add(1, Ordering::Relaxed);
-                    self.above(styled_note(line, &Style::terminal()));
+                    self.above(styled_note(line, &self.style()));
                 }
                 let _ = done.send(());
             }
@@ -1559,6 +1975,7 @@ impl Printer {
 
     fn finish(&mut self, success: bool) {
         let state = &mut self.line;
+        let mut summary = None;
         if state.launch.is_some() {
             state.close();
             if let Some(file) = state.file.as_ref().filter(|_| success && state.compiled) {
@@ -1567,9 +1984,14 @@ impl Printer {
                 }
                 let _ = std::fs::write(file, format(&state.current));
             }
+            // A launch that was shown says where its time went.
+            summary = (success && state.shown).then(|| state.summary(Instant::now()));
         }
         self.clear();
         self.line.launch = None;
+        if let Some(summary) = summary {
+            self.above(styled_note(summary, &self.style()));
+        }
         self.line.phases = false;
         self.line.phase = None;
         self.line.step = None;
@@ -1581,7 +2003,7 @@ impl Printer {
         }
         if self.line.launch.is_some() {
             if self.line.step != Some(phase) {
-                self.line.step = Some(phase);
+                self.line.name_step(phase, Instant::now());
                 self.draw();
             }
             return;
@@ -1591,7 +2013,7 @@ impl Printer {
         }
         self.line.phase = Some(phase);
         if phase == EXTRACTING {
-            self.line.finished = 0;
+            self.line.extracted = 0;
         }
         self.draw();
     }
@@ -1643,14 +2065,13 @@ impl Printer {
             self.held.push(line);
             return;
         }
-        let shown = self.line.drawn;
+        let shown = self.line.drawn > 0;
         self.clear();
         if !line.ends_with('\n') {
             line.push('\n');
         }
         self.write(&line);
         if shown {
-            self.line.drawn = true;
             self.draw();
         }
     }
@@ -1668,27 +2089,53 @@ impl Printer {
             self.draw_phase();
             return;
         };
-        if !self.line.drawn && since.elapsed() < QUIET {
+        if self.line.drawn == 0 && since.elapsed() < QUIET {
             return;
         }
         // A program that has the screen draws it alone.
         if crate::process::terminal::raw() {
             return;
         }
-        let status = self.line.status(Instant::now(), Clock::Seconds);
+        self.line.shown = true;
         if self.terminal {
-            let style = Style::terminal();
+            let style = self.style();
             self.line.tick = self.line.tick.wrapping_add(1);
-            let line = render(&status, self.line.tick, &style);
-            self.write(&format!("\r\x1b[2K{line}"));
-            self.line.drawn = true;
+            let block = self.line.block(Instant::now());
+            let lines = render_block(&block, self.line.tick, &style);
+            let mut text = self.clearing();
+            text.push_str(&lines.join("\n"));
+            self.write(&text);
+            self.line.drawn = lines.len();
         } else {
-            let announced = Some((self.line.stage, self.line.waiting.is_some()));
+            let status = self.line.status(Instant::now(), Clock::Seconds);
+            let waiting = self
+                .line
+                .own()
+                .is_some_and(|task| task.counts.waiting.is_some());
+            let announced = Some((self.line.label(), waiting));
             if self.line.announced != announced {
                 let line = render(&status, 0, &Style::PLAIN);
                 self.write(&format!("{line}\n"));
                 self.line.announced = announced;
             }
+        }
+    }
+
+    /// The style of the terminal, or of a log.
+    fn style(&self) -> Style {
+        if self.terminal {
+            Style::terminal()
+        } else {
+            Style::PLAIN
+        }
+    }
+
+    /// What clears the lines drawn and leaves the cursor where they began.
+    fn clearing(&self) -> String {
+        match self.line.drawn {
+            0 => String::new(),
+            1 => "\r\x1b[2K".to_owned(),
+            lines => format!("\r\x1b[{}A\x1b[J", lines - 1),
         }
     }
 
@@ -1701,17 +2148,18 @@ impl Printer {
         if !self.terminal || crate::process::terminal::raw() {
             return;
         }
-        let count = (phase == EXTRACTING).then_some((self.line.finished, self.line.units));
+        let count = (phase == EXTRACTING).then_some((self.line.extracted, self.line.units));
         let line = render_phase(phase, count, &Style::terminal());
         self.write(&format!("\r\x1b[2K{line}"));
-        self.line.drawn = true;
+        self.line.drawn = 1;
     }
 
     fn clear(&mut self) {
         // While a program has the screen, the line stays until it is restored.
-        if self.line.drawn && !crate::process::terminal::raw() {
-            self.line.drawn = false;
-            self.write("\r\x1b[2K");
+        if self.line.drawn > 0 && !crate::process::terminal::raw() {
+            let clearing = self.clearing();
+            self.line.drawn = 0;
+            self.write(&clearing);
         }
     }
 
@@ -1857,6 +2305,57 @@ fn render(status: &Status, tick: usize, style: &Style) -> String {
         RED.paint(&spin, false, tc),
         parts.join(&DARK_GRAY.paint(separator, false, tc)),
     )
+}
+
+/// A launch's block on a terminal: its header as a launch's line draws it,
+/// then one line per task, marked by the spinner while it runs and by a
+/// check once it is done, each cut to the terminal's width.
+fn render_block(block: &Block, tick: usize, style: &Style) -> Vec<String> {
+    use palette::{DARK_GRAY, LIGHT_GRAY, LIGHT_RED, MID_GRAY, RED};
+    const SPIN: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    let separator = if style.unicode { " · " } else { " - " };
+    let width = style.width.unwrap_or(usize::MAX);
+    let tc = style.truecolor;
+    let mut lines = vec![render(&block.header, tick, style)];
+    for (running, status) in &block.tasks {
+        let mark = match (running, style.unicode) {
+            (true, true) => SPIN[tick % SPIN.len()].to_string(),
+            (true, false) => ['|', '/', '-', '\\'][tick % 4].to_string(),
+            (false, true) => "✓".to_owned(),
+            (false, false) => "+".to_owned(),
+        };
+        let line = format!("  {mark} {}", status.plain(separator));
+        if line.chars().count() >= width {
+            lines.push(line.chars().take(width.saturating_sub(1)).collect());
+            continue;
+        }
+        if !style.color {
+            lines.push(line);
+            continue;
+        }
+        let parts = status
+            .0
+            .iter()
+            .map(|(part, tone)| {
+                let color = match (tone, running) {
+                    (Tone::Label, true) => LIGHT_GRAY,
+                    (Tone::Count, true) => LIGHT_RED,
+                    _ => MID_GRAY,
+                };
+                color.paint(part, false, tc)
+            })
+            .collect::<Vec<_>>();
+        let mark = if *running {
+            RED.paint(&mark, false, tc)
+        } else {
+            MID_GRAY.paint(&mark, false, tc)
+        };
+        lines.push(format!(
+            "  {mark} {}",
+            parts.join(&DARK_GRAY.paint(separator, false, tc))
+        ));
+    }
+    lines
 }
 
 /// A note in the launch line's colors: the `rawr` mark as the line draws it,
@@ -2177,30 +2676,30 @@ mod tests {
         // compiled longest of the rest.
         assert_eq!(
             line(&state),
-            "rawr ⠹ building runner · 3 of about 340 crates · iced_wgpu · 3m12s"
+            "rawr ⠹ building your program · 3 of about 340 crates · iced_wgpu · 3m12s"
         );
         hear(&mut state, &[], &[DEP_ONE], at);
         assert_eq!(
             line(&state),
-            "rawr ⠹ building runner · 4 of about 340 crates · iced_wgpu · 3m12s"
+            "rawr ⠹ building your program · 4 of about 340 crates · iced_wgpu · 3m12s"
         );
 
         // The unit graph's count is the total, said as it is.
         let (mut state, now) = launch(None);
         state.advance(2, now);
         state.units = Some(340);
-        state.finished = 211;
+        state.tasks[state.main.unwrap()].counts.finished = 211;
         hear(&mut state, &[COMPILING_WGPU], &[SERDE], now);
         assert_eq!(
             state
                 .status(now + Duration::from_secs(9), Clock::Seconds)
                 .plain(" · "),
-            "building API · 212 of 340 crates · iced_wgpu · 9s"
+            "reading the dependencies' API · 212 of 340 crates · iced_wgpu · 9s"
         );
         let plain = render(&state.status(now, Clock::Seconds), 0, &Style::PLAIN);
         assert_eq!(
             plain,
-            "rawr > building API - 212 of 340 crates - iced_wgpu - 0s"
+            "rawr > reading the dependencies' API - 212 of 340 crates - iced_wgpu - 0s"
         );
     }
 
@@ -2221,16 +2720,16 @@ mod tests {
         };
         assert_eq!(
             at(2, Clock::Seconds),
-            "building runner · 1 of about 340 crates · iced_wgpu · 2m30s"
+            "building your program · 1 of about 340 crates · iced_wgpu · 2m30s"
         );
         assert_eq!(
             at(22, Clock::Seconds),
-            "building runner · 1 of about 340 crates · iced_wgpu · 22m30s"
+            "building your program · 1 of about 340 crates · iced_wgpu · 22m30s"
         );
         // An observer hears the same text, once a minute while it stalls.
         assert_eq!(
             at(22, Clock::Minutes),
-            "building runner · 1 of about 340 crates · iced_wgpu · 22m"
+            "building your program · 1 of about 340 crates · iced_wgpu · 22m"
         );
         assert_eq!(
             state
@@ -2242,7 +2741,7 @@ mod tests {
             state
                 .status(now + Duration::from_secs(20), Clock::Minutes)
                 .plain(" · "),
-            "building runner · 1 of about 340 crates · iced_wgpu"
+            "building your program · 1 of about 340 crates · iced_wgpu"
         );
     }
 
@@ -2263,24 +2762,24 @@ mod tests {
         let later = blocked + Duration::from_secs(240);
         assert_eq!(
             render(&state.status(later, Clock::Seconds), 0, &WIDE),
-            "rawr ⠋ building runner · waiting for another cargo to release target-textfix · 4m00s"
+            "rawr ⠋ building your program · waiting for another cargo to release target-textfix · 4m00s"
         );
         assert_eq!(
             state.status(later, Clock::Minutes).plain(" · "),
-            "building runner · waiting for another cargo to release target-textfix · 4m"
+            "building your program · waiting for another cargo to release target-textfix · 4m"
         );
         // Once Cargo has the lock, it compiles, and the line says so.
         hear(&mut state, &[COMPILING_WGPU], &[], later);
         assert_eq!(
             state.status(later, Clock::Seconds).plain(" · "),
-            "building runner · 0 of about 340 crates · iced_wgpu · 4m30s"
+            "building your program · 0 of about 340 crates · iced_wgpu · 4m30s"
         );
         // A wait that ends with the child, every unit fresh, is over too.
         hear(&mut state, &[BLOCKING], &[], later);
         state.hear(Said::Ended, later);
         assert_eq!(
             state.status(later, Clock::Seconds).plain(" · "),
-            "building runner · 4m30s"
+            "building your program · 4m30s"
         );
     }
 
@@ -2324,15 +2823,66 @@ mod tests {
     }
 
     #[test]
+    fn each_task_has_a_line_with_its_own_time_and_crates_and_the_summary_says_where_time_went() {
+        const RUNTIME: &str = "compiling rawr's runtime";
+        let (mut state, now) = launch(None);
+        state.project = "try".into();
+        let at = |secs| now + Duration::from_secs(secs);
+        state.begin_alongside(RUNTIME, RUNTIME, at(1));
+        state.advance(2, at(3));
+        hear(&mut state, &[COMPILING_SERDE], &[SERDE], at(10));
+        state.hear_in(
+            Some(RUNTIME),
+            Said::Compiling(package("wgpu", "1.0.0")),
+            at(5),
+        );
+        // The check's step counts nothing the dependencies' build counted.
+        state.name_step("checking", at(60));
+        let block = state.block(at(72));
+        let lines = block
+            .tasks
+            .iter()
+            .map(|(running, status)| (*running, status.plain(" · ")))
+            .collect::<Vec<_>>();
+        let name = |name: &str| format!("{name:<29}");
+        assert_eq!(block.header.plain(" · "), "preparing try · 1m12s");
+        assert_eq!(
+            lines,
+            [
+                (false, format!("{} · 3.0s", name("resolving dependencies"))),
+                (true, format!("{} · 1m11s · 0 crates · wgpu", name(RUNTIME))),
+                (
+                    false,
+                    format!("{} · 57s · 1 crates", name("reading the dependencies' API"))
+                ),
+                (true, format!("{} · 12s", name("checking your code"))),
+            ]
+        );
+        assert_eq!(
+            state.status(at(72), Clock::Seconds).plain(" · "),
+            "checking your code · 1m12s"
+        );
+        state.end_alongside(RUNTIME, at(80));
+        // A launch that prepares again goes on with the steps it ran.
+        state.again(at(85));
+        state.advance(4, at(86));
+        assert_eq!(
+            state.summary(at(90)),
+            "rawr: ready in 1m30s: resolving dependencies 4.0s, reading the dependencies' API 57s, \
+             checking your code 25s, starting your program 4.0s; alongside, compiling rawr's runtime 1m19s"
+        );
+    }
+
+    #[test]
     fn a_launch_line_names_its_last_step_until_its_stage_moves() {
         let (mut state, now) = launch(None);
         assert_eq!(state.label(), "resolving dependencies");
-        state.step = Some("reading API");
-        assert_eq!(state.label(), "reading API");
+        state.name_step("reading API", now);
+        assert_eq!(state.label(), "loading the dependencies' API");
         state.advance(3, now);
-        assert_eq!(state.label(), "building runner");
+        assert_eq!(state.label(), "building your program");
         state.advance(4, now);
-        assert_eq!(state.label(), "starting");
+        assert_eq!(state.label(), "starting your program");
     }
 
     #[test]

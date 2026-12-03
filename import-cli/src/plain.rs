@@ -977,12 +977,12 @@ fn prepare_round(
                 None => &mut own_copies,
             };
             let written = copies.keep_calls(rows).map_err(Error::other)?;
-            rawr_import::progress::note(
-                "calls",
-                &format!(
+            // The launch's block shows the round again as its steps.
+            if rawr_import::progress::verbose() {
+                rawr_import::progress::print(format!(
                     "rawr: the authoritative build wrote the calls of {written} crates whose cells were missing"
-                ),
-            );
+                ));
+            }
             return Ok(Round::Again(Resolve::Last));
         }
         if new_instances || new_bodies {

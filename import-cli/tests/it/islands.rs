@@ -3667,7 +3667,10 @@ fn a_workspace_whose_member_build_script_watches_its_whole_package_runs_and_repl
     assert_eq!(rawr().0, printed);
     let (replayed, reported) = rawr();
     assert_eq!(replayed, printed);
-    assert!(!reported.contains("building API"), "{reported}");
+    assert!(
+        !reported.contains("reading the dependencies' API"),
+        "{reported}"
+    );
 
     // A file only the member's build script reads, which Cargo watches as
     // part of the member, and the root's declared input both reach the

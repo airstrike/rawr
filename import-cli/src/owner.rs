@@ -690,6 +690,9 @@ fn session(
         rawr_import::progress::listen(rawr_cli::events::building);
     }
     rawr_import::progress::begin(&root);
+    // rawr's runtime compiles alongside the start, as nothing before the
+    // runner's build reads it.
+    rawr_import::runner::runtime::warm_ahead(&root);
     let start = resident::Start::now();
     let initial = initial_watched_program(
         target,

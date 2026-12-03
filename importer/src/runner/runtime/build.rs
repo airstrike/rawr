@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{BufRead as _, BufReader, Read as _};
+use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -179,15 +179,18 @@ impl Build {
             entry.join(super::LINEAGE),
         ))?;
         let _lock = self.lock()?;
-        crate::progress::note(
-            "runtime-compile",
-            &format!(
-                "rawr: compiling rawr's runtime for {} and rawr {} (build {})",
-                toolchain.release(),
-                env!("CARGO_PKG_VERSION"),
-                self.key.get(..12).unwrap_or(&self.key),
-            ),
-        );
+        // A launch's block names the compile on a line of its own.
+        if !crate::progress::launching() {
+            crate::progress::note(
+                "runtime-compile",
+                &format!(
+                    "rawr: compiling rawr's runtime for {} and rawr {} (build {})",
+                    toolchain.release(),
+                    env!("CARGO_PKG_VERSION"),
+                    self.key.get(..12).unwrap_or(&self.key),
+                ),
+            );
+        }
         if let Source::Host(host) = &self.source {
             source::mirror(host, &self.directory.join("source")).map_err(io(
                 "copy rawr's sources for its runtime",
@@ -293,10 +296,20 @@ impl Build {
         ))?;
         let stderr = child.stderr.take();
         let log = self.directory.join("build.log");
+        // Cargo's `Compiling` lines name the crates the line says compile.
+        let mut said = crate::progress::Watch::stderr(crate::progress::Directories::new(
+            target.clone(),
+            target.clone(),
+        ));
         let errors = std::thread::spawn(move || {
             let mut text = Vec::new();
-            if let Some(mut stderr) = stderr {
-                let _ = stderr.read_to_end(&mut text);
+            if let Some(stderr) = stderr {
+                for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
+                    let start = text.len();
+                    text.extend_from_slice(&line);
+                    text.push(b'\n');
+                    said.feed(&text[start..]);
+                }
             }
             text
         });

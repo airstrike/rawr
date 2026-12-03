@@ -113,6 +113,11 @@ pub(crate) fn prepare(
     manifest: &[u8],
     lock: &[u8],
 ) -> Result<Option<Runtime>, node::Error> {
+    // The compile a start began ahead ends first, so this finds it built.
+    let ahead = AHEAD.lock().ok().and_then(|mut ahead| ahead.take());
+    if let Some(ahead) = ahead {
+        let _ = ahead.join();
+    }
     let transform = |reason: String| node::Error::Transform(reason.into_boxed_str());
     let text = std::str::from_utf8(manifest).map_err(|error| transform(error.to_string()))?;
     let document = text
@@ -171,6 +176,36 @@ pub(crate) fn prepare(
         return Ok(None);
     };
     shared(&root, dependency, &toolchain, context.environment()).map(|(runtime, _)| Some(runtime))
+}
+
+/// What a launch's block calls compiling the runtime.
+const COMPILING: &str = "compiling rawr's runtime";
+
+/// The compile of the runtime a start began ahead ([`warm_ahead`]).
+static AHEAD: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+/// Compile the shared runtime the project in `directory` links on a thread
+/// of its own, from the start of a launch: nothing the launch prepares
+/// before its runner's build reads it, so it compiles alongside the
+/// dependencies' build and the program's check, and the runner's build
+/// waits for it only if it is still going. It compiles under the key a
+/// runner's build asks for, as `rawr cache warm` does. A runner that can't
+/// link the shared runtime never asks for it, and a compile that fails is
+/// the runner's to say, as it compiles again.
+pub fn warm_ahead(directory: &Path) {
+    let Ok(mut ahead) = AHEAD.lock() else {
+        return;
+    };
+    if ahead.as_ref().is_some_and(|ahead| !ahead.is_finished()) {
+        return;
+    }
+    let directory = directory.to_path_buf();
+    *ahead = std::thread::Builder::new()
+        .name("rawr-runtime".into())
+        .spawn(move || {
+            crate::progress::lane(COMPILING, || drop(warm(&directory)));
+        })
+        .ok();
 }
 
 /// Compile the shared runtime the project in `directory` links, as its
@@ -979,7 +1014,9 @@ fn ensure(
     let compiled = lease(&lock, &lock_path, current, || {
         let compiled = !built();
         if build.reads_checkout() || compiled {
-            build.compile(entry, key, toolchain, environment)?;
+            crate::progress::task(COMPILING, || {
+                build.compile(entry, key, toolchain, environment)
+            })?;
         }
         if let Some(executable) = &executable {
             users::Users::of(entry).enroll(executable);
