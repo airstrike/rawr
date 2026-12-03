@@ -1,15 +1,20 @@
 //! Extraction tables shared per machine, in bindings under rawr's home.
 //!
-//! A stable guard beside each entry protects its table, metadata and
-//! publication generation together. Replacing a directory never replaces its
-//! guard. Every lock attempt is nonblocking: a busy cache is a miss or a
-//! skipped publication/eviction, never a reason to delay a run (D608.7).
+//! A guard beside each entry protects its table, metadata and publication
+//! generation together. Replacing a directory never replaces its guard. It
+//! is unlinked only once its entry is gone, by its exclusive holder, and
+//! every lock opens it again when it locked an unlinked one
+//! (`rawr_location::env::guard`). Every lock attempt is nonblocking: a busy
+//! cache is a miss or a skipped publication/eviction, never a reason to
+//! delay a run (D608.7).
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
+
+use rawr_location::env::guard::{self, Lock};
 
 pub(crate) const TABLE: &str = "table.json";
 const GENERATION: &str = ".generation";
@@ -54,19 +59,27 @@ impl Lease {
     }
 }
 
-fn guard(bindings: &Path, key: &str) -> io::Result<File> {
-    // Unlinking a guard would let a new opener lock a different inode while
-    // a previous reader still holds this one.
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(bindings.join(format!(".lock-{key}")))
+/// The guard of `key` in `bindings`, locked as `lock`. Never waits.
+fn guard(bindings: &Path, key: &str, lock: Lock) -> io::Result<Held> {
+    guard::lock(&guard_path(bindings, key), lock).map(Held)
+}
+
+fn guard_path(bindings: &Path, key: &str) -> PathBuf {
+    bindings.join(format!(".lock-{key}"))
+}
+
+/// Unlink the guard `held` of `key` once its entry is gone. Only its
+/// exclusive holder may: a reader that opened it before then finds its
+/// inode unlinked and opens the guard again.
+fn unlink_if_vacant(bindings: &Path, key: &str, held: Held) {
+    if !bindings.join(key).exists() {
+        let _ = fs::remove_file(guard_path(bindings, key));
+    }
+    drop(held);
 }
 
 fn lease(bindings: &Path, key: &str) -> Option<Lease> {
-    let lock = Held::shared(guard(bindings, key).ok()?)?;
+    let lock = guard(bindings, key, Lock::Shared).ok()?;
     let generation = fs::read_to_string(bindings.join(key).join(GENERATION)).ok()?;
     if generation.is_empty() {
         return None;
@@ -121,7 +134,7 @@ fn publish_with(
     files: &[(&str, &[u8])],
 ) -> io::Result<()> {
     fs::create_dir_all(bindings)?;
-    let _lock = Held::exclusive(guard(bindings, key)?)?;
+    let _lock = guard(bindings, key, Lock::Exclusive)?;
     let id = unique();
     let staging = bindings.join(format!(".staging-{key}.{id}"));
     let mut moved = false;
@@ -184,7 +197,7 @@ pub(crate) fn extend(
     extend: impl FnOnce(&Path) -> io::Result<Extension>,
 ) -> io::Result<()> {
     fs::create_dir_all(bindings)?;
-    let _lock = Held::exclusive(guard(bindings, key)?)?;
+    let _lock = guard(bindings, key, Lock::Exclusive)?;
     let entry = bindings.join(key);
     let Extension { kept, added } = extend(&entry)?;
     let id = unique();
@@ -234,10 +247,12 @@ fn replace(staging: &Path, entry: &Path, retired: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Remove an entry only when no reader holds its stable guard.
+/// Remove an entry, and then its guard, only when no reader holds the
+/// guard.
 pub(crate) fn evict(bindings: &Path, key: &str) {
-    if let Ok(_lock) = guard(bindings, key).and_then(Held::exclusive) {
+    if let Ok(lock) = guard(bindings, key, Lock::Exclusive) {
         let _ = fs::remove_dir_all(bindings.join(key));
+        unlink_if_vacant(bindings, key, lock);
     }
 }
 
@@ -259,10 +274,11 @@ pub(crate) fn reclaim(bindings: &Path) {
         let Some(key) = temporary_key(&name) else {
             continue;
         };
-        let Ok(_lock) = guard(bindings, key).and_then(Held::exclusive) else {
+        let Ok(lock) = guard(bindings, key, Lock::Exclusive) else {
             continue;
         };
         let _ = fs::remove_dir_all(entry.path());
+        unlink_if_vacant(bindings, key, lock);
     }
 }
 
@@ -318,8 +334,7 @@ pub(crate) fn alone(name: &str) -> bool {
 mod tests {
     use std::path::PathBuf;
 
-    use super::Held;
-    use super::{evict, generation, guard, publish, read, reclaim, replace, unique};
+    use super::{evict, generation, guard, publish, read, reclaim, replace, unique, Lock};
     use super::{fs, io, TABLE};
 
     fn scratch() -> PathBuf {
@@ -400,7 +415,7 @@ mod tests {
         let reader = lease._lock.0.try_clone().unwrap();
         drop(lease);
         publish(&root, "crate", &[(TABLE, b"new")]).unwrap();
-        let writer = Held::exclusive(guard(&root, "crate").unwrap()).unwrap();
+        let writer = guard(&root, "crate", Lock::Exclusive).unwrap();
         let copy = writer.0.try_clone().unwrap();
         drop(writer);
         let (lease, bytes) = read(&root, "crate").unwrap();
@@ -431,7 +446,7 @@ mod tests {
         let writing = root.join(".staging-other.4-5-6");
         fs::create_dir(&abandoned).unwrap();
         fs::create_dir(&writing).unwrap();
-        let writer = Held::exclusive(guard(&root, "other").unwrap()).unwrap();
+        let writer = guard(&root, "other", Lock::Exclusive).unwrap();
         reclaim(&root);
         assert!(!abandoned.exists());
         assert!(writing.exists());

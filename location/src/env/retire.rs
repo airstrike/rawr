@@ -10,6 +10,10 @@
 //! A wheel nothing reaches goes with each store entry its fields name that
 //! no live wheel's fields name too. Removal never waits: a busy guard keeps
 //! its wheel or entry for a later retirement.
+//!
+//! A runner's prepared set lives while a registration names its key. It is
+//! recomputed when missing, so one a project names in the moment after the
+//! registry was read may go, and that project prepares it again.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -17,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::store::{
-    BINDINGS, CALLS, CANONICAL, CLASSIFIED, CRATE_INDEX, EDGES, FORMATS, INVENTORIES,
+    BINDINGS, CALLS, CANONICAL, CLASSIFIED, CRATE_INDEX, EDGES, FORMATS, INVENTORIES, PREPARED,
 };
 use super::wheel::{Held, WHEELS};
 use super::{Entry, Env, Id, Registration, Registry, Wheel};
@@ -32,6 +36,8 @@ pub struct Retired {
     /// The registrations removed, whose projects are gone and which keep
     /// no installed package's wheel.
     pub registrations: usize,
+    /// The prepared sets removed, which no registration names any more.
+    pub prepared: usize,
 }
 
 /// How many wheels a retirement holds at once before it reads the
@@ -102,7 +108,40 @@ impl Registry {
             .filter(|id| !registration.holds(id))
             .cloned()
             .collect::<Vec<_>>();
-        self.retire(&dropped)
+        let mut retired = self.retire(&dropped);
+        if replaced.prepared() != registration.prepared() {
+            retired.prepared += self.retire_prepared(replaced.prepared());
+        }
+        retired
+    }
+
+    /// Remove the prepared sets `keys`, each with its refusals, that no
+    /// registration names. How many went.
+    fn retire_prepared<'k>(&self, keys: impl IntoIterator<Item = &'k str>) -> usize {
+        let keys = keys.into_iter().collect::<BTreeSet<_>>();
+        if keys.is_empty() {
+            return 0;
+        }
+        let registrations = self.registrations();
+        let named = registrations
+            .iter()
+            .filter_map(|(_, registration)| registration.prepared())
+            .collect::<BTreeSet<_>>();
+        let directory = self.home.join(PREPARED);
+        let mut retired = 0;
+        for key in keys.difference(&named) {
+            if fs::remove_file(directory.join(key)).is_ok() {
+                retired += 1;
+            }
+            let beside = format!("{key}.");
+            for file in names(&directory) {
+                let name = file.file_name().map(|name| name.to_string_lossy());
+                if name.is_some_and(|name| name.starts_with(&beside)) {
+                    drop(fs::remove_file(file));
+                }
+            }
+        }
+        retired
     }
 
     /// Retire every wheel nothing reaches, then the registrations that
@@ -121,16 +160,21 @@ impl Registry {
             .filter(|id| !live.ids.contains(id))
             .collect::<Vec<_>>();
         let mut retired = self.retire(&candidates);
+        let mut prepared = Vec::new();
         for file in live.spent {
             // The project may have come back since the registry was read.
             let spent = fs::read_to_string(&file)
                 .ok()
                 .and_then(|text| Registration::parse(&text))
-                .is_some_and(|registration| !registration.project().exists());
-            if spent && fs::remove_file(&file).is_ok() {
+                .filter(|registration| !registration.project().exists());
+            if let Some(spent) = spent
+                && fs::remove_file(&file).is_ok()
+            {
                 retired.registrations += 1;
+                prepared.extend(spent.prepared().map(str::to_owned));
             }
         }
+        retired.prepared += self.retire_prepared(prepared.iter().map(String::as_str));
         retired
     }
 
@@ -163,12 +207,9 @@ impl Registry {
             let mut guarded = vec![protocol.join(BINDINGS), protocol.join(INVENTORIES)];
             guarded.extend(names(&protocol.join(CLASSIFIED)));
             for store in guarded {
-                stored.extend(names(&store).filter_map(|path| {
-                    let key = path.file_name()?.to_str()?.into();
-                    Some(Entry::Guarded {
-                        store: store.clone(),
-                        key,
-                    })
+                stored.extend(guarded_keys(&store).into_iter().map(|key| Entry::Guarded {
+                    store: store.clone(),
+                    key,
                 }));
             }
         }
@@ -232,8 +273,9 @@ enum Removal {
     Busy,
 }
 
-/// Remove `entry`, unless a reader or writer holds its guard. A directory
-/// is first renamed aside, so no reader takes a part of it for the entry.
+/// Remove `entry`, unless a reader or writer holds its guard, and then the
+/// guard. A directory is first renamed aside, so no reader takes a part of
+/// it for the entry.
 fn remove(entry: &Entry) -> Removal {
     let gone = |removed: bool| {
         if removed {
@@ -247,14 +289,20 @@ fn remove(entry: &Entry) -> Removal {
         Entry::Tree(path) => gone(aside(path)),
         Entry::Guarded { store, key } => {
             let path = store.join(&**key);
-            if !path.exists() {
+            let guard = store.join(format!(".lock-{key}"));
+            if !path.exists() && !guard.exists() {
                 return Removal::Absent;
             }
-            // The guard stays: a reader may hold its inode (`evict`).
-            match Held::try_exclusive(&store.join(format!(".lock-{key}"))) {
-                Some(_guard) => gone(aside(&path)),
-                None => Removal::Busy,
-            }
+            let Some(held) = Held::try_exclusive(&guard) else {
+                return Removal::Busy;
+            };
+            let removed = aside(&path);
+            // Unlinked while held: a process that opened it before locks
+            // an inode no path names, which it finds and opens the path
+            // again (`guard::lock`).
+            drop(fs::remove_file(&guard));
+            drop(held);
+            gone(removed)
         }
     }
 }
@@ -289,6 +337,23 @@ fn reclaim(directory: &Path) {
     }
 }
 
+/// The keys of the guarded store `store`: each entry's, and each guard's
+/// whose entry is gone.
+fn guarded_keys(store: &Path) -> BTreeSet<Box<str>> {
+    fs::read_dir(store)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            match name.strip_prefix(".lock-") {
+                Some(key) => Some(key.into()),
+                None => (!name.starts_with('.')).then(|| name.into()),
+            }
+        })
+        .collect()
+}
+
 /// The paths of the entries under `directory`, but its hidden ones.
 fn names(directory: &Path) -> impl Iterator<Item = PathBuf> {
     fs::read_dir(directory)
@@ -304,6 +369,7 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
+    use super::super::guard::{self, Lock};
     use super::super::{Fields, Id, Registration, Registry, Wheel};
     use super::Retired;
 
@@ -352,16 +418,42 @@ mod tests {
     /// Register the project `project` with the wheels `wheels`, each of
     /// the crate of its own name.
     fn register(home: &Path, project: &Path, wheels: &[&str], local: bool) -> Registration {
+        let registration = registration(project, wheels, local);
+        Registry::new(home).register(&registration).unwrap();
+        registration
+    }
+
+    /// The registration of the project `project` with the wheels `wheels`,
+    /// each of the crate of its own name.
+    fn registration(project: &Path, wheels: &[&str], local: bool) -> Registration {
         let ids = wheels.iter().map(|wheel| (id(wheel), package(wheel)));
         let ids = ids.collect::<Vec<_>>();
-        let registration = Registration::new(
+        Registration::new(
             project,
             ids.iter().map(|(id, package)| (id, package.as_str())),
             "k",
             local,
-        );
-        Registry::new(home).register(&registration).unwrap();
-        registration
+        )
+    }
+
+    /// The prepared set `key` in `home`, with a refusal beside it.
+    fn prepare(home: &Path, key: &str) {
+        let prepared = home.join("prepared");
+        fs::create_dir_all(&prepared).unwrap();
+        fs::write(prepared.join(key), b"set").unwrap();
+        fs::write(prepared.join(format!("{key}.build.refused")), b"").unwrap();
+    }
+
+    /// The names under `directory` that start with `.lock-`.
+    fn guards(directory: &Path) -> Vec<String> {
+        let mut guards = fs::read_dir(directory)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".lock-"))
+            .collect::<Vec<_>>();
+        guards.sort();
+        guards
     }
 
     /// The names under `directory`, but its hidden ones, in order.
@@ -404,7 +496,8 @@ mod tests {
             Retired {
                 wheels: 1,
                 entries: 3,
-                registrations: 0
+                registrations: 0,
+                prepared: 0,
             }
         );
         assert_eq!(names(&home.join("wheels")), ["0b", "0c"]);
@@ -462,7 +555,8 @@ mod tests {
             Retired {
                 wheels: 2,
                 entries: 2 * 3 + 2,
-                registrations: 1
+                registrations: 1,
+                prepared: 0,
             }
         );
         // 02 stays for its read table, its cells gone.
@@ -514,6 +608,78 @@ mod tests {
         assert_eq!(names(&home.join("formats/7/bindings")), ["ea"]);
         assert!(names(&home.join("canonical")).is_empty());
         assert!(names(&home.join("formats/7/classified/1-2-3-4")).is_empty());
+        drop(fs::remove_dir_all(&root));
+    }
+
+    /// A project's prepared set goes when its registration is rewritten to
+    /// another set, or when a sweep drops the registration. One another
+    /// registration names stays.
+    #[test]
+    fn a_prepared_set_goes_with_the_last_registration_that_names_it() {
+        let root = scratch("prepared");
+        let home = root.join("home");
+        let (p, q, gone) = (root.join("p"), root.join("q"), root.join("gone"));
+        fs::create_dir_all(&p).unwrap();
+        fs::create_dir_all(&q).unwrap();
+        fs::create_dir_all(&gone).unwrap();
+        for key in ["a0", "b0", "c0", "d0"] {
+            prepare(&home, key);
+        }
+        let registry = Registry::new(&home);
+        let named = |project: &Path, key: &str| {
+            let registration = registration(project, &[], false).with_prepared(key);
+            let replaced = registry.register(&registration).unwrap();
+            (replaced, registration)
+        };
+        named(&p, "a0");
+        named(&q, "b0");
+        named(&gone, "c0");
+        let prepared = home.join("prepared");
+        assert_eq!(names(&prepared).len(), 4 * 2);
+        // p moves to q's set: its own goes, q's stays.
+        let (replaced, registration) = named(&p, "b0");
+        let retired = registry.retire_replaced(&replaced.unwrap(), &registration);
+        assert_eq!(retired.prepared, 1);
+        assert_eq!(names(&prepared).len(), 3 * 2);
+        // q moves on: b0 stays for p.
+        let (replaced, registration) = named(&q, "d0");
+        let retired = registry.retire_replaced(&replaced.unwrap(), &registration);
+        assert_eq!(retired.prepared, 0);
+        assert_eq!(names(&prepared).len(), 3 * 2);
+        // gone's project goes, and the sweep drops it with its set.
+        fs::remove_dir_all(&gone).unwrap();
+        let retired = registry.sweep();
+        assert_eq!((retired.registrations, retired.prepared), (1, 1));
+        assert_eq!(
+            names(&prepared),
+            ["b0", "b0.build.refused", "d0", "d0.build.refused"]
+        );
+        drop(fs::remove_dir_all(&root));
+    }
+
+    /// A retired entry's guard goes with it, unless a reader holds it,
+    /// and `rawr cache clean` takes a guard left with no entry.
+    #[test]
+    fn a_retired_entrys_guard_goes_once_nobody_holds_it() {
+        let root = scratch("guards");
+        let home = root.join("home");
+        wheel(&home, "0a", "x", &["ea"]);
+        wheel(&home, "0b", "y", &["eb"]);
+        let bindings = home.join("formats/7/bindings");
+        for key in ["ea", "eb", "orphan"] {
+            fs::write(bindings.join(format!(".lock-{key}")), b"").unwrap();
+        }
+        let reader = guard::lock(&bindings.join(".lock-eb"), Lock::Shared).unwrap();
+        let registry = Registry::new(&home);
+        let retired = registry.sweep();
+        assert_eq!(retired.wheels, 1);
+        assert_eq!(guards(&bindings), [".lock-eb", ".lock-orphan"]);
+        reader.unlock().unwrap();
+        drop(reader);
+        let retired = registry.clean();
+        assert_eq!(retired.wheels, 1);
+        assert!(guards(&bindings).is_empty());
+        assert!(names(&bindings).is_empty());
         drop(fs::remove_dir_all(&root));
     }
 }

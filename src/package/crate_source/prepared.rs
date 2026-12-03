@@ -205,10 +205,11 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Prepared {
     };
     let (within, mut roots) = linked_roots(&graph, root, linked);
     let directory = program.manifest().parent().unwrap_or(Path::new("."));
-    super::wheel::record(&graph, root, &within, directory);
+    let prepared_key = key(&graph, &within, directory);
+    super::wheel::record(&graph, root, &within, directory, &prepared_key);
     let file = crate::package::manifest::script::home()
         .join("prepared")
-        .join(key(&graph, &within, directory));
+        .join(&prepared_key);
     let refusals = refusals_of(&file, crate::package::import::BUILD);
     if let Ok(text) = std::fs::read_to_string(&file) {
         return without_refused(read(&text), refusals);

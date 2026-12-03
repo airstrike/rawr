@@ -26,6 +26,9 @@ pub(super) const EDGES: &str = "edges";
 pub(super) const CALLS: &str = "calls";
 /// The canonical copies of source trees (D1120.3).
 pub(super) const CANONICAL: &str = "canonical";
+/// Each runner's prepared set, by its key, with its refusals beside it as
+/// `<key>.<build>.refused`.
+pub(super) const PREPARED: &str = "prepared";
 /// Each extraction protocol's stores.
 pub(super) const FORMATS: &str = "formats";
 /// A protocol's shared tables, by extraction key.

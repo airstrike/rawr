@@ -7,6 +7,7 @@
 mod atomic;
 mod error;
 mod generation;
+pub mod guard;
 mod home;
 mod installed;
 mod keys;

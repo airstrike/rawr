@@ -17,11 +17,15 @@ pub struct Registry {
 
 /// A project's registration: the wheels it reached, each with its Cargo
 /// package id, by which the rawr half retires by reference (D1153.6,
-/// D1153.10). It lives at `<registry>/<digest of the project's path>`.
+/// D1153.10), and the key of its runner's prepared set, which is retired
+/// once no registration names it. It lives at
+/// `<registry>/<digest of the project's path>`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Registration {
     project: PathBuf,
     local: bool,
+    keys: Box<str>,
+    prepared: Option<Box<str>>,
     wheels: BTreeMap<Id, Box<str>>,
     text: String,
 }
@@ -29,7 +33,9 @@ pub struct Registration {
 /// The registry's directory under the global env's.
 const USERS: &str = "users";
 /// The format of a registration: bump it when its lines change. Format 2
-/// names each wheel's package and whether the project's env is local.
+/// names each wheel's package and whether the project's env is local. Its
+/// `prepared` line is optional: a registration without one names no
+/// prepared set.
 const FORMAT: u32 = 2;
 
 impl Registration {
@@ -51,23 +57,44 @@ impl Registration {
             .filter(|(_, package)| plain(package))
             .map(|(id, package)| (id.clone(), package.into()))
             .collect();
+        let mut registration = Self {
+            project,
+            local,
+            keys: if plain(keys) { keys } else { "" }.into(),
+            prepared: None,
+            wheels,
+            text: String::new(),
+        };
+        registration.text = registration.render();
+        registration
+    }
+
+    /// This registration naming `key` as its runner's prepared set's key.
+    /// A key that isn't lowercase hex isn't kept.
+    #[must_use]
+    pub fn with_prepared(mut self, key: &str) -> Self {
+        self.prepared = Id::new(key).is_some().then(|| key.into());
+        self.text = self.render();
+        self
+    }
+
+    fn render(&self) -> String {
         let mut text = String::from(
             "# A project's wheels, which keep them (D1153).\n\
              # Rawr writes this file.\n",
         );
         let _ = writeln!(text, "version\t{FORMAT}");
-        let _ = writeln!(text, "project\t{}", project.display());
-        let _ = writeln!(text, "env\t{}", if local { "local" } else { "global" });
-        let _ = writeln!(text, "keys\t{}", if plain(keys) { keys } else { "" });
-        for (wheel, package) in &wheels {
+        let _ = writeln!(text, "project\t{}", self.project.display());
+        let env = if self.local { "local" } else { "global" };
+        let _ = writeln!(text, "env\t{env}");
+        let _ = writeln!(text, "keys\t{}", self.keys);
+        if let Some(prepared) = &self.prepared {
+            let _ = writeln!(text, "prepared\t{prepared}");
+        }
+        for (wheel, package) in &self.wheels {
             let _ = writeln!(text, "wheel\t{}\t{package}", wheel.as_str());
         }
-        Self {
-            project,
-            local,
-            wheels,
-            text,
-        }
+        text
     }
 
     /// The registration `text` holds: `None` when it is of another format
@@ -78,11 +105,16 @@ impl Registration {
             return None;
         }
         let (mut project, mut local, mut wheels) = (None, false, BTreeMap::new());
+        let (mut keys, mut prepared) = (Box::default(), None);
         for line in lines {
             let mut fields = line.split('\t');
             match (fields.next(), fields.next(), fields.next()) {
                 (Some("project"), Some(path), None) => project = Some(PathBuf::from(path)),
                 (Some("env"), Some(env), None) => local = env == "local",
+                (Some("keys"), Some(digest), None) => keys = digest.into(),
+                (Some("prepared"), Some(key), None) if Id::new(key).is_some() => {
+                    prepared = Some(key.into());
+                }
                 (Some("wheel"), Some(id), Some(package)) => {
                     if let Some(id) = Id::new(id) {
                         wheels.insert(id, package.into());
@@ -94,6 +126,8 @@ impl Registration {
         Some(Self {
             project: project?,
             local,
+            keys,
+            prepared,
             wheels,
             text: text.to_owned(),
         })
@@ -109,6 +143,12 @@ impl Registration {
     #[must_use]
     pub const fn is_local(&self) -> bool {
         self.local
+    }
+
+    /// The key of the runner's prepared set the registration names.
+    #[must_use]
+    pub fn prepared(&self) -> Option<&str> {
+        self.prepared.as_deref()
     }
 
     /// The wheels the registration names, each with its Cargo package id.

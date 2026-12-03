@@ -16,11 +16,18 @@ use super::located::Graph;
 /// `graph`, the packages at `linked` linked by its runner, from the
 /// project at `directory`: each wheel's fields from the importer's keys,
 /// when it left them, and the project's registration with its env, which
-/// names every wheel it reached. Best effort: a wheel that can't be
-/// recorded is recorded at a later start.
-pub(crate) fn record(graph: &Graph, root: usize, linked: &BTreeSet<usize>, directory: &Path) {
+/// names every wheel it reached and the runner's prepared set `prepared`.
+/// Best effort: a wheel that can't be recorded is recorded at a later
+/// start.
+pub(crate) fn record(
+    graph: &Graph,
+    root: usize,
+    linked: &BTreeSet<usize>,
+    directory: &Path,
+    prepared: &str,
+) {
     let home = crate::package::manifest::script::home();
-    record_in(&home, graph, root, linked, directory);
+    record_in(&home, graph, root, linked, directory, prepared);
 }
 
 /// [`record`] in Rawr's home `home`. The project's registration.
@@ -30,6 +37,7 @@ fn record_in(
     root: usize,
     linked: &BTreeSet<usize>,
     directory: &Path,
+    prepared: &str,
 ) -> env::Registration {
     let rawr = rawr_import::location::rawr_directory_here(directory);
     let keys = env::Keys::read(&rawr).ok().flatten();
@@ -52,7 +60,8 @@ fn record_in(
             .map(|(id, package)| (id, graph.package(*package).id.as_str())),
         &digest(&rendered),
         local,
-    );
+    )
+    .with_prepared(prepared);
     let registry = env::Registry::new(home);
     if registry.is_registered(&registration).unwrap_or(false) {
         return registration;
@@ -76,7 +85,8 @@ fn record_in(
                 .map(|(id, package)| (id, graph.package(*package).id.as_str())),
             "",
             local,
-        );
+        )
+        .with_prepared(prepared);
         drop(registry.register(&incomplete));
     }
     // The wheels only the replaced registration held are superseded now
@@ -187,7 +197,7 @@ mod tests {
         keys.write(&rawr).unwrap();
         let graph = located::graph(&project.join("Cargo.toml")).expect("cargo metadata");
         let root = graph.root_package().unwrap();
-        let registration = super::record_in(home, &graph, root, &BTreeSet::new(), project);
+        let registration = super::record_in(home, &graph, root, &BTreeSet::new(), project, "00");
         let wheels = registration.wheels();
         wheels.map(|(id, _)| id.as_str().to_owned()).collect()
     }

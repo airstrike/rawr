@@ -375,7 +375,13 @@ fn vacant(directory: &Path) -> Option<Vec<home::Held>> {
         if !entry.file_name().to_string_lossy().starts_with(LOCK) {
             continue;
         }
-        guards.push(home::Held::exclusive(File::open(entry.path()).ok()?).ok()?);
+        let guard = File::open(entry.path()).ok()?;
+        let held = home::Held::exclusive(guard.try_clone().ok()?).ok()?;
+        // A retirement unlinked it meanwhile: a reader may lock the new one.
+        if !rawr_location::env::guard::linked(&guard, &entry.path()) {
+            return None;
+        }
+        guards.push(held);
     }
     Some(guards)
 }

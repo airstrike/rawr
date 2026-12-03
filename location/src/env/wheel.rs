@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use super::guard::{self, Lock};
 use super::Error;
 
 /// One crate unit's wheel in Rawr's home (D1153.1, D1153.10):
@@ -36,14 +37,7 @@ impl Held {
     /// The guard file at `path`, made when missing, locked exclusively:
     /// `None` while anyone else holds it. Never waits.
     pub(super) fn try_exclusive(path: &Path) -> Option<Self> {
-        let guard = fs::File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path)
-            .ok()?;
-        guard.try_lock().ok()?;
-        Some(Self(guard))
+        guard::lock(path, Lock::Exclusive).ok().map(Self)
     }
 }
 
@@ -183,7 +177,7 @@ impl Wheel {
                 .lock()
                 .map_err(|error| Error::io("lock", &guard_path, error))?;
             let guard = Held(guard);
-            if guard_path.exists() {
+            if guard::linked(&guard.0, &guard_path) {
                 break guard;
             }
         };
