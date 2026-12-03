@@ -43,7 +43,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 347;
+const CLASSIFIER_VERSION: u32 = 349;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -12442,7 +12442,19 @@ impl<'graph> Context<'graph> {
                             ty: Box::new(parameter),
                         });
                     }
-                    self.convert_closure_input(&input)
+                    let converted = self.convert_closure_input(&input)?;
+                    // A crate value whose type borrows, taken by value, as
+                    // skrifa's `ColorPainter::fill(&mut self, brush:
+                    // Brush<'_>)` takes it: the stand-in would put it in
+                    // the arena past the call, which holds only `'static`
+                    // values.
+                    if !matches!(input, model::Type::Reference { .. })
+                        && holds_nominal(&converted)
+                        && (type_has_late_lifetime(&input) || names_early_lifetime(&input))
+                    {
+                        return None;
+                    }
+                    Some(converted)
                 })
                 .collect::<Option<Box<[_]>>>()?;
             if names_self(signature.output()) {
@@ -12451,6 +12463,13 @@ impl<'graph> Context<'graph> {
             let output = self
                 .convert_value(&late_as_static(&at(signature.output())?))
                 .ok()?;
+            // An output that lends a slice, as read-fonts'
+            // `CharstringContext::subr(&self, ..) -> Result<&[u8],
+            // CffError>` gives: it borrows the receiver, and a program's
+            // value has no Rust memory to lend it from.
+            if lends_slice(&output) {
+                return None;
+            }
             // A method with the trait's body, which an impl may leave out.
             let provided = provided.contains(id);
             methods.push(
@@ -18048,6 +18067,37 @@ fn lent_target(ty: &model::Type) -> Option<&model::Type> {
     }
 }
 
+/// Whether `ty` holds a crate value, at any depth of an `Option`,
+/// `Result`, tuple or sequence.
+fn holds_nominal(ty: &representability::convert::Type) -> bool {
+    use representability::convert::Type;
+    match ty {
+        Type::Nominal { .. } => true,
+        Type::Option(element) | Type::Sequence { element, .. } => holds_nominal(element),
+        Type::Result(ok, err) => holds_nominal(ok) || holds_nominal(err),
+        Type::Tuple(members) => members.iter().any(holds_nominal),
+        _ => false,
+    }
+}
+
+/// Whether `ty` holds a `&[T]` native code lends, at any depth.
+fn lends_slice(ty: &representability::convert::Type) -> bool {
+    use representability::convert::Type;
+    match ty {
+        Type::Sequence {
+            owned: false,
+            length: None,
+            ..
+        } => true,
+        Type::Option(element) | Type::Range(element) | Type::Sequence { element, .. } => {
+            lends_slice(element)
+        }
+        Type::Result(ok, err) => lends_slice(ok) || lends_slice(err),
+        Type::Tuple(members) => members.iter().any(lends_slice),
+        _ => false,
+    }
+}
+
 /// Whether `ty` names an early-bound lifetime, as `Parser<'input>` does.
 fn names_early_lifetime(ty: &model::Type) -> bool {
     let argument = |argument: &model::Argument| match argument {
@@ -18954,6 +19004,31 @@ mod tests {
         representability::Representability, CanonicalSupport, Policy, SupportEdge, SupportOutcome,
         SupportRejection,
     };
+
+    /// read-fonts' `CharstringContext::seac_components(..) ->
+    /// Result<[&[u8]; 2], CffError>` lends slices, which no stand-in can.
+    #[test]
+    fn a_vtable_output_that_lends_a_slice_has_no_stand_in() {
+        use super::representability::convert::{Builtin, Type};
+        let lent = Type::Sequence {
+            element: Box::new(Type::Builtin(Builtin::U8)),
+            owned: false,
+            length: None,
+        };
+        let pair = Type::Sequence {
+            element: Box::new(lent.clone()),
+            owned: true,
+            length: Some(2),
+        };
+        let given = Type::Result(Box::new(pair), Box::new(Type::Builtin(Builtin::U8)));
+        assert!(super::lends_slice(&given));
+        let owned = Type::Sequence {
+            element: Box::new(Type::Builtin(Builtin::U8)),
+            owned: true,
+            length: None,
+        };
+        assert!(!super::lends_slice(&owned));
+    }
 
     #[test]
     fn support_proofs_are_compact_ordered_and_precharged_exactly() {
