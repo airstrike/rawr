@@ -479,6 +479,24 @@ fn before_where(written: &str) -> &str {
     found.map_or(written, |(at, _)| &written[..at]).trim()
 }
 
+/// The type path `ty` as an expression writes it, its arguments by a
+/// turbofish: `Size<f32>` is a comparison there, `Size::<f32>` a path.
+/// Anything but a path at its arguments is as it is.
+fn turbofished(ty: &str) -> String {
+    match ty.split_once('<') {
+        Some((path, arguments))
+            if !path.is_empty()
+                && !path.ends_with("::")
+                && path
+                    .chars()
+                    .all(|character| character.is_alphanumeric() || "_:".contains(character)) =>
+        {
+            format!("{path}::<{arguments}")
+        }
+        _ => ty.to_owned(),
+    }
+}
+
 /// Whether `written` projects an associated item of a parameter of
 /// `arguments`, as `A::Paragraph`.
 fn projects(written: &str, arguments: &[(String, String)]) -> bool {
@@ -1683,7 +1701,7 @@ impl Bound<'_> {
                     .map_or(&owner.ty[..], |(path, _)| path);
                 format!("{}::{}", path.trim(), spelled(name))
             }
-            Some(owner) => format!("{}::{}", owner.ty, spelled(name)),
+            Some(owner) => format!("{}::{}", turbofished(&owner.ty), spelled(name)),
             None => spelled(name),
         };
         // The impl's lifetimes come before the method's own.
@@ -1786,8 +1804,10 @@ impl Bound<'_> {
         if shape.parameters.len() != arguments.len() {
             return;
         }
-        let ty = if arguments.is_empty() {
-            name.to_owned()
+        // The type at its instance, and its path as an expression writes
+        // it (`turbofished`).
+        let (ty, path) = if arguments.is_empty() {
+            (name.to_owned(), name.to_owned())
         } else {
             let types = shape
                 .parameters
@@ -1802,7 +1822,10 @@ impl Bound<'_> {
             let Some(types) = types else {
                 return;
             };
-            format!("{name}<{}>", types.join(", "))
+            let types = types.join(", ");
+            let ty = format!("{name}<{types}>");
+            let path = turbofished(&ty);
+            (ty, path)
         };
         // A function pointer's field reads as a member of the type in
         // Rawr, as `shade: fn(f32) -> f32` does, which no demand holds.
@@ -1835,7 +1858,7 @@ impl Bound<'_> {
                         let opening = self.opening();
                         let _ = writeln!(
                             self.written,
-                            "{opening}fn {binding}({}) -> {ty} {{\n    {ty} {{ {} }}\n}}",
+                            "{opening}fn {binding}({}) -> {ty} {{\n    {path} {{ {} }}\n}}",
                             parameters.join(", "),
                             values.join(", "),
                         );
@@ -2670,8 +2693,8 @@ mod tests {
 
     /// A concrete struct or enum the module binds binds one structural
     /// row per public field and per variant (D1157.2), a touched member of
-    /// a generic one binds at its fixed instance, and a refused member
-    /// binds no more.
+    /// a generic one binds at its fixed instance, its literal by a
+    /// turbofish, and a refused member binds no more.
     #[test]
     fn a_bound_type_binds_a_row_per_public_field_and_variant() {
         let text = "pub struct Tree {\n    pub size: Size,\n    /// Its children.\n    pub children: Vec<Tree>,\n    state: u8,\n    pub shade: fn(f32) -> f32,\n}\n\
@@ -2687,6 +2710,13 @@ mod tests {
                 ("T".to_owned(), "f32".to_owned()),
             ]);
         instances
+            .entry(format!("{}Size", super::TOUCH))
+            .or_default()
+            .insert(vec![
+                (super::MEMBER.to_owned(), String::new()),
+                ("T".to_owned(), "u32".to_owned()),
+            ]);
+        instances
             .entry(format!("{}Shape", super::REFUSED))
             .or_default()
             .insert(vec![("Area".to_owned(), String::new())]);
@@ -2698,6 +2728,7 @@ mod tests {
             "() -> Shape {\n    Shape::Dot\n}",
             "(__a0: u32, __a1: Size) -> Shape {\n    Shape::Line(__a0, __a1)\n}",
             "(__a0: &Size<f32>) {\n    let _field = &__a0.width;\n}",
+            "(__a0: u32, __a1: u32) -> Size<u32> {\n    Size::<u32> { width: __a0, height: __a1 }\n}",
             "// __rawr_binds Tree.children\n",
         ] {
             assert!(written.contains(bound), "{bound}\n{written}");
@@ -3086,6 +3117,10 @@ mod tests {
         );
         assert!(
             written.contains("(__a0: &Renderer<x::Gpu, x::Soft>, __a1: x::Soft) -> u8"),
+            "{written}"
+        );
+        assert!(
+            written.contains("Renderer::<x::Gpu, x::Soft>::first(__a0, __a1)"),
             "{written}"
         );
         assert!(
