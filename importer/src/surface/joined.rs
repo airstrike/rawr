@@ -248,12 +248,20 @@ impl Index {
         SCANS.with(|scans| scans.set(scans.get() + 1));
         let mut by_trait = BTreeMap::<_, Vec<_>>::new();
         let mut by_identity = BTreeMap::new();
+        let mut generic = 0;
         for (index, implementation) in graph.implementations().enumerate() {
             let model::Trait::Trait { id, .. } = implementation.trait_ref() else {
                 continue;
             };
             if implementation.polarity() != model::Polarity::Positive {
                 continue;
+            }
+            if implementation
+                .generics()
+                .parameters()
+                .any(|parameter| matches!(parameter.kind(), model::ParameterKind::Type { .. }))
+            {
+                generic += implementation.associated().len();
             }
             by_trait
                 .entry(graph.surface_definition(id))
@@ -272,6 +280,7 @@ impl Index {
                     .then(|| (graph.surface_definition(definition.id()), name.into()))
             })
             .collect();
+        crate::progress::generic_members(generic);
         Self {
             by_trait,
             by_identity,
