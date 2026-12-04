@@ -162,6 +162,26 @@ pub struct Checked {
 pub struct Checking(std::thread::JoinHandle<Checked>);
 
 impl Checking {
+    /// The project's `cargo check` of `graph`, started now. A project whose
+    /// runner was never built gives the check's build-script outputs to
+    /// the extraction as they come (D609.4).
+    #[must_use]
+    pub fn begin(target: &rawr::project::Target, graph: &rawr::package::Graph) -> Option<Self> {
+        let deferred = rawr_cli::cargo::defer(graph)?;
+        let observer = project(target).and_then(|root| {
+            rawr_import::bindings::early::Observer::before_runner(
+                &rawr_import::location::rawr_directory_here(&root),
+            )
+        });
+        let pending = match observer {
+            Some(mut observer) => {
+                deferred.start_observed(Box::new(move |line| observer.line(line)))
+            }
+            None => deferred.start(),
+        };
+        Some(Self::start(pending))
+    }
+
     /// Wait for `pending` on a thread of its own.
     #[must_use]
     pub fn start(pending: rawr_cli::cargo::Pending) -> Self {
@@ -189,10 +209,11 @@ impl Checking {
 }
 
 /// The project's `cargo check` beside `rawr run` or `rawr test`, read for
-/// its status alone: the runner's own build settles the shared bindings
-/// (D609.4), so no build script's outputs are read. It waits for the
-/// first runner build to end ([`Companion::started`]), and is reaped as it
-/// ends.
+/// its status: the runner's own build settles the shared bindings (D609.4).
+/// It waits for the first runner build to end ([`Companion::started`]),
+/// unless the project's runner was never built: then it starts at once and
+/// gives the first extraction its build scripts' outputs as they come
+/// ([`Companion::observed`]). It is reaped as it ends.
 enum Companion {
     /// Not started yet.
     Deferred(rawr_cli::cargo::Deferred),
@@ -210,6 +231,24 @@ impl Companion {
                 Self::Running(std::thread::spawn(move || pending.finish()))
             }
             running @ Self::Running(_) => running,
+        }
+    }
+
+    /// The check, started now when the project whose Rawr directory is
+    /// `rawr` has no runner build to take build-script outputs from, its
+    /// output read as it comes so the first extraction compiles with them
+    /// (D609.4). Otherwise it waits as before.
+    #[must_use]
+    fn observed(self, rawr: &Path) -> Self {
+        let Self::Deferred(deferred) = self else {
+            return self;
+        };
+        match rawr_import::bindings::early::Observer::before_runner(rawr) {
+            Some(mut observer) => {
+                let pending = deferred.start_observed(Box::new(move |line| observer.line(line)));
+                Self::Running(std::thread::spawn(move || pending.finish()))
+            }
+            None => Self::Deferred(deferred),
         }
     }
 
@@ -691,6 +730,9 @@ fn session(
         rawr_import::progress::listen(rawr_cli::events::building);
     }
     rawr_import::progress::begin(&root);
+    *cargo = cargo
+        .take()
+        .map(|cargo| cargo.observed(&rawr_import::location::rawr_directory_here(&root)));
     // rawr's runtime compiles alongside the start, as nothing before the
     // runner's build reads it.
     rawr_import::runner::runtime::warm_ahead(&root);

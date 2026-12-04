@@ -288,6 +288,10 @@ fn format() -> &'static [&'static str] {
     }
 }
 
+/// What reads each line of cargo's JSON output as it comes, beside the
+/// outcome read once cargo ends.
+pub type Lines = Box<dyn FnMut(&str) + Send>;
+
 /// One `cargo check` running.
 struct Running {
     child: Child,
@@ -300,13 +304,15 @@ impl Running {
     /// options select one, with the command's feature flags, in the
     /// `profile` it checks with (`check`, or `test` for `cfg(test)`), or
     /// say why it didn't start: cargo is unavailable, or a script's
-    /// manifest failed as cargo's would. The caller settles the lock
-    /// first ([`settle_lock`]).
+    /// manifest failed as cargo's would. `lines` hears each line of its
+    /// output as it comes. The caller settles the lock first
+    /// ([`settle_lock`]).
     fn start(
         program: &OsString,
         manifest: &Path,
         target: &[OsString],
         profile: Profile,
+        lines: Option<Lines>,
     ) -> Result<Self, Status> {
         let mut command = Command::new(program);
         let selection = rawr::project::cargo::features::Selection::selected();
@@ -366,7 +372,7 @@ impl Running {
                     )
                 })
             })?;
-        let stdout = read_all(child.stdout.take());
+        let stdout = read_lines(child.stdout.take(), lines);
         let stderr = read_all(child.stderr.take());
         Ok(Self {
             child,
@@ -392,6 +398,34 @@ impl Running {
         drop(self.child.kill());
         drop(self.child.wait());
     }
+}
+
+/// Read `pipe` to its end, giving `lines` each line as it comes.
+fn read_lines(
+    pipe: Option<impl std::io::Read + Send + 'static>,
+    lines: Option<Lines>,
+) -> thread::JoinHandle<String> {
+    let Some(mut lines) = lines else {
+        return read_all(pipe);
+    };
+    thread::spawn(move || {
+        use std::io::BufRead as _;
+        let mut text = String::new();
+        if let Some(pipe) = pipe {
+            let mut reader = std::io::BufReader::new(pipe);
+            let mut line = Vec::new();
+            while reader
+                .read_until(b'\n', &mut line)
+                .is_ok_and(|read| read > 0)
+            {
+                let read = String::from_utf8_lossy(&line);
+                lines(read.trim_end_matches('\n'));
+                text.push_str(&read);
+                line.clear();
+            }
+        }
+        text
+    })
 }
 
 fn read_all(pipe: Option<impl std::io::Read + Send + 'static>) -> thread::JoinHandle<String> {
@@ -421,7 +455,7 @@ impl Pending {
     #[must_use]
     pub fn start_with(program: &OsString, manifest: &Path) -> Self {
         settle_lock(program, manifest);
-        Self(Running::start(program, manifest, &[], Profile::Check))
+        Self(Running::start(program, manifest, &[], Profile::Check, None))
     }
 
     /// Wait for cargo and read what it said.
@@ -493,6 +527,21 @@ impl Deferred {
             &self.manifest,
             &self.target,
             self.profile,
+            None,
+        ))
+    }
+
+    /// Start `cargo check` now, `lines` hearing each line of its JSON
+    /// output as it comes, as a build script's result is read before cargo
+    /// ends.
+    #[must_use]
+    pub fn start_observed(self, lines: Lines) -> Pending {
+        Pending(Running::start(
+            &self.program,
+            &self.manifest,
+            &self.target,
+            self.profile,
+            Some(lines),
         ))
     }
 }
@@ -662,7 +711,7 @@ impl Background {
                     if due.is_some_and(|due| Instant::now() >= due) {
                         due = None;
                         settle_lock(&program, &manifest);
-                        match Running::start(&program, &manifest, &[], Profile::Check) {
+                        match Running::start(&program, &manifest, &[], Profile::Check, None) {
                             Ok(started) => running = Some(started),
                             Err(status) => {
                                 // Said once: a missing cargo stays missing.

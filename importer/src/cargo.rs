@@ -4204,7 +4204,7 @@ fn cargo_authoritative_environment(
         native,
         &request.recorded,
         &request.called,
-        &crate::bindings::replays(&rawr, &nightly),
+        &crate::bindings::replays(&rawr, &nightly, &plan.script_packages()),
     )
 }
 

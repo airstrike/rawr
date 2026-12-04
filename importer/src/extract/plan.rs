@@ -1128,6 +1128,16 @@ impl Plan {
         &self.protocol_directory
     }
 
+    /// The packages whose build scripts the closures of the crates this
+    /// plan extracts run, by package id: their outputs decide the tables.
+    pub(crate) fn script_packages(&self) -> std::collections::BTreeSet<&str> {
+        self.entries
+            .iter()
+            .filter_map(|entry| self.sharing.keys.get(&entry.unit_correlation))
+            .flat_map(|shared| shared.scripts.iter().map(AsRef::as_ref))
+            .collect()
+    }
+
     pub(crate) fn command_target(&mut self) -> Result<PathBuf> {
         self.allocation.clone_path(&self.target_directory)
     }

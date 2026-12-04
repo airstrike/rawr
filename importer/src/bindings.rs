@@ -27,6 +27,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::extract::engine::home;
 
+pub mod early;
 pub mod format;
 mod named;
 mod rerun;
@@ -1477,17 +1478,35 @@ fn kept_local(key: &str, crate_name: &str, why: &str) {
 /// ran twice, or that two sources give at one version, is left to the
 /// nightly's own run.
 ///
-/// A project whose build hasn't run yet takes what the shared `nightly`
-/// directory's builds last took, so its first build compiles no unit again
-/// for want of an output; its settlement then compares the project's own.
-/// A project's outputs are kept there as the last taken.
-pub(crate) fn replays(rawr: &Path, nightly: &Path) -> Vec<(String, String)> {
+/// A project whose runner hasn't been built yet takes what its `cargo
+/// check` gave, which runs at once for it ([`early`]): the extraction first
+/// waits until the check has given the scripts of `packages`, the packages
+/// whose scripts its crates' closures run, or has ended. A script the check
+/// hasn't given takes what the shared `nightly` directory's builds last
+/// took, so a first build compiles no unit again for want of an output;
+/// the settlement then compares the project's own. A project's outputs are
+/// kept there as the last taken.
+pub(crate) fn replays(
+    rawr: &Path,
+    nightly: &Path,
+    packages: &BTreeSet<&str>,
+) -> Vec<(String, String)> {
     let last = nightly.join(LAST_REPLAYED);
     let mut replays = fs::read(&last)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<BTreeMap<String, String>>(&bytes).ok())
         .unwrap_or_default();
-    if let Some(scripts) = runner_scripts(rawr) {
+    let project = runner_scripts(rawr).or_else(|| {
+        let waited = early::wait(rawr, packages);
+        if waited > 0 && crate::progress::verbose() {
+            eprintln!(
+                "rawr-import: the extraction waited for the project's cargo check to run {waited} \
+                 build scripts"
+            );
+        }
+        early::scripts(rawr)
+    });
+    if let Some(scripts) = project {
         let mut project = BTreeMap::<String, Option<String>>::new();
         for (package, runs) in &scripts {
             let Some(entry) = script_entry_of(package) else {
@@ -1660,7 +1679,7 @@ pub fn clean(cargo_home: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime};
@@ -3156,5 +3175,110 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         };
         assert!(super::made_under(&recorded, &current(&["stable"])));
         assert!(!super::made_under(&recorded, &current(&["nightly"])));
+    }
+
+    /// One line of cargo's JSON output: `package`'s build script ran with
+    /// `out_dir` and gave `cfg`.
+    fn executed(package: &str, out_dir: &Path, cfg: &str) -> String {
+        serde_json::json!({
+            "reason": "build-script-executed", "package_id": package, "out_dir": out_dir,
+            "cfgs": [cfg], "env": [["WIDTH", "four"]], "linked_libs": [], "linked_paths": []
+        })
+        .to_string()
+    }
+
+    /// A project whose runner was never built takes the outputs its
+    /// `cargo check` gave as they came, in place of the nightly's last
+    /// (D609.4), and a check that ended or never ran keeps no one waiting.
+    #[test]
+    fn replays_read_the_check_s_outputs_before_the_runner_is_built() {
+        let root = scratch("early-replays");
+        let rawr = root.join("rawr");
+        let nightly = root.join("nightly");
+        fs::create_dir_all(&nightly).unwrap();
+        let out_dir = root.join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        fs::write(out_dir.join("generated.rs"), b"pub const N: u8 = 1;").unwrap();
+        let package = "registry+https://index#demo@1.0.0";
+        let packages = BTreeSet::from([package]);
+        let entry = super::script_entry_of(package).unwrap();
+        let mut observer = super::early::Observer::before_runner(&rawr).unwrap();
+        observer.line(r#"{"reason":"compiler-artifact","package_id":"other"}"#);
+        observer.line(&executed(package, &out_dir, "project"));
+        let replays = super::replays(&rawr, &nightly, &packages);
+        drop(observer);
+        let (_, given) = replays.iter().find(|(name, _)| *name == entry).unwrap();
+        let given: crate::record::Script = serde_json::from_str(given).unwrap();
+        assert_eq!(given.cfgs, ["project"]);
+        // A package the check never gives waits only while it runs.
+        let other = BTreeSet::from(["registry+https://index#other@1.0.0"]);
+        assert_eq!(super::early::wait(&rawr, &other), 0);
+        // The runner's own record, once built, is what replays take.
+        let built = BTreeMap::from([(package.to_owned(), vec![script("runner")])]);
+        runner(&root, &built);
+        assert!(super::early::Observer::before_runner(&rawr).is_none());
+        let replays = super::replays(&rawr, &nightly, &packages);
+        let (_, given) = replays.iter().find(|(name, _)| *name == entry).unwrap();
+        assert!(given.contains("runner"), "{given}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A first extraction whose nightly took the project check's outputs
+    /// agrees with the runner build that follows: its table publishes and
+    /// the start extracts nothing again.
+    #[test]
+    fn a_table_whose_nightly_took_the_check_s_outputs_publishes_with_no_rerun() {
+        if !home::alone(
+            "bindings::tests::a_table_whose_nightly_took_the_check_s_outputs_publishes_with_no_rerun",
+        ) {
+            return;
+        }
+        let root = scratch("early-settles");
+        let rawr = root.join("rawr");
+        let nightly = root.join("nightly");
+        let bindings = root.join("bindings");
+        let out_dir = root.join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        fs::write(out_dir.join("generated.rs"), b"pub const N: u8 = 1;").unwrap();
+        let package = "registry+https://index#demo@1.0.0";
+        let mut observer = super::early::Observer::before_runner(&rawr).unwrap();
+        observer.line(&executed(package, &out_dir, "project"));
+        drop(observer);
+        let replays = super::replays(&rawr, &nightly, &BTreeSet::from([package]));
+        let [(_, given)] = replays.as_slice() else {
+            panic!("{replays:?}");
+        };
+        let given: crate::record::Script = serde_json::from_str(given).unwrap();
+        // The nightly compiled with what it was given, and its script left
+        // the same file.
+        let taken = Script::new(given.cfgs, given.env, &out_dir).unwrap();
+        let project =
+            super::scripts_from_messages(executed(package, &out_dir, "project").as_bytes())
+                .unwrap();
+        runner(&root, &project);
+        let table = root.join("table");
+        fs::write(&table, b"units").unwrap();
+        let settlement = Settlement {
+            entries: vec![Settled::Extracted {
+                key: "early".to_owned(),
+                packages: vec![package.to_owned()],
+                inputs_packages: vec![package.to_owned()],
+                nightly: Some(BTreeMap::from([(package.to_owned(), vec![taken])])),
+                publish: Box::new(Publish {
+                    bindings: bindings.clone(),
+                    table,
+                    meta: meta(BTreeMap::new()),
+                }),
+                unshared: None,
+            }],
+            local_closures: Box::default(),
+            flags: Default::default(),
+            bindings: Some(bindings.clone()),
+            rawr: Some(rawr),
+            nightly: None,
+        };
+        settlement.settle().unwrap();
+        assert!(read_entry(&bindings, "early").is_some());
+        fs::remove_dir_all(root).unwrap();
     }
 }
