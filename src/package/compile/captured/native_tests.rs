@@ -211,6 +211,38 @@ fn an_unbound_inherent_method_of_a_resident_type_is_a_resident_miss() {
     );
 }
 
+/// A trait function of a crate type's impl the running build holds no
+/// native code for, as the derived `Default::default` that
+/// `Option::unwrap_or_default` calls on iced's `Rectangle`, misses a
+/// member of a type the build holds natively: a save refuses it at the
+/// call and never prepares (D1157.3).
+#[test]
+fn an_unheld_default_of_a_resident_type_is_a_resident_miss() {
+    let mut engine = compiler();
+    let mut builder =
+        host::facade::Builder::new("declared", host::facade::Abi::new(1).unwrap()).unwrap();
+    builder
+        .imported_type(
+            "Bounds",
+            host::type_def::import::Identity::new([72; 32]),
+            &[crate::capability::Kind::Default],
+            Box::default(),
+            Box::default(),
+            Shared::new(host::type_def::Shape::Opaque),
+            &mut host::TestImportAllocation::default(),
+        )
+        .unwrap();
+    engine
+        .register_host_facade(builder.finish().unwrap())
+        .unwrap();
+    let source = "use declared::Bounds; \
+                  pub fn sample(value: Option<Bounds>) -> Bounds { value.unwrap_or_default() }";
+    let Error::ResidentMiss { what, .. } = failure(&engine, source) else {
+        panic!("an unheld default of a resident type is a resident miss");
+    };
+    assert_eq!(what, "calling the function `default` of `declared::Bounds`");
+}
+
 /// A missing adapter is generated on demand. One of the wrong kind can
 /// only come from a rawr bug, so it panics naming the invariant (D664).
 #[test]

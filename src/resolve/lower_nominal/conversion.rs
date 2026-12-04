@@ -1239,9 +1239,9 @@ impl<'a> Parser<'a> {
     }
 
     /// The imported `owner`'s `member` the program never named, demanded
-    /// at `at`: the importer brings it for the next pass, and a running
-    /// program's compile of a save prepares again with a native build that
-    /// covers it, as for any other native miss (#1896).
+    /// at `at`: the importer brings it for the next pass (#1896). The owner
+    /// is a type the running build holds natively, so a save refuses the
+    /// call and never prepares for it (D1157.3).
     #[cfg(feature = "rust-import")]
     pub(super) fn demanded_member(
         &mut self,
@@ -1254,7 +1254,7 @@ impl<'a> Parser<'a> {
             member: member.into(),
             reference: at,
         };
-        self.native_miss(true, error)
+        self.resident_member_miss(error, "calling the function")
     }
 
     /// The generic parameters `T` in scope with a bound `T: From<S>` that

@@ -60,6 +60,17 @@ pub(crate) struct Instanced {
     pub(crate) generic: BTreeMap<String, BTreeSet<Vec<Fixed>>>,
 }
 
+/// A generic struct or enum at an instance the configuration fixes: the
+/// type by its package, module and name, and each of its own parameters
+/// with the fixed type it takes.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct FixedType {
+    pub(crate) package: usize,
+    pub(crate) module: Vec<String>,
+    pub(crate) name: String,
+    pub(crate) arguments: Vec<(String, Fixed)>,
+}
+
 /// One touch of a type's structure (D1157.1) at a fixed instance of the
 /// type: the type by its package, module and name, each of its own
 /// parameters with the fixed type it takes (none for a type that isn't
@@ -225,9 +236,10 @@ enum Type {
 }
 
 impl Walk<'_> {
-    /// Each impl of a package the walk reads at each instance a reached
-    /// item's parameter default or a reached parameterless alias fixes.
-    pub(super) fn instanced(&self) -> Vec<Instanced> {
+    /// Each generic type at each instance a reached item's parameter
+    /// default or a reached parameterless alias fixes, as `Rectangle` named
+    /// alone is `Rectangle<f32>`.
+    fn fixed_instances(&self) -> BTreeSet<(ItemId, Vec<Type>)> {
         let mut instances = BTreeSet::new();
         for node in &self.reached {
             let Node::Item(item) = *node else {
@@ -237,6 +249,45 @@ impl Walk<'_> {
                 collect(&fixed, &mut instances);
             }
         }
+        instances
+    }
+
+    /// Each generic struct or enum of a package the walk reads at each
+    /// instance the configuration fixes ([`Walk::fixed_instances`]), by
+    /// its package, module and name and each of its parameters with the
+    /// type it takes there: where its derives bind (D1158.2).
+    pub(super) fn fixed_types(&self) -> Vec<FixedType> {
+        self.fixed_instances()
+            .into_iter()
+            .filter(|(item, _)| self.reads(item.module.package))
+            .filter_map(|(item, arguments)| {
+                let package = self.crates.package(item.module.package);
+                let declared = &package.modules[item.module.module].items[item.item];
+                if !matches!(declared.kind, Kind::Struct | Kind::Enum)
+                    || declared.parameters.len() != arguments.len()
+                {
+                    return None;
+                }
+                let canonical = self.crates.canonical(item);
+                Some(FixedType {
+                    package: item.module.package,
+                    module: canonical.module,
+                    name: canonical.name,
+                    arguments: declared
+                        .parameters
+                        .iter()
+                        .cloned()
+                        .zip(arguments.iter().map(|ty| self.canonical_type(ty)))
+                        .collect(),
+                })
+            })
+            .collect()
+    }
+
+    /// Each impl of a package the walk reads at each instance a reached
+    /// item's parameter default or a reached parameterless alias fixes.
+    pub(super) fn instanced(&self) -> Vec<Instanced> {
+        let instances = self.fixed_instances();
         // The impls of each type by the type, of the packages read.
         let mut impls = BTreeMap::<ItemId, Vec<ImplId>>::new();
         for &index in &self.touched {

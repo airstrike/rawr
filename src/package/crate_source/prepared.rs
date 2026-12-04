@@ -378,6 +378,41 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
         .dependencies_of(root)
         .map(|(name, _)| name.to_string())
         .collect::<BTreeSet<_>>();
+    // A generic seed type's derives, at each instance the configuration
+    // fixes, as iced's `Rectangle<f32>`'s derived `Default` that
+    // `Option::unwrap_or_default` calls (D1158.2).
+    let seeds = seed_types
+        .iter()
+        .map(|item| {
+            let canonical = crates.canonical(*item);
+            (item.module.package, canonical.module, canonical.name)
+        })
+        .collect::<BTreeSet<_>>();
+    for fixed in &reach.fixed_types {
+        if !seeds.contains(&(fixed.package, fixed.module.clone(), fixed.name.clone())) {
+            continue;
+        }
+        let Some(key) = module_key(fixed.package, &fixed.module) else {
+            continue;
+        };
+        let Some(arguments) = fixed
+            .arguments
+            .iter()
+            .map(|(parameter, ty)| {
+                Some((parameter.clone(), spelled(&crates, &roots, &direct, ty)?))
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        prepared
+            .instances
+            .entry(key)
+            .or_default()
+            .entry(format!("{}{}", super::bound::DERIVED, fixed.name))
+            .or_default()
+            .insert(arguments);
+    }
     // Where the build binds each from-source item, or the type a member's
     // impl is of, which says by its identity whether the build holds it
     // (`Inclusion::bound`, D1156.1).

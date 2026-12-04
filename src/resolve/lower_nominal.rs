@@ -1158,14 +1158,15 @@ impl<'a> Parser<'a> {
         error
     }
 
-    /// `error`, a call of a method a crate type declares inherently and
-    /// the running build holds no native code for: a miss of an instance of
-    /// a type the build holds natively, which a save refuses at the call
-    /// and never prepares for (D1157.3).
+    /// `error`, a call of a member of a crate type the running build holds
+    /// natively that it holds no native code for, `used` naming the call: a
+    /// method the type declares inherently, or a trait's function of its
+    /// impl, as `Default::default` that `Option::unwrap_or_default` calls.
+    /// A save refuses it at the call and never prepares for it (D1157.3).
     #[cfg(feature = "rust-import")]
-    fn resident_method_miss(&mut self, error: Error) -> Error {
+    fn resident_member_miss(&mut self, error: Error, used: &'static str) -> Error {
         if let Some(site) = self.native_site() {
-            site.record_resident(&error, "calling the method");
+            site.record_resident(&error, used);
         }
         error
     }

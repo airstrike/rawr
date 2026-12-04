@@ -479,6 +479,32 @@ fn before_where(written: &str) -> &str {
     found.map_or(written, |(at, _)| &written[..at]).trim()
 }
 
+/// The type `name` at `arguments`, each of its `parameters` with the type
+/// it takes, in the parameters' order: `Size<f32>`. `None` when an
+/// argument is missing or left over.
+fn instance_of(
+    name: &str,
+    parameters: &[String],
+    arguments: &[(String, String)],
+) -> Option<String> {
+    if parameters.len() != arguments.len() {
+        return None;
+    }
+    if parameters.is_empty() {
+        return Some(name.to_owned());
+    }
+    let types = parameters
+        .iter()
+        .map(|parameter| {
+            arguments
+                .iter()
+                .find(|(own, _)| own == parameter)
+                .map(|(_, ty)| ty.as_str())
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(format!("{name}<{}>", types.join(", ")))
+}
+
 /// The type path `ty` as an expression writes it, its arguments by a
 /// turbofish: `Size<f32>` is a comparison there, `Size::<f32>` a path.
 /// Anything but a path at its arguments is as it is.
@@ -821,6 +847,34 @@ pub(crate) fn functions(
                     continue;
                 };
                 bound.structure(&tokens, item, &unnamed, arguments, Some(member), &refused);
+            }
+        }
+        // A generic seed type's derives at each instance the
+        // configuration fixes (D1158.2): `Rectangle<f32>`'s `Default`.
+        if let (Some(name), "struct" | "enum", true) = (item.name, item.keyword, item.generic)
+            && public(&tokens, item)
+            && let Some(sets) = instances.get(&format!("{DERIVED}{name}"))
+        {
+            let derives = derived_traits(&tokens, item);
+            for arguments in sets.iter().filter(|arguments| !arguments.is_empty()) {
+                if let Some(ty) = Shape::of(text, &tokens, item)
+                    .filter(|shape| {
+                        !shape
+                            .parameters
+                            .iter()
+                            .any(|parameter| parameter.starts_with('\''))
+                    })
+                    .and_then(|shape| instance_of(name, &shape.parameters, arguments))
+                {
+                    name.clone_into(&mut bound.key);
+                    bound.derives(&Derived {
+                        name: ty,
+                        defined: None,
+                        derives: derives.clone(),
+                        impls: Vec::new(),
+                        excluded: Vec::new(),
+                    });
+                }
             }
         }
         if item.generic {
@@ -1801,32 +1855,12 @@ impl Bound<'_> {
             return;
         }
         let instance = |written: &str| substituted(written, arguments);
-        if shape.parameters.len() != arguments.len() {
-            return;
-        }
         // The type at its instance, and its path as an expression writes
         // it (`turbofished`).
-        let (ty, path) = if arguments.is_empty() {
-            (name.to_owned(), name.to_owned())
-        } else {
-            let types = shape
-                .parameters
-                .iter()
-                .map(|parameter| {
-                    arguments
-                        .iter()
-                        .find(|(own, _)| own == parameter)
-                        .map(|(_, ty)| ty.as_str())
-                })
-                .collect::<Option<Vec<_>>>();
-            let Some(types) = types else {
-                return;
-            };
-            let types = types.join(", ");
-            let ty = format!("{name}<{types}>");
-            let path = turbofished(&ty);
-            (ty, path)
+        let Some(ty) = instance_of(name, &shape.parameters, arguments) else {
+            return;
         };
+        let path = turbofished(&ty);
         // A function pointer's field reads as a member of the type in
         // Rawr, as `shade: fn(f32) -> f32` does, which no demand holds.
         let usable = |written: &str| {
@@ -2760,6 +2794,29 @@ mod tests {
             "{written}"
         );
         assert!(!written.contains("<Tail as Clone>"), "{written}");
+    }
+
+    /// A generic seed type's derives bind at each instance the
+    /// configuration fixes, as `Option::unwrap_or_default` calls iced's
+    /// `Rectangle<f32>`'s derived `Default` (D1158.2).
+    #[test]
+    fn a_generic_seeds_derives_bind_at_each_fixed_instance() {
+        let text = "#[derive(Debug, Clone, Default)]\n\
+                    pub struct Rectangle<T = f32> { pub x: T }\n";
+        let mut instances = super::Instances::new();
+        let derived = instances
+            .entry(format!("{}Rectangle", super::DERIVED))
+            .or_default();
+        derived.insert(Vec::new());
+        derived.insert(vec![("T".to_owned(), "f32".to_owned())]);
+        let written = super::functions(text, &[], &|_| true, &instances);
+        for bound in [
+            "() -> Rectangle<f32> {\n    <Rectangle<f32> as Default>::default()\n}",
+            "<Rectangle<f32> as Clone>::clone(__a0)",
+        ] {
+            assert!(written.contains(bound), "{bound}\n{written}");
+        }
+        assert!(!written.contains("<Rectangle as "), "{written}");
     }
 
     /// A tuple variant whose field's type starts with `[` binds with that

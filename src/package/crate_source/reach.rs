@@ -39,6 +39,10 @@ pub(crate) struct Reach {
     /// with the members it reaches there (D1130.2): filled by
     /// [`Reach::prepared`] alone.
     pub(crate) instances: Vec<fixed::Instanced>,
+    /// Each generic struct or enum at each instance the configuration
+    /// fixes, where a seed's derives bind (D1158.2): filled by
+    /// [`Reach::prepared`] alone.
+    pub(crate) fixed_types: Vec<fixed::FixedType>,
     /// The shape closure (D1130.3), measured by the prepared walk of a
     /// test.
     #[cfg(test)]
@@ -182,11 +186,13 @@ impl Reach {
         }
         let included = walk.included();
         let instances = walk.instanced();
+        let fixed_types = walk.fixed_types();
         #[cfg(test)]
         let shapes = walk.shapes();
         let mut reach = walk.into_reach();
         reach.included = included;
         reach.instances = instances;
+        reach.fixed_types = fixed_types;
         #[cfg(test)]
         {
             reach.shapes = shapes;
@@ -1363,6 +1369,7 @@ impl Walk<'_> {
             items,
             included: BTreeMap::new(),
             instances: Vec::new(),
+            fixed_types: Vec::new(),
             #[cfg(test)]
             shapes: Vec::new(),
         }

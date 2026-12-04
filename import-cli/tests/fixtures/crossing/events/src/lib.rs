@@ -2016,9 +2016,11 @@ pub mod widgets {
 
         /// A length the running program holds natively, as iced's
         /// `Size<T>`: a resident generic type whose generic methods a
-        /// from-source body calls at an instance the build holds.
-        #[derive(Clone, Copy)]
-        pub struct Span<T> {
+        /// from-source body calls at an instance the build holds. Its
+        /// default parameter fixes the instance its derives bind at, as
+        /// iced's `Rectangle<T = f32>`'s `Default` is held at `f32`.
+        #[derive(Clone, Copy, Default)]
+        pub struct Span<T = usize> {
             pub length: T,
         }
 
@@ -2090,10 +2092,13 @@ pub mod widgets {
         /// The children the last diff counted, as a span the running
         /// program holds natively, built by its literal at a fixed
         /// instance, as iced's `Container::size` builds `Size<Length>`.
+        /// A span it doesn't build defaults through `unwrap_or_default`,
+        /// as iced's `Container::operate` defaults a `Rectangle<f32>`.
         fn extent(&self) -> tree::Span<usize> {
-            tree::Span {
-                length: self.framed.borrow().children,
-            }
+            let children = self.framed.borrow().children;
+            (children > 0)
+                .then(|| tree::Span { length: children })
+                .unwrap_or_default()
         }
     }
 
