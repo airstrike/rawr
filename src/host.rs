@@ -1704,13 +1704,16 @@ impl Registry {
     /// The crate type alias at `path` (`Entry::TypeAlias`), or at the path
     /// a facade re-export of it names.
     pub(crate) fn type_alias(&self, path: &path::Path) -> Option<&facade::TypeAlias> {
-        let found = |path: &path::Path| {
-            self.type_aliases
-                .binary_search_by(|alias| alias.path().cmp(path))
-                .ok()
-                .map(|index| &self.type_aliases[index])
-        };
-        found(path).or_else(|| found(&self.canonical(path)?))
+        self.type_alias_at(path)
+            .or_else(|| self.type_alias_at(&self.canonical(path)?))
+    }
+
+    /// The crate type alias at `path` itself.
+    fn type_alias_at(&self, path: &path::Path) -> Option<&facade::TypeAlias> {
+        self.type_aliases
+            .binary_search_by(|alias| alias.path().cmp(path))
+            .ok()
+            .map(|index| &self.type_aliases[index])
     }
 
     /// Whether `qualified` names a crate's derive macro, as
@@ -1942,6 +1945,19 @@ impl Registry {
     /// The canonical spelling of a path through a facade re-export:
     /// `iced::event::Event::Keyboard` is `iced::Event::Keyboard`.
     pub(crate) fn canonical(&self, path: &path::Path) -> Option<path::Path> {
+        let found = self.rebased(path);
+        // An associated item named through another path of its owner type,
+        // when the path found so far holds nothing.
+        #[cfg(feature = "rust-import")]
+        if found.as_ref().is_none_or(|found| !self.holds(found)) {
+            return self.through_owner(path).or(found);
+        }
+        found
+    }
+
+    /// `path` through the re-exported modules above it and the facades'
+    /// aliases: [`Self::canonical`] short of its owner type's other paths.
+    fn rebased(&self, path: &path::Path) -> Option<path::Path> {
         let through = self.through_reexports(path);
         let path = through.as_ref().unwrap_or(path);
         let found = self
@@ -1955,6 +1971,35 @@ impl Registry {
                 .through_alias(path, |kind| kind != image::Kind::Builtin)
         });
         found.or(through)
+    }
+
+    /// The associated item `path` names, a const, function or type, at
+    /// another path of its owner type that holds it, as `iced_core::Size::
+    /// ZERO` is `iced_core::size::Size::ZERO`. A crate's re-export of a
+    /// type is a type of its own at that path with the same identity, and
+    /// the type's members are bound once, below the path that defines it
+    /// (D1158.1), so no re-export rebases what lies below the type.
+    #[cfg(feature = "rust-import")]
+    fn through_owner(&self, path: &path::Path) -> Option<path::Path> {
+        let owner = path.parent()?;
+        let identity = self
+            .type_at(&owner)
+            .or_else(|| self.type_at(&self.rebased(&owner)?))?
+            .identity()
+            .imported()?;
+        self.imported_type_paths_anywhere(identity)
+            .filter_map(|other| path::Path::parse(other).ok())
+            .filter(|other| *other != owner)
+            .filter_map(|other| path.rebase(&owner, &other))
+            .find(|candidate| self.holds(candidate))
+    }
+
+    /// Whether an item, a type or a type alias is at `path`.
+    #[cfg(feature = "rust-import")]
+    fn holds(&self, path: &path::Path) -> bool {
+        self.item_slice(path).is_some()
+            || self.type_at(path).is_some()
+            || self.type_alias_at(path).is_some()
     }
 
     /// `path` below the module each re-exported module above it names, as
@@ -2510,6 +2555,60 @@ mod tests {
         let mut sorted = paths.clone();
         sorted.sort();
         assert_eq!(paths, sorted);
+    }
+
+    /// A type a crate defines in a private module and re-exports at its
+    /// root has its associated items bound below the defining path alone
+    /// (D1158.1). A const and a function named through the root's path are
+    /// found there, by the owner type's identity (#2698).
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn an_associated_item_named_through_a_types_reexport_is_found_at_its_owner() {
+        let identity = type_def::import::Identity::new([0x51; 32]);
+        let mut builder = facade::Builder::new("shapes", facade::Abi::new(1).unwrap()).unwrap();
+        let mut allocation = super::TestImportAllocation::default();
+        builder.module("size").unwrap();
+        for path in ["size::Size", "Size"] {
+            builder
+                .imported_type(
+                    path,
+                    identity,
+                    &[],
+                    Box::default(),
+                    Box::default(),
+                    type_def::Shape::Opaque.into(),
+                    &mut allocation,
+                )
+                .unwrap();
+        }
+        let float = super::type_ref::Type::unit();
+        builder
+            .item(super::item::Definition::associated_value("size::Size::ZERO", float).unwrap())
+            .unwrap();
+        builder
+            .item(
+                super::item::Definition::associated_function(
+                    "size::Size::new",
+                    super::signature::Builder::new().finish(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let mut registry = Registry::new();
+        registry.install(builder.finish().unwrap()).unwrap();
+
+        for name in ["ZERO", "new"] {
+            let found = registry
+                .overloads(&format!("shapes::Size::{name}"))
+                .unwrap();
+            assert_eq!(found[0].path(), format!("shapes::size::Size::{name}"));
+            assert!(matches!(
+                registry.entry(&format!("shapes::Size::{name}")),
+                Some(super::Entry::Item(_))
+            ));
+        }
+        assert!(registry.overloads("shapes::Size::ONE").is_none());
+        assert!(registry.entry("shapes::Size::ONE").is_none());
     }
 
     #[derive(Clone)]
