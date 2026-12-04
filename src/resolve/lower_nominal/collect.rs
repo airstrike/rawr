@@ -142,6 +142,9 @@ impl<'a> Parser<'a> {
         // different registries, which can each take another route to it,
         // so each names the type by its one path: `iced::theme::Mode::
         // Light` is the variant of the one `Mode` whatever route it took.
+        // A row the runner holds for the type at another crate's path is
+        // that one, as the floor's `__rawr_source_iced_core::Shadow` is
+        // the program's `iced::Shadow` through iced_winit's `core`.
         let path: ImmutableString = match selector {
             rawr_import::surface::identity::Selector::Declaration
             | rawr_import::surface::identity::Selector::StructConstructor(_)
@@ -149,8 +152,8 @@ impl<'a> Parser<'a> {
             | rawr_import::surface::identity::Selector::EnumVariant { .. } => self
                 .models
                 .host
-                .imported_type_path(path)
-                .map_or_else(|| path.into(), |route| route.to_string().into()),
+                .structural_route(path, selector)
+                .map_or_else(|| path.into(), Into::into),
             _ => self.used_path(path, selector),
         };
         let index = self.reserve_imported_use(path.len(), selector)?;

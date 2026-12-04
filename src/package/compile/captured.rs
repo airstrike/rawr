@@ -526,8 +526,18 @@ fn covered(
             };
             // An instance at a crate type is one the running build holds
             // natively, and the save's rounds couldn't run it from source.
-            let resident = (!shared && used.types.iter().any(names_crate_type))
-                .then(|| format!("{what} at its types"));
+            // So is a structural row of a crate type, which only code
+            // compiled for the type has (D1157.3–4).
+            let resident = if shared {
+                None
+            } else if let Some(operation) = structural_operation(&used.selector) {
+                Some(format!("{operation} of {what}"))
+            } else {
+                used.types
+                    .iter()
+                    .any(names_crate_type)
+                    .then(|| format!("{what} at its types"))
+            };
             return Err(Box::new(Unbound {
                 at: sources
                     .get(used.source.index())
@@ -545,6 +555,24 @@ fn covered(
         digest.update(matched.digest());
     }
     Ok(digest.finalize().into())
+}
+
+/// What a use of a type's structure that `selector` selects does, as a
+/// refusal names it (D1157.4): `None` for a selector that names an item.
+fn structural_operation(selector: &rawr_import::surface::identity::Selector) -> Option<String> {
+    use rawr_import::surface::identity::Selector;
+    match selector {
+        Selector::StructConstructor(_) => Some("the construction".to_owned()),
+        Selector::StructField(field) => Some(format!("the field `{}`", field.name())),
+        Selector::EnumVariant { name, .. } => Some(format!("the variant `{name}`")),
+        Selector::Declaration
+        | Selector::Function { .. }
+        | Selector::Constant { .. }
+        | Selector::Method { .. }
+        | Selector::AssociatedFunction { .. }
+        | Selector::AssociatedConstant { .. }
+        | Selector::Unavailable => None,
+    }
 }
 
 /// Whether `ty` names a crate's type anywhere in it.
