@@ -2366,8 +2366,15 @@ impl<'a> Resolver<'a> {
             // iced_winit::core;`: the path through the `use` that binds a
             // segment on the way, as rustc resolves each segment in turn
             // (#2698).
+            // In a crate module's program module, `crate::core` is the
+            // `use` of that crate's root, whose program module is a sibling
+            // (`crate_source_sibling`), never the program's own root.
             let through = (2..path.len()).rev().find_map(|length| {
-                let import = self.path_import(&context, &path[..length])?;
+                let prefix = &path[..length];
+                let import = self.path_import(&context, prefix).or_else(|| {
+                    let sibling = self.crate_source_sibling(&context, prefix)?;
+                    self.path_import(&context, &sibling)
+                })?;
                 Some((import, length))
             });
             let Some((import, length)) = through else {
