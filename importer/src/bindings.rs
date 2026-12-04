@@ -1553,10 +1553,6 @@ fn runner_scripts(rawr: &Path) -> Option<BTreeMap<String, Vec<Script>>> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// Publish `publish`'s table where it settles, as that entry's own and only
-/// copy: the driver's copy moves in, or goes when the entry already holds
-/// the same bytes. An entry whose table and metadata are unchanged is not
-/// written. A settled table is no longer staged.
 /// Publish the table this project staged under `key` to `shared`, its
 /// metadata as staged: the nightly's build-script outputs and the inputs
 /// the replay checks ([`stage`]).
@@ -1583,6 +1579,10 @@ fn publish_staged(key: &str, shared: PathBuf, staged: &Path) {
     publish_entry(key, &publish, staged);
 }
 
+/// Publish `publish`'s table where it settles, as that entry's own and only
+/// copy: the driver's copy moves in, or goes when the entry already holds
+/// the same bytes. An entry whose table and metadata are unchanged is not
+/// written. A settled table is no longer staged.
 fn publish_entry(key: &str, publish: &Publish, staged: &Path) {
     let Ok(bytes) = serde_json::to_vec(&publish.meta) else {
         return;
