@@ -436,8 +436,9 @@ impl Parser<'_> {
             }
             for member in host.members(&owner_path) {
                 if member.trait_of() == Some(&identity) {
-                    let types =
-                        member_parameters(member, &header.parameters, &found.parameters, None);
+                    let mut known = found.parameters.clone();
+                    known.extend(self.object_inputs(member, &found.parameters));
+                    let types = member_parameters(member, &header.parameters, &known, None);
                     self.bind_member(member, types, None, span);
                 }
             }
@@ -479,8 +480,9 @@ impl Parser<'_> {
                     if impl_member(member.path_ref().name()) {
                         continue;
                     }
-                    let types =
-                        member_parameters(member, &[], &trait_parameters, Some(&found.self_type));
+                    let mut known = trait_parameters.clone();
+                    known.extend(self.object_inputs(member, &trait_parameters));
+                    let types = member_parameters(member, &[], &known, Some(&found.self_type));
                     self.bind_member(member, types, None, span);
                 }
             }
@@ -926,6 +928,62 @@ impl Parser<'_> {
             parameters,
             bounds,
         })
+    }
+
+    /// Each borrowed trait-object input's own parameter of `member`, as
+    /// `__rawr_object_0` of `Widget::operate`'s `&mut dyn Operation`, at
+    /// the object of its bound: the trait at the bound's arguments, read at
+    /// `known`, as a call that lends an object fills it (D872). An input
+    /// whose bound leaves a type open fills none.
+    fn object_inputs(
+        &mut self,
+        member: &crate::host::item::Definition,
+        known: &BTreeMap<ImmutableString, Ty>,
+    ) -> BTreeMap<ImmutableString, Ty> {
+        use rawr_import::classify::representability::signature::is_object_input;
+        let path = member.path();
+        let mut filled = BTreeMap::new();
+        for (name, _) in member.signature().type_parameters() {
+            if !is_object_input(&name) {
+                continue;
+            }
+            let Some((relation, trait_name)) =
+                self.stand_in_bound(member.signature().relations(), &name)
+            else {
+                continue;
+            };
+            let mut parameters = known.clone();
+            let checkpoint = self.inference.checkpoint();
+            let arguments = relation
+                .arguments()
+                .iter()
+                .map(|written| {
+                    self.pattern_type(
+                        written,
+                        &mut BTreeMap::new(),
+                        &mut parameters,
+                        (&path, Span::NONE),
+                        None,
+                    )
+                    .ok()
+                    .map(|ty| self.inference.resolve(&ty))
+                })
+                .collect::<Option<Vec<_>>>();
+            self.inference.rollback(checkpoint);
+            if let Some(arguments) = arguments.filter(|arguments| arguments.iter().all(settled)) {
+                let object = Ty::Dyn(
+                    trait_name,
+                    arguments
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, argument)| (index.to_string().into(), argument))
+                        .collect(),
+                    super::ty::Auto::Unknown,
+                );
+                filled.insert(name, object);
+            }
+        }
+        filled
     }
 
     /// The associated type `member` of the crate type `base` and its trait:

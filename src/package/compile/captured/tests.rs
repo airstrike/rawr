@@ -321,9 +321,12 @@ struct Boxed;
 /// for Boxed<M>` gives it, its `M` fixed by the receiver's type. `Shape`
 /// declares `type Size`, which Square's impl gives as `u32`. The crate's
 /// imported `Disc` has `impl<M> Shape<M> for Disc`, whose `size(&self) ->
-/// u32` names no `M`, so only a call through the trait fixes it.
+/// u32` names no `M`, so only a call through the trait fixes it, and whose
+/// `visit(&self, visitor: &mut dyn Visit)` takes an object.
 fn shapes_facade() -> host::facade::Definition {
-    use rawr_import::classify::representability::signature::argument_impl_name;
+    use rawr_import::classify::representability::signature::{
+        argument_impl_name, object_input_name,
+    };
     let identity = [0x61; 32];
     let own = argument_impl_name(0);
     let mut builder =
@@ -506,6 +509,67 @@ fn shapes_facade() -> host::facade::Definition {
                 .implementing(Some(identity)),
         )
         .unwrap();
+    // `trait Visit {}`, which has an object, and `fn visit(&self, visitor:
+    // &mut dyn Visit)`, whose object input is a parameter of its own.
+    let visit_identity = [0x6a; 32];
+    builder
+        .trait_header(
+            "Visit",
+            visit_identity,
+            Box::default(),
+            Box::default(),
+            None,
+            Some(Box::default()),
+            Box::default(),
+            Box::default(),
+        )
+        .unwrap();
+    let visit = |own: Option<&str>| {
+        let object = object_input_name(0);
+        let mut signature = host::signature::Builder::new();
+        if let Some(own) = own {
+            signature.type_parameter("M", &[]).unwrap();
+            signature.type_parameter(own, &[]).unwrap();
+            signature.parameter(host::type_ref::Type::reference(
+                false,
+                host::type_ref::Type::parameter(own).unwrap(),
+            ));
+        }
+        signature.type_parameter(&*object, &[]).unwrap();
+        signature.parameter(host::type_ref::Type::reference(
+            true,
+            host::type_ref::Type::parameter(&*object).unwrap(),
+        ));
+        signature
+            .relation(
+                host::signature::Relation::new(&*object, Box::default(), Box::default())
+                    .of_trait(Some(visit_identity)),
+            )
+            .unwrap();
+        signature.finish()
+    };
+    builder
+        .item(
+            host::item::Definition::function("Shape::__rawr_self::visit", visit(Some(&own)))
+                .unwrap()
+                .imported(Selector::Function {
+                    item: Definition::authenticated([0x6b; 32]),
+                }),
+        )
+        .unwrap()
+        .item(
+            host::item::Definition::method(
+                "Disc::visit",
+                crate::receiver::Mode::Shared,
+                visit(None),
+            )
+            .unwrap()
+            .imported(Selector::Function {
+                item: Definition::authenticated([0x6c; 32]),
+            })
+            .implementing(Some(identity)),
+        )
+        .unwrap();
     let mut square = host::signature::Builder::new();
     square.output(host::type_ref::Type::registered("Square").unwrap());
     builder
@@ -652,6 +716,18 @@ pub fn main() { let _: shapes::Boxed<Message> = shapes::Shape::boxed(Circle); }
                     .any(|ty| matches!(ty, Type::Nominal { definition, .. } if *definition == disc))
         }),
         "size over Self is bound at Disc: {uses:?}"
+    );
+    // A member whose input is an object, as `Widget::operate`'s `&mut dyn
+    // Operation`, is bound at the object of its bound.
+    assert!(
+        uses.iter().any(|(path, types)| {
+            path == "shapes::Shape::__rawr_self::visit"
+                && types
+                    .iter()
+                    .any(|ty| matches!(ty, Type::Nominal { definition, .. } if *definition == disc))
+                && types.iter().any(|ty| matches!(ty, Type::Object(_)))
+        }),
+        "visit over Self is bound at Disc and the object: {uses:?}"
     );
 }
 
