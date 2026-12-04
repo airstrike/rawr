@@ -6324,9 +6324,14 @@ fn qualify_opaque_bounds(
             qualify(ty, modules);
         }
     }
+    // A trait's methods name them the same way, as a crate type's generic
+    // inherent methods do once they are its inherent trait's
+    // (`crate_source::inherent`): iced's `Tree::diff_children(&mut self,
+    // new_children: &mut [impl Widget<..>])` after `use crate::Widget;`.
     let functions: Vec<&mut crate::item::Function> = match item {
         crate::item::Parsed::Function(function) => vec![function],
         crate::item::Parsed::Impl(item) => item.functions.iter_mut().collect(),
+        crate::item::Parsed::Trait(item) => item.functions.iter_mut().collect(),
         _ => Vec::new(),
     };
     for function in functions {

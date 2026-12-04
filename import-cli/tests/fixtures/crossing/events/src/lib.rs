@@ -1980,6 +1980,8 @@ pub mod widgets {
     /// running program holds natively, whose generic method takes a
     /// mutable slice of widgets, as `Tree::diff_children` does.
     pub mod tree {
+        use crate::widgets::Widget;
+
         /// The children a diff counted, as iced's `Tree::children`.
         #[derive(Default)]
         pub struct Tree {
@@ -1992,7 +1994,7 @@ pub mod widgets {
             /// it shows.
             pub fn diff_children<Message, Theme, Renderer>(
                 &mut self,
-                new_children: &mut [impl super::Widget<Message, Theme, Renderer>],
+                new_children: &mut [impl Widget<Message, Theme, Renderer>],
             ) {
                 self.children = new_children.len();
                 for child in new_children.iter_mut() {
