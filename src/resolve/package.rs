@@ -2357,11 +2357,24 @@ impl<'a> Resolver<'a> {
             }
             // `keyboard::key` after `use iced::keyboard;`: the crate path
             // the first name's `use` starts it at (`crate_alias`).
-            let Some((_, alias)) = self.crate_alias(&context, &path) else {
+            if let Some((_, alias)) = self.crate_alias(&context, &path) {
+                path = alias.path.iter().chain(&path[1..]).cloned().collect();
+                context = alias.context.clone();
+                continue;
+            }
+            // `crate::core::Length::Fill` after the root's `use
+            // iced_winit::core;`: the path through the `use` that binds a
+            // segment on the way, as rustc resolves each segment in turn
+            // (#2698).
+            let through = (2..path.len()).rev().find_map(|length| {
+                let import = self.path_import(&context, &path[..length])?;
+                Some((import, length))
+            });
+            let Some((import, length)) = through else {
                 break;
             };
-            path = alias.path.iter().chain(&path[1..]).cloned().collect();
-            context = alias.context.clone();
+            path = import.path.iter().chain(&path[length..]).cloned().collect();
+            context = import.context.clone();
         }
         (context, path)
     }
@@ -7110,5 +7123,57 @@ mod tests {
             panic!("`missing` is no module of `a`");
         };
         assert_eq!(failure.primary.index(), b, "{:?}", failure.error);
+    }
+
+    /// A module's `pub use` of a crate enum's variant through a path whose
+    /// middle segment another `use` binds, as iced's `pub use
+    /// crate::core::Length::Fill` after its root's `use iced_winit::core;`,
+    /// is the variant at the path that `use` names (#2698).
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn a_variant_through_a_used_module_is_the_crates_variant() {
+        let mut engine = crate::Engine::new();
+        let abi = crate::host::facade::Abi::new(1).unwrap();
+        let mut kit = crate::host::facade::Builder::new("kit", abi).unwrap();
+        kit.module("core").unwrap();
+        kit.type_::<()>("core::Length", &[], &[]).unwrap();
+        kit.linked_variants(
+            "core::Length",
+            &[("Fill", Vec::new()), ("Shrink", Vec::new())],
+            false,
+        )
+        .unwrap();
+        kit.item(
+            crate::host::item::Definition::function(
+                "core::never",
+                crate::host::signature::Builder::new().finish(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        engine.register_host_facade(kit.finish().unwrap()).unwrap();
+        let manifest = "[package]\nname = \"pair\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+        let files = vec![
+            ("/pair/Cargo.toml".into(), manifest.into()),
+            (
+                "/pair/src/main.rs".into(),
+                "// rawr\nuse kit::core;\nmod outer;\n\nfn main() {}\n".into(),
+            ),
+            (
+                "/pair/src/outer.rs".into(),
+                "// rawr\npub use crate::core::Length::Fill;\npub use crate::core::never;\n".into(),
+            ),
+        ];
+        let snapshot =
+            crate::package::snapshot::Snapshot::new("/pair/src/main.rs".into(), files).unwrap();
+        let graph = crate::package::Graph::load_snapshot(
+            &engine,
+            &snapshot,
+            &mut crate::project::cargo::Answers::new(),
+        )
+        .unwrap();
+        if let Err(failure) = super::resolve(graph, &engine.host_registry) {
+            panic!("{:?}", failure.error);
+        }
     }
 }
