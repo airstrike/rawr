@@ -2787,14 +2787,21 @@ fn language_generic_parameter_function_as_value() {
         fn take<S>(build: impl Fn() -> S) -> S { build() }
         fn fresh<S: Default + std::fmt::Debug>() -> String { format!("{:?}", take(S::default)) }
         fn made<S: Make>(n: i64) -> S { [n].map(S::make).into_iter().next().unwrap() }
+        trait Built<S: Default + std::fmt::Debug> {
+            fn built(&self) -> String { format!("{:?} {:?}", take(S::default), S::default()) }
+        }
+        struct Unit;
+        impl Built<()> for Unit {}
+        impl Built<(u8, bool)> for Seed {}
         pub fn run() -> String {
             let seed: Seed = made(3);
-            format!("{} {} {} {}", fresh::<()>(), fresh::<i64>(), fresh::<Seed>(), seed.n)
+            format!("{} {} {} {} {} {}", fresh::<()>(), fresh::<i64>(), fresh::<Seed>(), seed.n,
+                Unit.built(), seed.built())
         }
         run()
     "#,
     );
-    assert_eq!(value, "() 0 Seed { n: 0 } 3");
+    assert_eq!(value, "() 0 Seed { n: 0 } 3 () () (0, false) (0, false)");
 }
 
 #[test]
