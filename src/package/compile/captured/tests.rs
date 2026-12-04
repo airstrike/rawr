@@ -319,14 +319,28 @@ struct Boxed;
 /// `square()`, which makes a `Square`. `Shape::paint(&mut self, impl
 /// Into<u32>)` takes a parameter its argument fills, and `impl<M> Shape<M>
 /// for Boxed<M>` gives it, its `M` fixed by the receiver's type. `Shape`
-/// declares `type Size`, which Square's impl gives as `u32`.
+/// declares `type Size`, which Square's impl gives as `u32`. The crate's
+/// imported `Disc` has `impl<M> Shape<M> for Disc`, whose `size(&self) ->
+/// u32` names no `M`, so only a call through the trait fixes it.
 fn shapes_facade() -> host::facade::Definition {
     use rawr_import::classify::representability::signature::argument_impl_name;
     let identity = [0x61; 32];
     let own = argument_impl_name(0);
     let mut builder =
         host::facade::Builder::new("shapes", host::facade::Abi::new(1).unwrap()).unwrap();
+    let mut allocation = host::TestImportAllocation::default();
     builder.type_::<Square>("Square", &[], &[]).unwrap();
+    builder
+        .imported_type(
+            "Disc",
+            host::type_def::import::Identity::new([0x69; 32]),
+            &[],
+            Box::default(),
+            Box::default(),
+            host::type_def::Shape::Opaque.into(),
+            &mut allocation,
+        )
+        .unwrap();
     builder.type_::<Boxed>("Boxed", &["M"], &[]).unwrap();
     builder
         .module("Shape")
@@ -367,6 +381,17 @@ fn shapes_facade() -> host::facade::Definition {
                 [host::type_ref::Type::parameter("M").unwrap()],
             )
             .unwrap(),
+            bounds: Box::default(),
+            projections: Box::default(),
+            associated: Box::default(),
+            defaulted: Box::default(),
+        })
+        .unwrap()
+        .impl_header(host::facade::ImplHeader {
+            parameters: Box::from(["M".into()]),
+            trait_identity: identity,
+            arguments: Box::from([host::type_ref::Type::parameter("M").unwrap()]),
+            self_type: host::type_ref::Type::registered("Disc").unwrap(),
             bounds: Box::default(),
             projections: Box::default(),
             associated: Box::default(),
@@ -447,6 +472,40 @@ fn shapes_facade() -> host::facade::Definition {
             .implementing(Some(identity)),
         )
         .unwrap();
+    // `fn size(&self) -> u32`, whose signature names no `M`.
+    let size = |own: Option<&str>| {
+        let mut signature = host::signature::Builder::new();
+        if let Some(own) = own {
+            signature.type_parameter("M", &[]).unwrap();
+            signature.type_parameter(own, &[]).unwrap();
+            signature.parameter(host::type_ref::Type::reference(
+                false,
+                host::type_ref::Type::parameter(own).unwrap(),
+            ));
+        }
+        signature.output(host::type_ref::Type::builtin(
+            host::type_ref::Builtin::primitive("u32").unwrap(),
+        ));
+        signature.finish()
+    };
+    builder
+        .item(
+            host::item::Definition::function("Shape::__rawr_self::size", size(Some(&own)))
+                .unwrap()
+                .imported(Selector::Function {
+                    item: Definition::authenticated([0x67; 32]),
+                }),
+        )
+        .unwrap()
+        .item(
+            host::item::Definition::method("Disc::size", crate::receiver::Mode::Shared, size(None))
+                .unwrap()
+                .imported(Selector::Function {
+                    item: Definition::authenticated([0x68; 32]),
+                })
+                .implementing(Some(identity)),
+        )
+        .unwrap();
     let mut square = host::signature::Builder::new();
     square.output(host::type_ref::Type::registered("Square").unwrap());
     builder
@@ -458,7 +517,6 @@ fn shapes_facade() -> host::facade::Definition {
                 }),
         )
         .unwrap();
-    let mut allocation = host::TestImportAllocation::default();
     builder
         .finish_imported(Box::default(), &mut allocation)
         .unwrap()
@@ -557,6 +615,43 @@ pub fn main() { let _ = show(shapes::square()); }
             .iter()
             .any(|path| path == "shapes::Shape::__rawr_self::boxed"),
         "no use is the trait's method over Self: {paths:?}"
+    );
+}
+
+/// An exact instance at a crate type still binds the trait's member over
+/// `Self` where the type's own impl member leaves an impl parameter open,
+/// one neither the type nor the member's signature names: `M` of `impl<M>
+/// Shape<M> for Disc` in `size(&self) -> u32` is the trait's to give, as
+/// `Message` of a widget's `impl<Message, ..> Widget<Message, ..>` is in
+/// `labels(&self, ..)`.
+#[test]
+fn an_impl_parameter_no_type_fixes_keeps_the_trait_member_over_self() {
+    let mut engine = Engine::new();
+    engine.register_host_facade(shapes_facade()).unwrap();
+    let source = r"
+#[derive(Clone)] enum Message { Tick }
+#[derive(Clone)] struct Circle;
+impl shapes::Shape<Message> for Circle {}
+pub fn main() { let _: shapes::Boxed<Message> = shapes::Shape::boxed(Circle); }
+";
+    let mut allocation = host::TestImportAllocation::default();
+    let output = Output::transform_plain(&engine, &snapshot(source), &mut allocation, None)
+        .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
+    let disc = Definition::authenticated([0x69; 32]);
+    let uses = output
+        .imported
+        .uses
+        .iter()
+        .map(|used| (used.path.to_string(), used.types.clone()))
+        .collect::<Vec<_>>();
+    assert!(
+        uses.iter().any(|(path, types)| {
+            path == "shapes::Shape::__rawr_self::size"
+                && types
+                    .iter()
+                    .any(|ty| matches!(ty, Type::Nominal { definition, .. } if *definition == disc))
+        }),
+        "size over Self is bound at Disc: {uses:?}"
     );
 }
 

@@ -2201,7 +2201,7 @@ impl<'a> Parser<'a> {
     /// through it. A member that leaves none open is the impl's, which
     /// the instance calls as monomorphization does (#2698).
     #[cfg(feature = "rust-import")]
-    pub(super) fn spliced_unfixed(&self, ty: &Ty, member: &str, member_span: Span) -> bool {
+    pub(super) fn spliced_unfixed(&mut self, ty: &Ty, member: &str, member_span: Span) -> bool {
         if self.spliced_trait_member(member, member_span).is_none() {
             return false;
         }
@@ -2219,11 +2219,21 @@ impl<'a> Parser<'a> {
         let Some(own) = self
             .models
             .host_items(&format!("{}::{member}", definition.path()))
+            .map(<[_]>::to_vec)
         else {
             return false;
         };
-        own.iter()
-            .all(|item| leaves_parameter_open(item, definition.parameters()))
+        own.iter().all(|item| {
+            // An impl member's impl parameters the type leaves open are
+            // open in it too, whether its signature names them or not.
+            let self_leaves = match item.trait_of() {
+                Some(identity) => self.impl_parameters_self_leaves(*identity, &resolved),
+                None => Some(Vec::new()),
+            };
+            self_leaves.is_none_or(|self_leaves| {
+                leaves_parameter_open(item, definition.parameters(), &self_leaves)
+            })
+        })
     }
 
     /// Whether the member `member` of the type `ty` is only a namesake of
@@ -2561,13 +2571,28 @@ impl Parser<'_> {
 /// Renderer for fallback::Renderer<A, B>` are the receiver's in
 /// `fill_quad(&mut self, ..)`. Only a call through the trait gives an open
 /// one. `owner` holds the type's own parameters, which the receiver's
-/// arguments give where the member names none of its own.
+/// arguments give where the member names none of its own. `self_leaves`
+/// holds the parameters of the member's impl that its type leaves open
+/// (`Parser::impl_parameters_self_leaves`), each open unless an input or
+/// the output names it, as `Message` of `impl<Message, ..> Widget<Message,
+/// ..> for Sized` is in `labels(&self, ..)`, which names none.
 #[cfg(feature = "rust-import")]
 pub(super) fn leaves_parameter_open(
     item: &crate::host::item::Definition,
     owner: &[ImmutableString],
+    self_leaves: &[ImmutableString],
 ) -> bool {
     let signature = item.signature();
+    let named = |name: &str| {
+        signature
+            .parameters()
+            .iter()
+            .chain(std::iter::once(signature.output()))
+            .any(|ty| ty.mentions_parameter(name))
+    };
+    if self_leaves.iter().any(|name| !named(name)) {
+        return true;
+    }
     let by_receiver = |name: &str| {
         item.receiver().is_some()
             && match signature.instance() {
@@ -2579,14 +2604,9 @@ pub(super) fn leaves_parameter_open(
                     .any(|own| own.as_str() == name),
             }
     };
-    signature.type_parameters().any(|(name, _)| {
-        !by_receiver(&name)
-            && !signature
-                .parameters()
-                .iter()
-                .chain(std::iter::once(signature.output()))
-                .any(|ty| ty.mentions_parameter(&name))
-    })
+    signature
+        .type_parameters()
+        .any(|(name, _)| !by_receiver(&name) && !named(&name))
 }
 
 /// The Rust name of the settled scalar `ty`, a number, `bool` or `char`,

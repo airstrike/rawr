@@ -454,7 +454,11 @@ impl Parser<'_> {
                 .as_ref()
                 .unwrap_or(&proof.definition)
                 .parameters();
+            let self_leaves = self.impl_parameters_self_leaves(identity, &found.self_type);
             let impl_member = |name: &str| {
+                let Some(self_leaves) = self_leaves.as_deref() else {
+                    return false;
+                };
                 let mut own = host
                     .members(&owner_path)
                     .filter(|member| member.path_ref().name() == name)
@@ -462,7 +466,11 @@ impl Parser<'_> {
                 own.peek().is_some()
                     && own.all(|member| {
                         member.trait_of() == Some(&identity)
-                            && !super::trait_call::leaves_parameter_open(member, owner_parameters)
+                            && !super::trait_call::leaves_parameter_open(
+                                member,
+                                owner_parameters,
+                                self_leaves,
+                            )
                     })
             };
             let trait_parameters = header_arguments(&names, given);
@@ -1012,6 +1020,46 @@ impl Parser<'_> {
         }
         match <[_; 1]>::try_from(found) {
             Ok([found]) => Some(found),
+            Err(_) => None,
+        }
+    }
+
+    /// The parameters of the crate's impl of the trait `identity` for
+    /// `self_type` that the type leaves open, as `Message`, `Theme` and
+    /// `Renderer` of `impl<Message, Theme, Renderer> Widget<Message, Theme,
+    /// Renderer> for Sized` are: only the trait's arguments give them, so
+    /// only a call through the trait can (`leaves_parameter_open`). `None`
+    /// unless one impl of the trait fits the type.
+    pub(super) fn impl_parameters_self_leaves(
+        &mut self,
+        identity: [u8; 32],
+        self_type: &Ty,
+    ) -> Option<Vec<ImmutableString>> {
+        let host = self.models.host.clone();
+        let mut fitting = Vec::<Vec<ImmutableString>>::new();
+        for (header, owner) in host.owned_impl_headers(identity) {
+            let checkpoint = self.inference.checkpoint();
+            if let Some((parameters, _)) =
+                self.fit(header, owner, &[], Some(self_type), &BTreeMap::new())
+            {
+                let open = header
+                    .parameters
+                    .iter()
+                    .filter(|name| {
+                        parameters
+                            .get(*name)
+                            .is_none_or(|ty| !settled(&self.inference.resolve(ty)))
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if !fitting.contains(&open) {
+                    fitting.push(open);
+                }
+            }
+            self.inference.rollback(checkpoint);
+        }
+        match <[_; 1]>::try_from(fitting) {
+            Ok([open]) => Some(open),
             Err(_) => None,
         }
     }
