@@ -44,6 +44,8 @@ pub enum Outcome {
     Compiled(Compiled),
     /// A proven native lookup missed, or exact compiled requirements were not covered.
     /// The caller may prepare once; this does not assert the source will compile.
+    /// A save's compile never answers it (D1157.3): the generated runner's
+    /// profile and its protocol fixtures still name it.
     NeedsPreparation,
 }
 
@@ -80,37 +82,38 @@ impl Engine {
         Ok(Shared::new(self))
     }
 
-    /// Compile the immutable snapshot once and compare actual inferred native
-    /// uses with this compiler's retained carrier. Only actual terminal misses
-    /// with native provenance request preparation; ordinary source errors do
-    /// not. Any program, a plain one included. The compile reads what
-    /// `cache` kept of earlier compiles and keeps its own work there.
+    /// Compile a save's immutable snapshot once against this compiler's
+    /// retained carrier. A use the carrier lacks runs from source in the
+    /// save's rounds where it has a source form; one left is the save's
+    /// refusal at its operation, never a preparation (D1152.4, D1157.3).
+    /// Any program, a plain one included. The compile reads what `cache`
+    /// kept of earlier compiles and keeps its own work there.
     #[doc(hidden)]
     pub fn compile_package_snapshot_resident_plain(
         &self,
         snapshot: &package::snapshot::Snapshot,
         cache: &mut Cache,
     ) -> Result<Outcome, Error> {
-        Ok(match self.compile_covered(snapshot, Some(cache), true)? {
-            Ok(compiled) => Outcome::Compiled(compiled),
-            // A miss at a type the running build holds natively is refused
-            // at its operation, and the previous generation keeps running:
-            // a save never prepares for it (D1157.3).
-            Err(unbound) if unbound.is_resident() => {
-                return Err(Error::Source(unbound.refused()));
-            }
+        match self.compile_covered(snapshot, Some(cache), true)? {
+            Ok(compiled) => Ok(Outcome::Compiled(compiled)),
+            // A save never prepares (D1152.4, D1157.3). Its rounds ran each
+            // miss with a source form from source already, so what is left
+            // is refused at its operation and the previous generation keeps
+            // running: a miss at a type the running build holds natively,
+            // and a new crate item with no source form alike.
             Err(unbound) => {
-                // Under `RAWR_VERBOSE=1`, which use the running build lacks:
-                // what `rawr run` prepares again for.
-                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                // Under `RAWR_VERBOSE=1`, which use the running build lacks.
+                if !unbound.is_resident()
+                    && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")
+                {
                     eprintln!(
                         "rawr runner: not covered: {}",
                         unbound.describe(&self.host_registry)
                     );
                 }
-                Outcome::NeedsPreparation
+                Err(Error::Source(unbound.refused()))
             }
-        })
+        }
     }
 
     /// Compile the snapshot against this compiler's retained carrier alone,

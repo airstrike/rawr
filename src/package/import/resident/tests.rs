@@ -41,7 +41,7 @@ fn native_miss_and_source_error_release_attempts_without_retry_classification() 
     let before = owners(&engine);
     assert!(matches!(
         engine.compile_package_snapshot_resident_plain(&snapshot(&source("Foo")), &mut cache),
-        Ok(Outcome::NeedsPreparation)
+        Err(Error::Source(_))
     ));
     assert_eq!(owners(&engine), before);
     let invalid = source("Foo").replace("native::echo(7)", "true");
@@ -50,6 +50,43 @@ fn native_miss_and_source_error_release_attempts_without_retry_classification() 
         Err(Error::Source(_))
     ));
     assert_eq!(owners(&engine), before);
+}
+
+/// A save never prepares (D1152.4, D1157.3): each kind of native miss
+/// it makes, a new crate function by its import or its path, a new crate
+/// type, a member of a type the build holds and a structural row of one,
+/// is refused at its operation with no source form to run, and releases
+/// its attempt.
+#[test]
+fn a_saves_every_native_miss_is_refused_never_prepared() {
+    let mut engine = compiler();
+    crate::package::compile::captured::native_tests::structure(&mut engine);
+    let engine = engine
+        .retain_imported_native(account::Native::transform(account::tests::carrier()))
+        .unwrap();
+    let mut cache = Cache::new();
+    let before = owners(&engine);
+    for source in [
+        "use native::new_function; pub fn sample() -> i64 { new_function() }",
+        "pub fn sample() -> i64 { native::new_function() }",
+        "pub fn sample(value: native::NewType) {}",
+        "use structure::Cell; pub fn sample(value: Cell) { value.new_method(); }",
+        "use structure::Cell; pub fn sample() { Cell::new_associated(); }",
+        "use structure::Cell; pub fn sample() -> i64 { let value = Cell(1); value.0 }",
+    ] {
+        let Err(Error::Source(error)) =
+            engine.compile_package_snapshot_resident_plain(&native_snapshot(source), &mut cache)
+        else {
+            panic!("a save's native miss is refused, never prepared: {source}");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("the running build holds no native code for"),
+            "{source}: {error}"
+        );
+        assert_eq!(owners(&engine), before);
+    }
 }
 
 #[test]
@@ -64,7 +101,7 @@ fn terminal_native_miss_releases_attempt_and_preserves_source_error_boundary() {
     ] {
         assert!(matches!(
             engine.compile_package_snapshot_resident_plain(&native_snapshot(source), &mut cache),
-            Ok(Outcome::NeedsPreparation)
+            Err(Error::Source(_))
         ));
         assert_eq!(owners(&engine), before);
     }
@@ -564,7 +601,7 @@ fn resident_actual_snapshot_matches_checked_generated_inventory_and_misses_chang
     let changed = original.replace("(7)", "(true)");
     assert!(matches!(
         engine.compile_package_snapshot_resident_plain(&snapshot(&changed), &mut cache),
-        Ok(Outcome::NeedsPreparation)
+        Err(Error::Source(_))
     ));
     assert_eq!(owners(&engine), retained);
     // A universe runner, which prepares nothing, reports the same use as
@@ -634,14 +671,14 @@ fn plain_resident_compilation_takes_a_main_with_no_application_semantics() {
         )),
         Err(Error::Source(_))
     ));
-    // The same boundaries as a profile's: a native miss needs preparation,
-    // and a source error is no miss.
+    // A save's native miss is refused, never prepared (D1157.3), as a
+    // source error is the program's own.
     assert!(matches!(
         engine.compile_package_snapshot_resident_plain(
             &native_snapshot("pub fn sample() -> i64 { native::new_function() }"),
             &mut cache
         ),
-        Ok(Outcome::NeedsPreparation)
+        Err(Error::Source(_))
     ));
     assert!(matches!(
         engine.compile_package_snapshot_resident_plain(
