@@ -131,7 +131,9 @@ fn tail_join(item: &super::reach::Reached, seeds: &BTreeSet<super::index::scope:
 /// Format 53 joins a concrete trait impl whole only for a type the
 /// direct dependencies make nameable, and keeps each such type's derives
 /// with its module (D1158.2).
-const FORMAT: u32 = 53;
+/// Format 54 holds where the build binds each from-source item
+/// (`Inclusion::bound`).
+const FORMAT: u32 = 54;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -375,6 +377,16 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
         .dependencies_of(root)
         .map(|(name, _)| name.to_string())
         .collect::<BTreeSet<_>>();
+    // Where the build binds each from-source item, or the type a member's
+    // impl is of, which says by its identity whether the build holds it
+    // (`Inclusion::bound`, D1156.1).
+    for canonical in reach.included.keys() {
+        if let Some(bound) = inclusion_bound(&crates, &roots, &direct, canonical)
+            && let Some(inclusion) = prepared.included.get_mut(&seed_of(canonical))
+        {
+            inclusion.bound = Some(bound);
+        }
+    }
     // Each generic impl at each instance the configuration fixes, its
     // parameters' types spelled by the program's paths to them, and its
     // members bound as the module's items are (D1130.2).
@@ -917,13 +929,41 @@ fn spelled(
     fixed: &super::reach::fixed::Fixed,
 ) -> Option<String> {
     use super::index::package::Namespace;
-    use super::index::scope::Resolved;
     use super::reach::fixed::Fixed;
-    let graph = crates.graph();
     let (canonical, arguments) = match fixed {
         Fixed::Primitive(name) => return Some(name.clone()),
         Fixed::Item(canonical, arguments) => (canonical, arguments),
     };
+    let mut path = bound_at(crates, roots, direct, canonical, Namespace::Type)?;
+    if !arguments.is_empty() {
+        let arguments = arguments
+            .iter()
+            .map(|argument| spelled(crates, roots, direct, argument))
+            .collect::<Option<Vec<_>>>()?;
+        path.push('<');
+        path.push_str(&arguments.join(", "));
+        path.push('>');
+    }
+    Some(path)
+}
+
+/// The path the build binds the crate item `canonical` at, in
+/// `namespace`: from its crate's root, by the program's hidden dependency
+/// on a crate it names by no dependency of its own, and an item of a
+/// module no other crate can name by its crate root's re-export of it, as
+/// iced_core's `size::Size` is `__rawr_source_iced_core::Size`. Every
+/// lookup of what the build holds of an item goes through it, so an item
+/// is one identity whichever path wrote it. `None` for one with neither
+/// path, and for a private type that runs from source (D1143.2).
+pub(crate) fn bound_at(
+    crates: &Crates,
+    roots: &BTreeMap<usize, ImmutableString>,
+    direct: &BTreeSet<String>,
+    canonical: &super::index::scope::Canonical,
+    namespace: super::index::package::Namespace,
+) -> Option<String> {
+    use super::index::scope::Resolved;
+    let graph = crates.graph();
     let index = graph.index_of(&canonical.package)?;
     let package = crates.package(index);
     if package.module_at(&canonical.module).is_some_and(|module| {
@@ -950,7 +990,7 @@ fn spelled(
         let reexported = crates.resolve(
             crates.root_of(index),
             std::slice::from_ref(&canonical.name),
-            Namespace::Type,
+            namespace,
         );
         if !matches!(reexported, Some(Resolved::Item(item)) if crates.canonical(item) == *canonical)
         {
@@ -963,21 +1003,49 @@ fn spelled(
     } else {
         super::located::hidden_name(&crate_root)
     };
-    let mut path = std::iter::once(alias.as_str())
-        .chain(module[1..].iter().map(ImmutableString::as_str))
-        .chain(std::iter::once(canonical.name.as_str()))
-        .collect::<Vec<_>>()
-        .join("::");
-    if !arguments.is_empty() {
-        let arguments = arguments
-            .iter()
-            .map(|argument| spelled(crates, roots, direct, argument))
-            .collect::<Option<Vec<_>>>()?;
-        path.push('<');
-        path.push_str(&arguments.join(", "));
-        path.push('>');
+    Some(
+        std::iter::once(alias.as_str())
+            .chain(module[1..].iter().map(ImmutableString::as_str))
+            .chain(std::iter::once(canonical.name.as_str()))
+            .collect::<Vec<_>>()
+            .join("::"),
+    )
+}
+
+/// Where the build binds the from-source item `canonical`
+/// (`Inclusion::bound`): a member's at its impl's type, then its name, and
+/// any other item at its own path, a type's in the type namespace and a
+/// function's in the value one.
+fn inclusion_bound(
+    crates: &Crates,
+    roots: &BTreeMap<usize, ImmutableString>,
+    direct: &BTreeSet<String>,
+    canonical: &super::index::scope::Canonical,
+) -> Option<String> {
+    use super::index::package::{Kind, Namespace};
+    let index = crates.graph().index_of(&canonical.package)?;
+    if let Some((impl_, member)) = canonical.name.split_once("::") {
+        let at = impl_.strip_prefix("impl#")?.parse().ok()?;
+        let owner = inherent_owner(crates, index, &canonical.module, at)?;
+        let owner = super::index::scope::Canonical {
+            name: owner,
+            ..canonical.clone()
+        };
+        let bound = bound_at(crates, roots, direct, &owner, Namespace::Type)?;
+        return Some(format!("{bound}::{member}"));
     }
-    Some(path)
+    let package = crates.package(index);
+    let declared = package
+        .modules
+        .get(package.module_at(&canonical.module)?)?
+        .items
+        .iter()
+        .find(|item| item.name == canonical.name)?;
+    let namespace = match declared.kind {
+        Kind::Struct | Kind::Enum | Kind::Union | Kind::Trait => Namespace::Type,
+        _ => Namespace::Value,
+    };
+    bound_at(crates, roots, direct, canonical, namespace)
 }
 
 /// The type the `at`th impl of the module at `module` of the package at
@@ -1299,6 +1367,13 @@ fn written(prepared: &Prepared) -> String {
             text.push_str(seed);
             text.push('\n');
         }
+        if let Some(bound) = &inclusion.bound {
+            text.push(BOUND);
+            text.push_str(seed);
+            text.push('\t');
+            text.push_str(bound);
+            text.push('\n');
+        }
     }
     text
 }
@@ -1323,6 +1398,10 @@ const FOLLOWS: char = '^';
 /// and the line of an item whose use has no native form (D1137.1).
 const PART: char = '&';
 const PRIVATE: char = '!';
+
+/// What starts the line of where the build binds a from-source item
+/// (`Inclusion::bound`).
+const BOUND: char = '$';
 
 /// What sets a module's other spelling apart from the path its items are
 /// bound at on a line of a prepared set's file: no path holds it.
@@ -1401,6 +1480,13 @@ fn read(text: &str) -> Prepared {
                 .or_default()
                 .parts
                 .insert(part.to_owned());
+            continue;
+        }
+        if let Some((seed, bound)) = line
+            .strip_prefix(BOUND)
+            .and_then(|rest| rest.split_once('\t'))
+        {
+            prepared.included.entry(seed.to_owned()).or_default().bound = Some(bound.to_owned());
             continue;
         }
         if let Some(seed) = line.strip_prefix(PRIVATE) {
@@ -1765,5 +1851,87 @@ mod tests {
             ["debug-assertions=on", "overflow-checks=off"]
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The build binds a type of a private module at its crate root's
+    /// re-export, a type of a public module at its own path, both from the
+    /// program's hidden dependency on a crate it names by none of its own
+    /// and from the crate's name where it does: one identity, whichever
+    /// path wrote it (D1156.1).
+    #[test]
+    fn an_item_is_bound_at_its_crates_public_path_by_the_programs_name_for_the_crate() {
+        use super::super::index::package::Namespace;
+        use super::super::index::scope::{Crates, Resolved};
+        use std::path::Path;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/tmp")
+            .join(format!("rawr-prepared-{}-bound", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for directory in ["src", "outer/src", "shapes/src"] {
+            std::fs::create_dir_all(root.join(directory)).unwrap();
+        }
+        let manifest = |name: &str, dependency: &str| {
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+                 publish = false\n\n[dependencies]\n{dependency}"
+            )
+        };
+        std::fs::write(
+            root.join("Cargo.toml"),
+            manifest("program", "outer = { path = \"outer\" }\n\n[workspace]\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("outer/Cargo.toml"),
+            manifest("outer", "shapes = { path = \"../shapes\" }\n"),
+        )
+        .unwrap();
+        std::fs::write(root.join("outer/src/lib.rs"), "pub use shapes;\n").unwrap();
+        std::fs::write(root.join("shapes/Cargo.toml"), manifest("shapes", "")).unwrap();
+        std::fs::write(
+            root.join("shapes/src/lib.rs"),
+            "mod size {\n    pub struct Size<T>(pub T);\n}\npub use size::Size;\n\
+             pub mod tree {\n    pub struct Tree;\n}\n",
+        )
+        .unwrap();
+        let main = "fn main() {}\n";
+        std::fs::write(root.join("src/main.rs"), main).unwrap();
+        let graph = super::super::located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+        let file = root.join("src/main.rs");
+        let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+        let shapes = crates
+            .graph()
+            .library_named("shapes")
+            .expect("the shapes package");
+        let canonical = |path: &[&str]| {
+            let path = path
+                .iter()
+                .map(|segment| (*segment).to_owned())
+                .collect::<Vec<_>>();
+            let Some(Resolved::Item(item)) =
+                crates.resolve(crates.root_of(shapes), &path, Namespace::Type)
+            else {
+                panic!("no {path:?}");
+            };
+            crates.canonical(item)
+        };
+        let size = canonical(&["Size"]);
+        assert_eq!(size.module, ["size"]);
+        let tree = canonical(&["tree", "Tree"]);
+        let roots = std::collections::BTreeMap::new();
+        let bound = |canonical, direct: &[&str]| {
+            let direct = direct.iter().map(|name| (*name).to_owned()).collect();
+            super::bound_at(&crates, &roots, &direct, canonical, Namespace::Type)
+        };
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            bound(&size, &[]).as_deref(),
+            Some("__rawr_source_shapes::Size")
+        );
+        assert_eq!(
+            bound(&tree, &[]).as_deref(),
+            Some("__rawr_source_shapes::tree::Tree")
+        );
+        assert_eq!(bound(&size, &["shapes"]).as_deref(), Some("shapes::Size"));
     }
 }

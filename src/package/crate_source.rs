@@ -179,6 +179,11 @@ pub(crate) struct Inclusion {
     pub(crate) follows: std::collections::BTreeSet<String>,
     pub(crate) parts: std::collections::BTreeSet<String>,
     pub(crate) private: bool,
+    /// Where the build binds the item, or a member's impl's type then its
+    /// name (`prepared::bound_at`): whether the running build holds it,
+    /// or holds its type, is read there, by its identity, whichever path
+    /// wrote it (D1156.1).
+    pub(crate) bound: Option<String>,
 }
 
 /// The text a from-source item is kept by as an instance's seed and in a
@@ -1344,6 +1349,7 @@ mod included_tests {
                     follows: follows.iter().map(|follow| (*follow).to_owned()).collect(),
                     parts: parts.iter().map(|part| (*part).to_owned()).collect(),
                     private: name.starts_with('_'),
+                    bound: None,
                 },
             );
         };

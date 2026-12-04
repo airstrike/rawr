@@ -1270,8 +1270,8 @@ impl Rounds {
         let closed = closed_callees(
             &self.included,
             seeds,
-            |path| !super::crate_source::interpreted::held(path, registry),
-            |path| super::crate_source::interpreted::resident_type(path, registry),
+            |bound| super::crate_source::interpreted::held(bound, registry),
+            |bound| super::crate_source::interpreted::resident_type(bound, registry),
         );
         if closed.len() > given
             && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")
@@ -1281,7 +1281,15 @@ impl Rounds {
                  it: {}",
                 closed[given..]
                     .iter()
-                    .map(|(_, seed)| seed.as_str())
+                    .map(|(_, seed)| {
+                        // Where the build binds it, which it holds none of.
+                        let bound = self
+                            .included
+                            .get(seed)
+                            .and_then(|inclusion| inclusion.bound.as_deref())
+                            .unwrap_or("no path");
+                        format!("{seed} at {bound}")
+                    })
                     .collect::<Vec<_>>()
                     .join(", ")
             );
@@ -1539,17 +1547,18 @@ fn grown(
 }
 
 /// `seeds`, each with its module, and in turn each callee of theirs in
-/// their own crate, a free function or an inherent member, whose path
-/// `lacks` says the running build holds no native code for, with its
-/// module (`Rounds::closed`). A type `resident` names, and each member of
-/// its impls, is never one. A seed is `package|module|name`, and
-/// `included` gives each one's callees and the names its module keeps it
-/// by: a member's path is its type's, then its name.
+/// their own crate, a free function or an inherent member, that the
+/// running build holds no native code for, with its module
+/// (`Rounds::closed`). `held` and `resident` read the path the build binds
+/// a callee at (`Inclusion::bound`): one `held` names stays native, and so
+/// does a type `resident` names and each member of its impls. A seed is
+/// `package|module|name`, and `included` gives each one's callees and the
+/// names its module keeps it by.
 #[cfg(not(target_arch = "wasm32"))]
 fn closed_callees(
     included: &std::collections::BTreeMap<String, super::crate_source::Inclusion>,
     seeds: Vec<(Box<[ImmutableString]>, String)>,
-    lacks: impl Fn(&str) -> bool,
+    held: impl Fn(&str) -> bool,
     resident: impl Fn(&str) -> bool,
 ) -> Vec<(Box<[ImmutableString]>, String)> {
     let package = |seed: &str| seed.split('|').next().unwrap_or_default().to_owned();
@@ -1575,35 +1584,36 @@ fn closed_callees(
                 Some(_) => continue,
                 None => None,
             };
-            let Some(callee_names) = included.get(callee).map(|callee| &callee.names) else {
+            let Some(callee_inclusion) = included.get(callee) else {
                 continue;
             };
+            // Whether the build holds the callee, or a member's type, is
+            // read where the build binds it, by its identity
+            // (`Inclusion::bound`): a resident type, or a member of one of
+            // its impls, stays native, and so does a callee the build
+            // holds.
+            if let Some(bound) = &callee_inclusion.bound {
+                let owner = match member {
+                    Some(_) => bound
+                        .rsplit_once("::")
+                        .map_or(bound.as_str(), |(owner, _)| owner),
+                    None => bound.as_str(),
+                };
+                if resident(owner) || held(bound) {
+                    continue;
+                }
+            }
             let own = member.unwrap_or(name);
-            let Some((module, kept)) = callee_names
+            let Some((module, _)) = callee_inclusion
+                .names
                 .iter()
                 .find(|(_, kept)| kept == own)
-                .or_else(|| callee_names.first())
+                .or_else(|| callee_inclusion.names.first())
             else {
                 continue;
             };
-            let module_path = module
-                .iter()
-                .map(ImmutableString::as_str)
-                .collect::<Vec<_>>()
-                .join("::");
-            // A resident type, or a member of one of its impls, stays native.
-            let owner = format!("{module_path}::{}", member.map_or(name, |_| kept.as_str()));
-            if resident(&owner) {
-                continue;
-            }
-            let path = match member {
-                Some(member) => format!("{owner}::{member}"),
-                None => owner,
-            };
-            if lacks(&path) {
-                seen.insert(callee.clone());
-                closed.push((module.clone(), callee.clone()));
-            }
+            seen.insert(callee.clone());
+            closed.push((module.clone(), callee.clone()));
         }
     }
     closed
@@ -7457,17 +7467,19 @@ mod tests {
             path.split("::").map(ImmutableString::from).collect()
         };
         let mut included = std::collections::BTreeMap::new();
-        for (seed, at, name, follows) in [
+        for (seed, at, name, bound, follows) in [
             (
                 "c|tree|impl#0::diff_children",
                 "c::tree",
                 "Tree",
+                "c::tree::Tree::diff_children",
                 &["c|tree|diff_children", "c|tree|impl#0::bound"][..],
             ),
             (
                 "c|tree|diff_children",
                 "c::tree",
                 "diff_children",
+                "c::tree::diff_children",
                 &[
                     "c|tree|diff_children_custom",
                     "o|layout|placed",
@@ -7476,33 +7488,60 @@ mod tests {
                     "c|size|Size",
                 ][..],
             ),
-            ("c|size|impl#0::expand", "c::size", "Size", &[][..]),
-            ("c|size|Size", "c::size", "Size", &[][..]),
             (
                 "c|tree|diff_children_custom",
                 "c::tree",
                 "diff_children_custom",
+                "c::tree::diff_children_custom",
                 &[][..],
             ),
-            ("c|tree|impl#0::bound", "c::tree", "Tree", &[][..]),
-            ("o|layout|placed", "o::layout", "placed", &[][..]),
-            ("c|tree|Widget::size", "c::tree", "Widget", &[][..]),
+            (
+                "c|tree|impl#0::bound",
+                "c::tree",
+                "Tree",
+                "c::tree::Tree::bound",
+                &[][..],
+            ),
+            (
+                "o|layout|placed",
+                "o::layout",
+                "placed",
+                "o::layout::placed",
+                &[][..],
+            ),
+            (
+                "c|tree|Widget::size",
+                "c::tree",
+                "Widget",
+                "c::Widget::size",
+                &[][..],
+            ),
+            // `Size` of a private module, bound at its crate root's
+            // re-export, and its impl's member.
+            (
+                "c|size|impl#0::expand",
+                "c::size",
+                "Size",
+                "c::Size::expand",
+                &[][..],
+            ),
+            ("c|size|Size", "c::size", "Size", "c::Size", &[][..]),
         ] {
             included.insert(
                 seed.to_owned(),
                 crate::package::crate_source::Inclusion {
                     names: [(module(at), name.to_owned())].into(),
                     follows: follows.iter().map(|follow| (*follow).to_owned()).collect(),
+                    bound: Some(bound.to_owned()),
                     ..Default::default()
                 },
             );
         }
-        let held = ["c::tree::Tree::bound"];
         let closed = super::closed_callees(
             &included,
             vec![(module("c::tree"), "c|tree|impl#0::diff_children".to_owned())],
-            |path| !held.contains(&path),
-            |path| path == "c::size::Size",
+            |bound| bound == "c::tree::Tree::bound",
+            |bound| bound == "c::Size",
         );
         let seeds = closed
             .iter()

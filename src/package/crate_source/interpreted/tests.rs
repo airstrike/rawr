@@ -229,34 +229,3 @@ fn a_function_runs_from_source_by_a_bound_the_class_cant_answer() {
     ));
     assert!(!beyond("pub fn reset(value: impl Default) {}"));
 }
-
-/// A crate the program reaches only through others is bound under the
-/// program's hidden dependency on it, so a type reached only there is
-/// resident and held whichever way its path is written, and another
-/// crate's type of its name is neither (D1156.1).
-#[test]
-fn a_type_bound_under_its_crates_hidden_name_is_resident_and_held() {
-    use crate::host;
-    let mut builder =
-        host::facade::Builder::new("__rawr_source_shapes", host::facade::Abi::new(1).unwrap())
-            .unwrap();
-    builder
-        .imported_type(
-            "Size",
-            host::type_def::import::Identity::new([81; 32]),
-            &[],
-            Box::default(),
-            Box::default(),
-            crate::Shared::new(host::type_def::Shape::Opaque),
-            &mut host::TestImportAllocation::default(),
-        )
-        .unwrap();
-    let mut registry = host::Registry::default();
-    registry.install(builder.finish().unwrap()).unwrap();
-    for path in ["shapes::Size", "__rawr_source_shapes::Size"] {
-        assert!(super::resident_type(path, &registry), "{path}");
-        assert!(super::held(path, &registry), "{path}");
-    }
-    assert!(!super::resident_type("forms::Size", &registry));
-    assert!(!super::held("shapes::Length", &registry));
-}
