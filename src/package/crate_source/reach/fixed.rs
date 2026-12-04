@@ -744,11 +744,15 @@ impl Walk<'_> {
         {
             return Some(Type::Primitive(only.clone()));
         }
-        let Some(Resolved::Item(item)) = self.crates.resolve(
-            module,
-            segments,
-            crate::package::crate_source::index::package::Namespace::Type,
-        ) else {
+        let Some(Resolved::Item(item)) = self
+            .crates
+            .resolve(
+                module,
+                segments,
+                crate::package::crate_source::index::package::Namespace::Type,
+            )
+            .or_else(|| self.through_loader(module.package, segments))
+        else {
             return None;
         };
         let package = self.crates.package(item.module.package);
@@ -772,6 +776,49 @@ impl Walk<'_> {
             }
             _ => None,
         }
+    }
+
+    /// What `segments`, a path a recorded call writes in the package
+    /// `package`, names where rustc writes a crate the package reaches
+    /// only through its dependencies: by the crate that loaded it, then
+    /// the crate's own name, which names no item there, as iced_widget's
+    /// record writes `iced_renderer::iced_core::Background` and
+    /// iced_renderer reaches iced_core through iced_graphics. The crate
+    /// is the one of that name among the loader's dependencies, nearest
+    /// first.
+    fn through_loader(&self, package: usize, segments: &[String]) -> Option<Resolved> {
+        let [loader, name, rest @ ..] = segments else {
+            return None;
+        };
+        if rest.is_empty() {
+            return None;
+        }
+        let graph = self.crates.graph();
+        let loader = graph.dependency_named(package, loader)?;
+        let mut seen = BTreeSet::from([loader]);
+        let mut next = std::collections::VecDeque::from([loader]);
+        while let Some(at) = next.pop_front() {
+            for (_, dependency) in graph.dependencies_of(at) {
+                if !seen.insert(dependency) {
+                    continue;
+                }
+                if graph
+                    .library(dependency)
+                    .is_some_and(|(library, _)| library == name)
+                {
+                    return self
+                        .crates
+                        .resolve(
+                            self.crates.root_of(dependency),
+                            rest,
+                            crate::package::crate_source::index::package::Namespace::Type,
+                        )
+                        .or_else(|| self.through_loader(dependency, rest));
+                }
+                next.push_back(dependency);
+            }
+        }
+        None
     }
 
     /// The written value of the alias `item`.

@@ -893,6 +893,113 @@ fn a_recorded_call_fixes_a_generic_member_at_a_joined_instance() {
     assert!(!sets[0].1.contains("name: \"T\""), "{sets:?}");
 }
 
+/// A recorded call fixes a generic member where rustc writes an argument's
+/// crate the caller reaches only through its dependencies by the crate
+/// that loaded it, then the crate's own name, as iced_widget's
+/// `draw_background` calls `Renderer::fill_quad` with
+/// `iced_renderer::iced_core::Background`: `iced_core` names no item of
+/// iced_renderer, and iced_renderer reaches it through iced_graphics.
+#[test]
+fn a_recorded_call_reads_a_crate_its_caller_reaches_through_its_dependencies() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-loaded", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let manifest = |name: &str, dependencies: &[&str]| {
+        let dependencies = dependencies
+            .iter()
+            .map(|dependency| format!("{dependency} = {{ path = \"../{dependency}\" }}\n"))
+            .collect::<String>();
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             publish = false\n\n[dependencies]\n{dependencies}"
+        )
+    };
+    let crates = [
+        (
+            "shapes",
+            &[][..],
+            "pub struct Color;\npub struct Background;\n\
+             impl From<Color> for Background { fn from(_: Color) -> Self { Background } }\n\
+             pub trait Draw { fn fill(&mut self, background: impl Into<Background>); }\n\
+             pub struct Gpu;\n\
+             impl Draw for Gpu { fn fill(&mut self, _: impl Into<Background>) {} }\n",
+        ),
+        ("graphics", &["shapes"][..], "pub use shapes as core;\n"),
+        (
+            "render",
+            &["graphics"][..],
+            "pub use graphics::core;\n\
+             pub mod fallback {\n    \
+                 pub struct Renderer<A>(pub A);\n    \
+                 impl<A: crate::core::Draw> crate::core::Draw for Renderer<A> {\n        \
+                     fn fill(&mut self, background: impl Into<crate::core::Background>) \
+                     { self.0.fill(background) }\n    }\n}\n\
+             pub type Renderer = fallback::Renderer<core::Gpu>;\n",
+        ),
+        (
+            "widget",
+            &["render"][..],
+            "pub fn paint<R: render::core::Draw>(renderer: &mut R) {\n    \
+                 renderer.fill(render::core::Background);\n}\n",
+        ),
+    ];
+    for (name, dependencies, text) in crates {
+        std::fs::create_dir_all(root.join(name).join("src")).unwrap();
+        std::fs::write(
+            root.join(name).join("Cargo.toml"),
+            manifest(name, dependencies),
+        )
+        .unwrap();
+        std::fs::write(root.join(name).join("src/lib.rs"), text).unwrap();
+    }
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"loaded\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nrender = { path = \"render\" }\nwidget = { path = \"widget\" }\n\n\
+         [workspace]\n",
+    )
+    .unwrap();
+    let main = "fn main() {\n    let mut renderer: render::Renderer = \
+                render::fallback::Renderer(render::core::Gpu);\n    \
+                widget::paint(&mut renderer);\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let within = (0..crates.graph().package_ids().count())
+        .filter(|index| !crates.is_program(*index))
+        .collect::<std::collections::BTreeSet<_>>();
+    let widget = within
+        .iter()
+        .copied()
+        .find(|index| crates.graph().library(*index).map(|(name, _)| name) == Some("widget"))
+        .unwrap();
+    let mut typed = super::fixed::Typed::new();
+    super::fixed::typed_calls(
+        "widget::paint@src/lib.rs:1:1\tshapes::Draw::fill@src/lib.rs:4:22\t\
+         R, render::shapes::Background\t&mut R\t\n",
+        widget,
+        &mut typed,
+    );
+    let reach = Reach::prepared(&crates, &within, None, Some(typed));
+    let _ = std::fs::remove_dir_all(&root);
+    let joined = reach
+        .instances
+        .iter()
+        .find(|instanced| instanced.module == ["fallback"] && !instanced.generic.is_empty())
+        .unwrap_or_else(|| panic!("no generic member: {:?}", reach.instances));
+    let sets = joined
+        .generic
+        .iter()
+        .map(|(member, sets)| (member.clone(), format!("{sets:?}")))
+        .collect::<Vec<_>>();
+    assert_eq!(sets.len(), 1, "{sets:?}");
+    assert_eq!(sets[0].0, "impl#0::fill");
+    assert!(sets[0].1.contains("name: \"Background\""), "{sets:?}");
+}
+
 /// A from-source body's signature that names a trait through its module's
 /// re-export (`dyn widget::Operation` of `use crate::widget;`, where
 /// `widget` says `pub use operation::Operation;`) includes the re-export
