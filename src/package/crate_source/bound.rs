@@ -2579,19 +2579,21 @@ impl Variant {
 fn without_attributes(written: &str) -> &str {
     let mut rest = written.trim_start();
     loop {
-        // Only `#` starts an attribute: a tuple field's type may start
-        // with `[`, as zeno's `CustomSubpixel([f32; 3])`.
-        let Some(after) = rest.strip_prefix('#').map(str::trim_start) else {
-            return rest;
-        };
+        // `split` leaves an attribute's `#` off its part, so a bracket
+        // alone opens one too, but an array type's, as zeno's
+        // `CustomSubpixel([f32; 3])`, holds a `;` an attribute's doesn't.
+        let marked = rest.starts_with('#');
+        let after = rest.strip_prefix('#').map_or(rest, str::trim_start);
         let Some(inner) = after.strip_prefix('[') else {
             return rest;
         };
         let mut depth = 1_usize;
         let mut end = None;
+        let mut array = false;
         for (at, character) in inner.char_indices() {
             match character {
                 '[' => depth += 1,
+                ';' if depth == 1 => array = true,
                 ']' => {
                     depth -= 1;
                     if depth == 0 {
@@ -2602,7 +2604,7 @@ fn without_attributes(written: &str) -> &str {
                 _ => {}
             }
         }
-        let Some(end) = end else {
+        let Some(end) = end.filter(|_| marked || !array) else {
             return rest;
         };
         rest = inner[end + 1..].trim_start();
