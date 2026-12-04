@@ -132,8 +132,9 @@ fn tail_join(item: &super::reach::Reached, seeds: &BTreeSet<super::index::scope:
 /// direct dependencies make nameable, and keeps each such type's derives
 /// with its module (D1158.2).
 /// Format 54 holds where the build binds each from-source item
-/// (`Inclusion::bound`).
-const FORMAT: u32 = 54;
+/// (`Inclusion::bound`), and format 55 each route whose item runs from
+/// source, with that item's module and name (`Prepared::sourced`).
+const FORMAT: u32 = 55;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -623,6 +624,10 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
                 .chain(std::iter::once(canonical.name.as_str()))
                 .collect::<Vec<_>>()
                 .join("::");
+            let sourced = crates
+                .item_from_source(item)
+                .then(|| module_key(item.module.package, &canonical.module))
+                .flatten();
             for spelled in spellings {
                 let spelled = spelled
                     .iter()
@@ -630,6 +635,11 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
                     .chain(std::iter::once(name.as_str()))
                     .collect::<Vec<_>>()
                     .join("::");
+                if let Some(module) = &sourced {
+                    prepared
+                        .sourced
+                        .insert(spelled.clone(), (module.clone(), canonical.name.clone()));
+                }
                 if spelled != bound {
                     prepared.routes.insert(spelled, bound.clone());
                 }
@@ -1305,6 +1315,15 @@ fn written(prepared: &Prepared) -> String {
         text.push_str(bound);
         text.push('\n');
     }
+    for (spelled, (module, name)) in &prepared.sourced {
+        text.push(SOURCED);
+        text.push_str(spelled);
+        text.push('\t');
+        text.push_str(&module.join("::"));
+        text.push('\t');
+        text.push_str(name);
+        text.push('\n');
+    }
     for (spelled, bound) in &prepared.routes {
         text.push(ROUTE);
         text.push_str(spelled);
@@ -1411,10 +1430,27 @@ const SPELLED: char = '=';
 /// a re-export, and the path it is bound at, apart by a tab (D1152.5).
 const ROUTE: char = '%';
 
+/// What starts the line of a route whose item runs from source: its
+/// program path, the item's module and its name, apart by tabs
+/// (`Prepared::sourced`).
+const SOURCED: char = '*';
+
 /// The prepared set a file holds ([`written`]).
 fn read(text: &str) -> Prepared {
     let mut prepared = Prepared::default();
     for line in text.lines() {
+        if let Some(rest) = line.strip_prefix(SOURCED) {
+            let mut fields = rest.split('\t');
+            if let (Some(spelled), Some(module), Some(name)) =
+                (fields.next(), fields.next(), fields.next())
+            {
+                let module = module.split("::").map(ImmutableString::from).collect();
+                prepared
+                    .sourced
+                    .insert(spelled.to_owned(), (module, name.to_owned()));
+            }
+            continue;
+        }
         if let Some((spelled, bound)) = line
             .strip_prefix(ROUTE)
             .and_then(|rest| rest.split_once('\t'))
@@ -1685,6 +1721,26 @@ mod tests {
 
     /// An item the check refused is bound no more in its configuration,
     /// and refusing it again adds nothing (D1120.4).
+    /// A route whose item runs from source keeps that item's module and
+    /// name through the set's file, so a later start reads which of a
+    /// kept module's re-exports no seed includes (#2698).
+    #[test]
+    fn a_from_source_route_keeps_its_items_place_through_the_file() {
+        let mut prepared = super::Prepared::default();
+        let module = Box::from([crate::ImmutableString::from("iced_core")]);
+        prepared
+            .sourced
+            .insert("iced::never".to_owned(), (module, "never".to_owned()));
+        prepared.routes.insert(
+            "iced::never".to_owned(),
+            "__rawr_source_iced_core::never".to_owned(),
+        );
+        let read = super::read(&super::written(&prepared));
+        assert_eq!(read.sourced, prepared.sourced);
+        assert_eq!(read.routes, prepared.routes);
+        assert!(read.modules.is_empty());
+    }
+
     #[test]
     fn a_refused_item_is_bound_no_more() {
         let directory =

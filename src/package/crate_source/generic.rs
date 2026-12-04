@@ -316,6 +316,82 @@ pub(crate) fn without_refused_imports(text: &str, refused: &dyn Fn(&str) -> bool
     kept
 }
 
+/// `text`, a kept module's program text, with each name a `use` binds that
+/// `unheld` holds blank, with its comma, and a `use` that binds only such
+/// names blank whole: the module re-exports an item that runs from source,
+/// which no seed includes, so no check can bind the name, as iced's `pub
+/// use crate::core::{.., never}` names iced_core's generic `never` (#2698).
+/// A program path to it is routed to its own module (`Prepared::routes`).
+pub(crate) fn without_unheld_reexports(
+    text: &str,
+    unheld: &std::collections::BTreeSet<String>,
+) -> String {
+    use super::super::polyglot::Token;
+    if unheld.is_empty() {
+        return text.to_owned();
+    }
+    let tokens = super::super::polyglot::placed(text);
+    let blank = |kept: &mut String, bytes: std::ops::Range<usize>| {
+        let spaces = text[bytes.clone()]
+            .chars()
+            .map(|character| match character {
+                '\n' | '\r' => character.to_string(),
+                _ => " ".repeat(character.len_utf8()),
+            })
+            .collect::<String>();
+        kept.replace_range(bytes, &spaces);
+    };
+    // The name a `use` tree at `bytes` binds: its last identifier, the
+    // alias after `as` too, unless it ends in a group or a glob.
+    let bound = |bytes: &std::ops::Range<usize>| {
+        let mut last = None;
+        for (token, _) in tokens.iter().filter(|(_, at)| bytes.contains(at)) {
+            last = match token {
+                Token::Ident(name, _) => Some(*name),
+                Token::Punct(b'{' | b'}' | b'*') => None,
+                _ => last,
+            };
+        }
+        last.filter(|name| !matches!(*name, "self" | "_"))
+    };
+    let mut kept = text.to_owned();
+    for item in super::super::polyglot::module_items(text, &tokens) {
+        if item.keyword != "use" {
+            continue;
+        }
+        let names = group_names(&tokens, &item.bytes);
+        if names.is_empty() {
+            if bound(&item.bytes).is_some_and(|name| unheld.contains(name)) {
+                blank(&mut kept, item.bytes.clone());
+            }
+            continue;
+        }
+        for name in names {
+            let written = &text[name.clone()];
+            if written.contains(['{', '*'])
+                || !bound(&name).is_some_and(|bound| unheld.contains(bound))
+            {
+                continue;
+            }
+            // The name and the comma after it, else the one before it.
+            let after = text[name.end..item.bytes.end]
+                .find(|character: char| !character.is_whitespace())
+                .map(|offset| name.end + offset)
+                .filter(|&at| text.as_bytes()[at] == b',');
+            let before = text[item.bytes.start..name.start]
+                .rfind(|character: char| !character.is_whitespace())
+                .map(|offset| item.bytes.start + offset)
+                .filter(|&at| text.as_bytes()[at] == b',');
+            match (after, before) {
+                (Some(comma), _) => blank(&mut kept, name.start..comma + 1),
+                (None, Some(comma)) => blank(&mut kept, comma..name.end),
+                (None, None) => blank(&mut kept, name),
+            }
+        }
+    }
+    kept
+}
+
 /// `text`, a prepared module's program text, with each `use` blank whose
 /// names the rest of the text never writes: its items are native, so an
 /// import none of its bindings name does nothing, and one of an item its
@@ -437,6 +513,34 @@ mod tests {
             kept.lines().map(str::trim).collect::<Vec<_>>(),
             ["", "use super::Near;", "pub struct V(u8);"]
         );
+    }
+
+    /// A kept module's re-export of a from-source item no seed includes
+    /// leaves that name out, the group's others kept, and a `use` of it
+    /// alone goes whole (#2698).
+    #[test]
+    fn an_unheld_reexport_is_blank_alone() {
+        let text = "pub use crate::core::{Alignment, Length, never};\n\
+                    pub use crate::core::never as unreachable;\n\
+                    pub use crate::core::theme;\n";
+        let unheld = ["never", "unreachable"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let kept = super::without_unheld_reexports(text, &unheld);
+        assert_eq!(kept.len(), text.len());
+        assert_eq!(
+            kept.lines()
+                .map(|line| line.split_whitespace().collect::<String>())
+                .collect::<Vec<_>>(),
+            [
+                "pubusecrate::core::{Alignment,Length};",
+                "",
+                "pubusecrate::core::theme;"
+            ]
+        );
+        let none = std::collections::BTreeSet::new();
+        assert_eq!(super::without_unheld_reexports(text, &none), text);
     }
 
     /// A failure at one name of a `use` group refuses that name alone, as

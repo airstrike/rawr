@@ -120,6 +120,12 @@ pub(crate) struct Prepared {
     /// `__rawr_source_iced_widget::helpers::container`, so a save that
     /// runs that module from source binds the program's import there.
     pub(crate) routes: std::collections::BTreeMap<String, String>,
+    /// Each route whose item runs from source, by its program path, with
+    /// the module that declares the item, by the program's path to it,
+    /// and its name: a kept module's re-export of one that no seed
+    /// includes names nothing a check can bind, so its text leaves the
+    /// name out (`unheld_reexports`, #2698).
+    pub(crate) sourced: std::collections::BTreeMap<String, (Box<[ImmutableString]>, String)>,
     /// Each crate module the prepared walk reaches a body that runs from
     /// source in, which exists from the start as a routing shell
     /// (D1130.1): its items enter the check only as an instance needs

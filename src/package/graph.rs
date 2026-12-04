@@ -2222,6 +2222,24 @@ impl<'a> Builder<'a> {
         // the program reaches it by: an instance's item and what its typed
         // edges reach, never a name another module's text writes
         // (D1130.1).
+        // Each kept module's re-exports of from-source items no seed
+        // includes, by the program's path to the module: no check can bind
+        // them, so its text leaves them out (#2698).
+        let mut unheld_at = BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+        for (spelled, (module, name)) in &prepared.sourced {
+            if included
+                .get(module)
+                .is_some_and(|names| names.contains(name))
+            {
+                continue;
+            }
+            if let Some((owner, reexported)) = spelled.rsplit_once("::") {
+                unheld_at
+                    .entry(owner.to_owned())
+                    .or_default()
+                    .insert(reexported.to_owned());
+            }
+        }
         let mut included_at = BTreeMap::<_, std::collections::BTreeSet<String>>::new();
         for (path, names) in included {
             let found = files
@@ -2433,6 +2451,22 @@ impl<'a> Builder<'a> {
             let nameable = found.nameable;
             let kept_path = path.clone();
             let path = found.mount.or(found.hidden).unwrap_or(path);
+            let joined = |path: &[ImmutableString]| {
+                path.iter()
+                    .map(ImmutableString::as_str)
+                    .collect::<Vec<_>>()
+                    .join("::")
+            };
+            let unheld = if kept {
+                [joined(&path), joined(&kept_path)]
+                    .iter()
+                    .filter_map(|spelled| unheld_at.get(spelled))
+                    .flatten()
+                    .cloned()
+                    .collect()
+            } else {
+                std::collections::BTreeSet::new()
+            };
             // The module's forwarders, at its path from its crate's root
             // in the crate's canonical copy. The copy is of a linked crate,
             // or of a registry or git crate a module of which runs from
@@ -2462,6 +2496,7 @@ impl<'a> Builder<'a> {
                 selected: &selected,
                 kept,
                 included: &included,
+                unheld: &unheld,
                 bound: &bound,
                 refusing: refusing.as_deref(),
                 prepared: &prepared,

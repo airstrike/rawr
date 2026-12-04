@@ -41,6 +41,9 @@ pub(super) struct ModuleText<'a> {
     pub(super) kept: bool,
     /// The names an instance includes from source.
     pub(super) included: &'a BTreeSet<String>,
+    /// The names it re-exports of from-source items no seed includes,
+    /// which its text leaves out (`generic::without_unheld_reexports`).
+    pub(super) unheld: &'a BTreeSet<String>,
     /// The prepared items it binds.
     pub(super) bound: &'a BTreeSet<String>,
     /// The module whose refusals it keeps.
@@ -66,6 +69,7 @@ impl std::fmt::Debug for ModuleText<'_> {
             selected: _,
             kept,
             included,
+            unheld,
             bound,
             refusing,
             prepared: _,
@@ -79,8 +83,8 @@ impl std::fmt::Debug for ModuleText<'_> {
         } = self;
         write!(
             formatter,
-            "{kept:?}|{included:?}|{bound:?}|{refusing:?}|{imported:?}|{instances:?}|\
-             {bindings:?}|{path:?}|{own:?}|{registry:?}|{root:?}"
+            "{kept:?}|{included:?}|{unheld:?}|{bound:?}|{refusing:?}|{imported:?}|\
+             {instances:?}|{bindings:?}|{path:?}|{own:?}|{registry:?}|{root:?}"
         )
     }
 }
@@ -117,8 +121,10 @@ impl ModuleText<'_> {
                     .refusing
                     .is_some_and(|module| self.prepared.refused(module, import))
         });
+        // A kept module's re-export of a from-source item no seed includes
+        // names nothing its check can bind (#2698).
         let selected = if self.kept {
-            selected
+            generic::without_unheld_reexports(&selected, self.unheld)
         } else {
             generic::without_reexports(&selected)
         };
