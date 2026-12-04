@@ -896,6 +896,48 @@ impl Registry {
             })
     }
 
+    /// The path a use of the structural row `selector` selects of the
+    /// type at `path` is recorded at, which the runner's row must hold
+    /// byte for byte (D1157.2): the type's one path in its facade when a
+    /// row is there or none is held, else the path of a row the runner
+    /// holds for the same type by its identity. The floor writes a type's
+    /// rows below its own crate's root, as iced_core's
+    /// `__rawr_source_iced_core::Shadow`, and a body may name it through
+    /// another crate's re-export, as `__rawr_source_iced_winit::core::
+    /// Shadow`. `None` when `path` names no crate type.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn structural_route(
+        &self,
+        path: &str,
+        selector: &rawr_import::surface::identity::Selector,
+    ) -> Option<String> {
+        let route = self.imported_type_path(path)?.to_string();
+        let fingerprint = selector.fingerprint();
+        let mut rows = self
+            .structural
+            .iter()
+            .filter(|definition| definition.selector() == &fingerprint)
+            .peekable();
+        if rows.peek().is_none() {
+            return Some(route);
+        }
+        let wanted = self.type_(path)?.identity().imported()?;
+        let held = rows
+            .filter(|definition| {
+                self.type_(definition.path())
+                    .and_then(|ty| ty.identity().imported())
+                    == Some(wanted)
+            })
+            .map(structural::Definition::path)
+            .collect::<Vec<_>>();
+        let chosen = [route.as_str(), path]
+            .into_iter()
+            .find(|preferred| held.contains(preferred))
+            .or_else(|| held.first().copied())
+            .unwrap_or(&route);
+        Some(chosen.to_owned())
+    }
+
     /// Whether the runner admitted the adapter `definition`.
     #[cfg(feature = "rust-import")]
     pub(crate) fn admits_structural(&self, definition: &structural::Definition) -> bool {

@@ -503,6 +503,82 @@ fn executable_use_collection_requires_and_retains_exact_structural_adapters() {
     assert_eq!(executable.runtime_requirements().len(), 2);
 }
 
+/// A construction of a crate type the program names through another
+/// crate's re-export, as swatch's `iced::Shadow { .. }` is iced_winit's
+/// `core::Shadow`, is recorded at the path of the row the runner holds for
+/// the type, below its own crate's root (`iced_core::Shadow`), where the
+/// path the program spells it by holds none (D1157.2).
+#[test]
+fn a_construction_through_a_reexport_is_recorded_at_the_held_rows_path() {
+    let constructor = identity::Selector::StructConstructor(identity::Form::Tuple { arity: 1 });
+    let shadow = host::type_def::import::Identity::new([21; 32]);
+    let mut engine = Engine::new();
+    for (root, module) in [("shapes", None), ("shell", Some("core"))] {
+        let mut builder = facade::Builder::new(root, facade::Abi::new(1).unwrap()).unwrap();
+        let path = match module {
+            Some(module) => {
+                builder.module(module).unwrap();
+                format!("{module}::Shadow")
+            }
+            None => "Shadow".to_owned(),
+        };
+        builder
+            .imported_type(
+                &path,
+                shadow,
+                &[],
+                Box::default(),
+                Box::default(),
+                Shared::new(host::type_def::Shape::Struct {
+                    form: host::type_def::Form::Tuple,
+                    constructor: Some(constructor.clone()),
+                    fields: Box::from([host::type_def::Field::new(
+                        "0".into(),
+                        type_ref::Type::builtin(type_ref::Builtin::I64),
+                        serde_json::from_str(r#"{"StructField":{"index":0,"name":"0"}}"#).unwrap(),
+                    )]),
+                    constructible: true,
+                    unsupported: None,
+                    layout: None,
+                }),
+                &mut host::TestImportAllocation::default(),
+            )
+            .unwrap();
+        engine
+            .register_host_facade(builder.finish().unwrap())
+            .unwrap();
+    }
+    let definition = host::structural::Definition::new(
+        engine
+            .host_registry
+            .type_owner("shapes::Shadow")
+            .unwrap()
+            .clone(),
+        "shapes::Shadow".into(),
+        constructor.fingerprint(),
+        [22; 32],
+        [23; 32],
+        1,
+        [24; 32],
+        host::structural::Kind::Constructor,
+    );
+    engine
+        .host_registry
+        .admit_structural(definition, &mut host::TestImportAllocation::default())
+        .unwrap();
+    let (_, collected) = parity(
+        &engine,
+        "use shell::core::Shadow; pub fn run() { let _ = Shadow(4); }",
+    );
+    let paths = collected
+        .uses
+        .iter()
+        .filter(|used| used.selector == constructor)
+        .map(|used| used.path.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(paths, ["shapes::Shadow"]);
+}
+
 #[test]
 fn a_missing_structural_row_names_its_operation() {
     use host::structural::Kind;
