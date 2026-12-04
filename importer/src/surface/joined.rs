@@ -613,6 +613,9 @@ pub(crate) struct Held {
     /// The impls of the program's that cross with its types held as the
     /// class (D594), each once, in the order the entries give them.
     crossing: Vec<crate::surface::instance::ScriptImpl>,
+    /// Each trait impl a held entry is a member of, with the types that
+    /// member's parameters take: the impl is held at those (D1159).
+    members: BTreeMap<identity::Implementation, BTreeSet<Bindings>>,
 }
 
 impl Held {
@@ -626,6 +629,7 @@ impl Held {
             types: BTreeSet::new(),
             by_head: BTreeMap::new(),
             crossing: Vec::new(),
+            members: BTreeMap::new(),
         };
         for entry in entries {
             let identity = &entry.identity;
@@ -653,6 +657,21 @@ impl Held {
                     if let Some(ty) = ty.with_parameters(&given) {
                         held.insert(&ty);
                     }
+                }
+                if outcome.trait_of().is_some()
+                    && let Some(implementation) = identity.implementation()
+                {
+                    let bindings = signature
+                        .parameters()
+                        .iter()
+                        .filter(|parameter| parameter.kind() == signature::Kind::Type)
+                        .map(signature::Parameter::index)
+                        .zip(types.iter().cloned())
+                        .collect();
+                    held.members
+                        .entry(implementation)
+                        .or_default()
+                        .insert(bindings);
                 }
             } else if let (
                 representability::Representability::Struct(_)
@@ -853,6 +872,7 @@ pub(crate) fn members<'contract>(
             continue;
         }
         for implementation in outcome.implementations() {
+            let siblings = held.members.get(&implementation.identity());
             for member in implementation.associated() {
                 let Some((header, item)) = trait_member(member, impls) else {
                     continue;
@@ -861,10 +881,65 @@ pub(crate) fn members<'contract>(
                 for types in joined(&header, form.signature(), form.predicates(), held, impls) {
                     found.push((member, types));
                 }
+                // At each instance a held member of the same impl takes,
+                // whose types fix every parameter of the impl, as iced's
+                // `Widget::overlay` of a `Text` the start draws and lays out.
+                for bindings in siblings.into_iter().flatten() {
+                    if let Some(types) = sibling(
+                        &header,
+                        form.signature(),
+                        form.predicates(),
+                        bindings,
+                        impls,
+                    ) {
+                        found.push((member, types));
+                    }
+                }
             }
         }
     }
     found
+}
+
+/// The type arguments of the member of `signature`, with its own bounds
+/// `predicates`, of the impl `header`, where the impl's parameters take
+/// what a held member of it takes, `bindings`: `None` when the member has
+/// a parameter of its own, or a bound of the impl doesn't hold there.
+fn sibling(
+    header: &Header,
+    signature: &signature::Signature,
+    predicates: &[representability::predicate::Bound],
+    bindings: &Bindings,
+    impls: &Impls<'_>,
+) -> Option<Box<[convert::Type]>> {
+    if signature
+        .parameters()
+        .iter()
+        .any(|parameter| parameter.kind() != signature::Kind::Type)
+        || !own_bounds_are_the_impl_s(header, predicates)
+    {
+        return None;
+    }
+    // The impl's own parameters alone: each one its header names.
+    let mut named = BTreeSet::new();
+    for ty in header.types() {
+        visit(ty, &mut |ty| {
+            if let convert::Type::Parameter(index) = ty {
+                named.insert(*index);
+            }
+        });
+    }
+    let bindings = bindings
+        .iter()
+        .filter(|(index, _)| named.contains(*index))
+        .map(|(index, ty)| (*index, ty.clone()))
+        .collect::<Bindings>();
+    let types = signature
+        .parameters()
+        .iter()
+        .map(|parameter| bindings.get(&parameter.index()).cloned())
+        .collect::<Option<Box<[_]>>>()?;
+    (types.iter().any(names_program) && impls.bounds_hold(header, &bindings, 0)).then_some(types)
 }
 
 /// Whether the trait impl member `member` holds each bound of its impl at

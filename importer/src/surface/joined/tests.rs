@@ -9,6 +9,7 @@ const ELEMENT: u8 = 9;
 const TEXT: u8 = 8;
 const CATALOG: u8 = 5;
 const FROM: u8 = 4;
+const WIDGET: u8 = 3;
 
 fn nominal(byte: u8, arguments: impl Into<Box<[convert::Type]>>) -> convert::Type {
     convert::Type::Nominal {
@@ -62,6 +63,7 @@ fn held(types: &[convert::Type]) -> Held {
         types: BTreeSet::new(),
         by_head: BTreeMap::new(),
         crossing: Vec::new(),
+        members: BTreeMap::new(),
     };
     for ty in types {
         held.insert(ty);
@@ -183,4 +185,70 @@ fn a_second_seal_reads_no_trait_impl_again() {
         assert!(!Impls::new(&contract).holds(&goal));
     }
     assert_eq!(SCANS.with(std::cell::Cell::get) - before, 1);
+}
+
+/// `impl<M, T: Catalog> Widget<M, T> for Text<T>`, whose `M` only the
+/// trait names.
+fn widget_header() -> Header {
+    let (m, t) = (convert::Type::Parameter(0), convert::Type::Parameter(1));
+    Header::new(
+        Goal::new(
+            nominal(TEXT, [t.clone()]),
+            definition(WIDGET),
+            Box::new([m, t.clone()]),
+        ),
+        Box::new([Goal::new(t, definition(CATALOG), Box::default())]),
+    )
+}
+
+/// `fn overlay(&mut self)` of a `Widget<M, T>` impl, and `fn fit<U>` of
+/// one with a parameter of its own.
+fn member(own: bool) -> signature::Signature {
+    let mut names = vec!["M", "T"];
+    if own {
+        names.push("U");
+    }
+    let parameters = names
+        .into_iter()
+        .zip(0..)
+        .map(|(name, index)| signature::Parameter::new(index, name.into(), signature::Kind::Type))
+        .collect();
+    signature::Signature::new(
+        parameters,
+        Box::new([convert::Type::Borrowed {
+            mutable: true,
+            ty: Box::new(nominal(TEXT, [convert::Type::Parameter(1)])),
+        }]),
+        convert::Type::Unit,
+    )
+}
+
+/// A member of an impl the start holds another member of, as iced's
+/// `Widget::overlay` of a `Text` it draws, joins at that member's
+/// instance, though only the trait names its message; one with a
+/// parameter of its own does not.
+#[test]
+fn a_sibling_of_a_held_member_joins_at_its_instance() {
+    let message = mirror("palette::home::Message");
+    let theme = mirror("palette::theme::Theme");
+    let contract = contract();
+    let mut impls = Impls::new(&contract);
+    impls.carry(Goal::new(
+        theme.clone(),
+        definition(CATALOG),
+        Box::default(),
+    ));
+    let bindings = Bindings::from([
+        (0, message.clone()),
+        (1, theme.clone()),
+        (2, nominal(1, [])),
+    ]);
+    assert_eq!(
+        sibling(&widget_header(), &member(false), &[], &bindings, &impls),
+        Some(Box::from([message, theme]))
+    );
+    assert_eq!(
+        sibling(&widget_header(), &member(true), &[], &bindings, &impls),
+        None
+    );
 }
