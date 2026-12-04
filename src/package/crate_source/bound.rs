@@ -942,14 +942,44 @@ pub(crate) fn impl_members<'a>(text: &str, prepared: impl Iterator<Item = &'a st
             .iter()
             .any(|method| method.name == Some(name) && !public(body, method))
     };
+    // A trait impl's member through its trait too, where the module names
+    // the trait by a path of its own crate: a type of another crate, as
+    // font_types' `GlyphId` of read_fonts' `impl Domain for GlyphId`,
+    // brings no impl of this crate's trait when demanded, and the trait
+    // brings its impls' headers (D1127.2).
+    let traits = impls
+        .iter()
+        .map(|item| {
+            let path = trait_path(&tokens[item.header.clone()])?;
+            let first = path.split("::").next()?;
+            let own = matches!(first, "crate" | "super" | "self")
+                || items
+                    .iter()
+                    .any(|item| item.keyword == "trait" && item.name == Some(first));
+            own.then_some(path)
+        })
+        .collect::<Vec<_>>();
     let prepared = prepared.collect::<Vec<_>>();
     let mut members = prepared
         .iter()
-        .filter_map(|member| {
-            let (at, name) = member.strip_prefix("impl#")?.split_once("::")?;
-            let at = at.parse::<usize>().ok()?;
-            let owner = owners.get(at)?.as_deref()?;
-            (!private(at, name)).then(|| format!("{owner}::{name}"))
+        .flat_map(|member| {
+            let Some((at, name)) = member
+                .strip_prefix("impl#")
+                .and_then(|rest| rest.split_once("::"))
+                .and_then(|(at, name)| Some((at.parse::<usize>().ok()?, name)))
+            else {
+                return Vec::new();
+            };
+            let owner = owners
+                .get(at)
+                .and_then(Option::as_deref)
+                .filter(|_| !private(at, name))
+                .map(|owner| format!("{owner}::{name}"));
+            let through = traits
+                .get(at)
+                .and_then(Option::as_deref)
+                .map(|path| format!("{path}::{name}"));
+            owner.into_iter().chain(through).collect()
         })
         .collect::<Vec<_>>();
     // A prepared type's derived members, which its bindings call through
@@ -973,6 +1003,43 @@ pub(crate) fn impl_members<'a>(text: &str, prepared: impl Iterator<Item = &'a st
         }
     }
     members
+}
+
+/// The path of the trait the impl whose header is `header` implements
+/// (`a::Trait` of `impl<T> a::Trait<T> for Ty`), or `None` for an
+/// inherent impl.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+fn trait_path(header: &[(Token<'_>, usize)]) -> Option<String> {
+    let mut rest = header;
+    // The impl's own parameters.
+    if rest
+        .first()
+        .is_some_and(|(token, _)| *token == Token::Punct(b'<'))
+    {
+        let mut depth = 0_usize;
+        let close = rest.iter().position(|(token, _)| {
+            match token {
+                Token::Punct(b'<') => depth += 1,
+                Token::Punct(b'>') => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            depth == 0
+        })?;
+        rest = &rest[close + 1..];
+    }
+    let end = rest
+        .iter()
+        .position(|(token, _)| matches!(token, Token::Ident("for", _)))?;
+    let mut path = String::new();
+    for (token, _) in &rest[..end] {
+        match token {
+            Token::Punct(b'!') => return None,
+            Token::Ident(name, _) => path.push_str(name),
+            Token::Punct(b':') => path.push(':'),
+            _ => break,
+        }
+    }
+    (!path.is_empty() && !path.ends_with(':')).then_some(path)
 }
 
 /// The type path the impl whose header is `header` is for (`a::Ty` of
@@ -3005,6 +3072,33 @@ mod tests {
     /// type that is no path through none (D1127.2). A private inherent
     /// method has no path another crate reads, so it is demanded by its
     /// forwarder alone.
+    /// A member of the module's impl of its own trait for another crate's
+    /// type is demanded through the trait as well as the type, as
+    /// read_fonts' `impl Domain for GlyphId` is: the type's crate holds no
+    /// impl of the trait (#2698).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_member_of_an_impl_of_the_modules_own_trait_is_demanded_through_the_trait() {
+        let text = "pub trait Domain { fn count() -> u64; }\n\
+                    impl Domain for GlyphId { fn count() -> u64 { 1 } }\n\
+                    impl<T: Copy> crate::shape::Area<T> for Tag { fn area(&self) -> T { todo!() } }\n\
+                    impl Default for Tag { fn default() -> Self { Tag } }\n";
+        let members = super::impl_members(
+            text,
+            ["impl#0::count", "impl#1::area", "impl#2::default"].into_iter(),
+        );
+        assert_eq!(
+            members,
+            [
+                "GlyphId::count",
+                "Domain::count",
+                "Tag::area",
+                "crate::shape::Area::area",
+                "Tag::default",
+            ]
+        );
+    }
+
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     #[test]
     fn a_prepared_impl_member_is_its_types_path() {
