@@ -4383,7 +4383,10 @@ fn a_save_that_styles_a_container_by_a_crate_function_takes_effect() {
 /// `tree.diff_children(std::slice::from_mut(&mut self.content))`. The
 /// build holds that method at no instance, so it runs from source at the
 /// content's type, the tree staying native, and the save takes effect with
-/// no preparation (D1152.4, D1156.1, D1157.3).
+/// no preparation (D1152.4, D1156.1, D1157.3). The widget also builds the
+/// resident `Span<usize>` by its literal, as iced's `Container::size`
+/// builds `Size<Length>`, through the construction row the floor holds at
+/// that instance from the body's record (D1157.2).
 #[test]
 fn a_save_whose_widget_diffs_through_a_resident_generic_method_takes_effect() {
     let text = CROSSING.read("variants/tree_boxed.rs");

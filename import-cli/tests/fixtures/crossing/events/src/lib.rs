@@ -2086,15 +2086,25 @@ pub mod widgets {
         }
     }
 
+    impl<W> Framer<W> {
+        /// The children the last diff counted, as a span the running
+        /// program holds natively, built by its literal at a fixed
+        /// instance, as iced's `Container::size` builds `Size<Length>`.
+        fn extent(&self) -> tree::Span<usize> {
+            tree::Span {
+                length: self.framed.borrow().children,
+            }
+        }
+    }
+
     impl<W, Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Framer<W>
     where
         W: Widget<Message, Theme, Renderer>,
     {
         fn labels(&self, labels: &mut Vec<String>) {
-            let mut framed = self.framed.borrow_mut();
-            framed.diff::<Message, Theme, Renderer>();
-            labels.push(format!("framer {}", framed.children));
-            framed.content.labels(labels);
+            self.framed.borrow_mut().diff::<Message, Theme, Renderer>();
+            labels.push(format!("framer {}", self.extent().length));
+            self.framed.borrow().content.labels(labels);
         }
 
         fn press(&self, label: &str) -> Option<Message> {
