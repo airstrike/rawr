@@ -89,12 +89,17 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
         }
         if !lowered_sources.contains_key(&source)
             && let (Some(checks), Some(key)) = (checks.as_mut(), keys.get(&source))
-            && let Some(kept) = checks.reuse(source, *key, &models)
+            && let Some(kept) = checks.reuse(program.source.identity_at(source), *key, &models)
         {
             kept.outside
                 .charge(allocation)
                 .map_err(crate::resolve::ImportedFailure::Surface)?;
-            uses.extend(kept.uses.iter().cloned());
+            // Kept by its identity, the source may be at another place in
+            // this program than where its uses were found.
+            uses.extend(kept.uses.iter().map(|used| ImportedUse {
+                source,
+                ..used.clone()
+            }));
             dependencies.extend(kept.dependencies.iter().cloned());
             reused.insert(source);
             continue;
@@ -187,7 +192,7 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
         for (source, (found, lowered)) in lowered_sources {
             if let (true, Some(key)) = (lowered, keys.get(&source)) {
                 checks.keep(
-                    source,
+                    program.source.identity_at(source),
                     *key,
                     found.uses,
                     found.dependencies,

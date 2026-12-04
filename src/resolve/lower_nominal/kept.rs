@@ -40,10 +40,14 @@
 //!
 //! An owner's check of the program, which checks it again on each save,
 //! keeps the same way what each source's check found: the crates' items
-//! its bodies use and the facades they depend on (`Checks`). Its key is
-//! what the source's lowering reads, and the applications the check's
-//! registry admits, so a save that changes one source's private field
-//! lowers again only that source and those that name the type.
+//! its bodies use and the facades they depend on (`Checks`). It is kept by
+//! the source's identity, not its place in the program, and its key is
+//! what the source's lowering reads, so a save that changes one source's
+//! private field lowers again only that source and those that name the
+//! type, and a round that opens more modules lowers again only the
+//! sources whose reads changed. An application the registry admits is a
+//! read of the call it answers (`Read::Application`), so a proof of one
+//! call lowers again only the sources that make that call (#2698).
 //!
 //! The kept expansion sources a lowering read are reads of their own
 //! (`Read::Expansion`), kept with the lowering in memory and on disk. Each
@@ -127,6 +131,9 @@ pub(super) enum Read {
         name: Box<str>,
         found: bool,
     },
+    /// The proof-backed application the registry admits for the imported
+    /// call `key`, by the digest of its item's contract (D650).
+    Application { key: [u8; 32], item: [u8; 32] },
 }
 
 impl Read {
@@ -173,6 +180,15 @@ impl Read {
         }
     }
 
+    /// The read of the application `item` the registry admits for the
+    /// imported call `key`.
+    pub(super) fn application(key: [u8; 32], item: &host::item::Definition) -> Self {
+        Self::Application {
+            key,
+            item: application_digest(item),
+        }
+    }
+
     /// Whether reading again, from `models`, reads the same.
     fn holds(&self, models: &Models) -> bool {
         match self {
@@ -196,8 +212,20 @@ impl Read {
                 }
                 _ => false,
             },
+            Self::Application { key, item } => models
+                .host
+                .applied(key)
+                .is_some_and(|(applied, _)| application_digest(applied) == *item),
         }
     }
+}
+
+/// The digest of an application's item's contract (`item::Fingerprint`).
+fn application_digest(item: &host::item::Definition) -> [u8; 32] {
+    let mut written = Written(Sha256::new());
+    // A fingerprint's `Debug` can't fail to write.
+    let _ = write!(written, "{:?}", item.fingerprint());
+    written.0.finalize().into()
 }
 
 impl Parser<'_> {
@@ -366,8 +394,10 @@ pub(crate) struct Lowerings {
     /// How many sources' bodies this compiler's reveals read rather than
     /// reusing what an earlier reveal read.
     revealed: usize,
-    /// What each source's check of the program found (`Checks`).
-    checks: BTreeMap<source::Id, Checked>,
+    /// What each source's check of the program found (`Checks`), by the
+    /// source's identity: a round that opens more modules moves the
+    /// others' places in the program, not their identities.
+    checks: BTreeMap<Box<str>, Checked>,
     /// How many sources this compiler's checks lowered rather than
     /// reusing what an earlier check found.
     checked: usize,
@@ -1030,11 +1060,8 @@ pub(super) struct Checks<'e> {
     lowerings: &'e mut Lowerings,
     /// What each source's check reads of the program.
     interface: Interface,
-    /// What every source's check reads besides: the applications the
-    /// registry admits, which answer calls nothing else does (D650).
-    applied: [u8; 32],
-    earlier: BTreeMap<source::Id, Checked>,
-    kept: BTreeMap<source::Id, Checked>,
+    earlier: BTreeMap<Box<str>, Checked>,
+    kept: BTreeMap<Box<str>, Checked>,
 }
 
 impl<'e> Checks<'e> {
@@ -1047,17 +1074,11 @@ impl<'e> Checks<'e> {
         models: &Models,
     ) -> Option<Self> {
         let interface = interface(engine, lowerings, program, models)?;
-        let mut applied = Written(Sha256::new());
-        applied.0.update(b"rawr.check.applied/v1");
-        for (key, item) in models.host.applications() {
-            write!(applied, "{key:?}|{item:?}|").ok()?;
-        }
         let earlier = std::mem::take(&mut lowerings.checks);
         Some(Self {
             engine,
             lowerings,
             interface,
-            applied: applied.0.finalize().into(),
             earlier,
             kept: BTreeMap::new(),
         })
@@ -1074,10 +1095,9 @@ impl<'e> Checks<'e> {
         bodies: impl Iterator<Item = (Option<&'b crate::item::Key>, &'b Body<'b>)>,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.check.source/v2");
+        written.0.update(b"rawr.check.source/v3");
         written.0.update(self.interface.of(source));
-        written.0.update(self.applied);
-        written.0.update(source.index().to_le_bytes());
+        framed(&mut written.0, program.source.identity_at(source));
         framed(&mut written.0, program.source.text_at(source));
         for (key, body) in bodies {
             // A key's `Debug` can't fail to write.
@@ -1087,33 +1107,33 @@ impl<'e> Checks<'e> {
         written.0.finalize().into()
     }
 
-    /// What the earlier check found of `source` under `key`, when each of
-    /// its reads outside the program reads the same.
+    /// What the earlier check found of the source `identity` under `key`,
+    /// when each of its reads outside the program reads the same.
     pub(super) fn reuse(
         &mut self,
-        source: source::Id,
+        identity: &str,
         key: [u8; 32],
         models: &Models,
     ) -> Option<&Checked> {
         let earlier = self
             .earlier
-            .remove(&source)
+            .remove(identity)
             .filter(|earlier| earlier.key == key && earlier.outside.holds(models))?;
         earlier.outside.name(&mut self.lowerings.named);
-        Some(self.kept.entry(source).or_insert(earlier))
+        Some(self.kept.entry(identity.into()).or_insert(earlier))
     }
 
-    /// Keep what the check of `source` found under `key`.
+    /// Keep what the check of the source `identity` found under `key`.
     pub(super) fn keep(
         &mut self,
-        source: source::Id,
+        identity: &str,
         key: [u8; 32],
         uses: Vec<ImportedUse>,
         dependencies: BTreeSet<host::facade::Dependency>,
         outside: Outside,
     ) {
         self.kept.insert(
-            source,
+            identity.into(),
             Checked {
                 key,
                 uses: uses.into_boxed_slice(),
@@ -1582,8 +1602,9 @@ mod tests {
         // reuses what it found and lowers nothing.
         let mut checks = super::Checks::open(&engine, &mut lowerings, &program, &models).unwrap();
         let key = checks.key(source, &program, std::iter::empty());
+        let identity = program.source.identity_at(source);
         checks.earlier.insert(
-            source,
+            identity.into(),
             super::Checked {
                 key,
                 uses: Box::default(),
@@ -1591,7 +1612,7 @@ mod tests {
                 outside: Outside::new(Vec::new(), vec![super::Read::expansion(read.clone(), text)]),
             },
         );
-        assert!(checks.reuse(source, key, &models).is_some());
+        assert!(checks.reuse(identity, key, &models).is_some());
         drop(checks);
         rawr_import::expand::kept::prune(&project, lowerings.named()).unwrap();
         assert!(read.is_file(), "the reused lowering's source stays");

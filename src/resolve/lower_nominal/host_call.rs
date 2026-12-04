@@ -1913,6 +1913,9 @@ impl<'a> Parser<'a> {
             });
         };
         let (item, owner) = (item.clone(), owner.clone());
+        // A kept check of this source holds while the registry answers the
+        // call with the same application.
+        self.read(super::kept::Read::application(call.key(), &item));
         self.finish_host_method(
             receiver,
             definition,

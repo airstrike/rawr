@@ -1320,15 +1320,6 @@ impl Registry {
         }
     }
 
-    /// Each proof-backed application it admits and the key of the source
-    /// call it answers, by that key.
-    #[cfg(feature = "rust-import")]
-    pub(crate) fn applications(&self) -> impl Iterator<Item = (&[u8; 32], &item::Definition)> {
-        self.applied
-            .iter()
-            .map(|applied| (&applied.key, &applied.item))
-    }
-
     /// Whether the runner admitted the proof-backed application
     /// `identity`.
     #[cfg(feature = "rust-import")]
