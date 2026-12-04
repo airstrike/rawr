@@ -4095,6 +4095,100 @@ pub fn share_lender<T: 'static>(
     Ok(shared)
 }
 
+/// Read the value the first argument holds as a `T` where it is, for one
+/// of a variant's matchers: in a place, as an element of a native slice
+/// (#1291), lent to the script function that matches it by native code
+/// (D558.3), or in the arena. Every variant's matcher reads through this
+/// one body, so each is its pattern alone (D1157.5).
+#[allow(dead_code)]
+pub fn read_matched<T: 'static>(
+    arguments: &mut Arguments<'_, '_, '_>,
+    read: &mut dyn FnMut(&T),
+) -> Result<(), Error> {
+    let place = arguments.values.first().and_then(|value| __rawr_internal::place::get(value));
+    match (place, lent_value(arguments, 0)) {
+        (Some(place), _) => lend(arguments.arena, || {
+            __rawr_internal::place::reach_as::<T, _>(&place, false, |input| {
+                read(input.read());
+                Ok(())
+            })
+        })
+        .map_err(|error| Error::Value(error.to_string())),
+        (None, Some(lent)) => {
+            let failed = |error| Error::Lent(lent.name(), error);
+            let access: fn(u64, &mut dyn FnMut(&T)) -> Result<(), u8> =
+                lent.accessor(false).map_err(failed)?;
+            let mut reached = false;
+            access(lent.nonce().bits(), &mut |input| {
+                read(input);
+                reached = true;
+            })
+            .map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))?;
+            if reached {
+                Ok(())
+            } else {
+                Err(failed(__rawr_internal::scope::Error::Busy))
+            }
+        }
+        (None, None) => {
+            let handle = native_handle(arguments, 0, false)?;
+            arguments.arena.shared::<T, _>(handle, |input| read(input))
+        }
+    }
+}
+
+/// Set a field of the value the first argument holds to `value`, in place,
+/// by `store`: a value native code lent the script function `&mut` is
+/// reached through its accessor (D558.3), and any other is in the arena,
+/// changed where it lives, as a `&mut self` method changes it. Every
+/// field's store sets it through this one body (D1157.5).
+#[allow(dead_code)]
+pub fn store_field<T: 'static, V>(
+    arguments: &mut Arguments<'_, '_, '_>,
+    value: V,
+    store: fn(&mut T, V),
+) -> Result<Dynamic, Error> {
+    let mut value = Some(value);
+    match lent_value(arguments, 0) {
+        Some(lent) => {
+            let failed = |error| Error::Lent(lent.name(), error);
+            let access: fn(u64, &mut dyn FnMut(&mut T)) -> Result<(), u8> =
+                lent.accessor(true).map_err(failed)?;
+            access(lent.nonce().bits(), &mut |receiver| {
+                if let Some(value) = value.take() {
+                    store(receiver, value);
+                }
+            })
+            .map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))?;
+            if value.is_some() {
+                return Err(failed(__rawr_internal::scope::Error::Busy));
+            }
+        }
+        None => {
+            let handle = native_handle(arguments, 0, false)?;
+            let value = value.take().ok_or(Error::TypeMismatch)?;
+            arguments.arena.mutable::<T, _>(handle, |receiver| store(receiver, value))?;
+        }
+    }
+    Ok(Dynamic::UNIT)
+}
+
+/// A variant's test: `Some(())` when the value the first argument holds is
+/// the variant `test` matches, else `None`.
+#[allow(dead_code)]
+pub fn variant_test<T: 'static>(
+    arguments: &mut Arguments<'_, '_, '_>,
+    test: fn(&T) -> bool,
+) -> Result<Dynamic, Error> {
+    let mut found = false;
+    read_matched::<T>(arguments, &mut |input| found = test(input))?;
+    Ok(if found {
+        __rawr_internal::option::some(Dynamic::from(()))
+    } else {
+        __rawr_internal::option::none()
+    })
+}
+
 /// Reach the receiver `lender` names, shared, for one operation on the
 /// slice it lends. A value in a slot is leased for the operation, so the
 /// arena is free while native code reads the slice, and the value goes
@@ -11564,9 +11658,17 @@ fn render_matcher(
         _ => format!("({})", copies.join(", ")),
     };
     let cloned = format!("(|| -> Result<_, Error> {{ Ok({tuple}) }})()");
+    // A test of a value the runtime reaches where it is reads it through the
+    // runtime's one body (`variant_test`).
+    if matcher == Matcher::Test
+        && container_family(&path, &ty).is_none()
+        && !carries_lifetimes(&path)
+    {
+        return render_variant_test(&matcher.name(plan), &ty, &pattern, output);
+    }
     writeln!(
         output,
-        "fn {}(arguments: &mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error> {{",
+        "#[allow(unreachable_patterns)]\nfn {}(arguments: &mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error> {{",
         matcher.name(plan)
     )
     .map_err(request::unwritable)?;
@@ -11634,29 +11736,8 @@ fn render_matcher(
     } else {
         writeln!(
             output,
-            "    let place = arguments.values.first().and_then(|value| __rawr_internal::place::get(value));
-    #[allow(unreachable_patterns)]
-    let output = match (place, lent_value(arguments, 0)) {{
-        (Some(place), _) => {{
-            lend(arguments.arena, || __rawr_internal::place::reach_as::<{ty}, _>(&place, false, |input| Ok(match input.read() {{ {pattern} => Some({cloned}), _ => None }})))
-                .map_err(|error| Error::Value(error.to_string()))?
-        }}
-        (None, Some(lent)) => {{
-            let access: fn(u64, &mut dyn FnMut(&{ty})) -> Result<(), u8> = lent
-                .accessor(false)
-                .map_err(|error| Error::Lent(lent.name(), error))?;
-            let mut output = None;
-            access(lent.nonce().bits(), &mut |input| {{
-                output = Some(match input {{ {pattern} => Some({cloned}), _ => None }});
-            }})
-            .map_err(|code| Error::Lent(lent.name(), __rawr_internal::scope::Error::from_code(code)))?;
-            output.ok_or(Error::Lent(lent.name(), __rawr_internal::scope::Error::Busy))?
-        }}
-        (None, None) => {{
-            let handle = native_handle(arguments, 0, false)?;
-            arguments.arena.shared::<{ty}, _>(handle, |input| match input {{ {pattern} => Some({cloned}), _ => None }})?
-        }}
-    }};
+            "    let mut output = None;
+    read_matched::<{ty}>(arguments, &mut |input| output = match input {{ {pattern} => Some({cloned}), _ => None }})?;
     let Some(fields) = output else {{ return {missed}; }};
     let fields = fields?;"
         )
@@ -11684,6 +11765,25 @@ fn render_matcher(
     output
         .write_all(b"    Ok(__rawr_internal::option::some(Dynamic::from_array(values)))\n}\n\n")
         .map_err(request::unwritable)
+}
+
+/// The test `name` of the variant `pattern` matches, of a value of the type
+/// `ty` the runtime reaches where it is: one call of its one body.
+fn render_variant_test(
+    name: &str,
+    ty: &str,
+    pattern: &str,
+    output: &mut Vec<u8>,
+) -> Result<(), request::Error> {
+    writeln!(
+        output,
+        "#[allow(unreachable_patterns)]
+fn {name}(arguments: &mut Arguments<'_, '_, '_>) -> Result<Dynamic, Error> {{
+    variant_test::<{ty}>(arguments, |input| matches!(input, {pattern}))
+}}
+"
+    )
+    .map_err(request::unwritable)
 }
 
 /// The matcher `matcher` of a variant whose value can't give its fields up
@@ -12530,9 +12630,7 @@ fn render_field_lender(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request:
 }
 
 /// The field set to the second argument in the value the first argument
-/// holds, in place: a value native code lent the script function `&mut`
-/// is reached through its accessor (D558.3); any other is in the arena,
-/// changed where it lives, as a `&mut self` method changes it.
+/// holds, in place, through the runtime's one body (`store_field`).
 fn render_store(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request::Error> {
     let Operation::StructField { field, .. } = plan.operation() else {
         return Ok(());
@@ -12551,29 +12649,7 @@ fn render_store(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request::Error>
     render_take(0, 1, field.ty(), output)?;
     writeln!(
         output,
-        "    let mut value = Some(argument_0);
-    match lent_value(arguments, 0) {{
-        Some(lent) => {{
-            let access: fn(u64, &mut dyn FnMut(&mut {path})) -> Result<(), u8> = lent
-                .accessor(true)
-                .map_err(|error| Error::Lent(lent.name(), error))?;
-            access(lent.nonce().bits(), &mut |receiver| {{
-                if let Some(value) = value.take() {{
-                    receiver.{name} = value;
-                }}
-            }})
-            .map_err(|code| Error::Lent(lent.name(), __rawr_internal::scope::Error::from_code(code)))?;
-            if value.is_some() {{
-                return Err(Error::Lent(lent.name(), __rawr_internal::scope::Error::Busy));
-            }}
-        }}
-        None => {{
-            let handle = native_handle(arguments, 0, false)?;
-            let value = value.take().ok_or(Error::TypeMismatch)?;
-            arguments.arena.mutable::<{path}, _>(handle, |receiver| receiver.{name} = value)?;
-        }}
-    }}
-    Ok(Dynamic::UNIT)
+        "    store_field::<{path}, _>(arguments, argument_0, |receiver, value| receiver.{name} = value)
 }}
 "
     )
@@ -31713,6 +31789,41 @@ fn raw_path(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A variant's test is one call of the runtime's one body, which reads
+    /// the value where the copying matcher reads it, in a place, lent or in
+    /// the arena, and gives `Some(())` or `None` as the test it replaces
+    /// gave (D1157.5).
+    #[test]
+    fn a_variants_test_is_one_call_of_the_runtimes_body() {
+        let mut output = Vec::new();
+        super::render_variant_test(
+            "adapter_ab_test",
+            "echo::Event",
+            "echo::Event::Connected { .. }",
+            &mut output,
+        )
+        .expect("the test renders");
+        let output = String::from_utf8(output).expect("Rust is UTF-8");
+        assert!(output.contains(
+            "variant_test::<echo::Event>(arguments, |input| matches!(input, echo::Event::Connected { .. }))"
+        ));
+        assert_eq!(output.lines().count(), 5, "{output}");
+        let runtime = std::str::from_utf8(super::RUNTIME_SOURCE).expect("Rust is UTF-8");
+        let body = runtime
+            .split_once("pub fn read_matched<T: 'static>(")
+            .expect("the runtime reads a matched value")
+            .1;
+        for branch in [
+            "__rawr_internal::place::reach_as::<T, _>(&place, false",
+            "lent.accessor(false)",
+            "__rawr_internal::scope::Error::Busy",
+            "arguments.arena.shared::<T, _>(handle",
+        ] {
+            assert!(body.contains(branch), "{branch}");
+        }
+        assert!(runtime.contains("__rawr_internal::option::some(Dynamic::from(()))"));
+    }
+
     /// A table names each digest by its index in its file's blob, which
     /// holds each digest once, so reading the blob back at a row's indices
     /// gives the row's digests (#2698).
