@@ -1079,6 +1079,13 @@ impl Settlement {
                 entries.push(entry);
                 continue;
             };
+            // A round that read a table this start's probe extracted, from
+            // where it was staged, gives way to the extraction, which alone
+            // publishes it (D1153.1).
+            if matches!(kept, Settled::Read { .. }) && matches!(entry, Settled::Extracted { .. }) {
+                *kept = entry;
+                continue;
+            }
             if let (
                 Settled::Extracted {
                     publish: kept,
@@ -1860,6 +1867,59 @@ mod tests {
         .to_string();
         assert!(refused.contains("`demo`"), "{refused}");
         assert!(read_entry(&bindings, "demo").is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A start whose narrowed probe extracted a table reads it from where
+    /// it was staged too; the read, settled first, gives way to the
+    /// extraction, which publishes the table (D1153.1).
+    #[test]
+    fn a_staged_read_of_a_table_its_start_extracted_lets_the_table_publish() {
+        if !home::alone(
+            "bindings::tests::a_staged_read_of_a_table_its_start_extracted_lets_the_table_publish",
+        ) {
+            return;
+        }
+        let root = scratch("read-then-extracted");
+        let bindings = root.join("bindings");
+        let package = "registry+https://index#demo@1.0.0".to_owned();
+        let table = root.join("table");
+        fs::write(&table, b"units").unwrap();
+        let rawr = runner(
+            &root.join("project"),
+            &BTreeMap::from([(package.clone(), vec![script("first")])]),
+        );
+        let scripts = BTreeMap::from([(package.clone(), vec![script("first")])]);
+        let read = Settled::Read {
+            directory: super::staged(&rawr),
+            key: "demo".to_owned(),
+            crate_name: "demo".to_owned(),
+            scripts: scripts.clone(),
+            inputs: crate::input::bindings::Inputs::fixture(),
+        };
+        let extracted = Settled::Extracted {
+            key: "demo".to_owned(),
+            packages: vec![package.clone()],
+            inputs_packages: vec![package.clone()],
+            nightly: Some(scripts),
+            publish: Box::new(Publish {
+                bindings: bindings.clone(),
+                table,
+                meta: meta(BTreeMap::new()),
+            }),
+            unshared: None,
+        };
+        Settlement {
+            entries: vec![read, extracted],
+            local_closures: Box::default(),
+            flags: Default::default(),
+            bindings: Some(bindings.clone()),
+            rawr: Some(rawr),
+            nightly: None,
+        }
+        .settle()
+        .unwrap();
+        assert_eq!(read_entry(&bindings, "demo").unwrap().table, b"units");
         fs::remove_dir_all(root).unwrap();
     }
 
