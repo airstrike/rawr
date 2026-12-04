@@ -2427,6 +2427,22 @@ mod seed {
                     break;
                 }
             }
+            // The type's own arguments, as `<Point<f32> as Default>::default`
+            // writes them: its member is the generic type's.
+            if !ty.is_empty() && text[at..].starts_with('<') {
+                let mut inner = 0_usize;
+                while at < bytes.len() {
+                    match bytes[at] {
+                        b'<' => inner += 1,
+                        b'>' if bytes[at - 1] != b'-' => inner -= 1,
+                        _ => {}
+                    }
+                    at += 1;
+                    if inner == 0 {
+                        break;
+                    }
+                }
+            }
             if ty.is_empty() || !text[at..].starts_with(" as ") {
                 continue;
             }
@@ -2741,6 +2757,22 @@ mod seed {
                 joined.iter().any(|path| path == "iced::core::Color::deref"),
                 "{joined:?}"
             );
+        }
+
+        /// A qualified call on a generic type at its arguments names the
+        /// type's member too, as a prepared derive's `<Point<f32> as
+        /// Default>::default()` does: the classification holds the member
+        /// from the start, where the check missed it and demanded it a
+        /// round later.
+        #[test]
+        fn seed_names_a_qualified_calls_member_of_a_generic_type_at_its_arguments() {
+            let text = "fn bind() -> shapes::Point<f32> \
+                { <shapes::Point<f32> as Default>::default() }\n\
+                fn pair() -> Pair<Vec<u8>, u8> { <Pair<Vec<u8>, u8> as Default>::default() }\n";
+            let joined = joined(text);
+            for member in ["shapes::Point::default", "Pair::default"] {
+                assert!(joined.iter().any(|path| path == member), "{joined:?}");
+            }
         }
 
         /// iced's gallery: `match ::image::load_from_memory(..)`, a global
