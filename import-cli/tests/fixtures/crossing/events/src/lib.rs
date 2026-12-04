@@ -1966,6 +1966,15 @@ pub mod widgets {
         widget.labels(&mut labels);
         println!("last view {}", labels.join(" "));
     }
+
+    /// The container's styles, in a module of the container function's
+    /// name, as iced's `container::rounded_box` beside `container(..)`.
+    pub mod container {
+        /// A shade for the theme, as iced's `rounded_box`.
+        pub fn rounded_box(_theme: &crate::Theme) -> u16 {
+            9
+        }
+    }
 }
 
 // ---- iced's canvas: aliases of types only the aliases name ----

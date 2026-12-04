@@ -4336,6 +4336,46 @@ fn a_save_that_adds_a_container_through_a_reexporting_module_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's edit1 to the letter: the save styles its container by
+/// `container::rounded_box`, a crate function in the module of the
+/// container function's name, as iced's. The container's theme is fixed
+/// only by that later method call, and its content's by the column's
+/// element type and the view's `impl Widget<Message>`, as rustc infers
+/// them from the rest of the body (#2698).
+#[test]
+fn a_save_that_styles_a_container_by_a_crate_function_takes_effect() {
+    let text = CROSSING.read("variants/via_boxed.rs");
+    let shown = "text(\"tinted\"),";
+    assert!(text.contains(shown), "{text}");
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let saved = text.replace(
+        shown,
+        &format!(
+            "{shown}\n            container(text(\"framed\"))\n                .padding(20)\n                \
+             .style(container::rounded_box),"
+        ),
+    );
+    fs::write(&main, saved).unwrap();
+    run.until_unless(
+        |line| line.contains(" view ") && line.contains("container 20 shade 9"),
+        |line| line.contains("keeps running") || line.starts_with("2000 view "),
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+}
+
 /// M1's edit2 in the fixture: a save that changes the text `view` shows,
 /// where a crate entry point run from source hands `update` and `view` to
 /// a native builder whose loop calls them, as iced's `run` hands them to

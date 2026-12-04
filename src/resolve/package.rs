@@ -2621,19 +2621,33 @@ impl<'a> Resolver<'a> {
                 let path = self
                     .crate_source_start(context, &path)
                     .map_or(path, Vec::into_boxed_slice);
+                let module_only = parsed.binds_module_only(&name);
                 // A crate item the program names through another module's
                 // re-export, whose declaring module runs from source, is
                 // that module's item: one item, whichever path names it
-                // (D1152.5).
-                let path = self
+                // (D1152.5). The route is the item's namespace alone: a
+                // module the path also names stays bound by the path, and
+                // the routed function binds beside it, as
+                // `iced::widget::container` is iced_widget's module
+                // `container` and `helpers`'s function `container`.
+                let routed = self
                     .tables
                     .crate_source_route(context.package, &path)
-                    .filter(|routed| {
-                        self.resolve_path(context, routed, name.span, &mut BTreeSet::new())
-                            .is_ok()
-                    })
-                    .map_or(path, Vec::into_boxed_slice);
-                let module_only = parsed.binds_module_only(&name);
+                    .and_then(|routed| {
+                        let target = self
+                            .resolve_path(context, &routed, name.span, &mut BTreeSet::new())
+                            .ok()?;
+                        Some((routed, target))
+                    });
+                let (path, routed_beside) = match routed {
+                    Some((routed, Target::Item(key)))
+                        if !module_only && self.names_module(context, &path) =>
+                    {
+                        (path, Some((key, routed.join("::").into())))
+                    }
+                    Some((routed, _)) => (routed.into_boxed_slice(), None),
+                    None => (path, None),
+                };
                 // `use ::image::ColorType;` names the crate `image`, never a
                 // module of this crate or one another `use` brought in.
                 if parsed.global() {
@@ -2819,6 +2833,9 @@ impl<'a> Resolver<'a> {
                 // the same parent, holds: `iced::widget::container` is the
                 // module `container` and `helpers`'s generic `container`.
                 let beside = match &target {
+                    Target::Module | Target::HostModuleItem { .. } if routed_beside.is_some() => {
+                        routed_beside
+                    }
                     Target::Module if !module_only => self
                         .crate_source_beside(context, &path)
                         .or_else(|| self.function_beside(context, &path)),
@@ -2826,7 +2843,9 @@ impl<'a> Resolver<'a> {
                 };
                 let import = match target {
                     _ if let Some(variant) = variant.clone() => variant,
-                    Target::Module if beside.is_some() => item::Import::Module,
+                    Target::Module | Target::HostModuleItem { .. } if beside.is_some() => {
+                        item::Import::Module
+                    }
                     // A crate module the program module stands for, which
                     // shares its name with a native item, as
                     // `iced::widget::container` is a module and a function:
