@@ -78,6 +78,16 @@ impl Kept {
         self.crate_indexes
     }
 
+    /// Keep each source's check in `directory` too, rawr's home, where a
+    /// check in any process finds what an earlier one kept under the same
+    /// key: a crate module's check at one configuration is made once
+    /// (#2698).
+    #[doc(hidden)]
+    pub fn keep_checks_in(&mut self, directory: std::path::PathBuf) {
+        self.lowerings
+            .store_checks(crate::resolve::lower_nominal::Disk::new(directory));
+    }
+
     /// What its checks keep of each source's check, which the next check
     /// reuses.
     pub(super) fn lowerings(&mut self) -> &mut crate::resolve::lower_nominal::Lowerings {

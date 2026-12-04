@@ -34,6 +34,8 @@ const INVENTORIES: &str = "inventories";
 const CLASSIFIED: &str = "classified";
 /// Each package's crate index (`crate_indexes`).
 const CRATE_INDEXES: &str = "crate-index";
+/// What rawr's check found of each source (`checks`).
+const CHECKS: &str = "checks";
 const LOCK: &str = ".lock";
 /// The file digests rawr's home kept before they moved to each project's
 /// target directory; nothing reads it.
@@ -124,6 +126,17 @@ pub fn crate_indexes(home: &Path) -> PathBuf {
 pub fn crate_indexes_here() -> Option<PathBuf> {
     let cargo_home = crate::host::cargo_home().ok()?;
     Some(crate_indexes(&crate::store::home(&cargo_home)))
+}
+
+/// What rawr's check of a program found of each source, kept by the
+/// source and what its check read, under the home Cargo's home gives, as
+/// Cargo finds it: a crate module's check at one crate configuration is
+/// made once, by whichever project's start first checks it (#2698).
+/// `None` when Cargo finds no home.
+#[must_use]
+pub fn checks_here() -> Option<PathBuf> {
+    let cargo_home = crate::host::cargo_home().ok()?;
+    Some(current(&crate::store::home(&cargo_home), Base::Home).join(CHECKS))
 }
 
 /// The shared crates' classification records of this rawr's protocol

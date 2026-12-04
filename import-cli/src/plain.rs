@@ -1168,8 +1168,12 @@ fn prepare_round(
                         &mut own_copies,
                     ),
                 };
-                // The crates' indexes are kept in rawr's home (D1120.4).
+                // The crates' indexes are kept in rawr's home (D1120.4),
+                // and so is what each source's check found (#2698).
                 checked.find_crate_indexes(rawr_import::bindings::format::crate_indexes_here);
+                if let Some(checks) = rawr_import::bindings::format::checks_here() {
+                    checked.keep_checks_in(checks);
+                }
                 // A crate generic use the session's runner doesn't hold
                 // runs from source rather than building another (D1120.2).
                 checked.hold_runner(running.clone());

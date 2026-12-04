@@ -60,6 +60,8 @@ pub(super) enum Kind {
     /// The digests of the instances the last compile's reveal read, one
     /// for the runner.
     Instances,
+    /// What a check found of a source (`kept::Checked`).
+    Check,
 }
 
 /// One source's file of one kind, at the key it is made at.
@@ -171,6 +173,7 @@ impl Disk {
             Kind::Walks => ".walks",
             Kind::Digests => ".digests",
             Kind::Instances => ".instances",
+            Kind::Check => ".check",
         });
         self.directory.join(name)
     }

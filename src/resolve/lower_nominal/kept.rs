@@ -398,6 +398,10 @@ pub(crate) struct Lowerings {
     /// source's identity: a round that opens more modules moves the
     /// others' places in the program, not their identities.
     checks: BTreeMap<Box<str>, Checked>,
+    /// Where each source's check is kept beyond the process, in rawr's
+    /// home: a crate module's check at one configuration is made once for
+    /// every start of every project (#2698).
+    checks_disk: Option<Disk>,
     /// How many sources this compiler's checks lowered rather than
     /// reusing what an earlier check found.
     checked: usize,
@@ -423,6 +427,7 @@ impl Lowerings {
             bodies_lowered: 0,
             revealed: 0,
             checks: BTreeMap::new(),
+            checks_disk: None,
             checked: 0,
             disk: None,
             resolutions: Resolutions::new(),
@@ -434,6 +439,12 @@ impl Lowerings {
     /// compiler's first compile finds what an earlier runner kept.
     pub(crate) fn store(&mut self, disk: Disk) {
         self.disk = Some(disk);
+    }
+
+    /// Keep each source's check in `disk` as well, where a check finds
+    /// what an earlier one in any process kept under the same key.
+    pub(crate) fn store_checks(&mut self, disk: Disk) {
+        self.checks_disk.get_or_insert(disk);
     }
 
     /// How many sources this compiler's compiles lowered so far.
@@ -1043,6 +1054,7 @@ impl Drop for Session<'_> {
 /// What one source's check found (`imported`): the crates' items its
 /// bodies use, the facades they depend on, and what the check did outside
 /// the program, under the key it was checked at.
+#[derive(serde::Deserialize, serde::Serialize)]
 pub(super) struct Checked {
     key: [u8; 32],
     pub(super) uses: Box<[ImportedUse]>,
@@ -1118,6 +1130,18 @@ impl<'e> Checks<'e> {
         let earlier = self
             .earlier
             .remove(identity)
+            .filter(|earlier| earlier.key == key)
+            .or_else(|| {
+                let entry = disk::Entry {
+                    identity,
+                    kind: disk::Kind::Check,
+                    key: &key,
+                };
+                self.lowerings
+                    .checks_disk
+                    .as_mut()?
+                    .read::<Checked>(self.engine, entry)
+            })
             .filter(|earlier| earlier.key == key && earlier.outside.holds(models))?;
         earlier.outside.name(&mut self.lowerings.named);
         Some(self.kept.entry(identity.into()).or_insert(earlier))
@@ -1132,15 +1156,21 @@ impl<'e> Checks<'e> {
         dependencies: BTreeSet<host::facade::Dependency>,
         outside: Outside,
     ) {
-        self.kept.insert(
-            identity.into(),
-            Checked {
-                key,
-                uses: uses.into_boxed_slice(),
-                dependencies,
-                outside,
-            },
-        );
+        let checked = Checked {
+            key,
+            uses: uses.into_boxed_slice(),
+            dependencies,
+            outside,
+        };
+        if let Some(disk) = self.lowerings.checks_disk.as_mut() {
+            let entry = disk::Entry {
+                identity,
+                kind: disk::Kind::Check,
+                key: &key,
+            };
+            disk.write(self.engine, entry, &checked);
+        }
+        self.kept.insert(identity.into(), checked);
     }
 
     /// The check succeeded: what the earlier one kept and this one didn't
@@ -1618,5 +1648,39 @@ mod tests {
         assert!(read.is_file(), "the reused lowering's source stays");
         assert!(!unread.exists());
         let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// A check keeps what it found of a source in rawr's home, where
+    /// another compiler's check, in another process, reuses it (#2698).
+    #[test]
+    fn a_check_reuses_what_another_compilers_check_kept_in_rawrs_home() {
+        let home = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/target/tests"))
+            .join(format!("rawr-kept-checks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let engine = crate::Engine::new();
+        let program =
+            crate::resolve::resolve(engine.parse_unit("").unwrap(), &engine.host_registry).unwrap();
+        let runtime =
+            crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
+        let models = super::Models::new(&program, runtime, engine.host_registry.share(), &engine);
+        let source = program.source.entry();
+        let identity = program.source.identity_at(source);
+        let mut first = super::Lowerings::new();
+        first.store_checks(super::Disk::new(home.clone()));
+        let mut checks = super::Checks::open(&engine, &mut first, &program, &models).unwrap();
+        let key = checks.key(source, &program, std::iter::empty());
+        checks.keep(
+            identity,
+            key,
+            Vec::new(),
+            BTreeSet::new(),
+            Outside::new(Vec::new(), Vec::new()),
+        );
+        drop(checks);
+        let mut second = super::Lowerings::new();
+        second.store_checks(super::Disk::new(home.clone()));
+        let mut checks = super::Checks::open(&engine, &mut second, &program, &models).unwrap();
+        assert!(checks.reuse(identity, key, &models).is_some());
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
