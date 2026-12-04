@@ -2492,13 +2492,18 @@ impl<'a> Builder<'a> {
             )?;
         }
         if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
-            let (written, structural) = super::crate_source::bound::written();
+            let written = super::crate_source::bound::written().since(&bindings_before);
             eprintln!(
-                "rawr: {} opened modules wrote {} binding functions, {} of them structural rows \
-                 (D1157.2)",
+                "rawr: {} opened modules wrote {} binding functions: {} concrete items named by \
+                 path alone, {} trait impl members, {} calls at written types, {} opaque plan \
+                 calls and {} structural rows (D1157.2)",
                 places.len(),
-                written - bindings_before.0,
-                structural - bindings_before.1,
+                written.all,
+                written.concrete(),
+                written.trait_members,
+                written.instances,
+                written.opaque_calls,
+                written.structural,
             );
         }
         // One line per crate and rule, in verbose mode, once a process: a

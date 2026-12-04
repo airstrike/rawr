@@ -49,14 +49,55 @@ pub(super) const BINDING: &str = "__rawr_bind_";
 /// check lowers, and how many of them bind a structural row (D1157.2).
 static WRITTEN: AtomicUsize = AtomicUsize::new(0);
 static STRUCTURAL: AtomicUsize = AtomicUsize::new(0);
+static TRAIT_MEMBERS: AtomicUsize = AtomicUsize::new(0);
+static INSTANCES: AtomicUsize = AtomicUsize::new(0);
+static OPAQUE_CALLS: AtomicUsize = AtomicUsize::new(0);
 
-/// How many binding functions this process wrote, and how many of them
-/// bind a structural row (D1157.2).
-pub(crate) fn written() -> (usize, usize) {
-    (
-        WRITTEN.load(Ordering::Relaxed),
-        STRUCTURAL.load(Ordering::Relaxed),
-    )
+/// How many binding functions this process wrote, by what each binds.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Written {
+    pub(crate) all: usize,
+    /// Structural rows (D1157.2).
+    pub(crate) structural: usize,
+    /// Trait impls' members, derives' among them, called as
+    /// `<Type as Trait>::member`.
+    pub(crate) trait_members: usize,
+    /// Calls at types the binding writes, as a generic impl's at an
+    /// instance the configuration fixes (D1130.2) or a member's at a
+    /// recorded set (D1131.2).
+    pub(crate) instances: usize,
+    /// Calls an opaque type's plan makes (D1131.3).
+    pub(crate) opaque_calls: usize,
+}
+
+impl Written {
+    /// The bindings of none of the other kinds: concrete items that take no
+    /// types, each named by its path alone.
+    pub(crate) fn concrete(&self) -> usize {
+        self.all - self.structural - self.trait_members - self.instances - self.opaque_calls
+    }
+
+    /// What was written since `before`.
+    pub(crate) fn since(&self, before: &Self) -> Self {
+        Self {
+            all: self.all - before.all,
+            structural: self.structural - before.structural,
+            trait_members: self.trait_members - before.trait_members,
+            instances: self.instances - before.instances,
+            opaque_calls: self.opaque_calls - before.opaque_calls,
+        }
+    }
+}
+
+/// How many binding functions this process wrote, by kind.
+pub(crate) fn written() -> Written {
+    Written {
+        all: WRITTEN.load(Ordering::Relaxed),
+        structural: STRUCTURAL.load(Ordering::Relaxed),
+        trait_members: TRAIT_MEMBERS.load(Ordering::Relaxed),
+        instances: INSTANCES.load(Ordering::Relaxed),
+        opaque_calls: OPAQUE_CALLS.load(Ordering::Relaxed),
+    }
 }
 
 /// The comment that opens each binding function after its attribute, then
@@ -1267,6 +1308,7 @@ impl Bound<'_> {
             else {
                 continue;
             };
+            TRAIT_MEMBERS.fetch_add(1, Ordering::Relaxed);
             let binding = self.next_name();
             let signature = signature.replace("{}", &derived.name);
             let call = call.replace("{}", &derived.name);
@@ -1396,6 +1438,7 @@ impl Bound<'_> {
         if raw_pointer(&binding.parameters.join(", ")) {
             return;
         }
+        OPAQUE_CALLS.fetch_add(1, Ordering::Relaxed);
         let name = self.next_name();
         let opening = self.opening();
         let _ = writeln!(
@@ -1424,6 +1467,11 @@ impl Bound<'_> {
         // the check refused it, and the program prepared again (D1156.4).
         if refuses_output(binding) {
             return;
+        }
+        if binding.path.starts_with('<') {
+            TRAIT_MEMBERS.fetch_add(1, Ordering::Relaxed);
+        } else if binding.path.contains('<') {
+            INSTANCES.fetch_add(1, Ordering::Relaxed);
         }
         let name = self.next_name();
         let output = if binding.output.is_empty() {
