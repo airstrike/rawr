@@ -169,6 +169,22 @@ pub(crate) fn difference(recorded: &[Script], project: Option<&[Script]>) -> Opt
     })
 }
 
+/// Whether a table recorded under `recorded` holds for a build whose
+/// scripts gave `current`: the same packages, and each recorded output
+/// matched as publication compares it ([`difference`]). A recorded output
+/// keeps only the generated files its compile read, so a file only the
+/// current build's run left, such as a native build's object, tells
+/// nothing.
+pub(crate) fn made_under(
+    recorded: &BTreeMap<String, Vec<Script>>,
+    current: &BTreeMap<String, Vec<Script>>,
+) -> bool {
+    recorded.len() == current.len()
+        && recorded.iter().all(|(package, outputs)| {
+            difference(outputs, current.get(package).map(Vec::as_slice)).is_none()
+        })
+}
+
 /// Normalize a complete path beneath the OUT_DIR Cargo actually observed.
 /// Other values stay literal: a Cargo-shaped path or an old relocated path
 /// is not evidence that the value belongs to this script's generated tree.
@@ -2852,5 +2868,34 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         assert!(local.join(&local_key).exists());
         assert!(!shared.join(crate::extract::engine::hex(&[4; 32])).exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A home table's scripts keep only the generated files its compile
+    /// read, so a file only this nightly's run left, as a native build's
+    /// object, still lets the driver read the table, while another `cfg`
+    /// doesn't.
+    #[test]
+    fn a_table_is_made_under_a_run_that_left_an_unread_file_too() {
+        let script = |cfgs: &[&str], files: &[(&str, &str)]| Script {
+            cfgs: cfgs.iter().map(|cfg| (*cfg).to_owned()).collect(),
+            env: Vec::new(),
+            files: files
+                .iter()
+                .map(|(name, digest)| ((*name).to_owned(), (*digest).to_owned()))
+                .collect(),
+        };
+        let package = "registry+https://github.com/rust-lang/crates.io-index#objc2@0.6.3";
+        let recorded = BTreeMap::from([(
+            package.to_owned(),
+            vec![script(&["stable"], &[("generated.rs", "a1")])],
+        )]);
+        let current = |cfgs: &[&str]| {
+            BTreeMap::from([(
+                package.to_owned(),
+                vec![script(cfgs, &[("generated.rs", "a1"), ("helper.o", "b2")])],
+            )])
+        };
+        assert!(super::made_under(&recorded, &current(&["stable"])));
+        assert!(!super::made_under(&recorded, &current(&["nightly"])));
     }
 }

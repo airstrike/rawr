@@ -1873,8 +1873,9 @@ impl Probe {
 /// came from (#672), so a table is read only under the build-script outputs
 /// it was made under: this nightly's, which `<key>.scripts` records beside
 /// a table the driver wrote. A table made under others is dropped, and a
-/// settled one is named only when its entry was made under these. Nothing
-/// is copied. Best effort: a table that is not there is extracted.
+/// settled one is named only when its entry was made under these, as
+/// publication compares them (`bindings::made_under`). Nothing is copied.
+/// Best effort: a table that is not there is extracted.
 fn seed(
     reuse: &Path,
     sharing: &mut Sharing,
@@ -1916,7 +1917,8 @@ fn seed(
         let (Some(outputs), Some(bindings)) = (outputs, sharing.directory(shared)) else {
             continue;
         };
-        if crate::bindings::meta(bindings, &shared.key).is_some_and(|meta| meta.scripts == outputs)
+        if crate::bindings::meta(bindings, &shared.key)
+            .is_some_and(|meta| crate::bindings::made_under(&meta.scripts, &outputs))
         {
             kept.insert(
                 shared.key.clone(),

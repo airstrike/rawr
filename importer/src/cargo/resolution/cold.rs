@@ -726,15 +726,16 @@ pub(in crate::cargo) fn shared_build(
     let named = native
         .run(&command, limits.process)?
         .checked(Program::Cargo)?;
-    // A unit compiled before its package's build-script output was given
-    // compiles again at the next build, with it (D609.4).
-    let entries: std::collections::BTreeSet<String> = environment
+    // A unit compiled before its package's build-script output was given,
+    // with another output, compiles again at the next build, with it
+    // (D609.4).
+    let entries: std::collections::BTreeMap<String, String> = environment
         .iter()
-        .filter_map(|(key, _)| key.to_str())
-        .filter(|key| {
+        .filter_map(|(key, value)| Some((key.to_str()?, value.to_str()?)))
+        .filter(|(key, _)| {
             crate::record::is_tracked_by_wrapper(key) && key.starts_with(crate::record::SCRIPT)
         })
-        .map(str::to_owned)
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
         .collect();
     let unnoted = super::relocate::invalidate_unnoted(&named, &entries)?;
     if unnoted > 0 && crate::progress::verbose() {

@@ -169,15 +169,17 @@ fn replayed(out_dir: &Path) -> Option<crate::record::Script> {
 }
 
 /// Remove the fingerprint of each library unit whose package a variable of
-/// `entries` gives its build script's output ([`crate::record::SCRIPT`])
-/// and whose run has no note beside it, as this build's messages name
-/// them, and say how many were removed. Such a unit was compiled before
-/// its entry was given, so Cargo keeps it fresh with the nightly run's
-/// output; the next build compiles it with the project's (D609.4). The
-/// caller holds the shared directory's lock.
+/// `entries` gives its build script's output ([`crate::record::SCRIPT`]),
+/// with that output, and whose run has no note beside it and gave another
+/// output, as this build's messages name them; say how many were removed.
+/// Such a unit was compiled before its entry was given, so Cargo keeps it
+/// fresh with the nightly run's output; the next build compiles it with
+/// the project's (D609.4). A run that gave the project's output already
+/// compiled as the entry would have it. The caller holds the shared
+/// directory's lock.
 pub(in crate::cargo) fn invalidate_unnoted(
     messages: &[u8],
-    entries: &std::collections::BTreeSet<String>,
+    entries: &std::collections::BTreeMap<String, String>,
 ) -> Result<usize> {
     let parsed = messages
         .split(|byte| *byte == b'\n')
@@ -189,16 +191,22 @@ pub(in crate::cargo) fn invalidate_unnoted(
             message.get("reason").and_then(Value::as_str) == Some("build-script-executed")
         })
         .filter(|message| {
-            package(message)
-                .and_then(crate::bindings::script_entry_of)
-                .is_some_and(|entry| entries.contains(&entry))
-        })
-        .filter(|message| {
-            message
+            let Some(out_dir) = message
                 .get("out_dir")
                 .and_then(Value::as_str)
-                .and_then(|out_dir| crate::record::replayed_beside(Path::new(out_dir)))
-                .is_some_and(|note| !note.is_file())
+                .map(Path::new)
+            else {
+                return false;
+            };
+            let Some(entry) = package(message)
+                .and_then(crate::bindings::script_entry_of)
+                .and_then(|entry| entries.get(&entry))
+                .and_then(|entry| serde_json::from_str::<crate::record::Script>(entry).ok())
+            else {
+                return false;
+            };
+            crate::record::replayed_beside(out_dir).is_some_and(|note| !note.is_file())
+                && !gave(message, &entry, out_dir)
         })
         .filter_map(package)
         .collect::<std::collections::BTreeSet<_>>();
@@ -227,6 +235,49 @@ pub(in crate::cargo) fn invalidate_unnoted(
         }
     }
     Ok(invalidated)
+}
+
+/// Whether the build-script run Cargo's `message` names gave `entry`'s
+/// `cfg`s and values, in any order, each value under `$OUT_DIR` read as
+/// the run's `out_dir`.
+fn gave(message: &Value, entry: &crate::record::Script, out_dir: &Path) -> bool {
+    let strings = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let mut cfgs = strings(message.get("cfgs"));
+    let mut env = message
+        .get("env")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|pair| {
+            let pair = strings(Some(pair));
+            (
+                pair.first().cloned().unwrap_or_default(),
+                pair.get(1).cloned().unwrap_or_default(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut wanted = entry.clone();
+    for (_, value) in &mut wanted.env {
+        if let Some(rest) = value.strip_prefix("$OUT_DIR") {
+            *value = format!("{}{rest}", out_dir.display());
+        }
+    }
+    cfgs.sort_unstable();
+    env.sort_unstable();
+    wanted.cfgs.sort_unstable();
+    wanted.env.sort_unstable();
+    cfgs == wanted.cfgs && env == wanted.env
 }
 
 /// The package id a Cargo message names.
