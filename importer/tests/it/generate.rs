@@ -11,7 +11,14 @@ fn exact_operation_forms_emit_rooted_normalized_thunks() {
         .find(|file| file.path() == "src/rawr_runner.rs")
         .expect("the generated runner has its module");
     let runner = std::str::from_utf8(runner.bytes()).expect("generated Rust is UTF-8");
-    assert!(runner.contains("static ADAPTER_MODULES: &[&[Adapter]]"));
+    // The adapter table is the tables' file, which the runner includes.
+    let tables = manifest
+        .files()
+        .find(|file| file.path() == "src/rawr_tables.rs")
+        .expect("the generated runner has its tables");
+    let tables = std::str::from_utf8(tables.bytes()).expect("generated Rust is UTF-8");
+    assert!(runner.contains("include!(\"rawr_tables.rs\");"));
+    assert!(tables.contains("static ADAPTER_MODULES: &[&[Adapter]]"));
     assert!(
         !runner.contains("fn adapter_"),
         "adapters live in their crate's modules"
@@ -26,9 +33,14 @@ fn exact_operation_forms_emit_rooted_normalized_thunks() {
     assert!(source.contains("pub static ADAPTERS: &[Adapter]"));
     assert!(source.contains("use super::*;"));
     assert!(source.contains("facade_a::Record::new("));
-    assert!(source.contains("let receiver: facade_a::Record = take_native"));
+    // A receiver by value is a copy where native code lent it, else taken.
+    assert!(source.contains(
+        "let receiver: facade_a::Record = match lent_copy!(arguments, 0, facade_a::Record) \
+         { Some(copy) => copy, None => take_native(arguments, 0) }?;"
+    ));
     assert!(source.contains("arena.shared::<facade_a::Record, _>"));
-    assert!(source.contains("arena.mutable::<facade_a::Record, _>"));
+    // A `&mut self` receiver is reached where its slot holds it.
+    assert!(source.contains("arena.held::<facade_a::Record, _>"));
     assert!(source.contains("receiver.owned("));
     assert!(source.contains("facade_a::Forms::Tuple { 0: "));
     assert!(source.contains("struct Arena"));
