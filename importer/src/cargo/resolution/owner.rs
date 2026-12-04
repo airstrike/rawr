@@ -1147,6 +1147,10 @@ impl Evaluation {
                 // that node, as the next run reads it, so the store is asked
                 // first: a carried API in its place keys the check apart
                 // from the next run's (#400).
+                // A project whose runner was never built runs the runner's
+                // build scripts now, so an extraction compiles with their
+                // outputs (D609.4, D1148.4).
+                crate::runner::ahead::start(lane, &self.cached.context);
                 let attestation = self.cached.attestation.content().digest();
                 let mut tables = self.request.tables().clone();
                 if let Some(parts) =

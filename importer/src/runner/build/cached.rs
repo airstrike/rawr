@@ -266,6 +266,61 @@ fn authority(
     Ok(bytes.into_boxed_slice())
 }
 
+/// How the project's Cargo runs for its runner: the shell's environment with
+/// the floor's flags, and the build directory of the project's generation.
+pub(super) struct Setup {
+    pub(super) environment: Vec<(OsString, OsString)>,
+    floor: Option<super::floor::Floor>,
+    pub(super) directory: Directory,
+    /// The build directory as Cargo is given it, made here.
+    pub(super) build: PathBuf,
+}
+
+impl Setup {
+    /// The setup of `context`'s runner build.
+    pub(super) fn of(
+        lane: &mut crate::cargo::Lane,
+        context: &crate::context::Context,
+    ) -> Result<Self, node::Error> {
+        let mut environment = context
+            .environment()
+            .entries()
+            .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+            .collect::<Vec<_>>();
+        let toolchain = crate::runner::runtime::project_toolchain(lane.compilers(), context)?;
+        // The runner links its resident crates from one floor (D1149).
+        let floor = toolchain
+            .as_ref()
+            .and_then(|toolchain| super::floor::Floor::new(toolchain, context.target()));
+        if let Some(floor) = &floor {
+            floor.configure(
+                context.project(),
+                context.cargo_home(),
+                context.target(),
+                &mut environment,
+            );
+        }
+        let directory = Directory::new(
+            context,
+            toolchain
+                .as_ref()
+                .map(crate::runner::runtime::Toolchain::version),
+            &environment,
+        );
+        let build = crate::deps::directory(directory.path()).map_err(|source| node::Error::Io {
+            operation: "create the runner's Cargo build directory",
+            path: directory.path().to_path_buf(),
+            source,
+        })?;
+        Ok(Self {
+            environment,
+            floor,
+            directory,
+            build,
+        })
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compile<B>(
     manifest: &super::super::Manifest<super::super::Generated, B>,
@@ -293,37 +348,13 @@ fn compile<B>(
     // of the project's generation in its env's build directory, or, in a
     // local env, the ones `cargo build` compiles in the project's own, and
     // Cargo decides which are fresh.
-    let mut environment = context
-        .environment()
-        .entries()
-        .map(|(key, value)| (OsString::from(key), OsString::from(value)))
-        .collect::<Vec<_>>();
-    let toolchain = crate::runner::runtime::project_toolchain(lane.compilers(), context)?;
-    // The runner links its resident crates from one floor (D1149).
-    let floor = toolchain
-        .as_ref()
-        .and_then(|toolchain| super::floor::Floor::new(toolchain, context.target()));
-    if let Some(floor) = &floor {
-        floor.configure(
-            context.project(),
-            context.cargo_home(),
-            context.target(),
-            &mut environment,
-        );
-    }
+    let Setup {
+        environment,
+        floor,
+        directory,
+        build,
+    } = Setup::of(lane, context)?;
     let flags = environment.clone();
-    let directory = Directory::new(
-        context,
-        toolchain
-            .as_ref()
-            .map(crate::runner::runtime::Toolchain::version),
-        &flags,
-    );
-    let build = crate::deps::directory(directory.path()).map_err(|source| node::Error::Io {
-        operation: "create the runner's Cargo build directory",
-        path: directory.path().to_path_buf(),
-        source,
-    })?;
     let build_value = toml_edit::Value::from(build.to_string_lossy().as_ref()).to_string();
     let prefix = vec![
         OsString::from("--config"),

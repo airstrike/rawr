@@ -27,7 +27,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::extract::engine::home;
 
-pub mod early;
+pub(crate) mod early;
 pub mod format;
 mod named;
 mod rerun;
@@ -1478,10 +1478,11 @@ fn kept_local(key: &str, crate_name: &str, why: &str) {
 /// ran twice, or that two sources give at one version, is left to the
 /// nightly's own run.
 ///
-/// A project whose runner hasn't been built yet takes what its `cargo
-/// check` gave, which runs at once for it ([`early`]): the extraction first
-/// waits until the check has given the scripts of `packages`, the packages
-/// whose scripts its crates' closures run, or has ended. A script the check
+/// A project whose runner hasn't been built yet takes what its runner's
+/// build scripts gave, run ahead of its build at its profile ([`early`],
+/// `runner::ahead`): the extraction first waits until they have given the
+/// scripts of `packages`, the packages whose scripts its crates' closures
+/// run, or have ended. A script the check
 /// hasn't given takes what the shared `nightly` directory's builds last
 /// took, so a first build compiles no unit again for want of an output;
 /// the settlement then compares the project's own. A project's outputs are

@@ -3931,6 +3931,9 @@ fn render(
     if !build_dependencies.is_empty() {
         document[BUILD_DEPENDENCIES] = Item::Table(build_dependencies);
     }
+    // The dependencies build at the runner's profile, so their build
+    // scripts give the nightly what they give the runner (D1148.4, D609.4).
+    crate::bridge::generate::member::resident_optimized(&mut document);
     if let Some(internal) = internal {
         internal.apply_profile(&mut document, &request.profile)?;
     }
@@ -5404,12 +5407,16 @@ mod universe_placement_tests {
             .expect("rawr override table");
         assert_eq!(
             packages.iter().map(|(name, _)| name).collect::<Vec<_>>(),
-            ["path+file:///exact/rawr#rawr@1.23.6"]
+            ["*", "path+file:///exact/rawr#rawr@1.23.6"]
         );
-        let (tuned, tuned_key) = render("[profile.dev.package.\"*\"]\nopt-level = 3\n");
+        // The dependencies build at the runner's profile, so a build script
+        // that reads its opt-level gives the nightly what it gives the
+        // runner (D1148.4, D609.4); a project's own setting stays.
+        assert_eq!(packages["*"]["opt-level"].as_integer(), Some(3));
+        let (tuned, tuned_key) = render("[profile.dev.package.\"*\"]\nopt-level = 2\n");
         assert_eq!(
             tuned["profile"]["dev"]["package"]["*"]["opt-level"].as_integer(),
-            Some(3)
+            Some(2)
         );
         assert_ne!(plain_key, tuned_key);
         assert_eq!(render("").1, plain_key);

@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(feature = "rustc-driver")]
+pub(crate) mod ahead;
 mod cached;
 mod call_site;
 mod directory;
