@@ -80,8 +80,9 @@ impl<'a> Parser<'a> {
     /// function's `Self`.
     fn provided_templates(&self, member: &str) -> Vec<(ImmutableString, ScriptFunction)> {
         self.models
-            .functions_by_key
-            .values()
+            .provided
+            .iter()
+            .filter_map(|key| self.models.functions_by_key.get(key))
             .filter_map(|function| {
                 let bound = function
                     .definition
@@ -313,5 +314,38 @@ mod tests {
         );
         assert!(!projects_self(&mutable(other)));
         assert!(!projects_self(&path("Event", type_ref::Target::Builtin)));
+    }
+
+    /// A lowering finds the functions that hold crate traits' provided
+    /// methods once, so a method call reads those alone and never every
+    /// function, as each opened module's thousands of bindings are
+    /// (#2698).
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn a_lowering_keeps_the_provided_methods_apart_from_every_other_function() {
+        let text = format!(
+            "fn {}() {{}}\nfn __rawr_bind_1() {{}}\nfn other() {{}}\n",
+            crate::package::crate_source::provided("Widget", "overlay"),
+        );
+        let engine = crate::Engine::new();
+        let program =
+            crate::resolve::resolve(engine.parse_unit(&text).unwrap(), &engine.host_registry)
+                .unwrap();
+        let runtime =
+            crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
+        let models = Models::new(&program, runtime, engine.host_registry.share(), &engine);
+        let provided = models
+            .provided
+            .iter()
+            .map(|key| {
+                models.functions_by_key[key]
+                    .definition
+                    .name
+                    .text
+                    .to_string()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(models.functions_by_key.len(), 3);
+        assert_eq!(provided, ["__rawr_provided__Widget__overlay"]);
     }
 }

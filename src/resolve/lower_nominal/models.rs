@@ -200,6 +200,12 @@ pub(super) struct Tables {
     pub(super) opaque_outputs: Shared<BTreeMap<type_ref::Opaque, item::OpaqueOutput>>,
     pub(super) functions: BTreeMap<(crate::program::source::Id, ImmutableString), ScriptFunction>,
     pub(super) functions_by_key: BTreeMap<crate::item::Key, ScriptFunction>,
+    /// The key of each function that holds a crate trait's provided method
+    /// (`crate_source::provided`), found once per lowering: a method call
+    /// asks for them, and every opened module's bindings are functions
+    /// too (#2698).
+    #[cfg(feature = "rust-import")]
+    pub(super) provided: Box<[crate::item::Key]>,
     pub(super) sources: crate::program::source::Table,
     /// The program's root file: the crate root Cargo built the target from.
     pub(super) entry: crate::program::source::Id,
@@ -1215,6 +1221,14 @@ impl Models {
                 })
                 .collect(),
             functions,
+            #[cfg(feature = "rust-import")]
+            provided: functions_by_key
+                .iter()
+                .filter(|(_, function)| {
+                    crate::package::crate_source::is_provided(&function.definition.name.text)
+                })
+                .map(|(key, _)| key.clone())
+                .collect(),
             functions_by_key,
             sources: program.source.table().clone(),
             entry: program.source.entry(),

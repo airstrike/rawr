@@ -452,7 +452,10 @@ impl<'a> Parser<'a> {
             .filter(|trait_path| {
                 let text = rawr_import::surface::text::path(trait_path, member);
                 self.models.host_items(&text).is_some()
-                    || self.models.functions_by_key.values().any(|function| {
+                    || self.models.provided.iter().any(|key| {
+                        let Some(function) = self.models.functions_by_key.get(key) else {
+                            return false;
+                        };
                         let name = function.definition.name.text.as_str();
                         trait_path.rsplit("::").next().is_some_and(|last| {
                             name == crate::package::crate_source::provided(last, member)
