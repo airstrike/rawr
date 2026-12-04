@@ -4606,6 +4606,43 @@ pub fn lent_argument<'r>(lent: &mut LentArguments<'r>, index: usize) -> Option<R
     lent.iter_mut().find(|(at, _)| *at == index).and_then(|(_, value)| value.take())
 }
 
+/// The native value at argument `index` the call borrows mutably: lent by
+/// native code to the marked function the call runs inside (D558.3), or
+/// leased from its slot into `held` for the call. Every lent call's
+/// borrowed argument reaches its value through this one body (#2698).
+#[allow(dead_code)]
+pub fn lent_or_leased<'h, 'r: 'h, T: 'static>(
+    arguments: &mut Arguments<'_, '_, '_>,
+    lent: &mut LentArguments<'r>,
+    index: usize,
+    held: &'h mut Option<PlaceHeld<T>>,
+) -> Result<&'h mut T, Error> {
+    if let Some(value) = lent_argument(lent, index) {
+        return value
+            .mutable::<T>()
+            .ok_or(Error::Lent(std::any::type_name::<T>(), __rawr_internal::scope::Error::Mismatch));
+    }
+    let handle = native_handle(arguments, index, false)?;
+    Ok(held.insert(arguments.arena.lease_place(handle)?).get_mut())
+}
+
+/// [`lent_or_leased`], borrowed shared.
+#[allow(dead_code)]
+pub fn lent_or_leased_shared<'h, 'r: 'h, T: 'static>(
+    arguments: &mut Arguments<'_, '_, '_>,
+    lent: &mut LentArguments<'r>,
+    index: usize,
+    held: &'h mut Option<PlaceHeld<T>>,
+) -> Result<&'h T, Error> {
+    if let Some(value) = lent_argument(lent, index) {
+        return value
+            .shared::<T>()
+            .ok_or(Error::Lent(std::any::type_name::<T>(), __rawr_internal::scope::Error::Mismatch));
+    }
+    let handle = native_handle(arguments, index, false)?;
+    Ok(&*held.insert(arguments.arena.lease_place(handle)?).get_mut())
+}
+
 pub fn take_native<T: 'static>(arguments: &mut Arguments<'_, '_, '_>, index: usize) -> Result<T, Error> {
     let handle = native_handle(arguments, index, true)?;
     arguments.arena.take(handle)
@@ -23098,6 +23135,29 @@ fn future_borrows(
     Ok(rebound)
 }
 
+/// The borrowed native argument `argument_{local}` at `index`, a `rust`:
+/// lent by native code or leased from its slot, through the runtime's one
+/// body for every such argument (`lent_or_leased`).
+fn render_lent_or_leased(
+    local: usize,
+    index: usize,
+    rust: &str,
+    mutable: bool,
+    output: &mut Vec<u8>,
+) -> Result<(), request::Error> {
+    let (reference, helper) = if mutable {
+        ("&mut ", "lent_or_leased")
+    } else {
+        ("&", "lent_or_leased_shared")
+    };
+    writeln!(
+        output,
+        "    let mut argument_{local}_held = None;
+    let argument_{local}: {reference}{rust} = {helper}::<{rust}>(arguments, lent, {index}, &mut argument_{local}_held)?;"
+    )
+    .map_err(request::unwritable)
+}
+
 /// A `&T` or `&mut T` input of a value in the arena, as ratatui's
 /// `render_stateful_widget` takes `&mut ListState`: the value leaves its
 /// slot for the call, which refuses every other use meanwhile (E0499), and
@@ -23140,6 +23200,11 @@ fn render_lease(
         )
     });
     let lasting = lasting.as_deref().unwrap_or_default();
+    if LENT_ARGUMENTS.get() && !carries_lifetime(ty) && !future {
+        // Or a value native code lent a marked function (D558.3), reached
+        // through its accessor, which the call runs inside.
+        return render_lent_or_leased(local, index, &rust, *mutable, output);
+    }
     if LENT_ARGUMENTS.get() && !carries_lifetime(ty) {
         // Or a value native code lent a marked function (D558.3), reached
         // through its accessor, which the call runs inside.
@@ -31837,6 +31902,33 @@ mod tests {
             assert!(body.contains(branch), "{branch}");
         }
         assert!(runtime.contains("__rawr_internal::option::some(Dynamic::from(()))"));
+    }
+
+    /// A lent call's borrowed native argument is one call of the runtime's
+    /// one body, which takes native code's lend or leases the slot (#2698).
+    #[test]
+    fn a_lent_calls_borrowed_argument_is_one_call() {
+        let mut output = Vec::new();
+        super::render_lent_or_leased(3, 3, "shapes::Rectangle<f32>", false, &mut output)
+            .expect("the argument renders");
+        super::render_lent_or_leased(0, 0, "shapes::Tree", true, &mut output)
+            .expect("the argument renders");
+        assert_eq!(
+            String::from_utf8(output).expect("Rust is UTF-8"),
+            "    let mut argument_3_held = None;\n    \
+             let argument_3: &shapes::Rectangle<f32> = lent_or_leased_shared::<shapes::Rectangle<f32>>(arguments, lent, 3, &mut argument_3_held)?;\n    \
+             let mut argument_0_held = None;\n    \
+             let argument_0: &mut shapes::Tree = lent_or_leased::<shapes::Tree>(arguments, lent, 0, &mut argument_0_held)?;\n"
+        );
+        let runtime = std::str::from_utf8(super::RUNTIME_SOURCE).expect("Rust is UTF-8");
+        for helper in ["pub fn lent_or_leased<", "pub fn lent_or_leased_shared<"] {
+            let body = runtime.split_once(helper).expect("the helper").1;
+            assert!(body.contains("lent_argument(lent, index)"), "{helper}");
+            assert!(
+                body.contains("arguments.arena.lease_place(handle)"),
+                "{helper}"
+            );
+        }
     }
 
     /// An adapter row is one positional call of its module's `rawr_row`,
