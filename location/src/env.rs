@@ -5,11 +5,13 @@
 //! crates resolve to the same versions and share what was built for them.
 
 mod atomic;
+pub mod check;
 mod error;
 mod generation;
 pub mod guard;
 mod home;
 mod installed;
+pub mod keyed;
 mod keys;
 mod locality;
 mod profile;
@@ -17,6 +19,7 @@ mod retire;
 mod rustflags;
 mod store;
 mod toolchain;
+pub mod units;
 mod update;
 mod users;
 mod wheel;

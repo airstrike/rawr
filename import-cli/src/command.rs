@@ -229,11 +229,11 @@ fn program(
     let rawr_cli::base::Loaded { target, graph, .. } = loaded;
     if check {
         // rustc checks the crate while Rawr works.
-        let cargo = rawr_cli::cargo::begin(&graph).map(owner::Checking::start);
+        let cargo = rawr_cli::cargo::begin(&graph);
         rawr_import::progress::begin_phases();
         let checked = owner::check(&target, Some(graph), &Plain::PROGRAM);
         rawr_import::progress::phase("checking");
-        let cargo = cargo.map(owner::Checking::finish);
+        let cargo = cargo.map(rawr_cli::cargo::Pending::finish);
         rawr_import::progress::finish(checked.is_ok());
         if rawr_cli::cells::verbose() {
             eprintln!(
@@ -247,7 +247,6 @@ fn program(
         }
         let checked = owner::settle_checked(checked, cargo.as_ref(), &target, &Plain::PROGRAM);
         let checked = checked.as_deref().map_err(Option::as_ref);
-        let cargo = cargo.map(|cargo| cargo.status);
         return if rawr_cli::cargo::concluded(checked, cargo) {
             ExitCode::SUCCESS
         } else {

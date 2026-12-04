@@ -11,11 +11,8 @@ use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 
+use rawr_location::env::units;
 use rawr_location::env::BuildDir;
-
-/// The lock in a generation's directory that every runner build there
-/// holds across its Cargo run and its reads of what Cargo wrote.
-const LOCK: &str = "rawr-build.lock";
 
 /// The prefix of a generation's directory renamed aside to be removed, so
 /// no build mistakes a half-removed one for a live one.
@@ -36,7 +33,7 @@ fn lock_saying(
     say: impl FnOnce(&str),
 ) -> io::Result<crate::blocking::Exclusive> {
     let directory = build.as_path();
-    let path = directory.join(LOCK);
+    let path = build.lock_path();
     let what = format!("rawr's env build directory {}", directory.display());
     let mut say = Some(say);
     loop {
@@ -63,23 +60,11 @@ fn lock_saying(
 /// A generation of another profile that `work` still names stays, as a
 /// test's beside a run's.
 pub(crate) fn retire(build: &BuildDir, work: &Path) {
-    let Some(generation) = build.generation() else {
+    if build.generation().is_none() {
         return;
-    };
-    let others: Vec<BuildDir> = build
-        .siblings()
-        .into_iter()
-        .filter(|sibling| sibling != build)
-        .collect();
-    for other in &others {
-        if other
-            .generation()
-            .is_some_and(|other| other.profile() == generation.profile())
-        {
-            let _ = fs::remove_file(super::project::record_path(other.as_path(), work));
-        }
     }
-    for other in &others {
+    units::supersede(build, &super::project::record_file(work));
+    for other in build.siblings().iter().filter(|sibling| *sibling != build) {
         retire_unnamed(other);
     }
     if let Some(parent) = build.as_path().parent() {
@@ -103,17 +88,17 @@ pub fn clean(home: &Path) {
 /// never waits: a held one stays for a later build to retire.
 fn retire_unnamed(build: &BuildDir) {
     let directory = build.as_path();
-    if super::project::named_any(directory) {
+    if units::named_any(directory) {
         return;
     }
-    let Ok(file) = super::open_lock(&directory.join(LOCK)) else {
+    let Ok(file) = super::open_lock(&build.lock_path()) else {
         return;
     };
     if file.try_lock().is_err() {
         return;
     }
     // A build that finished while this looked may have written a record.
-    if super::project::named_any(directory) {
+    if units::named_any(directory) {
         return;
     }
     let Some(name) = directory.file_name() else {

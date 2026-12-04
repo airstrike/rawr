@@ -23,6 +23,10 @@ use super::Script;
 /// Rawr directory.
 const CHECK_SCRIPTS: &str = "runner-ahead-scripts.json";
 
+/// Beside [`CHECK_SCRIPTS`] once its check has given every build script of
+/// the project's resolve.
+const COMPLETE: &str = "runner-ahead-scripts.complete";
+
 /// The checks running in this process, by the project's Rawr directory, and
 /// the packages whose scripts each has given so far.
 static RUNNING: Mutex<BTreeMap<PathBuf, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
@@ -54,6 +58,7 @@ impl Observer {
 
     fn open(rawr: &Path) -> Self {
         let rawr = directory(rawr);
+        let _ = fs::remove_file(rawr.join(COMPLETE));
         let _ = fs::remove_file(rawr.join(CHECK_SCRIPTS));
         RUNNING
             .lock()
@@ -104,6 +109,15 @@ impl Observer {
     }
 }
 
+impl Observer {
+    /// Note that the check has given every build script of the project's
+    /// resolve, so its outputs stand for the runner build's whole
+    /// ([`complete`]).
+    pub(crate) fn complete(&self) {
+        let _ = fs::write(self.rawr.join(COMPLETE), b"");
+    }
+}
+
 impl Drop for Observer {
     fn drop(&mut self) {
         RUNNING
@@ -119,6 +133,22 @@ impl Drop for Observer {
 pub(super) fn scripts(rawr: &Path) -> Option<BTreeMap<String, Vec<Script>>> {
     let bytes = fs::read(directory(rawr).join(CHECK_SCRIPTS)).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+/// The outputs the project's check gave its build scripts, once it has
+/// given every one of the project's resolve, after a check this process
+/// runs ends. `None` while no check has given them all.
+pub(super) fn complete(rawr: &Path) -> Option<BTreeMap<String, Vec<Script>>> {
+    let rawr = directory(rawr);
+    let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+    while running.contains_key(&rawr) {
+        running = GAVE.wait(running).unwrap_or_else(PoisonError::into_inner);
+    }
+    drop(running);
+    if !rawr.join(COMPLETE).is_file() {
+        return None;
+    }
+    scripts(&rawr)
 }
 
 /// Wait until the check of the project whose Rawr directory is `rawr` has
