@@ -1,15 +1,16 @@
 //! The project's build-script outputs before its runner is first built
 //! (D609.4).
 //!
-//! A project with no runner build yet has no record of what its toolchain
-//! gives its build scripts, so a first extraction would compile on the
+//! A project with no runner build yet has no record of what its runner's
+//! build gives its build scripts, so a first extraction would compile on the
 //! nightly's own outputs, and the settlement after the runner build would
-//! send its tables to be extracted again. The project's `cargo check` then
-//! starts with the run, and an [`Observer`] writes each build script's
-//! outputs to the project's Rawr directory as cargo reports them.
-//! [`super::replays`] reads that file while the runner's record is absent,
-//! and first [`wait`]s until the check has given every script the
-//! extraction compiles with, or has ended.
+//! send its tables to be extracted again. The runner's build scripts then
+//! run ahead of its build, at its profile (`runner::ahead`), and an
+//! [`Observer`] writes each one's outputs to the project's Rawr directory as
+//! Cargo reports them. [`super::replays`] reads that file while the runner's
+//! record is absent, and first [`wait`]s until the check has given every
+//! script the extraction compiles with, or has ended. The project's own
+//! `cargo check` builds unoptimized, so its outputs are not the runner's.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -20,7 +21,7 @@ use super::Script;
 
 /// Where an [`Observer`] keeps the outputs its check gave, in the project's
 /// Rawr directory.
-const CHECK_SCRIPTS: &str = "check-scripts.json";
+const CHECK_SCRIPTS: &str = "runner-ahead-scripts.json";
 
 /// The checks running in this process, by the project's Rawr directory, and
 /// the packages whose scripts each has given so far.
@@ -28,10 +29,10 @@ static RUNNING: Mutex<BTreeMap<PathBuf, BTreeSet<String>>> = Mutex::new(BTreeMap
 /// Told whenever a running check gives a script or ends.
 static GAVE: Condvar = Condvar::new();
 
-/// The project's `cargo check` as it runs, read line by line: each build
-/// script's outputs are written as cargo reports them. Dropping it ends the
-/// check's part, and an extraction waiting on it goes on.
-pub struct Observer {
+/// The check of the runner's build scripts as it runs, read line by line:
+/// each build script's outputs are written as Cargo reports them. Dropping
+/// it ends the check's part, and an extraction waiting on it goes on.
+pub(crate) struct Observer {
     rawr: PathBuf,
     scripts: BTreeMap<String, Vec<Script>>,
 }
@@ -42,9 +43,13 @@ impl Observer {
     /// instead. What an earlier check wrote goes: this check reports every
     /// script again, fresh or not.
     #[must_use]
-    pub fn before_runner(rawr: &Path) -> Option<Self> {
+    pub(crate) fn before_runner(rawr: &Path) -> Option<Self> {
         let recorded = rawr.join("runner").join(super::RUNNER_SCRIPTS);
-        (!recorded.is_file()).then(|| Self::open(rawr))
+        let running = RUNNING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(&directory(rawr));
+        (!recorded.is_file() && !running).then(|| Self::open(rawr))
     }
 
     fn open(rawr: &Path) -> Self {
@@ -61,14 +66,16 @@ impl Observer {
     }
 
     /// Read one line of cargo's JSON output. A build script's outputs are
-    /// kept, with the files its `OUT_DIR` holds now.
-    pub fn line(&mut self, line: &str) {
+    /// kept, with the files its `OUT_DIR` holds now. Returns the packages
+    /// whose scripts the line gave.
+    pub(crate) fn line(&mut self, line: &str) -> Vec<String> {
         if !line.contains("\"build-script-executed\"") {
-            return;
+            return Vec::new();
         }
         let Some(scripts) = super::scripts_from_messages(line.as_bytes()) else {
-            return;
+            return Vec::new();
         };
+        let gave = scripts.keys().cloned().collect();
         for (package, runs) in scripts {
             let kept = self.scripts.entry(package).or_default();
             for run in runs {
@@ -93,6 +100,7 @@ impl Observer {
             given.extend(self.scripts.keys().cloned());
         }
         GAVE.notify_all();
+        gave
     }
 }
 

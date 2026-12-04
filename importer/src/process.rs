@@ -1050,6 +1050,19 @@ impl Cargo {
     }
 }
 
+/// Own the process group `leader` leads, so it ends with this process,
+/// until [`released`].
+#[cfg(feature = "rustc-driver")]
+pub(crate) fn owned(leader: u32) {
+    groups::own(leader);
+}
+
+/// Forget the group [`owned`] took, once its leader is reaped.
+#[cfg(feature = "rustc-driver")]
+pub(crate) fn released(leader: u32) {
+    groups::release(leader);
+}
+
 /// Run the runner build with the project's own Cargo: `cargo` on the
 /// command's `PATH`, the rustup proxy, which picks the toolchain from the
 /// command's directory as `cargo build` run there does (D609.1).

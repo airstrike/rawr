@@ -287,12 +287,22 @@ pub(super) fn runner_manifest(
 /// `[profile.dev.package."*"]` with `opt-level = 3` unless the project sets
 /// one there: every package but the runner's own members, the resident
 /// crates among them, builds optimized (D1148.4). A frame of iced's layout
-/// takes 86 µs unoptimized and 8 µs optimized.
-fn resident_optimized(document: &mut DocumentMut) {
+/// takes 86 µs unoptimized and 8 µs optimized. The nightly's harness takes
+/// the same profile, so a build script that reads its opt-level gives the
+/// nightly what it gives the runner (D609.4).
+pub(crate) fn resident_optimized(document: &mut DocumentMut) {
+    let implicit = || {
+        let mut table = Table::new();
+        table.set_implicit(true);
+        Item::Table(table)
+    };
     let Some(packages) = document
-        .get_mut("profile")
-        .and_then(|profile| profile.get_mut("dev"))
-        .and_then(|dev| dev.get_mut("package"))
+        .entry("profile")
+        .or_insert_with(implicit)
+        .as_table_like_mut()
+        .map(|profile| profile.entry("dev").or_insert_with(implicit))
+        .and_then(Item::as_table_like_mut)
+        .map(|dev| dev.entry("package").or_insert_with(implicit))
         .and_then(Item::as_table_like_mut)
     else {
         return;

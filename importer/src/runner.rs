@@ -5,7 +5,8 @@ pub mod artifact;
 #[cfg(not(target_arch = "wasm32"))]
 mod build;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "rustc-driver", not(target_arch = "wasm32")))]
+pub(crate) use build::ahead;
 pub(crate) use build::floor;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use build::EXECUTION_SCHEMA;
