@@ -1399,9 +1399,12 @@ impl Registry {
 
     pub(crate) fn entry(&self, qualified: &str) -> Option<Entry<'_>> {
         let path = path::Path::parse(qualified).ok()?;
-        // Below a re-exported module, what lies below the module it names.
+        // Below a re-exported module, what lies below the module it names;
+        // below a crate's whole-crate re-export, as iced_winit's `core`, what
+        // lies at the path it stands for (#2698).
         self.entry_at(&path)
             .or_else(|| self.entry_at(&self.through_reexports(&path)?))
+            .or_else(|| self.entry_at(&self.canonical(&path)?))
     }
 
     fn entry_at(&self, path: &path::Path) -> Option<Entry<'_>> {

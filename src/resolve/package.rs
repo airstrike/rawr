@@ -2398,9 +2398,18 @@ impl<'a> Resolver<'a> {
             {
                 return Some(item::Import::OrderingVariant);
             }
-            return self
-                .host
-                .enum_variant(&super::std_reexport(&path.join("::"), self.host))
+            // A crate enum's variant a crate-source module names through
+            // its own paths, as iced's `pub use Length::Fill` after `use
+            // crate::core::Length` and `use iced_winit::core`, is the
+            // variant at the program's spelling of that path, which a
+            // whole-crate re-export leads to (#2698).
+            let spelled = self.crate_source_spelled(context, path);
+            return std::iter::once(path.to_vec())
+                .chain(spelled)
+                .find_map(|path| {
+                    self.host
+                        .enum_variant(&super::std_reexport(&path.join("::"), self.host))
+                })
                 .map(|owner| item::Import::HostVariant { owner });
         };
         self.tables
