@@ -1203,6 +1203,32 @@ pub(crate) fn bound_item(text: &str, at: usize) -> Option<&str> {
 }
 
 /// The items of the binding functions of `text`, a prepared module's
+/// program text with a binding in which no native use sits: `used` holds
+/// the byte offset of each use the module's check made. Each binding
+/// calls, builds or names a crate item, so one that made no use lost it
+/// between its text and the check's demand (#2698).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn unused_bindings<'t>(text: &'t str, used: &[usize]) -> Vec<&'t str> {
+    let mut unused = Vec::new();
+    for (at, _) in text.match_indices(BINDS) {
+        let start = at + BINDS.len();
+        let Some(key) = text[start..]
+            .find('\n')
+            .map(|end| &text[start..start + end])
+        else {
+            continue;
+        };
+        let end = text[start..]
+            .find("\n#[allow(dead_code)]\n")
+            .map_or(text.len(), |end| start + end);
+        if !used.iter().any(|offset| (start..end).contains(offset)) && !unused.contains(&key) {
+            unused.push(key);
+        }
+    }
+    unused
+}
+
+/// The items of the binding functions of `text`, a prepared module's
 /// program text, that write the identifier `name` (`functions`).
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn items_writing<'t>(text: &'t str, name: &str) -> Vec<&'t str> {
@@ -3072,6 +3098,20 @@ mod tests {
         ] {
             assert!(bound.contains(expected), "{expected}\n{bound}");
         }
+    }
+
+    /// A binding in which the check made no native use names its item,
+    /// as the floor's `Layout::iter_mut(..).next()` did on M1 (#2698); a
+    /// binding with a use at any byte of its text names none.
+    #[test]
+    fn a_binding_that_made_no_native_use_is_named() {
+        let text = "pub struct Layout;\n\
+                    impl Layout { pub fn iter(self) {} pub fn iter_mut(self) {} }\n";
+        let bound = super::functions(text, &[], &|_| true, &Default::default());
+        let used = bound.find("Layout::iter(").unwrap();
+        let unused = super::unused_bindings(&bound, &[used]);
+        assert!(unused.contains(&"impl#0::iter_mut"), "{bound}");
+        assert!(!unused.contains(&"impl#0::iter"), "{bound}");
     }
 
     #[test]
