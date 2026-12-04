@@ -275,7 +275,10 @@ fn main() {
 }
 
 /// A `main` that panics prints Rust's panic to the program's stderr, where
-/// a page shows it (#1160).
+/// a page shows it (#1160). Its place in the program's files comes from the
+/// generation's positions, which a build keeps under `debugging`, as every
+/// runner's does: without it a panic names no place.
+#[cfg(feature = "debugging")]
 #[test]
 fn a_panicking_main_prints_its_panic_to_the_programs_stderr() {
     let mut universe = Universe::new(&Plain, Access::none()).unwrap();
