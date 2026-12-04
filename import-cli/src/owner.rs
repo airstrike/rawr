@@ -1727,6 +1727,11 @@ fn prepare_on_lane(
         mut graph,
         mut prepared,
     } = origin;
+    // A runner built before its settlement sent tables to be extracted
+    // again (D742, D609.4), by its build request key: the next pass's
+    // preparation extracts only those tables, and when it asks for the same
+    // runner, this one is it.
+    let mut settled_runner = None;
     held_pass(target, prepare_again, |target| {
         let revision = lane
             .revision()
@@ -1767,44 +1772,65 @@ fn prepare_on_lane(
         let demand = prepared.demand().to_vec();
         let base = prepared.take_base();
         let (request, snapshot, project, inputs) = prepared.into_parts();
-        let record = request.kept().ok();
-        let generated = match request.generate() {
-            Ok(generated) => generated,
-            Err(error) if restarts.again(&error) => return Ok(Pass::Stale),
-            Err(error) => return Err(framework(error, source.clone()).into()),
-        };
-        // The API phase has ended; hand its freed allocator pages back before the build.
-        crate::release::freed_memory();
-        let mut built = match lane.build(generated) {
-            Ok(built) => {
-                if let Some(record) = &record {
-                    crate::runner_demand::store(&project, record, &demand);
-                    if let Some(kept) = kept.as_deref_mut() {
-                        kept.run_on(record);
-                    }
+        let key = request.build_request_key();
+        let kept_runner = settled_runner
+            .take()
+            .and_then(|(kept, built)| (kept == key).then_some(built));
+        let mut built = match kept_runner {
+            Some(built) => {
+                if rawr_cli::cells::verbose() {
+                    rawr_import::process::say(format_args!(
+                        "rawr-import: the tables extracted again give the runner already built"
+                    ));
                 }
                 built
             }
-            Err(error) if restarts.again(&error) => return Ok(Pass::Stale),
-            Err(error) => {
-                return Err(match settlement.drift_diagnostic() {
-                    // A stale build-script run in the shared nightly
-                    // directory may be why: it is cleaned, and preparing
-                    // again extracts afresh (D742).
-                    Err(rerun) if restarts.again(&rerun) => return Ok(Pass::Stale),
-                    Err(rerun) => framework(explained(&error, &rerun), source.clone()),
-                    Ok(Some(drift)) => framework(explained(&error, &drift), source.clone()),
-                    Ok(None) => framework(error, source.clone()),
+            None => {
+                let record = request.kept().ok();
+                let generated = match request.generate() {
+                    Ok(generated) => generated,
+                    Err(error) if restarts.again(&error) => return Ok(Pass::Stale),
+                    Err(error) => return Err(framework(error, source.clone()).into()),
+                };
+                // The API phase has ended; hand its freed allocator pages back before the build.
+                crate::release::freed_memory();
+                match lane.build(generated) {
+                    Ok(built) => {
+                        if let Some(record) = &record {
+                            crate::runner_demand::store(&project, record, &demand);
+                            if let Some(kept) = kept.as_deref_mut() {
+                                kept.run_on(record);
+                            }
+                        }
+                        built
+                    }
+                    Err(error) if restarts.again(&error) => return Ok(Pass::Stale),
+                    Err(error) => {
+                        return Err(match settlement.drift_diagnostic() {
+                            // A stale build-script run in the shared nightly
+                            // directory may be why: it is cleaned, and preparing
+                            // again extracts afresh (D742).
+                            Err(rerun) if restarts.again(&rerun) => return Ok(Pass::Stale),
+                            Err(rerun) => framework(explained(&error, &rerun), source.clone()),
+                            Ok(Some(drift)) => framework(explained(&error, &drift), source.clone()),
+                            Ok(None) => framework(error, source.clone()),
+                        }
+                        .into());
+                    }
                 }
-                .into());
             }
         };
         // Shared bindings are published, or refused, once the project's
         // own build has run their build scripts (D609.4). A table whose
-        // build scripts gave the nightly other outputs prepares again.
+        // build scripts gave the nightly other outputs is extracted again,
+        // and the runner built here is kept for a preparation that asks for
+        // the same one.
         match settlement.settle() {
             Ok(()) => {}
-            Err(error) if restarts.again(&error) => return Ok(Pass::Stale),
+            Err(error) if restarts.again(&error) => {
+                settled_runner = Some((key, built));
+                return Ok(Pass::Stale);
+            }
             Err(error) => return Err(framework(error, source.clone()).into()),
         }
         match built.retain_startup(&snapshot) {
