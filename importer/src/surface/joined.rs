@@ -1,0 +1,884 @@
+//! The trait impl members a program's own adapters hold at the instances
+//! of its types the start already holds (D1159).
+//!
+//! What the shared floor holds at the runner's class
+//! (`stand_in::configured`), the program's adapters hold at each instance
+//! of the program's types its start build already holds: a mirror in rawr's
+//! copy of a native root's crate, or the class where the program's types
+//! cross as it. A trait impl member joins once each type in its impl's
+//! header is one the start holds at that instance (D1123.1): a start that
+//! holds `boxed` at `(Message, Theme, Text<Theme>)` holds
+//! `Element<Message, Theme>` and `Text<Theme>`, so the crate's
+//! `From<Text<T>> for Element<M, T>` joins at `(Message, Theme)`.
+//!
+//! A member joins only once each bound of its impl is proven at its
+//! instance ([`Impls::holds`]): by a crate's impl, by the std traits the
+//! class implements, or by an impl of the program's the build carries for
+//! a mirror. A bound no proof reaches leaves the member out, never to
+//! rustc.
+
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::api::{self, model};
+use crate::classify::representability::{self, convert, signature};
+use crate::surface::identity;
+
+/// How many impls deep a proof follows the bounds of the impls it uses.
+const DEPTH: u8 = 6;
+
+/// The crates a std trait is declared in.
+const STD: [&str; 3] = ["core", "alloc", "std"];
+
+/// `ty: Trait<arguments>`, its arguments those other than `Self`.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct Goal {
+    ty: convert::Type,
+    trait_identity: identity::Definition,
+    arguments: Box<[convert::Type]>,
+}
+
+impl Goal {
+    pub(crate) const fn new(
+        ty: convert::Type,
+        trait_identity: identity::Definition,
+        arguments: Box<[convert::Type]>,
+    ) -> Self {
+        Self {
+            ty,
+            trait_identity,
+            arguments,
+        }
+    }
+
+    /// This goal with each of its impl's parameters as `bindings` gives
+    /// it. `None` when one is unbound.
+    fn at(&self, bindings: &Bindings) -> Option<Self> {
+        let given = |index| bindings.get(&index).cloned();
+        Some(Self {
+            ty: self.ty.with_parameters(&given)?,
+            trait_identity: self.trait_identity,
+            arguments: self
+                .arguments
+                .iter()
+                .map(|ty| ty.with_parameters(&given))
+                .collect::<Option<_>>()?,
+        })
+    }
+}
+
+/// One side of an associated type's equality in an impl's bounds, as
+/// `B: text::Renderer<Font = A::Font>` of iced's fallback renderer: a type,
+/// or the associated type `name` of `goal`'s trait for its type.
+#[derive(Clone, Debug)]
+enum Side {
+    Type(convert::Type),
+    Projected { goal: Goal, name: Box<str> },
+}
+
+/// One trait impl's header, its own parameters each a
+/// [`convert::Type::Parameter`]: what it implements for which type, the
+/// bounds it is implemented under, and the equalities of associated types
+/// those bounds fix.
+#[derive(Clone, Debug)]
+pub(crate) struct Header {
+    implemented: Goal,
+    bounds: Box<[Goal]>,
+    equalities: Box<[(Side, Side)]>,
+}
+
+impl Header {
+    /// A header with no equalities of associated types.
+    #[cfg(test)]
+    fn new(implemented: Goal, bounds: Box<[Goal]>) -> Self {
+        Self {
+            implemented,
+            bounds,
+            equalities: Box::default(),
+        }
+    }
+
+    /// The types the header names: its self type, then the trait's
+    /// arguments.
+    fn types(&self) -> impl Iterator<Item = &convert::Type> {
+        std::iter::once(&self.implemented.ty).chain(self.implemented.arguments.iter())
+    }
+
+    /// Whether `ty`, at what `bindings` gives so far, takes this header's
+    /// implemented goal's place, binding more of `bindings` as it does.
+    fn implements(&self, goal: &Goal, bindings: &mut Bindings) -> bool {
+        self.implemented.trait_identity == goal.trait_identity
+            && self.implemented.arguments.len() == goal.arguments.len()
+            && unify(&self.implemented.ty, &goal.ty, bindings)
+            && self
+                .implemented
+                .arguments
+                .iter()
+                .zip(&goal.arguments)
+                .all(|(pattern, ty)| unify(pattern, ty, bindings))
+    }
+}
+
+/// An impl's parameters, by index, at the types an instance gives them.
+type Bindings = BTreeMap<u32, convert::Type>;
+
+/// Whether `ty` fits `pattern`, each parameter of `pattern` bound in
+/// `bindings` or bound there now.
+fn unify(pattern: &convert::Type, ty: &convert::Type, bindings: &mut Bindings) -> bool {
+    use convert::Type;
+    match (pattern, ty) {
+        (Type::Parameter(index), _) => match bindings.get(index) {
+            Some(bound) => bound == ty,
+            None => {
+                bindings.insert(*index, ty.clone());
+                true
+            }
+        },
+        (
+            Type::Nominal {
+                definition,
+                arguments,
+            },
+            Type::Nominal {
+                definition: named,
+                arguments: given,
+            },
+        ) => {
+            definition == named
+                && arguments.len() == given.len()
+                && arguments
+                    .iter()
+                    .zip(given)
+                    .all(|(pattern, ty)| unify(pattern, ty, bindings))
+        }
+        (
+            Type::Borrowed { mutable, ty: inner },
+            Type::Borrowed {
+                mutable: given,
+                ty: lent,
+            },
+        ) => mutable == given && unify(inner, lent, bindings),
+        (Type::Tuple(members), Type::Tuple(given)) => {
+            members.len() == given.len()
+                && members
+                    .iter()
+                    .zip(given)
+                    .all(|(pattern, ty)| unify(pattern, ty, bindings))
+        }
+        (Type::Option(inner), Type::Option(given)) => unify(inner, given, bindings),
+        _ => pattern == ty,
+    }
+}
+
+/// Whether `ty` names a program type at any depth.
+fn names_program(ty: &convert::Type) -> bool {
+    let mut found = false;
+    visit(ty, &mut |ty| {
+        found |= matches!(ty, convert::Type::Script { .. })
+    });
+    found
+}
+
+/// Whether `ty` names a program type the runner holds as its class.
+fn names_class(ty: &convert::Type) -> bool {
+    let mut found = false;
+    visit(ty, &mut |ty| {
+        if let convert::Type::Script { holder, .. } = ty {
+            found |= holder.is_proxy();
+        }
+    });
+    found
+}
+
+/// Call `each` with `ty` and each type it names, at any depth.
+fn visit(ty: &convert::Type, each: &mut impl FnMut(&convert::Type)) {
+    use convert::Type;
+    each(ty);
+    match ty {
+        Type::Nominal { arguments, .. }
+        | Type::Script { arguments, .. }
+        | Type::Tuple(arguments) => {
+            for ty in arguments {
+                visit(ty, each);
+            }
+        }
+        Type::Option(inner)
+        | Type::Sequence { element: inner, .. }
+        | Type::ConstArray { element: inner, .. }
+        | Type::Borrowed { ty: inner, .. }
+        | Type::Range(inner)
+        | Type::ProfileMessage { payload: inner, .. } => visit(inner, each),
+        Type::Result(first, second)
+        | Type::FunctionItem {
+            input: first,
+            output: second,
+        } => {
+            visit(first, each);
+            visit(second, each);
+        }
+        Type::Object(_)
+        | Type::Unit
+        | Type::Never
+        | Type::Builtin(_)
+        | Type::Parameter(_)
+        | Type::Constant(_)
+        | Type::Inferred => {}
+    }
+}
+
+/// What proves a bound at an instance: the crates' trait impls, the std
+/// traits the runner's class implements, and the program's impls the
+/// build carries for its mirrors.
+pub(crate) struct Impls<'g> {
+    graph: &'g api::Graph<api::Extracted>,
+    /// Each impl of the program's the build carries for a type that no
+    /// proxy names: rawr's copy of a native root's crate holds it as
+    /// Rust (`impl ui::Catalog for Theme` of a marked `Theme`).
+    carried: BTreeSet<Goal>,
+    /// The crates' trait impls by their trait and by their identity, read
+    /// once at the first proof.
+    read: OnceCell<Read<'g>>,
+}
+
+/// The crates' trait impls, as [`Impls`] reads them once.
+struct Read<'g> {
+    by_trait: BTreeMap<identity::Definition, Vec<&'g model::Implementation>>,
+    by_identity: BTreeMap<identity::Implementation, &'g model::Implementation>,
+    /// Each std trait's name, by its identity.
+    std: BTreeMap<identity::Definition, &'g str>,
+}
+
+/// The crate impl a proof selected for a goal, with its parameters at the
+/// goal's types.
+struct Selected<'g> {
+    implementation: &'g model::Implementation,
+    bindings: Bindings,
+}
+
+impl<'g> Impls<'g> {
+    pub(crate) fn new(graph: &'g api::Graph<api::Extracted>) -> Self {
+        Self {
+            graph,
+            carried: BTreeSet::new(),
+            read: OnceCell::new(),
+        }
+    }
+
+    /// Take `goal` as an impl of the program's the build carries. One
+    /// whose types name a program type held as the class is left out:
+    /// the class implements no crate trait (D1156.2), and the runner
+    /// writes such an impl only where it crosses with a use.
+    pub(crate) fn carry(&mut self, goal: Goal) {
+        if names_class(&goal.ty) || goal.arguments.iter().any(names_class) {
+            return;
+        }
+        self.carried.insert(goal);
+    }
+
+    fn read(&self) -> &Read<'g> {
+        self.read.get_or_init(|| {
+            let mut by_trait = BTreeMap::<_, Vec<_>>::new();
+            let mut by_identity = BTreeMap::new();
+            for implementation in self.graph.implementations() {
+                let model::Trait::Trait { id, .. } = implementation.trait_ref() else {
+                    continue;
+                };
+                if implementation.polarity() != model::Polarity::Positive {
+                    continue;
+                }
+                by_trait
+                    .entry(self.graph.surface_definition(id))
+                    .or_default()
+                    .push(implementation);
+                by_identity.insert(identity::Implementation::of(implementation), implementation);
+            }
+            let std = self
+                .graph
+                .definitions()
+                .filter(|definition| matches!(definition.kind(), model::Kind::Trait { .. }))
+                .filter_map(|definition| {
+                    let mut path = definition.display_path();
+                    let first = path.next()?;
+                    let name = path.last()?;
+                    STD.contains(&first)
+                        .then(|| (self.graph.surface_definition(definition.id()), name))
+                })
+                .collect();
+            Read {
+                by_trait,
+                by_identity,
+                std,
+            }
+        })
+    }
+
+    /// The header of the trait impl `implementation`, when it is one each
+    /// of whose bounds a proof can take.
+    pub(crate) fn header(&self, implementation: identity::Implementation) -> Option<Header> {
+        self.header_of(self.read().by_identity.get(&implementation)?)
+    }
+
+    /// Whether the std trait `trait_identity` is `name`.
+    fn is_std(&self, trait_identity: identity::Definition, name: &str) -> bool {
+        self.read().std.get(&trait_identity) == Some(&name)
+    }
+
+    /// Whether `goal` holds: `Sized` of any type a value has, a std trait
+    /// the class implements of a type the runner holds as its class, an
+    /// impl the build carries, or a crate's impl whose own bounds hold.
+    #[cfg(test)]
+    fn holds(&self, goal: &Goal) -> bool {
+        self.holds_within(goal, 0)
+    }
+
+    /// Whether `goal` holds, [`DEPTH`] impls deep at most below `depth`.
+    fn holds_within(&self, goal: &Goal, depth: u8) -> bool {
+        if depth > DEPTH {
+            return false;
+        }
+        if self.is_std(goal.trait_identity, "Sized") {
+            return true;
+        }
+        if let convert::Type::Script { holder, .. } = &goal.ty
+            && holder.is_proxy()
+            && crate::bridge::CLASS_TRAITS
+                .iter()
+                .any(|name| self.is_std(goal.trait_identity, name))
+            && goal.arguments.iter().all(|argument| *argument == goal.ty)
+        {
+            return true;
+        }
+        self.carried.contains(goal) || self.select(goal, depth).is_some()
+    }
+
+    /// The crate impl that implements `goal`, its own bounds holding.
+    fn select(&self, goal: &Goal, depth: u8) -> Option<Selected<'g>> {
+        let candidates = self.read().by_trait.get(&goal.trait_identity)?;
+        candidates.iter().find_map(|implementation| {
+            // An impl for another nominal type is passed over unread.
+            if let (model::Type::Definition { id, .. }, convert::Type::Nominal { definition, .. }) =
+                (implementation.self_type(), &goal.ty)
+                && self.graph.surface_definition(id) != *definition
+            {
+                return None;
+            }
+            let header = self.header_of(implementation)?;
+            let mut bindings = Bindings::new();
+            (header.implements(goal, &mut bindings)
+                && self.bounds_hold(&header, &bindings, depth + 1))
+            .then_some(Selected {
+                implementation,
+                bindings,
+            })
+        })
+    }
+
+    /// Whether each bound of `header` holds, and each equality of its
+    /// associated types, where its parameters take `bindings`.
+    fn bounds_hold(&self, header: &Header, bindings: &Bindings, depth: u8) -> bool {
+        header.bounds.iter().all(|bound| {
+            bound
+                .at(bindings)
+                .is_some_and(|bound| self.holds_within(&bound, depth))
+        }) && header.equalities.iter().all(|(left, right)| {
+            let left = self.normalized(left, bindings, depth);
+            left.is_some() && left == self.normalized(right, bindings, depth)
+        })
+    }
+
+    /// The type `side` is where its impl's parameters take `bindings`: an
+    /// associated type is the one the crate impl a proof selects gives.
+    fn normalized(&self, side: &Side, bindings: &Bindings, depth: u8) -> Option<convert::Type> {
+        let given = |index| bindings.get(&index).cloned();
+        match side {
+            Side::Type(ty) => ty.with_parameters(&given),
+            Side::Projected { goal, name } => {
+                if depth > DEPTH {
+                    return None;
+                }
+                let selected = self.select(&goal.at(bindings)?, depth + 1)?;
+                let value = selected
+                    .implementation
+                    .associated()
+                    .find_map(|associated| {
+                        let definition = self
+                            .graph
+                            .definition_at(self.graph.definition_index(associated)?)?;
+                        let model::Kind::AssociatedType {
+                            default: model::Default::Present(value),
+                            ..
+                        } = definition.kind()
+                        else {
+                            return None;
+                        };
+                        (definition.display_path().last()? == &**name).then_some(value)
+                    })?;
+                self.converted(value)?
+                    .with_parameters(&|index| selected.bindings.get(&index).cloned())
+            }
+        }
+    }
+
+    /// `implementation`'s header, its types converted. `None` for an impl
+    /// with a bound no proof takes: a negative or higher-ranked one, or a
+    /// const expression.
+    fn header_of(&self, implementation: &model::Implementation) -> Option<Header> {
+        let model::Trait::Trait { id, arguments } = implementation.trait_ref() else {
+            return None;
+        };
+        let ty = self.converted(implementation.self_type())?;
+        let arguments = self.trait_arguments(id, arguments)?;
+        let generics = implementation.generics();
+        let mut bounds = Vec::new();
+        let mut equalities = Vec::new();
+        let mut bound = |ty: convert::Type, bound: &model::Bound| -> Option<()> {
+            match bound {
+                model::Bound::MaybeSized => Some(()),
+                model::Bound::Trait {
+                    trait_id,
+                    arguments,
+                    polarity: model::Polarity::Positive,
+                    binders,
+                } if binders.is_empty() => {
+                    bounds.push(Goal::new(
+                        ty,
+                        self.graph.surface_definition(trait_id),
+                        self.trait_arguments(trait_id, arguments)?,
+                    ));
+                    Some(())
+                }
+                model::Bound::Trait { .. } => None,
+            }
+        };
+        for parameter in generics.parameters() {
+            if let model::ParameterKind::Type {
+                bounds: declared, ..
+            } = parameter.kind()
+            {
+                for declared in declared {
+                    bound(convert::Type::Parameter(parameter.index()), declared)?;
+                }
+            }
+        }
+        for predicate in generics.predicates() {
+            match predicate {
+                model::Predicate::Bound { ty, bound: of } => bound(self.converted(ty)?, of)?,
+                model::Predicate::LifetimeOutlives { .. }
+                | model::Predicate::TypeOutlives { .. } => {}
+                model::Predicate::ProjectionEquality { projection, ty } => {
+                    equalities.push((self.side(projection)?, self.side(ty)?));
+                }
+                model::Predicate::ConstEvaluatable(_) => return None,
+            }
+        }
+        bounds.sort_unstable();
+        bounds.dedup();
+        Some(Header {
+            implemented: Goal::new(ty, self.graph.surface_definition(id), arguments),
+            bounds: bounds.into_boxed_slice(),
+            equalities: equalities.into_boxed_slice(),
+        })
+    }
+
+    /// `ty` as a converted type, each parameter a
+    /// [`convert::Type::Parameter`] at its index. `None` for one a header
+    /// match can't take.
+    fn converted(&self, ty: &model::Type) -> Option<convert::Type> {
+        Some(match ty {
+            model::Type::Tuple(members) if members.is_empty() => convert::Type::Unit,
+            model::Type::Tuple(members) => convert::Type::Tuple(
+                members
+                    .iter()
+                    .map(|member| self.converted(member))
+                    .collect::<Option<_>>()?,
+            ),
+            model::Type::Primitive(name) => {
+                convert::Type::Builtin(convert::Builtin::primitive(name)?)
+            }
+            model::Type::Parameter { index, .. } => convert::Type::Parameter(*index),
+            model::Type::Reference {
+                lifetime,
+                mutability: model::Mutability::Shared,
+                ty,
+            } if matches!(&**ty, model::Type::Primitive(name) if &**name == "str") => {
+                convert::Type::Builtin(if *lifetime == model::Lifetime::Static {
+                    convert::Builtin::StaticStr
+                } else {
+                    convert::Builtin::Str
+                })
+            }
+            model::Type::Reference { mutability, ty, .. } => convert::Type::Borrowed {
+                mutable: *mutability == model::Mutability::Mutable,
+                ty: Box::new(self.converted(ty)?),
+            },
+            model::Type::Definition { id, arguments } => convert::Type::Nominal {
+                definition: self.graph.surface_definition(id),
+                arguments: arguments
+                    .iter()
+                    .filter_map(|argument| match argument {
+                        model::Argument::Type(ty) => Some(self.converted(ty)),
+                        model::Argument::Const(_) => Some(None),
+                        model::Argument::Lifetime(_) => None,
+                    })
+                    .collect::<Option<_>>()?,
+            },
+            _ => return None,
+        })
+    }
+
+    /// `ty`, one side of an associated type's equality, converted: the
+    /// associated type of a trait for a type, by its name, or a type.
+    fn side(&self, ty: &model::Type) -> Option<Side> {
+        let model::Type::Projection {
+            trait_id,
+            associated,
+            arguments,
+        } = ty
+        else {
+            return self.converted(ty).map(Side::Type);
+        };
+        // `Self` leads a projection's arguments.
+        let (model::Argument::Type(projected), _) = arguments.split_first()? else {
+            return None;
+        };
+        let name = self
+            .graph
+            .definition_at(self.graph.definition_index(associated)?)?
+            .display_path()
+            .last()?;
+        Some(Side::Projected {
+            goal: Goal::new(
+                self.converted(projected)?,
+                self.graph.surface_definition(trait_id),
+                self.trait_arguments(trait_id, &arguments[1..])?,
+            ),
+            name: name.into(),
+        })
+    }
+
+    /// The type arguments of the trait `trait_id` in `arguments` other than
+    /// `Self`, whether or not `Self` leads them. `None` for a const one,
+    /// or a trait the graph doesn't declare.
+    fn trait_arguments(
+        &self,
+        trait_id: &api::identity::Definition,
+        arguments: &[model::Argument],
+    ) -> Option<Box<[convert::Type]>> {
+        let definition = self
+            .graph
+            .definition_at(self.graph.definition_index(trait_id)?)?;
+        let model::Kind::Trait { generics, .. } = definition.kind() else {
+            return None;
+        };
+        let parameters = generics
+            .parameters()
+            .filter(|parameter| parameter.name() != "Self")
+            .collect::<Vec<_>>();
+        let offset = arguments.len().checked_sub(parameters.len())?;
+        parameters
+            .iter()
+            .zip(&arguments[offset..])
+            .filter(|(parameter, _)| {
+                !matches!(parameter.kind(), model::ParameterKind::Lifetime { .. })
+            })
+            .map(|(_, argument)| match argument {
+                model::Argument::Type(ty) => self.converted(ty),
+                model::Argument::Lifetime(_) | model::Argument::Const(_) => None,
+            })
+            .collect()
+    }
+}
+
+/// The types the start holds at instances of the program's types: each
+/// type an entry at such an instance names, at any depth, and the impls
+/// of the program's that cross with them.
+pub(crate) struct Held {
+    types: BTreeSet<convert::Type>,
+    /// Each held nominal type, by its definition.
+    by_head: BTreeMap<identity::Definition, Vec<convert::Type>>,
+    /// The impls of the program's that cross with its types held as the
+    /// class (D594), each once, in the order the entries give them.
+    crossing: Vec<crate::surface::instance::ScriptImpl>,
+}
+
+impl Held {
+    /// What `entries`, a start's, hold at instances of the program's
+    /// types.
+    pub(crate) fn of(
+        contract: &crate::contract::Contract<crate::contract::Classified>,
+        entries: &[crate::surface::Entry],
+    ) -> Self {
+        let mut held = Self {
+            types: BTreeSet::new(),
+            by_head: BTreeMap::new(),
+            crossing: Vec::new(),
+        };
+        for entry in entries {
+            let identity = &entry.identity;
+            let types = identity.types();
+            if !types.iter().any(names_program) {
+                continue;
+            }
+            for implementation in identity.impls() {
+                if !held.crossing.contains(implementation) {
+                    held.crossing.push(implementation.clone());
+                }
+            }
+            for ty in types {
+                held.insert(ty);
+            }
+            let outcome = contract.admitted(identity);
+            let representability = outcome.representability();
+            if let Some(item) = identity.form(representability) {
+                let signature = item.signature();
+                let given = |index| {
+                    super::stand_in::type_position(signature, index)
+                        .and_then(|position| types.get(position).cloned())
+                };
+                for ty in signature.inputs().iter().chain([signature.output()]) {
+                    if let Some(ty) = ty.with_parameters(&given) {
+                        held.insert(&ty);
+                    }
+                }
+            } else if let (
+                representability::Representability::Struct(_)
+                | representability::Representability::Enum(_),
+                Some(definition),
+            ) = (representability, identity.definition())
+            {
+                held.insert(&convert::Type::Nominal {
+                    definition,
+                    arguments: types.into(),
+                });
+            }
+        }
+        held
+    }
+
+    fn insert(&mut self, ty: &convert::Type) {
+        visit(ty, &mut |ty| {
+            if self.types.insert(ty.clone())
+                && let convert::Type::Nominal { definition, .. } = ty
+            {
+                self.by_head
+                    .entry(*definition)
+                    .or_default()
+                    .push(ty.clone());
+            }
+        });
+    }
+
+    /// Whether the start holds no type of the program's.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.types.is_empty()
+    }
+
+    /// The impls of the program's that cross with the program types held
+    /// as the class among `types`, as a use's would (D594).
+    pub(crate) fn crossing(
+        &self,
+        types: &[convert::Type],
+    ) -> Box<[crate::surface::instance::ScriptImpl]> {
+        let mut paths = Vec::new();
+        for ty in types {
+            visit(ty, &mut |ty| {
+                if let convert::Type::Script { path, holder, .. } = ty
+                    && holder.is_proxy()
+                {
+                    paths.push(path.clone());
+                }
+            });
+        }
+        self.crossing
+            .iter()
+            .filter(|implementation| {
+                matches!(implementation.owner(), convert::Type::Script { path, .. } if paths.contains(path))
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+/// Each instance of the trait impl member whose signature is `signature`,
+/// of the impl `header`, at which every type in `header` is one `held`
+/// holds and each bound of `header` holds by `impls`: its type arguments,
+/// each naming a program type. A member whose own bounds are not among
+/// its impl's, or that takes a constant, has none.
+pub(crate) fn joined(
+    header: &Header,
+    signature: &signature::Signature,
+    predicates: &[representability::predicate::Bound],
+    held: &Held,
+    impls: &Impls<'_>,
+) -> Vec<Box<[convert::Type]>> {
+    if signature
+        .parameters()
+        .iter()
+        .any(|parameter| parameter.kind() != signature::Kind::Type)
+        || !own_bounds_are_the_impl_s(header, predicates)
+    {
+        return Vec::new();
+    }
+    // Each header type that names a parameter, other than one that is a
+    // parameter alone: those take a held type, which binds the parameters.
+    let patterns = header
+        .types()
+        .filter(|ty| {
+            !matches!(ty, convert::Type::Parameter(_)) && ty.with_parameters(&|_| None).is_none()
+        })
+        .collect::<Vec<_>>();
+    let mut found = Vec::new();
+    let mut search = vec![(0_usize, Bindings::new())];
+    while let Some((next, bindings)) = search.pop() {
+        let Some(pattern) = patterns.get(next) else {
+            if let Some(types) = instance(header, signature, &bindings, held, impls) {
+                found.push(types);
+            }
+            continue;
+        };
+        let convert::Type::Nominal { definition, .. } = pattern else {
+            continue;
+        };
+        for ty in held.by_head.get(definition).into_iter().flatten() {
+            let mut bound = bindings.clone();
+            if unify(pattern, ty, &mut bound) {
+                search.push((next + 1, bound));
+            }
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+/// Whether each bound of a member's own, `predicates`, is one its impl
+/// `header` states, which [`instance`] proves.
+fn own_bounds_are_the_impl_s(
+    header: &Header,
+    predicates: &[representability::predicate::Bound],
+) -> bool {
+    predicates.iter().all(|predicate| {
+        header.bounds.iter().any(|bound| {
+            bound.ty == convert::Type::Parameter(predicate.parameter())
+                && bound.trait_identity == predicate.trait_definition()
+        })
+    })
+}
+
+/// The type arguments of the member of `signature` where its impl
+/// `header`'s parameters take `bindings`: `None` when one is unbound, a
+/// type `header` names at a parameter is one `held` doesn't hold, none
+/// names a program type, or a bound of `header` doesn't hold.
+fn instance(
+    header: &Header,
+    signature: &signature::Signature,
+    bindings: &Bindings,
+    held: &Held,
+    impls: &Impls<'_>,
+) -> Option<Box<[convert::Type]>> {
+    let given = |index| bindings.get(&index).cloned();
+    for written in header.types() {
+        // A type the header writes whole is the configuration's.
+        if written.with_parameters(&|_| None).is_some() {
+            continue;
+        }
+        if !held.types.contains(&written.with_parameters(&given)?) {
+            return None;
+        }
+    }
+    let types = signature
+        .parameters()
+        .iter()
+        .map(|parameter| given(parameter.index()))
+        .collect::<Option<Box<[_]>>>()?;
+    if !types.iter().any(names_program) {
+        return None;
+    }
+    impls.bounds_hold(header, bindings, 0).then_some(types)
+}
+
+/// Whether the member of `signature`, with its own bounds `predicates`,
+/// of the impl `header`, holds each bound at its type arguments `types`
+/// (`stand_in::configured`).
+pub(crate) fn proven(
+    header: &Header,
+    signature: &signature::Signature,
+    predicates: &[representability::predicate::Bound],
+    types: &[convert::Type],
+    impls: &Impls<'_>,
+) -> bool {
+    let bindings = signature
+        .parameters()
+        .iter()
+        .filter(|parameter| parameter.kind() == signature::Kind::Type)
+        .map(signature::Parameter::index)
+        .zip(types.iter().cloned())
+        .collect::<Bindings>();
+    own_bounds_are_the_impl_s(header, predicates) && impls.bounds_hold(header, &bindings, 0)
+}
+
+/// Each trait impl member of a type `held` holds, with each instance of
+/// it [`joined`] gives: the entries the program's adapters hold beside
+/// its own uses (D1159).
+pub(crate) fn members<'contract>(
+    contract: &'contract crate::contract::Contract<crate::contract::Classified>,
+    held: &Held,
+    impls: &Impls<'_>,
+) -> Vec<(crate::classify::Outcome<'contract>, Box<[convert::Type]>)> {
+    let mut found = Vec::new();
+    for outcome in contract.outcomes() {
+        if !matches!(
+            outcome.representability(),
+            representability::Representability::Struct(_)
+                | representability::Representability::Enum(_)
+        ) || !outcome
+            .identity()
+            .definition()
+            .is_some_and(|definition| held.by_head.contains_key(&definition))
+        {
+            continue;
+        }
+        for implementation in outcome.implementations() {
+            for member in implementation.associated() {
+                let Some((header, item)) = trait_member(member, impls) else {
+                    continue;
+                };
+                let form = item.form(None, false, false);
+                for types in joined(&header, form.signature(), form.predicates(), held, impls) {
+                    found.push((member, types));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Whether the trait impl member `member` holds each bound of its impl at
+/// `types`, its type arguments (`stand_in::configured`).
+pub(crate) fn proven_member(
+    member: crate::classify::Outcome<'_>,
+    types: &[convert::Type],
+    impls: &Impls<'_>,
+) -> bool {
+    let Some((header, item)) = trait_member(member, impls) else {
+        return false;
+    };
+    let form = item.form(None, false, false);
+    proven(&header, form.signature(), form.predicates(), types, impls)
+}
+
+/// The header of `member`'s impl and its plan, when it is a trait impl's
+/// function whose impl's bounds a proof can take.
+fn trait_member<'contract>(
+    member: crate::classify::Outcome<'contract>,
+    impls: &Impls<'_>,
+) -> Option<(Header, &'contract representability::callable::Item)> {
+    member.trait_of()?;
+    let representability::Representability::FunctionItem(item) = member.representability() else {
+        return None;
+    };
+    Some((impls.header(member.identity().implementation()?)?, item))
+}
+
+#[cfg(test)]
+mod tests;

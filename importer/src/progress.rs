@@ -719,6 +719,18 @@ pub(crate) fn tables_split(adapters: usize, structural: usize) {
     }
 }
 
+/// With `RAWR_VERBOSE`, say how many trait impl members the program's
+/// adapters hold at the instances of its types its own entries hold, which
+/// no use of its names (D1159).
+pub(crate) fn joined(members: usize) {
+    if verbose() {
+        say(&format!(
+            "rawr-import: the program's adapters hold {members} trait impl members its held \
+             instances join"
+        ));
+    }
+}
+
 /// How many adapter bodies the runner's generation rendered of each kind,
 /// with their bytes (#2698).
 static ADAPTERS: std::sync::Mutex<std::collections::BTreeMap<&'static str, (usize, usize)>> =

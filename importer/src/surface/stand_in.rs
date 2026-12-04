@@ -297,7 +297,7 @@ fn arguments_of<'t>(
 }
 
 /// The position among `signature`'s type parameters of the one at `index`.
-fn type_position(signature: &signature::Signature, index: u32) -> Option<usize> {
+pub(super) fn type_position(signature: &signature::Signature, index: u32) -> Option<usize> {
     signature
         .parameters()
         .iter()
