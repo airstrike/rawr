@@ -2014,6 +2014,28 @@ pub mod widgets {
             });
         }
 
+        /// A length the running program holds natively, as iced's
+        /// `Size<T>`: a resident generic type whose generic methods a
+        /// from-source body calls at an instance the build holds.
+        #[derive(Clone, Copy)]
+        pub struct Span<T> {
+            pub length: T,
+        }
+
+        impl<T: Copy + std::ops::Add<Output = T>> Span<T> {
+            /// A span `length` long.
+            pub fn new(length: T) -> Self {
+                Span { length }
+            }
+
+            /// The span `by` longer.
+            pub fn widen(self, by: T) -> Self {
+                Span {
+                    length: self.length + by,
+                }
+            }
+        }
+
         /// Reconcile `children` with `new_children` by `count`, as iced's
         /// `diff_children_custom`.
         pub fn diff_children_custom<T>(
@@ -2021,7 +2043,7 @@ pub mod widgets {
             new_children: &mut [T],
             count: impl Fn(&T) -> usize,
         ) {
-            *children = new_children.len();
+            *children = Span::new(new_children.len()).widen(0).length;
             for child in new_children.iter() {
                 *children += count(child);
             }

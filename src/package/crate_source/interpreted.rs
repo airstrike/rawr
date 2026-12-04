@@ -423,10 +423,14 @@ pub(crate) fn of_types(
 /// source (D1156.1), as iced's `Size<f32>` an opened `Container` makes
 /// stays the floor's. [`of_uses`] takes it from each caller's registry.
 pub(crate) fn resident(using: &ImportedUse, registry: &crate::host::Registry) -> bool {
-    matches!(namespace(&using.selector), Namespace::Type)
-        && registry
-            .type_(&crate::host::path::public(&using.path))
-            .is_some()
+    matches!(namespace(&using.selector), Namespace::Type) && resident_type(&using.path, registry)
+}
+
+/// Whether the crate type at `path` is one `registry`, the build's, holds
+/// natively: resident, so neither it nor a member of its impls runs from
+/// source (D1156.1).
+pub(crate) fn resident_type(path: &str, registry: &crate::host::Registry) -> bool {
+    registry.type_(&crate::host::path::public(path)).is_some()
 }
 
 /// The path of the crate item `using` names, by its segments: a trait's

@@ -3,9 +3,11 @@
 // natively, as iced's runtime holds `widget::Tree`: a save that first
 // uses `framer(..)` runs its `Widget` impl from source, and that impl
 // diffs its content through the resident tree's generic method, as
-// iced's `Container::diff` calls `Tree::diff_children`.
+// iced's `Container::diff` calls `Tree::diff_children`. It holds a
+// resident generic `Span<usize>` natively too, as iced's runtime holds
+// `Size<f32>`, whose methods that chain calls stay native.
 
-use events::widgets::tree::Tree;
+use events::widgets::tree::{Span, Tree};
 use events::widgets::{button, column, framer, text, Widget};
 
 #[derive(Default)]
@@ -32,6 +34,7 @@ impl Tinted {
 
 fn main() {
     let tree = Tree::default();
-    println!("tree {}", tree.children);
+    let span = Span::new(0_usize).widen(0);
+    println!("tree {} {}", tree.children, span.length);
     events::widgets::run(Tinted::update, Tinted::view);
 }

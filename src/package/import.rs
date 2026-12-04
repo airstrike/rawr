@@ -1251,14 +1251,37 @@ impl Rounds {
     /// native code for: a free function or an inherent member (D1152.4).
     /// A runner's round includes them all at once, as reach follows a
     /// body's call edges, never one failure at a time (D1120.4, D1156.4).
-    /// A callee the build holds stays native, and a cold start, whose
+    /// A callee the build holds stays native, and so does a resident type
+    /// and each member of its impls, as `of_uses` keeps them
+    /// (`interpreted::resident`, D1156.1): held at the instance, or the
+    /// save's refusal at the operation (D1157.3). A cold start, whose
     /// runner is built for its demand, never comes here.
     fn closed(
         &self,
         seeds: Vec<(Box<[ImmutableString]>, String)>,
         registry: &crate::host::Registry,
     ) -> Vec<(Box<[ImmutableString]>, String)> {
-        closed_callees(&self.included, seeds, |path| registry.entry(path).is_none())
+        let given = seeds.len();
+        let closed = closed_callees(
+            &self.included,
+            seeds,
+            |path| registry.entry(path).is_none(),
+            |path| super::crate_source::interpreted::resident_type(path, registry),
+        );
+        if closed.len() > given
+            && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")
+        {
+            eprintln!(
+                "rawr: the round's callees the running build doesn't hold run from source with \
+                 it: {}",
+                closed[given..]
+                    .iter()
+                    .map(|(_, seed)| seed.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        closed
     }
 
     /// Keep `instances`, each with its unheld callees (`closed`), as
@@ -1513,7 +1536,8 @@ fn grown(
 /// `seeds`, each with its module, and in turn each callee of theirs in
 /// their own crate, a free function or an inherent member, whose path
 /// `lacks` says the running build holds no native code for, with its
-/// module (`Rounds::closed`). A seed is `package|module|name`, and
+/// module (`Rounds::closed`). A type `resident` names, and each member of
+/// its impls, is never one. A seed is `package|module|name`, and
 /// `included` gives each one's callees and the names its module keeps it
 /// by: a member's path is its type's, then its name.
 #[cfg(not(target_arch = "wasm32"))]
@@ -1521,6 +1545,7 @@ fn closed_callees(
     included: &std::collections::BTreeMap<String, super::crate_source::Inclusion>,
     seeds: Vec<(Box<[ImmutableString]>, String)>,
     lacks: impl Fn(&str) -> bool,
+    resident: impl Fn(&str) -> bool,
 ) -> Vec<(Box<[ImmutableString]>, String)> {
     let package = |seed: &str| seed.split('|').next().unwrap_or_default().to_owned();
     let mut closed = seeds;
@@ -1561,9 +1586,14 @@ fn closed_callees(
                 .map(ImmutableString::as_str)
                 .collect::<Vec<_>>()
                 .join("::");
+            // A resident type, or a member of one of its impls, stays native.
+            let owner = format!("{module_path}::{}", member.map_or(name, |_| kept.as_str()));
+            if resident(&owner) {
+                continue;
+            }
             let path = match member {
-                Some(member) => format!("{module_path}::{kept}::{member}"),
-                None => format!("{module_path}::{name}"),
+                Some(member) => format!("{owner}::{member}"),
+                None => owner,
             };
             if lacks(&path) {
                 seen.insert(callee.clone());
@@ -7402,7 +7432,9 @@ mod tests {
     /// its crate the running build holds no native code for, at once: a
     /// from-source `Tree::diff_children` brings the free `diff_children`
     /// and `diff_children_custom` (D1152.4, D1156.4). A callee the build
-    /// holds, one of another crate and a trait's member stay native.
+    /// holds, one of another crate, a trait's member, and a resident
+    /// generic type and its impls' members, as `Size<T>` and `Size::expand`,
+    /// stay native (D1156.1).
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_round_closes_an_opened_items_unheld_callees_of_its_crate() {
@@ -7426,8 +7458,12 @@ mod tests {
                     "c|tree|diff_children_custom",
                     "o|layout|placed",
                     "c|tree|Widget::size",
+                    "c|size|impl#0::expand",
+                    "c|size|Size",
                 ][..],
             ),
+            ("c|size|impl#0::expand", "c::size", "Size", &[][..]),
+            ("c|size|Size", "c::size", "Size", &[][..]),
             (
                 "c|tree|diff_children_custom",
                 "c::tree",
@@ -7452,6 +7488,7 @@ mod tests {
             &included,
             vec![(module("c::tree"), "c|tree|impl#0::diff_children".to_owned())],
             |path| !held.contains(&path),
+            |path| path == "c::size::Size",
         );
         let seeds = closed
             .iter()
