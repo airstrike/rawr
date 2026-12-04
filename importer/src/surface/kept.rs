@@ -18,10 +18,10 @@ use super::{
     adapter, identity, unique_applications, unique_identities, Fingerprint, Hashed, Request,
     StoredCanonical, SurfaceCanonical, UniqueIdentities, SURFACE_SCHEMA,
 };
-use crate::bridge::BuildRequestKey;
+use crate::bridge::{BuildRequestKey, Meaning};
 
 /// The layout of a kept demand. One of another is read as none.
-const SCHEMA: u32 = 4;
+const SCHEMA: u32 = 5;
 
 /// The demand of the runner a project last built or took from the store,
 /// with the build key that names it.
@@ -31,6 +31,9 @@ pub struct Kept {
     schema: u32,
     #[serde(with = "crate::hex")]
     build: [u8; 32],
+    /// What the kept runner serves (`bridge::Meaning`).
+    #[serde(with = "crate::hex")]
+    meaning: [u8; 32],
     stored: StoredCanonical,
     plans: Box<[adapter::Plan]>,
 }
@@ -41,6 +44,8 @@ struct Written<'a> {
     schema: u32,
     #[serde(with = "crate::hex")]
     build: &'a [u8; 32],
+    #[serde(with = "crate::hex")]
+    meaning: &'a [u8; 32],
     stored: &'a StoredCanonical,
     plans: &'a [adapter::Plan],
 }
@@ -71,16 +76,28 @@ impl Kept {
         *key.as_bytes() == self.build
     }
 
-    /// What a project keeps of `request`, whose runner is `build`.
+    /// Whether the kept runner serves `meaning`: an API that means what
+    /// the runner's did, for the same program. A request whose build key
+    /// changed only in identities, as after a settlement sent tables to be
+    /// extracted again (D742, D609.4), is served by it.
+    #[must_use]
+    pub fn serves(&self, meaning: &Meaning) -> bool {
+        *meaning.as_bytes() == self.meaning
+    }
+
+    /// What a project keeps of `request`, whose runner is `build` and
+    /// serves `meaning`.
     pub(crate) fn encode<B>(
         request: &Request<B>,
         build: &BuildRequestKey,
+        meaning: &Meaning,
     ) -> Result<Vec<u8>, super::Error> {
         let stored = serde_json::from_slice::<StoredCanonical>(&request.canonical)
             .map_err(|_| super::Error::Canonical)?;
         serde_json::to_vec(&Written {
             schema: SCHEMA,
             build: build.as_bytes(),
+            meaning: meaning.as_bytes(),
             stored: &stored,
             plans: &request.plans,
         })

@@ -1478,8 +1478,11 @@ fn prepare_round(
         Some(last) => {
             let request = request.keeping(last.kept());
             // Another runner, for an API resolved for more than the
-            // program names: resolve the program's own.
+            // program names: resolve the program's own. A request whose
+            // key changed only in identities, as after a settlement sent
+            // tables to be extracted again, is the last runner's still.
             if !last.kept().names(&request.build_request_key())
+                && !last.kept().serves(&request.meaning())
                 && resolved != crate::runner_demand::own(&crate_demand, &seed)
             {
                 again("the last runner holds more than the program names");
