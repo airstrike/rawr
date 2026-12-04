@@ -2579,7 +2579,11 @@ impl Variant {
 fn without_attributes(written: &str) -> &str {
     let mut rest = written.trim_start();
     loop {
-        let after = rest.strip_prefix('#').map(str::trim_start).unwrap_or(rest);
+        // Only `#` starts an attribute: a tuple field's type may start
+        // with `[`, as zeno's `CustomSubpixel([f32; 3])`.
+        let Some(after) = rest.strip_prefix('#').map(str::trim_start) else {
+            return rest;
+        };
         let Some(inner) = after.strip_prefix('[') else {
             return rest;
         };
@@ -2698,6 +2702,19 @@ mod tests {
         ] {
             assert!(!written.contains(unbound), "{unbound}\n{written}");
         }
+    }
+
+    /// A tuple variant whose field's type starts with `[` binds with that
+    /// type, as zeno's `Format::CustomSubpixel([f32; 3])`, which read as an
+    /// attribute and bound with no type (#2698).
+    #[test]
+    fn a_tuple_variants_array_field_keeps_its_type() {
+        let text = "pub enum Format { Alpha, CustomSubpixel([f32; 3]) }\n";
+        let written = super::functions(text, &[], &|_| true, &Default::default());
+        assert!(
+            written.contains("(__a0: [f32; 3]) -> Format {\n    Format::CustomSubpixel(__a0)\n}"),
+            "{written}"
+        );
     }
 
     /// A concrete function or struct literal whose signature has a raw
