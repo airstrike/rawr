@@ -1185,8 +1185,7 @@ fn a_second_project_whose_program_has_a_module_replays_its_dependencies_from_the
 /// table yet, probes that crate alone: semver's table replays from rawr's
 /// home and the probe writes nothing of semver's (D1153.1), and the
 /// program runs. The API it reads from the tables means what a probe of
-/// every crate of the same project gives on another home: what an API
-/// means leaves rawr's home out.
+/// every crate of the same project gives on the same home.
 #[test]
 fn a_second_project_probes_only_its_crates_with_no_table() {
     let shared_home = crate::support::fresh("narrowed-home");
@@ -1297,11 +1296,13 @@ fn a_second_project_probes_only_its_crates_with_no_table() {
         !second_probed.contains(&semver[0]),
         "semver's table replays from the home"
     );
-    // The same project probed whole, on a home of its own.
+    // The same project probed whole on the same home: with no table in the
+    // home and none of its own, the probe extracts every crate. The home's
+    // canonical copies stay, as the crates' identities name them.
     fs::remove_dir_all(second.join("target")).unwrap();
-    let other_home = crate::support::fresh("narrowed-other-home");
+    fs::remove_dir_all(home_format(&shared_home, "bindings")).unwrap();
     assert_eq!(
-        run(second, &other_home),
+        run(second, &shared_home),
         narrowed,
         "the narrowed start's API means what a probe of every crate gives"
     );
