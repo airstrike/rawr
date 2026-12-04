@@ -1245,10 +1245,48 @@ impl Rounds {
         if at_resident_type(error) {
             return None;
         }
+        // A resident type's generic method the build holds at no instance
+        // the body's call fixes, as `Tree::diff_children` at a from-source
+        // `Container`'s content, runs from source at that instance: an
+        // interpreted instance cell, with the type and its module staying
+        // native (D1152.4, D1156.1). A method with no source form stays the
+        // save's refusal (D1157.3).
+        if let Some(grew) = self.member_from_source(sources, source, error) {
+            return Some(grew);
+        }
         let failed = unincluded_miss(&self.unincluded, error)
             .or_else(|| failed_natives(&self.natives, sources, source, error))?;
         let cause = self.records.cause(sources, source, error.primary_span())?;
         grown(&self.project, &self.records, &cause, &failed).map(|_| failed.len())
+    }
+
+    /// How many instances `error`, a call of a method a crate type
+    /// declares that the build holds no native code for, grew what runs
+    /// from source by: the method, when it runs from source, kept by the
+    /// call's place, as the check's round runs a refused item from source
+    /// (`refused_instances`). `None` when the error is no such call, or the
+    /// method has no source form.
+    fn member_from_source(
+        &self,
+        sources: &[diagnostic::Source],
+        source: usize,
+        error: &crate::resolve::Error,
+    ) -> Option<usize> {
+        let crate::resolve::Error::UnknownMember { owner, member, .. } = error else {
+            return None;
+        };
+        let program = self.program.as_ref()?;
+        let instance = super::crate_source::interpreted::refused(
+            program,
+            || std::env::var_os("RAWR_CRATE_INDEXES").map(std::path::PathBuf::from),
+            &format!("{owner}::{member}"),
+            super::crate_source::index::package::Namespace::Value,
+            "the running build holds no native code for the method",
+            Box::default(),
+            crate::program::source::Id::from_index(source),
+            error.primary_span(),
+        )?;
+        next_round(&self.project, &self.records, sources, &[instance]).map(|_| 1)
     }
 
     /// Whether `uncovered`, the crate generic uses of the compile's

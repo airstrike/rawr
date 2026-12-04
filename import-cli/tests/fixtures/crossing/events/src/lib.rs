@@ -1975,6 +1975,86 @@ pub mod widgets {
             9
         }
     }
+
+    /// A widget's state tree, as iced_core's `widget::Tree`: a type the
+    /// running program holds natively, whose generic method takes a
+    /// mutable slice of widgets, as `Tree::diff_children` does.
+    pub mod tree {
+        /// The children a diff counted, as iced's `Tree::children`.
+        #[derive(Default)]
+        pub struct Tree {
+            pub children: usize,
+        }
+
+        impl Tree {
+            /// Reconcile the tree with `new_children`, as iced's
+            /// `Tree::diff_children`: it counts each child and the labels
+            /// it shows.
+            pub fn diff_children<Message, Theme, Renderer>(
+                &mut self,
+                new_children: &mut [impl super::Widget<Message, Theme, Renderer>],
+            ) {
+                self.children = new_children.len();
+                for child in new_children.iter_mut() {
+                    let mut labels = Vec::new();
+                    child.labels(&mut labels);
+                    self.children += labels.len();
+                }
+            }
+        }
+    }
+
+    /// One widget whose tree is diffed each time it shows, as iced's
+    /// `Container::diff` diffs its content's: a `&mut self` method lends
+    /// the content as a one-element mutable slice (`std::slice::from_mut`).
+    pub struct Framer<W> {
+        framed: std::cell::RefCell<Diffed<W>>,
+    }
+
+    /// What a framer diffs: its content and the children the last diff
+    /// counted.
+    struct Diffed<W> {
+        content: W,
+        children: usize,
+    }
+
+    impl<W> Diffed<W> {
+        /// Diff the content's tree, as iced's `Container::diff` does.
+        fn diff<Message, Theme, Renderer>(&mut self)
+        where
+            W: Widget<Message, Theme, Renderer>,
+        {
+            let mut tree = tree::Tree::default();
+            tree.diff_children::<Message, Theme, Renderer>(std::slice::from_mut(&mut self.content));
+            self.children = tree.children;
+        }
+    }
+
+    /// A framer of `content`.
+    pub fn framer<W>(content: W) -> Framer<W> {
+        Framer {
+            framed: std::cell::RefCell::new(Diffed {
+                content,
+                children: 0,
+            }),
+        }
+    }
+
+    impl<W, Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Framer<W>
+    where
+        W: Widget<Message, Theme, Renderer>,
+    {
+        fn labels(&self, labels: &mut Vec<String>) {
+            let mut framed = self.framed.borrow_mut();
+            framed.diff::<Message, Theme, Renderer>();
+            labels.push(format!("framer {}", framed.children));
+            framed.content.labels(labels);
+        }
+
+        fn press(&self, label: &str) -> Option<Message> {
+            self.framed.borrow().content.press(label)
+        }
+    }
 }
 
 // ---- iced's canvas: aliases of types only the aliases name ----
