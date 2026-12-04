@@ -21043,9 +21043,11 @@ pub fn closure_lends(mutable: bool, ty: &convert::Type) -> bool {
 }
 
 /// The Rust name of `ty` when a closure takes a borrow of it by its value
-/// (`render_callable_closure`): a number, `bool` or `char`.
+/// (`render_callable_closure`): a number, `bool`, `char` or `()`, as
+/// `iced::run(|_: &mut (), _: ()| {}, view)` takes its state.
 fn borrowed_scalar(ty: &convert::Type) -> Option<&'static str> {
     match ty {
+        convert::Type::Unit => Some("()"),
         convert::Type::Builtin(
             convert::Builtin::String | convert::Builtin::Text | convert::Builtin::Str,
         ) => None,
@@ -33649,5 +33651,14 @@ mod tests {
                 && !given.contains("give_pointer"),
             "{given}"
         );
+    }
+
+    /// A closure that takes `&mut ()`, as `iced::run(|_: &mut (), _: ()|
+    /// {}, view)` takes its state, borrows it by its value as it does a
+    /// number's, so the generated closure names its input's type.
+    #[test]
+    fn a_closure_borrows_unit_by_its_value() {
+        assert!(super::closure_lends(true, &Type::Unit));
+        assert_eq!(super::borrowed_scalar(&Type::Unit), Some("()"));
     }
 }

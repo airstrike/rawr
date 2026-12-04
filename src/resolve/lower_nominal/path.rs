@@ -696,15 +696,22 @@ impl<'a> Parser<'a> {
                     ]);
                     return self.parse_primary();
                 }
+                // Any other type's, as `State::default` at `State = ()`
+                // reads it: the member of the type written as `<()>`, which
+                // its impls and the prelude's traits give.
                 let Some(definition) = owner_id(&ty)
                     .and_then(|id| self.models.method(id, &member))
                     .cloned()
                 else {
-                    return Err(Error::UnknownMember {
-                        owner: ty.name(&self.models).to_string().into(),
-                        member,
-                        reference: member_span,
-                    });
+                    self.splice_tokens(vec![
+                        (Token::DoubleColon, member_span.start()),
+                        (
+                            Token::Identifier(Box::new(member.as_str().into())),
+                            member_span.start(),
+                        ),
+                    ]);
+                    let head = self.projected_head(ty, None, false)?;
+                    return self.parse_type_member(head, owner_span, owner_span.start());
                 };
                 return self.parse_owner_function(ty, definition, owner_span, member, member_span);
             }

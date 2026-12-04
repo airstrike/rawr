@@ -187,6 +187,9 @@ pub(crate) struct Inclusion {
     pub(crate) follows: std::collections::BTreeSet<String>,
     pub(crate) parts: std::collections::BTreeSet<String>,
     pub(crate) private: bool,
+    /// Whether it is a type alias, which rustc expands where it is named,
+    /// so its module opens with a body that names it (D1152.5).
+    pub(crate) alias: bool,
     /// Where the build binds the item, or a member's impl's type then its
     /// name (`prepared::bound_at`): whether the running build holds it,
     /// or holds its type, is read there, by its identity, whichever path
@@ -1357,6 +1360,7 @@ mod included_tests {
                     follows: follows.iter().map(|follow| (*follow).to_owned()).collect(),
                     parts: parts.iter().map(|part| (*part).to_owned()).collect(),
                     private: name.starts_with('_'),
+                    alias: false,
                     bound: None,
                 },
             );

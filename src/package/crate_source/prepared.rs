@@ -135,8 +135,9 @@ fn tail_join(item: &super::reach::Reached, seeds: &BTreeSet<super::index::scope:
 /// (`Inclusion::bound`), and format 55 each route whose item runs from
 /// source, with that item's module and name (`Prepared::sourced`), and
 /// format 56 each opened module's `use` of a function the build binds only
-/// once a seed includes it.
-const FORMAT: u32 = 56;
+/// once a seed includes it. Format 57 marks each from-source type alias,
+/// which a round's closure includes with the body that names it (D1152.5).
+const FORMAT: u32 = 57;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -361,6 +362,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
         inclusion.follows = included.follows.iter().map(seed_of).collect();
         inclusion.parts = included.parts.iter().map(seed_of).collect();
         inclusion.private = included.private;
+        inclusion.alias = included.alias;
         prepared.included.insert(seed_of(canonical), inclusion);
     }
     // Each seed type's derives, which its own module binds (D1158.1–2).
@@ -1543,6 +1545,11 @@ fn written(prepared: &Prepared) -> String {
             text.push_str(seed);
             text.push('\n');
         }
+        if inclusion.alias {
+            text.push(ALIAS);
+            text.push_str(seed);
+            text.push('\n');
+        }
         if let Some(bound) = &inclusion.bound {
             text.push(BOUND);
             text.push_str(seed);
@@ -1574,6 +1581,10 @@ const FOLLOWS: char = '^';
 /// and the line of an item whose use has no native form (D1137.1).
 const PART: char = '&';
 const PRIVATE: char = '!';
+
+/// What starts the line of an item that is a type alias
+/// (`Inclusion::alias`).
+const ALIAS: char = ';';
 
 /// What starts the line of where the build binds a from-source item
 /// (`Inclusion::bound`).
@@ -1680,6 +1691,10 @@ fn read(text: &str) -> Prepared {
             .and_then(|rest| rest.split_once('\t'))
         {
             prepared.included.entry(seed.to_owned()).or_default().bound = Some(bound.to_owned());
+            continue;
+        }
+        if let Some(seed) = line.strip_prefix(ALIAS) {
+            prepared.included.entry(seed.to_owned()).or_default().alias = true;
             continue;
         }
         if let Some(seed) = line.strip_prefix(PRIVATE) {

@@ -2052,11 +2052,20 @@ impl<'a> Parser<'a> {
         let function = self
             .generic_trait_function(&name, &member, member_span)?
             .filter(|(_, function)| function.receiver.is_none());
-        // `T::SIDES`: an associated const is its value for `T`.
-        let (arguments, end) = if function
+        let constant = function
             .as_ref()
-            .is_some_and(|(_, function)| function.body.constant)
-        {
+            .is_some_and(|(_, function)| function.body.constant);
+        // `T::default` or `T::new` named as a value, as iced's `run` passes
+        // `State::default` to `application`: the closure that calls it.
+        if !constant && !matches!(self.peek(), Token::LeftParen | Token::Unit) {
+            let arity = function
+                .as_ref()
+                .map_or(0, |(_, function)| function.parameters.len());
+            let at = span(name_span.start(), member_span.end());
+            return self.function_value_closure(&format!("{name}::{member}"), arity, None, at);
+        }
+        // `T::SIDES`: an associated const is its value for `T`.
+        let (arguments, end) = if constant {
             (Vec::new(), text_end(member_span.start(), &member))
         } else {
             self.parse_call_arguments("generic type function arguments")?

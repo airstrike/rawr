@@ -229,3 +229,47 @@ fn a_function_runs_from_source_by_a_bound_the_class_cant_answer() {
     ));
     assert!(!beyond("pub fn reset(value: impl Default) {}"));
 }
+
+/// A program's first use of a crate's generic function through another
+/// module's re-export, as a save's first `text(..)` names iced_widget's
+/// `helpers::text` through `iced::widget`, is that function, which the
+/// save's round runs from source (`Rounds::function_from_source`,
+/// D1152.5). A path to no function is no instance.
+#[test]
+fn a_reexported_generic_function_a_save_first_names_runs_from_source() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("import-cli/tests/fixtures/crossing");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/tmp")
+        .join(format!("rawr-first-named-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    for part in ["Cargo.toml", "events", "parts", "relay"] {
+        copy(&source.join(part), &root.join(part));
+    }
+    let main = std::fs::read_to_string(source.join("variants/via_boxed.rs")).unwrap();
+    std::fs::write(root.join("src/main.rs"), &main).unwrap();
+    let program = Program {
+        manifest: root.join("Cargo.toml"),
+        modules: vec![(
+            Vec::new(),
+            root.join("src/main.rs"),
+            Rc::from(main.as_str()),
+        )],
+    };
+    let refused = |path: &str| {
+        super::refused(
+            &program,
+            || None,
+            path,
+            super::Namespace::Value,
+            "first named",
+            Box::default(),
+            crate::program::source::Id::ROOT,
+            Span::NONE,
+        )
+    };
+    let text = refused("events::via::text").expect("the re-exported `text` runs from source");
+    assert_eq!(text.item.canonical.name, "text");
+    assert!(refused("events::via::missing").is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}

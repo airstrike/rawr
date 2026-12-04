@@ -1355,13 +1355,14 @@ impl Rounds {
     ) -> Option<usize> {
         // An import the running build's registry doesn't hold, as a
         // module's glob of its forwarders, is the build's miss to prepare,
-        // never a body's to grow.
+        // never a body's to grow; one of a crate function that runs from
+        // source grows it (`function_from_source`).
         if matches!(
             error,
             crate::resolve::Error::UnknownImport { .. }
                 | crate::resolve::Error::UnknownImports { .. }
         ) {
-            return None;
+            return self.function_from_source(sources, source, error, registry);
         }
         if at_resident_type(error) {
             return None;
@@ -1405,6 +1406,37 @@ impl Rounds {
             &format!("{owner}::{member}"),
             super::crate_source::index::package::Namespace::Value,
             "the running build holds no native code for the method",
+            Box::default(),
+            crate::program::source::Id::from_index(source),
+            error.primary_span(),
+        )?;
+        self.next_round_closed(sources, &[instance], registry)
+    }
+
+    /// How many instances `error`, a program's use of a crate function
+    /// that no seed included and the build binds no native code for,
+    /// grew what runs from source by: the function, kept by the use's
+    /// place, as a save's first `text(..)` beside iced's module `text`
+    /// names iced_widget's generic `helpers::text` (D1152.5). `None` when
+    /// the error is no such use, or the function has no source form, so
+    /// the import stays the save's refusal.
+    fn function_from_source(
+        &self,
+        sources: &[diagnostic::Source],
+        source: usize,
+        error: &crate::resolve::Error,
+        registry: &crate::host::Registry,
+    ) -> Option<usize> {
+        let crate::resolve::Error::UnknownImport { path, .. } = error else {
+            return None;
+        };
+        let program = self.program.as_ref()?;
+        let instance = super::crate_source::interpreted::refused(
+            program,
+            || std::env::var_os("RAWR_CRATE_INDEXES").map(std::path::PathBuf::from),
+            path.as_str(),
+            super::crate_source::index::package::Namespace::Value,
+            "the running build holds no native code for the function",
             Box::default(),
             crate::program::source::Id::from_index(source),
             error.primary_span(),
@@ -1606,8 +1638,13 @@ fn closed_callees(
             // read where the build binds it, by its identity
             // (`Inclusion::bound`): a resident type, or a member of one of
             // its impls, stays native, and so does a callee the build
-            // holds.
-            if let Some(bound) = &callee_inclusion.bound {
+            // holds. A type alias is no type the build holds: rustc expands
+            // it where it is named, so its module opens with the body that
+            // names it, as `container::StyleFn` in iced_widget's
+            // `Tooltip::style` (D1152.5).
+            if let Some(bound) = &callee_inclusion.bound
+                && !callee_inclusion.alias
+            {
                 let owner = match member {
                     Some(_) => bound
                         .rsplit_once("::")
@@ -1981,6 +2018,14 @@ pub(crate) fn refusable(
         !bindings.unbound.contains(&source)
             && bound_items(bindings, sources, source, error).is_some()
     })
+}
+
+/// Whether `error`, in any source of the program, is an import a save's
+/// round may grow from source: a crate function the program first names
+/// there, which a check never settles (`Rounds::grew_at`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn grows_import(error: &crate::resolve::Error) -> bool {
+    matches!(error, crate::resolve::Error::UnknownImport { .. })
 }
 
 /// Whether `error`, in the source at `source`, fails at a crate item in a
@@ -7568,6 +7613,50 @@ mod tests {
                 "c|tree|impl#0::diff_children",
                 "c|tree|diff_children",
                 "c|tree|diff_children_custom"
+            ]
+        );
+    }
+
+    /// A type alias a from-source body names joins the round with it,
+    /// though its bound path reads as a resident type, as iced_widget's
+    /// `container::StyleFn` is a `Box<dyn Fn>` the build holds: rustc
+    /// expands an alias where it is named, so the build holds no alias of
+    /// its own (D1152.5).
+    #[test]
+    fn a_round_closes_over_the_alias_its_body_names() {
+        let module = |path: &str| -> Box<[crate::ImmutableString]> {
+            path.split("::").map(crate::ImmutableString::from).collect()
+        };
+        let mut included = std::collections::BTreeMap::new();
+        included.insert(
+            "w|tooltip|impl#0::style".to_owned(),
+            crate::package::crate_source::Inclusion {
+                names: [(module("w::tooltip"), "style".to_owned())].into(),
+                follows: ["w|container|StyleFn".to_owned()].into(),
+                bound: Some("w::Tooltip::style".to_owned()),
+                ..Default::default()
+            },
+        );
+        included.insert(
+            "w|container|StyleFn".to_owned(),
+            crate::package::crate_source::Inclusion {
+                names: [(module("w::container"), "StyleFn".to_owned())].into(),
+                bound: Some("w::container::StyleFn".to_owned()),
+                alias: true,
+                ..Default::default()
+            },
+        );
+        let closed = super::closed_callees(
+            &included,
+            vec![(module("w::tooltip"), "w|tooltip|impl#0::style".to_owned())],
+            |_| false,
+            |bound| bound == "w::container::StyleFn",
+        );
+        assert_eq!(
+            closed,
+            [
+                (module("w::tooltip"), "w|tooltip|impl#0::style".to_owned()),
+                (module("w::container"), "w|container|StyleFn".to_owned()),
             ]
         );
     }

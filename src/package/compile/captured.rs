@@ -358,12 +358,13 @@ fn lower<A: host::ImportAllocation, T>(
                     &failure.error,
                 );
             #[cfg(not(target_arch = "wasm32"))]
-            if package::import::settled_by_check(
+            if (package::import::settled_by_check(
                 bindings.as_ref(),
                 failure.primary.index(),
                 &failure.error,
-            ) && let Some((path, records, count)) =
-                settle(&read, &sources, failure.primary.index(), &failure.error)
+            ) || package::import::grows_import(&failure.error))
+                && let Some((path, records, count)) =
+                    settle(&read, &sources, failure.primary.index(), &failure.error)
             {
                 return Error::Grew {
                     records: path,
@@ -440,7 +441,7 @@ fn lower<A: host::ImportAllocation, T>(
                     crate::ParseErrorType::Resolution(error),
                 ) => {
                     #[cfg(not(target_arch = "wasm32"))]
-                    if settled(source.index(), error)
+                    if (settled(source.index(), error) || package::import::grows_import(error))
                         && let Some((path, records, count)) =
                             settle(&read, &sources, source.index(), error)
                     {
