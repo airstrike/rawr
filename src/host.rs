@@ -1973,12 +1973,15 @@ impl Registry {
         found.or(through)
     }
 
-    /// The associated item `path` names, a const, function or type, at
-    /// another path of its owner type that holds it, as `iced_core::Size::
-    /// ZERO` is `iced_core::size::Size::ZERO`. A crate's re-export of a
-    /// type is a type of its own at that path with the same identity, and
-    /// the type's members are bound once, below the path that defines it
-    /// (D1158.1), so no re-export rebases what lies below the type.
+    /// The associated item `path` names, a const, function or type of an
+    /// inherent impl, at another path of its owner type that holds it, as
+    /// `iced_core::Size::ZERO` is `iced_core::size::Size::ZERO`. A crate's
+    /// re-export of a type is a type of its own at that path with the same
+    /// identity, and the type's members are bound once, below the path
+    /// that defines it (D1158.1), so no re-export rebases what lies below
+    /// the type. A trait impl's member is found by its trait, as Rust
+    /// selects it, never here: `Theme::default()` under a `Catalog` bound
+    /// is that catalog's `default`, not another trait's at the type.
     #[cfg(feature = "rust-import")]
     fn through_owner(&self, path: &path::Path) -> Option<path::Path> {
         let owner = path.parent()?;
@@ -1991,7 +1994,12 @@ impl Registry {
             .filter_map(|other| path::Path::parse(other).ok())
             .filter(|other| *other != owner)
             .filter_map(|other| path.rebase(&owner, &other))
-            .find(|candidate| self.holds(candidate))
+            .find(|candidate| {
+                self.item_slice(candidate)
+                    .is_some_and(|items| items.iter().any(|item| item.trait_of().is_none()))
+                    || self.type_at(candidate).is_some()
+                    || self.type_alias_at(candidate).is_some()
+            })
     }
 
     /// Whether an item, a type or a type alias is at `path`.
@@ -2559,8 +2567,9 @@ mod tests {
 
     /// A type a crate defines in a private module and re-exports at its
     /// root has its associated items bound below the defining path alone
-    /// (D1158.1). A const and a function named through the root's path are
-    /// found there, by the owner type's identity (#2698).
+    /// (D1158.1). An inherent const and function named through the root's
+    /// path are found there, by the owner type's identity, and a trait
+    /// impl's member is not (#2698).
     #[cfg(feature = "rust-import")]
     #[test]
     fn an_associated_item_named_through_a_types_reexport_is_found_at_its_owner() {
@@ -2594,6 +2603,16 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
+        builder
+            .item(
+                super::item::Definition::associated_function(
+                    "size::Size::default",
+                    super::signature::Builder::new().finish(),
+                )
+                .unwrap()
+                .implementing(Some([0x52; 32])),
+            )
+            .unwrap();
         let mut registry = Registry::new();
         registry.install(builder.finish().unwrap()).unwrap();
 
@@ -2607,8 +2626,13 @@ mod tests {
                 Some(super::Entry::Item(_))
             ));
         }
-        assert!(registry.overloads("shapes::Size::ONE").is_none());
-        assert!(registry.entry("shapes::Size::ONE").is_none());
+        // A trait impl's member is found by its trait, never by its type.
+        for name in ["ONE", "default"] {
+            assert!(registry
+                .overloads(&format!("shapes::Size::{name}"))
+                .is_none());
+            assert!(registry.entry(&format!("shapes::Size::{name}")).is_none());
+        }
     }
 
     #[derive(Clone)]
