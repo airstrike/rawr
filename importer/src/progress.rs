@@ -719,6 +719,57 @@ pub(crate) fn runner_generated(took: Duration, files: usize) {
     }
 }
 
+/// With `RAWR_VERBOSE`, say how the runner's Rust sources, `files` by
+/// path and size, split by the unit that compiles them and by file:
+/// what the first runner build compiles, crate by crate (#2698).
+pub(crate) fn runner_sources<'p>(files: impl Iterator<Item = (&'p str, usize)>) {
+    if !verbose() {
+        return;
+    }
+    let (units, names) = source_split(files);
+    let largest = |split: &std::collections::BTreeMap<&str, usize>| {
+        let mut sorted = split.iter().collect::<Vec<_>>();
+        sorted.sort_by(|left, right| right.1.cmp(left.1).then(left.0.cmp(right.0)));
+        sorted
+            .iter()
+            .take(16)
+            .map(|(name, bytes)| format!("{name} {:.1} MB", **bytes as f64 / 1_048_576.0))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let total = units.values().sum::<usize>();
+    say(&format!(
+        "rawr-import: the runner's Rust sources are {:.1} MB in {} units; by unit: {}; by file: {}",
+        total as f64 / 1_048_576.0,
+        units.len(),
+        largest(&units),
+        largest(&names),
+    ));
+}
+
+/// The bytes of the `.rs` files of `files` by the unit that compiles
+/// each, a crate under `rawr-crates/` or the runner's own, and by file
+/// name.
+fn source_split<'p>(
+    files: impl Iterator<Item = (&'p str, usize)>,
+) -> (
+    std::collections::BTreeMap<&'p str, usize>,
+    std::collections::BTreeMap<&'p str, usize>,
+) {
+    let mut units = std::collections::BTreeMap::new();
+    let mut names = std::collections::BTreeMap::new();
+    for (path, bytes) in files.filter(|(path, _)| path.ends_with(".rs")) {
+        let unit = path
+            .strip_prefix("rawr-crates/")
+            .and_then(|rest| rest.split('/').next())
+            .unwrap_or("runner");
+        *units.entry(unit).or_insert(0) += bytes;
+        let name = path.rsplit('/').next().unwrap_or(path);
+        *names.entry(name).or_insert(0) += bytes;
+    }
+    (units, names)
+}
+
 /// With `RAWR_VERBOSE`, say how long staging a runner's sources for its
 /// build took, `took`, and how many of its `files` it wrote, `written`:
 /// the others were there as they are (#1816).
@@ -2911,5 +2962,30 @@ mod tests {
             Some(records)
         );
         assert_eq!(parse("1\n3\n"), None);
+    }
+}
+
+#[cfg(test)]
+mod source_split_tests {
+    /// The runner's Rust sources split by the unit that compiles each
+    /// and by file name, its manifests left out (#2698).
+    #[test]
+    fn the_runners_sources_split_by_unit_and_file() {
+        let (units, names) = super::source_split(
+            [
+                ("src/rawr_tables.rs", 10),
+                ("rawr-crates/naga/src/rawr_rows.rs", 7),
+                ("rawr-crates/naga/src/lib.rs", 3),
+                ("rawr-crates/glam/src/lib.rs", 2),
+                ("rawr-crates/glam/Cargo.toml", 99),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(
+            units.into_iter().collect::<Vec<_>>(),
+            [("glam", 2), ("naga", 10), ("runner", 10)]
+        );
+        assert_eq!(names["lib.rs"], 5);
+        assert!(!names.contains_key("Cargo.toml"));
     }
 }

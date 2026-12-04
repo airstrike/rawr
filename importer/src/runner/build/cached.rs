@@ -442,6 +442,7 @@ fn compile<B>(
     // the project, it adds rawr's graph (#1914).
     let mut stage = |runtime: Option<&crate::runner::runtime::Runtime>| {
         let staged = sources(runtime);
+        crate::progress::runner_sources(staged.iter().map(|(path, bytes)| (*path, bytes.len())));
         // The lock cargo settled this one to, at an earlier build.
         let settled = settled_lock(&work, &staged);
         let (mut written, files) = sync(&staged, settled.as_deref())?;
