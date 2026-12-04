@@ -401,6 +401,14 @@ impl crate::Engine {
                         .with_rust_misses(misses));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
+                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                    said_host_imports(
+                        &registry,
+                        &failure.error,
+                        others.borrow().iter().map(|other| &other.error),
+                    );
+                }
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(refused) = refused_bindings(
                     "resolving",
                     |error| demanded_miss(contract, error),
@@ -1780,6 +1788,54 @@ fn refused_bindings<'e>(
         }
     }
     Some(super::Error::import(Error::PreparedRefused { count }))
+}
+
+/// Says what the host holds of each unresolved import's path and of its
+/// owner, as each lookup reads them: a path through a whole-crate
+/// re-export, as iced's `pub use Length::Fill` through iced_winit's
+/// `core`, misses where its owner resolves (#2698).
+#[cfg(not(target_arch = "wasm32"))]
+fn said_host_imports<'e>(
+    host: &host::Registry,
+    first: &'e crate::resolve::Error,
+    others: impl Iterator<Item = &'e crate::resolve::Error>,
+) {
+    let entry = |path: &str| match host.entry(path) {
+        Some(host::Entry::Module) => "module",
+        Some(host::Entry::ModuleItem(_)) => "module item",
+        Some(host::Entry::Type(_)) => "type",
+        Some(host::Entry::Item(_)) => "item",
+        Some(host::Entry::Builtin(_)) => "builtin",
+        Some(host::Entry::TypeAlias(_)) => "type alias",
+        None => "none",
+    };
+    let mut said = 0;
+    for error in std::iter::once(first).chain(others) {
+        let imports = match error {
+            crate::resolve::Error::UnknownImports { imports } => imports.iter().collect(),
+            one => vec![one],
+        };
+        for import in imports {
+            let crate::resolve::Error::UnknownImport { path, .. } = import else {
+                continue;
+            };
+            let path = path.to_string();
+            let owner = path.rsplit_once("::").map_or("", |(owner, _)| owner);
+            eprintln!(
+                "rawr: the host of the unresolved import `{path}`: entry {}, canonical `{}`, \
+                 variant of {:?}; its owner `{owner}`: entry {}, canonical `{}`",
+                entry(&path),
+                host.canonical_str(&path),
+                host.enum_variant(&path),
+                entry(owner),
+                host.canonical_str(owner),
+            );
+            said += 1;
+            if said == 12 {
+                return;
+            }
+        }
+    }
 }
 
 /// The line of the source at its index of `sources` where `error` is,
