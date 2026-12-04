@@ -123,6 +123,7 @@ pub(crate) fn prune(shared: &Path, messages: &[u8], key: &Key<'_>) {
         return;
     }
     let mut live = BTreeSet::new();
+    let (mut records_live, mut records_gone) = (0_usize, 0_usize);
     for entry in fs::read_dir(&records).into_iter().flatten().flatten() {
         let path = entry.path();
         let record = fs::read(&path)
@@ -131,12 +132,18 @@ pub(crate) fn prune(shared: &Path, messages: &[u8], key: &Key<'_>) {
             .filter(|record| record.version == VERSION)
             .filter(|record| record.manifest.exists());
         match record {
-            Some(record) => live.extend(record.named),
+            Some(record) => {
+                records_live += 1;
+                live.extend(record.named);
+            }
             None => {
+                records_gone += 1;
                 let _ = fs::remove_file(&path);
             }
         }
     }
+    // The crates whose units this prune removed, for a verbose run.
+    let mut removed = Vec::new();
     for profile in &profiles {
         // Each live unit of a crate may have an incremental directory, which
         // no message names: a crate keeps that many, its newest.
@@ -152,6 +159,9 @@ pub(crate) fn prune(shared: &Path, messages: &[u8], key: &Key<'_>) {
                     continue;
                 };
                 if !live.contains(hash) {
+                    if directory == ".fingerprint" {
+                        removed.push(krate.clone());
+                    }
                     remove(&entry.path());
                 } else if directory == ".fingerprint" {
                     *crates.entry(krate).or_default() += 1;
@@ -188,6 +198,26 @@ pub(crate) fn prune(shared: &Path, messages: &[u8], key: &Key<'_>) {
             }
         }
     }
+    if crate::progress::verbose() {
+        crate::progress::say(&format!(
+            "rawr-import: the nightly prune after a {} build kept what {records_live} records \
+             name, dropped {records_gone} records of projects that are gone, and removed \
+             {} units: {}",
+            key.build.name(),
+            removed.len(),
+            removed.join(", "),
+        ));
+    }
+}
+
+impl Build {
+    /// How a verbose line names this build.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Resolution => "resolution",
+            Self::Extraction => "extraction",
+        }
+    }
 }
 
 impl Key<'_> {
@@ -197,10 +227,7 @@ impl Key<'_> {
         let mut digest = sha2::Sha256::new();
         for part in [
             self.project.as_os_str().as_encoded_bytes(),
-            match self.build {
-                Build::Resolution => b"resolution".as_slice(),
-                Build::Extraction => b"extraction".as_slice(),
-            },
+            self.build.name().as_bytes(),
             self.target.as_bytes(),
             self.profile.as_bytes(),
         ] {

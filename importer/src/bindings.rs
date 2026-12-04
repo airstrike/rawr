@@ -789,6 +789,49 @@ impl Settled {
     }
 }
 
+/// How many of a round's or a settlement's entries extracted a table and
+/// how many read one, of them how many from where the project staged it,
+/// as a verbose run says (D1153.1).
+pub(crate) struct Tally {
+    extracted: usize,
+    read: usize,
+    staged: usize,
+}
+
+impl Tally {
+    /// The tally of `entries`, for the project whose Rawr directory is
+    /// `rawr`.
+    pub(crate) fn of(entries: &[Settled], rawr: &Path) -> Self {
+        let staged = staged(rawr);
+        let mut tally = Self {
+            extracted: 0,
+            read: 0,
+            staged: 0,
+        };
+        for entry in entries {
+            match entry {
+                Settled::Extracted { .. } => tally.extracted += 1,
+                Settled::Read { directory, .. } => {
+                    tally.read += 1;
+                    tally.staged += usize::from(*directory == staged);
+                }
+                Settled::Inventory { .. } | Settled::InventoryRead { .. } => {}
+            }
+        }
+        tally
+    }
+}
+
+impl std::fmt::Display for Tally {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{} tables extracted and {} read, {} of them staged",
+            self.extracted, self.read, self.staged,
+        )
+    }
+}
+
 /// Each of `packages` with the build-script outputs `scripts` records for it.
 fn recorded<'a>(
     packages: &'a [Box<str>],
@@ -1069,6 +1112,7 @@ impl Settlement {
             return Ok(());
         }
         let mut refused = None;
+        let rounds = Tally::of(&self.entries, &rawr);
         // The preparation loop settles a table once for each demand it
         // extracts, and each probe names the external crates its demand
         // reached: the entry keeps them all, as its table keeps every
@@ -1106,6 +1150,12 @@ impl Settlement {
                     }
                 }
             }
+        }
+        if crate::progress::verbose() {
+            crate::progress::say(&format!(
+                "rawr-import: settling the rounds' {rounds}, by table {}",
+                Tally::of(&entries, &rawr),
+            ));
         }
         let verdicts = judge(&rawr, self.nightly.as_deref(), &entries, stable.as_ref());
         let rerun = reruns(&verdicts);
@@ -1148,6 +1198,7 @@ impl Settlement {
                     let crate_name = &publish.meta.crate_name;
                     if publish.meta.inputs.is_none() {
                         kept_local(
+                            &key,
                             crate_name,
                             &unshared.map_or_else(
                                 || "its build inputs were not captured".to_owned(),
@@ -1157,7 +1208,11 @@ impl Settlement {
                         continue;
                     }
                     let Some(nightly) = nightly else {
-                        kept_local(crate_name, "the nightly's build-script outputs are missing");
+                        kept_local(
+                            &key,
+                            crate_name,
+                            "the nightly's build-script outputs are missing",
+                        );
                         continue;
                     };
                     let differs = packages
@@ -1169,6 +1224,7 @@ impl Settlement {
                         });
                     if let Some((package, difference)) = differs {
                         kept_local(
+                            &key,
                             crate_name,
                             &format!(
                                 "the build script of `{}` gave the nightly other output: {difference}",
@@ -1193,6 +1249,7 @@ impl Settlement {
                     // again would give it back.
                     if directory == staged {
                         kept_local(
+                            &key,
                             &crate_name,
                             "it was read from the tables this project staged",
                         );
@@ -1364,12 +1421,12 @@ fn names(names: &[Box<str>]) -> String {
         .join(", ")
 }
 
-/// Under `RAWR_VERBOSE`, say that the table of `crate_name` stays with the
-/// project, and why.
-fn kept_local(crate_name: &str, why: &str) {
+/// Under `RAWR_VERBOSE`, say that the table `key` of `crate_name` stays
+/// with the project, and why.
+fn kept_local(key: &str, crate_name: &str, why: &str) {
     if crate::progress::verbose() {
         crate::progress::say(&format!(
-            "rawr-import: the table of `{crate_name}` stays with the project: {why}"
+            "rawr-import: the table {key} of `{crate_name}` stays with the project: {why}"
         ));
     }
 }
@@ -1484,11 +1541,18 @@ fn publish_entry(key: &str, publish: &Publish, staged: &Path) {
             home::publish_moving(&publish.bindings, key, &publish.table, &[(META, &bytes)])
         }
     };
-    if published.is_ok() {
-        if !own {
-            let _ = fs::remove_file(&publish.table);
+    match published {
+        Ok(()) => {
+            if !own {
+                let _ = fs::remove_file(&publish.table);
+            }
+            home::evict(staged, key);
         }
-        home::evict(staged, key);
+        Err(error) => kept_local(
+            key,
+            &publish.meta.crate_name,
+            &format!("publishing it to rawr's home failed: {error}"),
+        ),
     }
 }
 

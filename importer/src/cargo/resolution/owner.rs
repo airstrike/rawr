@@ -428,6 +428,49 @@ struct Left {
     /// probe: other instances than the request kept, or uses that have the
     /// crates written again.
     recorded: Option<Stopped>,
+    /// Which path gave `shared`.
+    answer: Option<Answer>,
+}
+
+/// Which path answered a resolution round, as a verbose run says with the
+/// tables it extracted and read (D1153.1).
+#[derive(Clone, Copy)]
+enum Answer {
+    /// An earlier run's resolution, remembered (`memo`).
+    Remembered,
+    /// The staged tables of the build an earlier round of the owner
+    /// completed (`carried`).
+    Carried,
+    /// Every selected crate's table, with no probe.
+    Hit,
+    /// A probe of the crates with no table, then every crate's table.
+    Narrowed,
+    /// A probe of every crate.
+    Probed,
+    /// The resolution the store kept, with no probe.
+    Stored,
+}
+
+impl Answer {
+    /// Say, when verbose, that this path answered with `settled`, for the
+    /// project whose Rawr directory is `rawr`.
+    fn say(self, settled: &[crate::bindings::Settled], rawr: &Path) {
+        if !crate::progress::verbose() {
+            return;
+        }
+        let path = match self {
+            Self::Remembered => "the resolution an earlier run remembered",
+            Self::Carried => "the tables an earlier round of its build staged",
+            Self::Hit => "every crate's table, with no probe",
+            Self::Narrowed => "a probe of the crates with no table",
+            Self::Probed => "a probe of every crate",
+            Self::Stored => "the resolution the store kept",
+        };
+        crate::progress::say(&format!(
+            "rawr-import: the resolution was answered by {path}: {}",
+            crate::bindings::Tally::of(settled, rawr),
+        ));
+    }
 }
 
 /// A sealed bundle's record as its build interpreted it: the bundle's
@@ -698,6 +741,7 @@ fn evaluate(
             )
         })
     {
+        Answer::Remembered.say(&remembered.settled(), state.cached.context.rawr());
         return Ok(Resolved::Shared(Box::new(SharedReady {
             evaluation: state,
             parts: Parts::Remembered(Box::new(remembered)),
@@ -716,12 +760,23 @@ fn evaluate(
                 return Ok(Resolved::Recorded(Box::new(stopped)));
             }
             return match left.shared {
-                Some(parts) => Ok(remembered(state, parts, &attestation)),
+                Some(parts) => {
+                    if let Some(answer) = left.answer {
+                        answer.say(&parts.settled, state.cached.context.rawr());
+                    }
+                    Ok(remembered(state, parts, &attestation))
+                }
                 None => Err(error),
             };
         }
     };
     let mut captured = state.captured.borrow_mut();
+    let answer = if captured.built.is_some() {
+        Answer::Probed
+    } else {
+        Answer::Stored
+    };
+    answer.say(&left.settled, state.cached.context.rawr());
     captured.enabled = false;
     let (wire, replay) = captured.replay.take().ok_or(node::Error::State(
         "admitted resolution lacks its successful replay",
@@ -1098,6 +1153,7 @@ impl Evaluation {
                     self.carried_parts(&memos.carried, &attestation.as_bytes(), &mut tables)
                 {
                     left.shared = Some(parts);
+                    left.answer = Some(Answer::Carried);
                     return Err(node::Error::State(SHARED));
                 }
 
@@ -1193,6 +1249,7 @@ impl Evaluation {
             match self.shared_parts(&basis, &mut tables) {
                 Ok(parts) => {
                     left.shared = Some(parts);
+                    left.answer = Some(Answer::Hit);
                     return Err(node::Error::State(SHARED));
                 }
                 Err(Unreplayed::Missing(missing))
@@ -1288,6 +1345,7 @@ impl Evaluation {
             settled.append(&mut parts.settled);
             parts.settled = settled;
             left.shared = Some(parts);
+            left.answer = Some(Answer::Narrowed);
             return Err(node::Error::State(SHARED));
         }
         let reprobe = completed
