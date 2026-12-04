@@ -479,11 +479,16 @@ pub(crate) fn cfg_resolved(text: &str, features: &Enabled) -> String {
     // The brace depths whose items are read: the module's, and each
     // impl's or trait's body.
     let mut item_depths = vec![0_usize];
+    // The brace depths whose fields or variants are read: each struct's,
+    // enum's or union's body, as rustc reads a field's `#[cfg]`.
+    let mut field_depths = Vec::<usize>::new();
     let mut depth = 0_usize;
     let mut opens_items = false;
+    let mut opens_fields = false;
     let mut index = 0;
     while index < bare.len() {
         let at_items = item_depths.last() == Some(&depth);
+        let at_fields = field_depths.last() == Some(&depth);
         match bare[index] {
             // A module file's own `#![cfg(..)]`, as rustc reads it: the
             // module holds nothing when it fails, and it says nothing more
@@ -518,21 +523,49 @@ pub(crate) fn cfg_resolved(text: &str, features: &Enabled) -> String {
                 index = end;
                 continue;
             }
+            // A field or a variant whose `cfg` fails goes with its `,`, as
+            // cosmic_text's `#[cfg(feature = "shape-run-cache")] pub
+            // shape_run_cache: ..` does with the feature off.
+            Token::Punct(b'#') if at_fields && bare.get(index + 1) == Some(&Token::Punct(b'[')) => {
+                let is_cfg = matches!(bare.get(index + 2), Some(Token::Ident("cfg", _)));
+                let (said, end) = attribute(&bare, index, features);
+                if said.disabled {
+                    let last = field_end(&bare, end);
+                    blank.push(placed[index].1..byte_end(last));
+                    index = last + 1;
+                    continue;
+                }
+                if is_cfg {
+                    blank.push(placed[index].1..byte_end(end - 1));
+                }
+                index = end;
+                continue;
+            }
             Token::Ident("impl" | "trait", _) if at_items => opens_items = true,
+            Token::Ident("struct" | "enum" | "union", _) if at_items => opens_fields = true,
             Token::Punct(b'{') => {
                 depth += 1;
                 if opens_items {
                     item_depths.push(depth);
                     opens_items = false;
+                } else if opens_fields {
+                    field_depths.push(depth);
+                    opens_fields = false;
                 }
             }
             Token::Punct(b'}') => {
                 if depth > 0 && item_depths.last() == Some(&depth) {
                     item_depths.pop();
                 }
+                if depth > 0 && field_depths.last() == Some(&depth) {
+                    field_depths.pop();
+                }
                 depth = depth.saturating_sub(1);
             }
-            Token::Punct(b';') => opens_items = false,
+            Token::Punct(b';') => {
+                opens_items = false;
+                opens_fields = false;
+            }
             _ => {}
         }
         index += 1;
@@ -549,6 +582,40 @@ pub(crate) fn cfg_resolved(text: &str, features: &Enabled) -> String {
         resolved.replace_range(range, &spaces);
     }
     resolved
+}
+
+/// The index of the last token of the field or variant whose first token
+/// past its attributes is at `index` of `tokens`: its `,`, or the token
+/// before the `}` that closes its struct's or enum's body.
+fn field_end(tokens: &[Token<'_>], index: usize) -> usize {
+    let mut depth = 0_usize;
+    // A type's generic arguments, opened after a name or a `::`: a shift
+    // in a variant's discriminant (`1 << 2`) opens none.
+    let mut angle = 0_usize;
+    let mut cursor = index;
+    while let Some(token) = tokens.get(cursor) {
+        let before = cursor.checked_sub(1).and_then(|before| tokens.get(before));
+        match *token {
+            Token::Punct(b'(' | b'[' | b'{') => depth += 1,
+            Token::Punct(b'<')
+                if matches!(before, Some(Token::Punct(b':')))
+                    || matches!(before, Some(Token::Ident(name, _))
+                        if name.starts_with(|first: char| first.is_alphabetic() || first == '_')) =>
+            {
+                angle += 1;
+            }
+            // The `>` of `->` closes nothing.
+            Token::Punct(b'>') if angle > 0 && before != Some(&Token::Punct(b'-')) => {
+                angle -= 1;
+            }
+            Token::Punct(b'}') if depth == 0 => return cursor.saturating_sub(1),
+            Token::Punct(b')' | b']' | b'}') => depth = depth.saturating_sub(1),
+            Token::Punct(b',') if depth == 0 && angle == 0 => return cursor,
+            _ => {}
+        }
+        cursor += 1;
+    }
+    tokens.len().saturating_sub(1)
 }
 
 /// The byte ranges of `text`'s module-level items that a crate's program
@@ -2113,6 +2180,36 @@ mod tests {
                 "",
                 "    fn kept() {}",
                 "}"
+            ]
+        );
+    }
+
+    /// A struct's field and an enum's variant whose `cfg` fails go with
+    /// their `,`, as cosmic_text's `shape_run_cache` does with its feature
+    /// off, and a field's `cfg` that holds goes while its field stays
+    /// (#2698).
+    #[test]
+    fn a_field_or_variant_whose_cfg_fails_goes() {
+        let text = "pub struct System {\n    pub db: u8,\n    #[cfg(feature = \"y\")]\n    \
+                    pub cache: Vec<(String, u8)>,\n    #[cfg(feature = \"x\")]\n    pub on: u8,\n}\n\
+                    pub enum Shape {\n    Dot,\n    #[cfg(windows)]\n    Line(u32, u8)\n}\n";
+        let resolved = super::cfg_resolved(text, &features());
+        let lines = resolved.lines().map(str::trim_end).collect::<Vec<_>>();
+        assert_eq!(
+            lines,
+            [
+                "pub struct System {",
+                "    pub db: u8,",
+                "",
+                "",
+                "",
+                "    pub on: u8,",
+                "}",
+                "pub enum Shape {",
+                "    Dot,",
+                "",
+                "",
+                "}",
             ]
         );
     }
