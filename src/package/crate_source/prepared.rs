@@ -383,18 +383,37 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
     // A generic seed type's derives, at each instance the configuration
     // fixes, as iced's `Rectangle<f32>`'s derived `Default` that
     // `Option::unwrap_or_default` calls (D1158.2).
+    // Each is written at the path the build binds the type at, so a type
+    // of a private module is named by its crate root's re-export.
     let seeds = seed_types
         .iter()
         .map(|item| {
             let canonical = crates.canonical(*item);
-            (item.module.package, canonical.module, canonical.name)
+            (
+                (
+                    item.module.package,
+                    canonical.module.clone(),
+                    canonical.name.clone(),
+                ),
+                canonical,
+            )
         })
-        .collect::<BTreeSet<_>>();
+        .collect::<BTreeMap<_, _>>();
     for fixed in &reach.fixed_types {
-        if !seeds.contains(&(fixed.package, fixed.module.clone(), fixed.name.clone())) {
+        let Some(canonical) = seeds.get(&(fixed.package, fixed.module.clone(), fixed.name.clone()))
+        else {
             continue;
-        }
+        };
         let Some(key) = module_key(fixed.package, &fixed.module) else {
+            continue;
+        };
+        let Some(bound) = bound_at(
+            &crates,
+            &roots,
+            &direct,
+            canonical,
+            super::index::package::Namespace::Type,
+        ) else {
             continue;
         };
         let Some(arguments) = fixed
@@ -403,6 +422,10 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
             .map(|(parameter, ty)| {
                 Some((parameter.clone(), spelled(&crates, &roots, &direct, ty)?))
             })
+            .chain(std::iter::once(Some((
+                super::bound::BOUND.to_owned(),
+                bound,
+            ))))
             .collect::<Option<Vec<_>>>()
         else {
             continue;
@@ -916,6 +939,16 @@ pub(crate) fn refused_as_checked<'s>(
     let Some((path, text)) = checked else {
         return prepared;
     };
+    // The runner binds the check's refusals at their path, which its own
+    // snapshot names, so the path holds them: a check the store replays
+    // may name a file this home no longer holds, and a start never binds
+    // a path it doesn't write (#2698).
+    if !path.exists() {
+        let _ = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(path, text));
+    }
     let key = (path.to_path_buf(), text.to_owned());
     let bound = CHECKED.with_borrow(|checked| {
         checked
@@ -1990,7 +2023,11 @@ mod tests {
     /// gone from the runner's text too.
     #[test]
     fn a_runner_binds_with_the_refusals_of_its_programs_check() {
-        let directory = std::path::Path::new("/rawr-home/prepared");
+        let home =
+            std::env::temp_dir().join(format!("rawr-prepared-checked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let directory = home.join("prepared");
+        let directory = directory.as_path();
         let module = ["events".into(), "framed".into()];
         let set = "events::framed\tFramed\n";
         let own = super::refusals_of(&directory.join("set"));
@@ -2011,6 +2048,15 @@ mod tests {
         assert!(refused.modules[&module[..]].is_empty());
         assert_eq!(refused.refused_text.as_deref(), Some(text));
         assert_eq!(refused.refusals.as_deref(), Some(checked.as_path()));
+        // The home held no such file, as after a check the store replays:
+        // the runner writes the refusals it binds where it binds them, and
+        // none it doesn't bind.
+        assert_eq!(
+            std::fs::read_to_string(&checked).ok().as_deref(),
+            Some(text)
+        );
+        assert!(!other.exists());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]

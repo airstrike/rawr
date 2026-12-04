@@ -35,6 +35,11 @@ pub(crate) const TOUCH: &str = "touch#";
 
 /// The entry of a [`TOUCH`] set that names its member.
 pub(crate) const MEMBER: &str = ".member";
+/// The entry of a [`DERIVED`] set at an instance that names the type at
+/// the path the build binds it at (`prepared::bound_at`): a type of a
+/// private module by its crate root's re-export, as iced_core's
+/// `rectangle::Rectangle` is `__rawr_source_iced_core::Rectangle`.
+pub(crate) const BOUND: &str = ".bound";
 
 /// What starts the key of the members of a struct or enum, before its
 /// name, whose structural binding rawr's check refused (D1120.4): each
@@ -856,7 +861,20 @@ pub(crate) fn functions(
             && let Some(sets) = instances.get(&format!("{DERIVED}{name}"))
         {
             let derives = derived_traits(&tokens, item);
-            for arguments in sets.iter().filter(|arguments| !arguments.is_empty()) {
+            for set in sets.iter().filter(|set| !set.is_empty()) {
+                // The type by the path the build binds it at, where the
+                // set names one: the module's own name of a private
+                // module's type reads through its registry, which holds
+                // none of a generic type's derived members.
+                let bound_path = set
+                    .iter()
+                    .find(|(key, _)| key == BOUND)
+                    .map_or(name, |(_, path)| path.as_str());
+                let arguments = set
+                    .iter()
+                    .filter(|(key, _)| key != BOUND)
+                    .cloned()
+                    .collect::<Vec<_>>();
                 if let Some(ty) = Shape::of(text, &tokens, item)
                     .filter(|shape| {
                         !shape
@@ -864,7 +882,7 @@ pub(crate) fn functions(
                             .iter()
                             .any(|parameter| parameter.starts_with('\''))
                     })
-                    .and_then(|shape| instance_of(name, &shape.parameters, arguments))
+                    .and_then(|shape| instance_of(bound_path, &shape.parameters, &arguments))
                 {
                     name.clone_into(&mut bound.key);
                     bound.derives(&Derived {
@@ -2794,6 +2812,37 @@ mod tests {
             "{written}"
         );
         assert!(!written.contains("<Tail as Clone>"), "{written}");
+    }
+
+    /// A generic seed type of a private module, re-exported at its crate's
+    /// root, binds its derives at the path the build binds it at, as
+    /// iced_core's `rectangle::Rectangle` is `Rectangle` at the root: its
+    /// module's own name reads through the module's registry, which holds
+    /// none of a generic type's derived members (D1156.1, D1158.2).
+    #[test]
+    fn a_private_modules_generic_seed_binds_its_default_at_its_public_path() {
+        let text = "#[derive(Debug, Clone, Default)]\n\
+                    pub struct Rectangle<T = f32> { pub x: T }\n";
+        let mut instances = super::Instances::new();
+        instances
+            .entry(format!("{}Rectangle", super::DERIVED))
+            .or_default()
+            .insert(vec![
+                ("T".to_owned(), "f32".to_owned()),
+                (
+                    super::BOUND.to_owned(),
+                    "__rawr_source_shapes::Rectangle".to_owned(),
+                ),
+            ]);
+        let written = super::functions(text, &[], &|_| true, &instances);
+        assert!(
+            written.contains(
+                "() -> __rawr_source_shapes::Rectangle<f32> {\n    \
+                 <__rawr_source_shapes::Rectangle<f32> as Default>::default()\n}"
+            ),
+            "{written}"
+        );
+        assert!(!written.contains("<Rectangle<f32> as"), "{written}");
     }
 
     /// A generic seed type's derives bind at each instance the
