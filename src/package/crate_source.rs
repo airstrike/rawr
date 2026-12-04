@@ -251,12 +251,7 @@ impl Prepared {
                 inclusion
                     .parts
                     .iter()
-                    .chain(
-                        inclusion
-                            .follows
-                            .iter()
-                            .filter(|next| failing(next) || self.unheld_callee(&seed, next)),
-                    )
+                    .chain(inclusion.follows.iter().filter(failing))
                     .filter(|next| !seen.contains(*next))
                     .cloned(),
             );
@@ -317,53 +312,6 @@ impl Prepared {
             natives,
             unincluded,
         }
-    }
-}
-
-#[cfg_attr(
-    not(all(feature = "rust-import", not(target_arch = "wasm32"))),
-    allow(
-        dead_code,
-        reason = "only a Cargo package's start includes per instance"
-    )
-)]
-impl Prepared {
-    /// Whether `callee`, a callee of the from-source item `caller`, runs
-    /// from source with it because the floor holds it natively at no
-    /// instance (D1120.4): a generic function or inherent member of the
-    /// caller's own crate that no prepared binding names, as iced_core's
-    /// free `diff_children` and `diff_children_custom` that a from-source
-    /// `Tree::diff_children` calls. Reach follows the body's call edges to
-    /// it in the same round, never one failure at a time (D1156.4). A
-    /// trait's member stays its trait's, held at its stand-in.
-    fn unheld_callee(&self, caller: &str, callee: &str) -> bool {
-        let package = |seed: &str| seed.split('|').next().map(str::to_owned);
-        if package(caller) != package(callee) {
-            return false;
-        }
-        let name = callee.rsplit('|').next().unwrap_or(callee);
-        let inherent = name
-            .split_once("::")
-            .is_some_and(|(impl_, _)| impl_.starts_with("impl#"));
-        if name.contains("::") && !inherent {
-            return false;
-        }
-        let Some(inclusion) = self.included.get(callee) else {
-            return false;
-        };
-        let own = own_name(callee);
-        let Some((module, _)) = inclusion
-            .names
-            .iter()
-            .find(|(_, held)| held == own)
-            .or_else(|| inclusion.names.first())
-        else {
-            return false;
-        };
-        !self
-            .modules
-            .get(module)
-            .is_some_and(|bound| bound.contains(name))
     }
 }
 
@@ -1308,9 +1256,9 @@ mod included_tests {
     use crate::ImmutableString;
 
     /// A seed includes its names, its type's impls and each callee no other
-    /// crate names, in turn. A callee other crates name that the floor
-    /// binds stays native, a use the check judges. A seed the prepared walk
-    /// missed is included by its own name at its module (D1130.1, D1137.1).
+    /// crate names, in turn. A callee other crates name stays native, a use
+    /// the check judges. A seed the prepared walk missed is included by its
+    /// own name at its module (D1130.1, D1137.1).
     #[test]
     fn a_seed_includes_its_impls_and_only_the_callees_with_no_native_form() {
         let module = |path: &str| -> Box<[ImmutableString]> {
@@ -1353,10 +1301,6 @@ mod included_tests {
                 .names
                 .insert((module("w::align"), "Aligned".to_owned()));
         }
-        // The floor binds `positioned`, so it stays native.
-        prepared
-            .modules
-            .insert(module("w::layout"), ["positioned".to_owned()].into());
         let container = module("w::container");
         let missed = module("w::text");
         let inclusions = prepared.included_for([
@@ -1393,77 +1337,6 @@ mod included_tests {
                 "positioned",
                 module("w::layout")
             )]
-        );
-    }
-
-    /// A seed includes each generic callee of its own crate that the
-    /// floor binds at no instance, in turn, in the same round, as a
-    /// from-source `Tree::diff_children` includes the free `diff_children`
-    /// and its `diff_children_custom` (D1120.4, D1156.4). A callee the floor
-    /// binds, one of another crate and a trait's member stay native.
-    #[test]
-    fn a_seed_includes_the_callees_of_its_crate_the_floor_holds_at_no_instance() {
-        let module = |path: &str| -> Box<[ImmutableString]> {
-            path.split("::").map(ImmutableString::from).collect()
-        };
-        let mut prepared = Prepared::default();
-        for (seed, at, name, follows) in [
-            (
-                "c|tree|impl#0::diff_children",
-                "c::tree",
-                "Tree",
-                &["c|tree|diff_children", "c|tree|impl#0::bound"][..],
-            ),
-            (
-                "c|tree|diff_children",
-                "c::tree",
-                "diff_children",
-                &[
-                    "c|tree|diff_children_custom",
-                    "o|layout|placed",
-                    "c|tree|Widget::size",
-                ][..],
-            ),
-            (
-                "c|tree|diff_children_custom",
-                "c::tree",
-                "diff_children_custom",
-                &[][..],
-            ),
-            ("c|tree|impl#0::bound", "c::tree", "Tree", &[][..]),
-            ("o|layout|placed", "o::layout", "placed", &[][..]),
-            ("c|tree|Widget::size", "c::tree", "Widget", &[][..]),
-        ] {
-            prepared.included.insert(
-                seed.to_owned(),
-                Inclusion {
-                    names: [(module(at), name.to_owned())].into(),
-                    follows: follows.iter().map(|follow| (*follow).to_owned()).collect(),
-                    ..Inclusion::default()
-                },
-            );
-        }
-        prepared
-            .modules
-            .insert(module("c::tree"), ["impl#0::bound".to_owned()].into());
-        let tree = module("c::tree");
-        let inclusions = prepared.included_for([("c|tree|impl#0::diff_children", &tree[..])]);
-        let names = inclusions.names[&tree].iter().cloned().collect::<Vec<_>>();
-        assert_eq!(names, ["Tree", "diff_children", "diff_children_custom"]);
-        let mut natives = inclusions
-            .natives
-            .iter()
-            .map(|native| native.seed.clone())
-            .collect::<Vec<_>>();
-        natives.sort();
-        natives.dedup();
-        assert_eq!(
-            natives,
-            [
-                "c|tree|Widget::size",
-                "c|tree|impl#0::bound",
-                "o|layout|placed"
-            ]
         );
     }
 
