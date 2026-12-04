@@ -782,39 +782,6 @@ impl crate::Engine {
                 return Err(grew);
             }
         }
-        // A prepared binding whose check made no native use lost what it
-        // binds silently, so the floor never holds it (#2698): say which.
-        #[cfg(not(target_arch = "wasm32"))]
-        if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")
-            && let Some(bindings) = &crate_bindings
-        {
-            for (index, module) in &bindings.modules {
-                let Some(text) = sources.get(*index).map(diagnostic::Source::text) else {
-                    continue;
-                };
-                let used = symbolic
-                    .uses
-                    .iter()
-                    .filter(|used| used.source.index() == *index)
-                    .filter_map(|used| {
-                        crate::resolve::lower_nominal::imported_range(text, used.span)
-                    })
-                    .map(|(start, _)| start as usize)
-                    .collect::<Vec<_>>();
-                let unused = super::crate_source::bound::unused_bindings(text, &used);
-                if !unused.is_empty() {
-                    eprintln!(
-                        "rawr: a binding of `{}` made no native use: {}",
-                        module
-                            .iter()
-                            .map(ImmutableString::as_str)
-                            .collect::<Vec<_>>()
-                            .join("::"),
-                        unused.join(", ")
-                    );
-                }
-            }
-        }
         // The crate generic uses the last runner doesn't hold (D1120.2).
         #[cfg(not(target_arch = "wasm32"))]
         let mut unheld = Vec::new();

@@ -140,10 +140,20 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
         // asked for and refuses (`refused`) binds nothing too.
         if let Err(error) = &lowered
             && LoweringFailure::miss_of(error).is_none_or(refused)
-            && checked.key.is_some_and(|key| {
-                crate::package::crate_source::is_binding(key.modules(), key.name())
-            })
+            && let Some(key) = checked
+                .key
+                .filter(|key| crate::package::crate_source::is_binding(key.modules(), key.name()))
         {
+            // Never silently: the item the binding names is then missing
+            // from every runner of the configuration, and a save that
+            // reaches it is refused far from here (#2698).
+            if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                eprintln!(
+                    "rawr: {} in `{}` binds nothing: {error}",
+                    key.name(),
+                    program.source.identity_at(source)
+                );
+            }
             uses.truncate(before);
             continue;
         }
