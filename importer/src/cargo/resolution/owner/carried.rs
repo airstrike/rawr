@@ -112,7 +112,7 @@ impl super::Evaluation {
             // files: after an edit to the project the key holds, but the
             // build is another, which its harness probes once (#1794).
             Err(Unreplayed::Changed) => return None,
-            Err(Unreplayed::Unanswered) => {}
+            Err(Unreplayed::Unanswered | Unreplayed::Missing(_)) => {}
         }
         let rawr = self.cached.context.rawr();
         let native = crate::process::Native::from_attestation(&self.cached.attestation);

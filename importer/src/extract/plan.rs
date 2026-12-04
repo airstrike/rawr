@@ -75,7 +75,7 @@ pub(crate) struct SharedDocument {
 }
 
 /// Why shared bindings gave no document for a plan's demand.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Unreplayed {
     /// A selected crate's recorded inputs no longer hold: the demand is of
     /// another build, which its own harness probes (#1794).
@@ -84,6 +84,10 @@ pub(crate) enum Unreplayed {
     /// the demand reaches or could not be read: a probe run again over the
     /// same artifacts may grow it.
     Unanswered,
+    /// Every crate with a table replays this demand, and these crates, by
+    /// unit correlation, have none: a probe of them alone makes theirs
+    /// (D1153.1).
+    Missing(Box<[Box<str>]>),
 }
 
 /// A selected crate's shared entry, checked against the current inputs.
@@ -611,6 +615,15 @@ impl Plan {
         Ok(self)
     }
 
+    /// This plan with only the selected crates `correlations` names, by unit
+    /// correlation: the probe extracts them alone, and every crate keeps
+    /// its shared key, so the tables of the others stay staged (D1153.1).
+    pub(crate) fn narrow(&mut self, correlations: &[Box<str>]) {
+        let mut entries = std::mem::take(&mut self.entries).into_vec();
+        entries.retain(|entry| correlations.contains(&entry.unit_correlation));
+        self.entries = entries.into_boxed_slice();
+    }
+
     /// Let the driver keep and reuse unchanged crates' extraction
     /// bodies in `directory`, created here.
     pub(crate) fn reuse(mut self, directory: &Path) -> Result<Self> {
@@ -656,7 +669,9 @@ impl Plan {
     /// kept there, even when another crate's is not. No document when a
     /// selected crate is not shared, its entry is not in the home, its
     /// inputs changed, or its table lacks a unit the demand needs: the
-    /// probe extracts then.
+    /// probe extracts then. When the only crates that don't replay are
+    /// some that have no table, [`Unreplayed::Missing`] names them, and
+    /// every other crate's replay is kept in `tables`.
     pub(crate) fn shared_document(
         &self,
         graph: &unit::BuildGraph,
@@ -688,15 +703,20 @@ impl Plan {
         {
             return Err(Unreplayed::Changed);
         }
-        let held = checked
-            .into_iter()
-            .enumerate()
-            .map(|(index, checked)| match checked {
-                Checked::Held(held) => Some((index, held)),
-                Checked::Changed | Checked::Missing => None,
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or(Unreplayed::Unanswered)?;
+        let mut held = Vec::with_capacity(checked.len());
+        let mut missing = Vec::new();
+        for (index, checked) in checked.into_iter().enumerate() {
+            match checked {
+                Checked::Held(checked) => held.push((index, checked)),
+                Checked::Changed | Checked::Missing => {
+                    missing.push(self.entries[index].unit_correlation.clone());
+                }
+            }
+        }
+        // A probe of every crate is the ordinary one.
+        if held.is_empty() {
+            return Err(Unreplayed::Unanswered);
+        }
         // Each crate's table replays on its own, across the cores; what binds
         // them together is folded in the entries' order below.
         let artifacts = graph
@@ -722,6 +742,9 @@ impl Plan {
             return Err(Unreplayed::Unanswered);
         }
         tables.retain(&self.shared_keys());
+        if !missing.is_empty() {
+            return Err(Unreplayed::Missing(missing.into_boxed_slice()));
+        }
         let mut fragments = Vec::new();
         let mut external = BTreeMap::new();
         let mut settled = Vec::new();

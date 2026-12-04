@@ -1349,6 +1349,7 @@ fn terminal_replay_failure(error: &Error) -> bool {
             | crate::Error::Path { .. }
             | crate::Error::Schema { .. }
             | crate::Error::Changed { .. }
+            | crate::Error::Unanswered
             | crate::Error::ResolutionDrift { .. }
             | crate::Error::Invariant { .. }
             | crate::Error::Input { .. }

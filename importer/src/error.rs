@@ -132,6 +132,15 @@ pub enum Error {
         reason: Box<str>,
     },
 
+    /// The probe of the crates whose tables were missing left tables that
+    /// don't answer the program's demand. The preparation starts again and
+    /// probes every crate (D1153.1).
+    #[error(
+        "internal error: the dependencies' extracted tables don't answer the program's \
+         demand; this is a rawr bug"
+    )]
+    Unanswered,
+
     /// A file the build read changed while it ran, named as Cargo names it.
     /// The preparation starts again and takes the edit, as `cargo watch`
     /// does (D1043).
@@ -198,7 +207,7 @@ impl Error {
     pub fn is_stale(&self) -> bool {
         match self {
             Self::Node { source, .. } => source.is_stale(),
-            Self::Changed { .. } => true,
+            Self::Changed { .. } | Self::Unanswered => true,
             Self::Input { code, .. } => changed(code),
             _ => false,
         }

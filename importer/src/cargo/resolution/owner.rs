@@ -1164,7 +1164,7 @@ impl Evaluation {
     ) -> Result<node::Bundled<Product>, node::Error> {
         let graph = self.store.graph_budget();
         let preparing = std::time::Instant::now();
-        let harness = self.request.prepare_harness_in(
+        let mut harness = self.request.prepare_harness_in(
             &layout,
             &self.cached,
             &self.limits,
@@ -1175,6 +1175,9 @@ impl Evaluation {
         crate::progress::timed("the resolution's harness was prepared", preparing.elapsed());
         // Every selected crate's table in the home: no nightly build and no
         // probe. The attempt is abandoned; the API is read from the tables.
+        // When the only crates that don't replay have no table, the probe
+        // extracts those alone, and the API is read from the tables then
+        // (D1153.1).
         let final_form = layout.final_form();
         let basis = carried::Basis {
             plan: &harness.extraction_plan,
@@ -1185,18 +1188,31 @@ impl Evaluation {
             manifest: final_form.manifest(),
             lock: final_form.lock(),
         };
-        if !self.request.stops_for_calls()
-            && let Ok(parts) = self.shared_parts(&basis, &mut tables)
-        {
-            left.shared = Some(parts);
-            return Err(node::Error::State(SHARED));
+        let mut narrowed = None;
+        if !self.request.stops_for_calls() {
+            match self.shared_parts(&basis, &mut tables) {
+                Ok(parts) => {
+                    left.shared = Some(parts);
+                    return Err(node::Error::State(SHARED));
+                }
+                Err(Unreplayed::Missing(missing))
+                    if narrowing::first(self.cached.context.rawr(), &missing) =>
+                {
+                    narrowed = Some(missing);
+                }
+                Err(_) => {}
+            }
         }
+        // The whole plan, which a narrowed probe's tables are read under.
         let carrying = carried::Carried::of(
             &harness,
             final_form.manifest(),
             final_form.lock(),
             &self.limits,
         );
+        if let Some(missing) = &narrowed {
+            harness.extraction_plan.narrow(missing);
+        }
         let built = self.request.build_harness_in(
             &self.cached,
             &layout,
@@ -1258,6 +1274,17 @@ impl Evaluation {
         left.settled = std::mem::take(&mut completed.settlement);
         if let Some(capture) = completed.capture.as_ref() {
             left.local_closures = capture.local_closures().into();
+        }
+        // The probe staged the missing crates' tables: every crate's table
+        // answers now, and the attempt is abandoned as a hit's is. The
+        // probe's settlement publishes the tables it made.
+        if narrowed.is_some() {
+            let mut parts = self
+                .shared_parts(&carrying.basis(carrying.plan()), &mut tables)
+                .map_err(|_| node::Error::Importer(Box::new(crate::Error::Unanswered)))?;
+            parts.settled.extend(std::mem::take(&mut left.settled));
+            left.shared = Some(parts);
+            return Err(node::Error::State(SHARED));
         }
         let reprobe = completed
             .capture
@@ -1377,6 +1404,34 @@ impl Evaluation {
         let sealed =
             bundle::Stored::capture(layout, &record, &scope, &mut budget).map_err(error)?;
         Ok((sealed, decoded))
+    }
+}
+
+/// Which narrowed probes this process tried (D1153.1).
+mod narrowing {
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    /// Whether this is the first narrowed probe of the crates `missing`
+    /// names for the project whose Rawr directory is `rawr`. One whose
+    /// tables still don't answer starts the run again, and that run probes
+    /// every crate.
+    pub(super) fn first(rawr: &Path, missing: &[Box<str>]) -> bool {
+        static TRIED: Mutex<BTreeSet<Probe>> = Mutex::new(BTreeSet::new());
+        TRIED.lock().is_ok_and(|mut tried| {
+            tried.insert(Probe {
+                rawr: rawr.to_path_buf(),
+                missing: missing.into(),
+            })
+        })
+    }
+
+    /// One narrowed probe: the project and the crates it extracted.
+    #[derive(Eq, Ord, PartialEq, PartialOrd)]
+    struct Probe {
+        rawr: PathBuf,
+        missing: Box<[Box<str>]>,
     }
 }
 
