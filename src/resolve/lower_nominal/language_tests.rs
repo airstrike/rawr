@@ -2773,6 +2773,30 @@ fn language_generic_default() {
     );
 }
 
+/// `T::default` and a bound trait's `T::make` named as values, as iced's
+/// `run` hands `State::default` to `application`, at `()`, a number and a
+/// struct.
+#[test]
+fn language_generic_parameter_function_as_value() {
+    let value = run_string(
+        r#"
+        trait Make { fn make(n: i64) -> Self; }
+        #[derive(Debug, Default)]
+        struct Seed { n: i64 }
+        impl Make for Seed { fn make(n: i64) -> Self { Seed { n } } }
+        fn take<S>(build: impl Fn() -> S) -> S { build() }
+        fn fresh<S: Default + std::fmt::Debug>() -> String { format!("{:?}", take(S::default)) }
+        fn made<S: Make>(n: i64) -> S { [n].map(S::make).into_iter().next().unwrap() }
+        pub fn run() -> String {
+            let seed: Seed = made(3);
+            format!("{} {} {} {}", fresh::<()>(), fresh::<i64>(), fresh::<Seed>(), seed.n)
+        }
+        run()
+    "#,
+    );
+    assert_eq!(value, "() 0 Seed { n: 0 } 3");
+}
+
 #[test]
 fn language_box() {
     let value = run(r#"
