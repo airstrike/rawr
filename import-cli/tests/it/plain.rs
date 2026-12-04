@@ -1185,7 +1185,8 @@ fn a_second_project_whose_program_has_a_module_replays_its_dependencies_from_the
 /// table yet, probes that crate alone: semver's table replays from rawr's
 /// home and the probe writes nothing of semver's (D1153.1), and the
 /// program runs. The API it reads from the tables means what a probe of
-/// every crate of the same project gives on the same home.
+/// every crate of the same project gives on the same home, and the round
+/// that probed reads every table at once, with no preparation again.
 #[test]
 fn a_second_project_probes_only_its_crates_with_no_table() {
     let shared_home = crate::support::fresh("narrowed-home");
@@ -1220,7 +1221,7 @@ fn a_second_project_probes_only_its_crates_with_no_table() {
         .unwrap();
     }
     // Run the project at `root` on `home`, and give what its API means
-    // when its runner was asked for.
+    // when its runner was asked for, and its verbose report.
     let run = |root: &Path, home: &Path| {
         let output = crate::support::rawr_import()
             .args(["run"])
@@ -1239,12 +1240,14 @@ fn a_second_project_probes_only_its_crates_with_no_table() {
             text(&output.stderr)
         );
         assert_eq!(text(&output.stdout).trim(), "major 1");
-        text(&output.stderr)
+        let stderr = text(&output.stderr);
+        let meaning = stderr
             .lines()
             .rev()
             .find_map(|line| line.strip_prefix("rawr-import: the API means "))
             .map(str::to_owned)
-            .expect("a verbose start says what its API means")
+            .expect("a verbose start says what its API means");
+        (meaning, stderr)
     };
     // The tables the project's probes extracted, by key: the probe records
     // what it served beside each table it extracted, even in part.
@@ -1277,7 +1280,7 @@ fn a_second_project_probes_only_its_crates_with_no_table() {
     };
     let [first, second] = &projects;
 
-    run(first, &shared_home);
+    let _ = run(first, &shared_home);
     assert_eq!(
         probed(first).len(),
         2,
@@ -1285,7 +1288,12 @@ fn a_second_project_probes_only_its_crates_with_no_table() {
     );
     let semver = semver();
     assert_eq!(semver.len(), 1, "the first run shares semver's table");
-    let narrowed = run(second, &shared_home);
+    let (narrowed, report) = run(second, &shared_home);
+    assert!(
+        report.contains("was answered by a probe of the crates with no table")
+            && !report.contains("the narrowed probe's tables don't answer"),
+        "the narrowed probe's round reads every table:\n{report}"
+    );
     let second_probed = probed(second);
     assert_eq!(
         second_probed.len(),
@@ -1302,7 +1310,7 @@ fn a_second_project_probes_only_its_crates_with_no_table() {
     fs::remove_dir_all(second.join("target")).unwrap();
     fs::remove_dir_all(home_format(&shared_home, "bindings")).unwrap();
     assert_eq!(
-        run(second, &shared_home),
+        run(second, &shared_home).0,
         narrowed,
         "the narrowed start's API means what a probe of every crate gives"
     );

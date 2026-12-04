@@ -1336,9 +1336,34 @@ impl Evaluation {
         // answers now, and the attempt is abandoned as a hit's is. The
         // probe's settlement publishes the tables it made.
         if narrowed.is_some() {
+            let unanswered = || node::Error::Importer(Box::new(crate::Error::Unanswered));
+            // The carried plan leaves its demand out; the tables are read
+            // for this request's, as the probe extracted them.
+            let plan = carrying
+                .plan()
+                .carry(&self.limits)
+                .demand(&self.request.demand)
+                .map_err(|_| unanswered())?;
             let mut parts = self
-                .shared_parts(&carrying.basis(carrying.plan()), &mut tables)
-                .map_err(|_| node::Error::Importer(Box::new(crate::Error::Unanswered)))?;
+                .shared_parts(&carrying.basis(&plan), &mut tables)
+                .map_err(|unreplayed| {
+                    if crate::progress::verbose() {
+                        let why = match unreplayed {
+                            Unreplayed::Changed => "a crate's inputs changed".to_owned(),
+                            Unreplayed::Unanswered => {
+                                "a table doesn't replay this demand".to_owned()
+                            }
+                            Unreplayed::Missing(missing) => {
+                                format!("{} crates still have no table", missing.len())
+                            }
+                        };
+                        eprintln!(
+                            "rawr-import: the narrowed probe's tables don't answer, so the \
+                             preparation starts again: {why}"
+                        );
+                    }
+                    unanswered()
+                })?;
             // Settling keeps the first entry of each key: the tables the
             // probe extracted publish, where the hit only read them staged.
             let mut settled = std::mem::take(&mut left.settled);
