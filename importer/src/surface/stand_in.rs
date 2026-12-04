@@ -175,10 +175,12 @@ pub(crate) fn configured<'contract>(
                 if member.trait_of().is_none() {
                     continue;
                 }
-                let item = match member.representability() {
-                    representability::Representability::FunctionItem(item) => item,
-                    representability::Representability::Invocation(plan) => plan.item(),
-                    _ => continue,
+                // An invocation's instance at the class is one the
+                // generator can't write: it names the class by no path.
+                let representability::Representability::FunctionItem(item) =
+                    member.representability()
+                else {
+                    continue;
                 };
                 let signature = item.form(None, false, false).signature();
                 if let Some(types) = classed(signature, definition, &defaults) {
