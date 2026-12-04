@@ -1181,6 +1181,108 @@ fn a_second_project_whose_program_has_a_module_replays_its_dependencies_from_the
     assert_eq!(shared("semver").len(), 1);
 }
 
+/// A second project on the same crates, whose own path dependency has no
+/// table yet, probes that crate alone: semver's table replays from rawr's
+/// home and the probe writes nothing of semver's (D1153.1), and the
+/// program runs. After that probe the API is read from every table as a
+/// start whose tables all hit reads it, the same function over the same
+/// tables; no fingerprint compares it with a probe of every crate, since
+/// an API's fingerprint names the home its tables are read from.
+#[test]
+fn a_second_project_probes_only_its_crates_with_no_table() {
+    let shared_home = crate::support::fresh("narrowed-home");
+    let projects =
+        ["first", "second"].map(|name| crate::support::fresh(format!("narrowed-{name}")));
+    for root in &projects {
+        copy(Path::new(FIXTURE), root);
+        fs::create_dir_all(root.join("nearby/src")).unwrap();
+        fs::write(
+            root.join("nearby/Cargo.toml"),
+            "[package]\nname = \"nearby\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("nearby/src/lib.rs"),
+            "pub fn label(major: u64) -> String {\n    format!(\"major {major}\")\n}\n",
+        )
+        .unwrap();
+        let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            manifest.replace(
+                "semver = \"1\"\n",
+                "semver = \"1\"\nnearby = { path = \"nearby\" }\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/main.rs"),
+            "// rawr\nuse semver::Version;\n\nfn main() {\n    let version = Version::parse(\"1.2.3\").unwrap();\n    println!(\"{}\", nearby::label(version.major));\n}\n",
+        )
+        .unwrap();
+    }
+    let run = |root: &Path, home: &Path| {
+        let output = rawr_import_with_home(root, &["run"], home);
+        assert!(
+            output.status.success(),
+            "stdout:\n{}\nstderr:\n{}",
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+        assert_eq!(text(&output.stdout).trim(), "major 1");
+    };
+    // The tables the project's probes extracted, by key: the probe records
+    // what it served beside each table it extracted, even in part.
+    let probed = |root: &Path| {
+        let mut keys = fs::read_dir(kept(root, Kept::Extraction))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                name.strip_suffix(".served").map(str::to_owned)
+            })
+            .collect::<Vec<_>>();
+        keys.sort_unstable();
+        keys
+    };
+    // The key of semver's table in the shared home.
+    let semver = || {
+        fs::read_dir(home_format(&shared_home, "bindings"))
+            .unwrap()
+            .filter_map(|entry| {
+                let path = entry.ok()?.path();
+                let meta = fs::read_to_string(path.join("meta.json")).ok()?;
+                let meta = serde_json::from_str::<serde_json::Value>(&meta).ok()?;
+                (meta["crate_name"] == "semver")
+                    .then(|| path.file_name()?.to_str().map(str::to_owned))
+                    .flatten()
+            })
+            .collect::<Vec<_>>()
+    };
+    let [first, second] = &projects;
+
+    run(first, &shared_home);
+    assert_eq!(
+        probed(first).len(),
+        2,
+        "the first probe extracts both crates"
+    );
+    let semver = semver();
+    assert_eq!(semver.len(), 1, "the first run shares semver's table");
+    run(second, &shared_home);
+    let second_probed = probed(second);
+    assert_eq!(
+        second_probed.len(),
+        1,
+        "the second probe extracts nearby alone"
+    );
+    assert!(
+        !second_probed.contains(&semver[0]),
+        "semver's table replays from the home"
+    );
+}
+
 /// A shared crate's table holds only what its key covers: the crates its
 /// own closure reaches. `feet` implements `From<Feet>` for `meters`'s
 /// `Meters`, which `meters::total(impl Into<Meters>)` names, but `meters`

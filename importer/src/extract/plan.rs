@@ -1220,7 +1220,16 @@ impl Plan {
                 return Err(extraction("resolution-inventory", "original graph absent"));
             }
         };
-        let selected = build.selected_artifacts(graph, &mut self.allocation)?;
+        let mut selected = build
+            .selected_artifacts(graph, &mut self.allocation)?
+            .into_vec();
+        // A plan narrowed to the crates with no table probes those alone
+        // (D1153.1): the build's other selected crates are not its units.
+        selected.retain(|artifact| {
+            self.entries
+                .iter()
+                .any(|entry| entry.unit_key.as_ref() == artifact.semantic_key.as_ref())
+        });
         if selected.len() != self.entries.len() {
             return Err(extraction(
                 "selected-artifact-cardinality",
