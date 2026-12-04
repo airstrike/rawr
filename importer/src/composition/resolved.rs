@@ -301,7 +301,11 @@ where
         .value()
         .replay_resolved(
             brand(&facade).map_err(checked::Evaluation::Transform)?,
-            (contract, &generic),
+            checked::Resolved {
+                fingerprint: contract,
+                chain: &generic,
+                api: crate::api::Fingerprint::from_bytes(header.semantic),
+            },
             allocation,
             snapshot,
             limits,
@@ -413,6 +417,7 @@ mod tests {
                 contract.fingerprint(),
                 contract.node_chain().expect("generic node"),
             ),
+            contract.raw_graph().semantic_fingerprint(),
             contract.allocation(&limits).expect("allocation"),
             source,
             &limits,

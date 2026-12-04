@@ -228,6 +228,8 @@ pub struct Demand<P: Phase, B> {
     #[cfg(not(target_arch = "wasm32"))]
     runner: Option<runner::Inputs>,
     contract: crate::contract::fingerprint::Fingerprint,
+    /// What the API the contract classified means (`api::semantic::Home`).
+    api: crate::api::Fingerprint,
     snapshot: Snapshot,
     entries: Box<[Entry]>,
     plans: Box<[adapter::Plan]>,
@@ -243,6 +245,9 @@ pub(crate) struct Request<B> {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) runner: Option<runner::Inputs>,
     pub(crate) contract: crate::contract::fingerprint::Fingerprint,
+    /// What the classified API means: a runner built for it serves any
+    /// request over the same meaning and program (`bridge::Meaning`).
+    pub(crate) api: crate::api::Fingerprint,
     pub(crate) snapshot: Snapshot,
     pub(crate) entries: Box<[Entry]>,
     pub(crate) plans: Box<[adapter::Plan]>,
@@ -260,6 +265,7 @@ impl<B> Request<B> {
             #[cfg(not(target_arch = "wasm32"))]
             runner: None,
             contract,
+            api: crate::api::Fingerprint::from_bytes([0x41; 32]),
             snapshot: Snapshot::from_rawr_digest([0x53; 32]),
             entries: Box::default(),
             plans: Box::default(),
@@ -1177,6 +1183,7 @@ impl<'contract, B> Compiler<'contract, B> {
             #[cfg(not(target_arch = "wasm32"))]
             runner: None,
             contract,
+            api: self.contract.raw_graph().semantic_fingerprint(),
             snapshot: self.snapshot,
             entries: self.entries.into_boxed_slice(),
             plans: plans.into_boxed_slice(),
@@ -1807,6 +1814,7 @@ impl<B> Demand<Sealed, B> {
             retained,
             brand,
             (contract.fingerprint(), contract.node_chain()),
+            contract.raw_graph().semantic_fingerprint(),
             contract.allocation(limits)?,
             snapshot,
             limits,
@@ -1852,6 +1860,7 @@ impl<B> Demand<Sealed, B> {
             crate::contract::fingerprint::Fingerprint,
             &crate::node_parts::Chain,
         ),
+        api: crate::api::Fingerprint,
         allocation: crate::contract::Allocation,
         snapshot: Snapshot,
         limits: &crate::limits::Limits,
@@ -1862,6 +1871,7 @@ impl<B> Demand<Sealed, B> {
             retained,
             brand,
             (contract.0, Some(contract.1)),
+            api,
             allocation,
             snapshot,
             limits,
@@ -1884,6 +1894,7 @@ impl<B> Demand<Sealed, B> {
             crate::contract::fingerprint::Fingerprint,
             Option<&crate::node_parts::Chain>,
         ),
+        api: crate::api::Fingerprint,
         mut allocation: crate::contract::Allocation,
         snapshot: Snapshot,
         limits: &crate::limits::Limits,
@@ -1966,6 +1977,7 @@ impl<B> Demand<Sealed, B> {
             #[cfg(not(target_arch = "wasm32"))]
             runner: None,
             contract: fingerprint,
+            api,
             snapshot,
             entries: stored.entries,
             plans: plans.into_boxed_slice(),
@@ -2012,6 +2024,7 @@ impl<B> Demand<Sealed, B> {
             #[cfg(not(target_arch = "wasm32"))]
             runner: self.runner,
             contract: self.contract,
+            api: self.api,
             snapshot: self.snapshot,
             entries: self.entries,
             plans: self.plans,

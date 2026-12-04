@@ -130,6 +130,7 @@ impl Kept {
             #[cfg(not(target_arch = "wasm32"))]
             runner,
             contract,
+            api,
             snapshot,
             entries,
             plans: own,
@@ -147,6 +148,7 @@ impl Kept {
             #[cfg(not(target_arch = "wasm32"))]
             runner,
             contract,
+            api,
             snapshot,
             entries: stored.entries,
             plans: widened_plans.into_boxed_slice(),
@@ -163,6 +165,7 @@ impl Kept {
             #[cfg(not(target_arch = "wasm32"))]
             runner,
             contract,
+            api,
             snapshot,
             plans: widened_plans,
             allocation,
@@ -175,6 +178,7 @@ impl Kept {
             #[cfg(not(target_arch = "wasm32"))]
             runner,
             contract,
+            api,
             snapshot,
             entries,
             plans: plans.into_boxed_slice(),

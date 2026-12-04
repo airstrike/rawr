@@ -1728,11 +1728,13 @@ fn prepare_on_lane(
         mut prepared,
     } = origin;
     // A runner built before its settlement sent tables to be extracted
-    // again (D742, D609.4), by its build request key: the next pass's
-    // preparation extracts only those tables, and when it asks for the same
-    // runner, this one is it.
+    // again (D742, D609.4), by what it serves: the next pass's preparation
+    // extracts only those tables, and when its API means the same for the
+    // same program, this runner is it, whatever identities changed. It
+    // serves the pass right after its own, and no pass after a save.
     let mut settled_runner = None;
     held_pass(target, prepare_again, |target| {
+        let settled = settled_runner.take();
         let revision = lane
             .revision()
             .map_err(|error| framework(error, source.clone()))?;
@@ -1772,10 +1774,16 @@ fn prepare_on_lane(
         let demand = prepared.demand().to_vec();
         let base = prepared.take_base();
         let (request, snapshot, project, inputs) = prepared.into_parts();
-        let key = request.build_request_key();
-        let kept_runner = settled_runner
-            .take()
-            .and_then(|(kept, built)| (kept == key).then_some(built));
+        if rawr_cli::cells::verbose() {
+            let api = request.api();
+            let hex = api.as_bytes().iter().map(|byte| format!("{byte:02x}"));
+            rawr_import::process::say(format_args!(
+                "rawr-import: the API means {}",
+                hex.collect::<String>()
+            ));
+        }
+        let meaning = request.meaning();
+        let kept_runner = settled.and_then(|(kept, built)| (kept == meaning).then_some(built));
         let mut built = match kept_runner {
             Some(built) => {
                 if rawr_cli::cells::verbose() {
@@ -1828,7 +1836,7 @@ fn prepare_on_lane(
         match settlement.settle() {
             Ok(()) => {}
             Err(error) if restarts.again(&error) => {
-                settled_runner = Some((key, built));
+                settled_runner = Some((meaning, built));
                 return Ok(Pass::Stale);
             }
             Err(error) => return Err(framework(error, source.clone()).into()),

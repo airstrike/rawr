@@ -248,7 +248,7 @@ impl Product {
     pub(crate) fn replay_resolved<B>(
         &self,
         brand: B,
-        contract: (crate::contract::fingerprint::Fingerprint, &node::Chain),
+        contract: Resolved<'_>,
         allocation: crate::contract::Allocation,
         snapshot: crate::surface::Snapshot,
         limits: &crate::cargo::Limits,
@@ -258,7 +258,8 @@ impl Product {
             &self.demand,
             (self.retained_items, self.retained_bytes),
             brand,
-            contract,
+            (contract.fingerprint, contract.chain),
+            contract.api,
             allocation,
             snapshot,
             limits,
@@ -428,6 +429,15 @@ impl Error {
         matches!(self, Self::Node(error) if error.is_stale())
             || matches!(self, Self::Surface(crate::surface::Error::Canonical))
     }
+}
+
+/// The contract a resolved demand replays under: its identity, its generic
+/// node, and what the API it classified means (`api::semantic::Home`).
+#[cfg(feature = "rustc-driver")]
+pub(crate) struct Resolved<'chain> {
+    pub(crate) fingerprint: crate::contract::fingerprint::Fingerprint,
+    pub(crate) chain: &'chain node::Chain,
+    pub(crate) api: crate::api::Fingerprint,
 }
 
 #[cfg(all(test, feature = "test-fixtures"))]

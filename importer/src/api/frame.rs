@@ -100,10 +100,8 @@ impl Graph<Captured> {
             semantic::Context(context),
             semantic::Invocations(&invocations),
         )?;
-        let mut digest = Sha256::new();
-        digest.update(&semantic_head);
-        digest.update(body);
-        if Fingerprint(digest.finalize().into()) != self.semantic_fingerprint {
+        let meaning = semantic::Home::current().fingerprint([semantic_head.as_slice(), body]);
+        if meaning != self.semantic_fingerprint {
             return Ok(None);
         }
         let current = encode(head.schema, context, &invocations)?;

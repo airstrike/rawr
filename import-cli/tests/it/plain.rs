@@ -1184,10 +1184,9 @@ fn a_second_project_whose_program_has_a_module_replays_its_dependencies_from_the
 /// A second project on the same crates, whose own path dependency has no
 /// table yet, probes that crate alone: semver's table replays from rawr's
 /// home and the probe writes nothing of semver's (D1153.1), and the
-/// program runs. After that probe the API is read from every table as a
-/// start whose tables all hit reads it, the same function over the same
-/// tables; no fingerprint compares it with a probe of every crate, since
-/// an API's fingerprint names the home its tables are read from.
+/// program runs. The API it reads from the tables means what a probe of
+/// every crate of the same project gives on another home: what an API
+/// means leaves rawr's home out.
 #[test]
 fn a_second_project_probes_only_its_crates_with_no_table() {
     let shared_home = crate::support::fresh("narrowed-home");
@@ -1221,8 +1220,19 @@ fn a_second_project_probes_only_its_crates_with_no_table() {
         )
         .unwrap();
     }
+    // Run the project at `root` on `home`, and give what its API means
+    // when its runner was asked for.
     let run = |root: &Path, home: &Path| {
-        let output = rawr_import_with_home(root, &["run"], home);
+        let output = crate::support::rawr_import()
+            .args(["run"])
+            .arg(root)
+            .env("RAWR_HOME", home)
+            .env("RAWR_RUNTIME_HOME", crate::support::runtime_home())
+            .env("RAWR_VERBOSE", "1")
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("RUSTFLAGS")
+            .output()
+            .unwrap();
         assert!(
             output.status.success(),
             "stdout:\n{}\nstderr:\n{}",
@@ -1230,6 +1240,12 @@ fn a_second_project_probes_only_its_crates_with_no_table() {
             text(&output.stderr)
         );
         assert_eq!(text(&output.stdout).trim(), "major 1");
+        text(&output.stderr)
+            .lines()
+            .rev()
+            .find_map(|line| line.strip_prefix("rawr-import: the API means "))
+            .map(str::to_owned)
+            .expect("a verbose start says what its API means")
     };
     // The tables the project's probes extracted, by key: the probe records
     // what it served beside each table it extracted, even in part.
@@ -1270,7 +1286,7 @@ fn a_second_project_probes_only_its_crates_with_no_table() {
     );
     let semver = semver();
     assert_eq!(semver.len(), 1, "the first run shares semver's table");
-    run(second, &shared_home);
+    let narrowed = run(second, &shared_home);
     let second_probed = probed(second);
     assert_eq!(
         second_probed.len(),
@@ -1280,6 +1296,14 @@ fn a_second_project_probes_only_its_crates_with_no_table() {
     assert!(
         !second_probed.contains(&semver[0]),
         "semver's table replays from the home"
+    );
+    // The same project probed whole, on a home of its own.
+    fs::remove_dir_all(second.join("target")).unwrap();
+    let other_home = crate::support::fresh("narrowed-other-home");
+    assert_eq!(
+        run(second, &other_home),
+        narrowed,
+        "the narrowed start's API means what a probe of every crate gives"
     );
 }
 

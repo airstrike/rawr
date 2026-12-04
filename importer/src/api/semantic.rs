@@ -271,6 +271,68 @@ fn require(expected: &[u8], value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
+/// Rawr's home as a semantic encoding spells a path under it: the JSON
+/// string bytes of `<home>/`. The canonical copies of crates (D1120.3) and
+/// the nightly's build-script outputs live there, so the package ids,
+/// spans and paths of an API name it. The rawr half is shared per machine
+/// (D1153.1), so what an API means leaves the home out: the same crates
+/// mean the same on any home.
+pub(crate) struct Home(Option<Box<[u8]>>);
+
+/// What a path under rawr's home is named in an API's meaning.
+const HOME: &[u8] = b"$RAWR_HOME/";
+
+impl Home {
+    /// The home of this process: `$RAWR_HOME`, else the Cargo home's.
+    pub(crate) fn current() -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self::at(&crate::store::home(&rawr_location::env::cargo_home()))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self(None)
+        }
+    }
+
+    /// The home at `home`. A home no JSON string spells names nothing.
+    pub(crate) fn at(home: &std::path::Path) -> Self {
+        let mut spelled = home.as_os_str().to_owned();
+        spelled.push(std::path::MAIN_SEPARATOR_STR);
+        let spelled = spelled
+            .to_str()
+            .and_then(|text| serde_json::to_string(text).ok())
+            .and_then(|json| Some(json.get(1..json.len().checked_sub(1)?)?.as_bytes().into()));
+        Self(spelled)
+    }
+
+    /// What the semantic encoding given in `parts`, in order, means: its
+    /// SHA-256 with each path under this home named [`HOME`]. A path lies
+    /// within one part, since each part is whole JSON values.
+    pub(crate) fn fingerprint<'a>(
+        &self,
+        parts: impl IntoIterator<Item = &'a [u8]>,
+    ) -> super::Fingerprint {
+        use sha2::{Digest as _, Sha256};
+        let mut digest = Sha256::new();
+        let finder = self.0.as_deref().map(memchr::memmem::Finder::new);
+        for part in parts {
+            let Some(finder) = &finder else {
+                digest.update(part);
+                continue;
+            };
+            let mut start = 0;
+            for found in finder.find_iter(part) {
+                digest.update(&part[start..found]);
+                digest.update(HOME);
+                start = found + finder.needle().len();
+            }
+            digest.update(&part[start..]);
+        }
+        super::Fingerprint(digest.finalize().into())
+    }
+}
+
 /// Encode one semantic API document, whatever its size, in one pass: a
 /// large program's API is never refused (no resource gating).
 /// `allocation.bytes` records the encoded size.
@@ -356,5 +418,36 @@ mod tests {
         // A body edit changes the SVH, not what the extracted API says.
         assert_eq!(semantic("a", "h1", "i"), semantic("a", "h2", "i"));
         assert_ne!(semantic("a", "h1", "i"), semantic("a", "h1", "j"));
+    }
+
+    /// The same crates mean the same on any rawr home: a canonical copy's
+    /// package id and span name the home, and the meaning names it
+    /// `$RAWR_HOME` (D1153.1). A path outside the home still counts.
+    #[test]
+    fn an_apis_meaning_leaves_out_rawrs_home() {
+        use std::path::Path;
+        let encoding = |home: &str, outside: &str| {
+            format!(
+                r#"{{"package_id":"path+file://{home}/canonical/semver-1.0.0-a1/#semver@1.0.0","span":{{"file":"{home}/canonical/semver-1.0.0-a1/src/lib.rs"}},"other":"{outside}/src/lib.rs"}}"#
+            )
+        };
+        let meaning = |home: &str, outside: &str| {
+            let encoding = encoding(home, outside);
+            let (head, body) = encoding.split_at(encoding.find(",\"span\"").unwrap());
+            super::Home::at(Path::new(home)).fingerprint([head.as_bytes(), body.as_bytes()])
+        };
+        assert_eq!(
+            meaning("/homes/one", "/project"),
+            meaning("/homes/two/deeper", "/project")
+        );
+        assert_ne!(
+            meaning("/homes/one", "/project"),
+            meaning("/homes/one", "/elsewhere")
+        );
+        // A home that is a prefix of another directory's name is not it.
+        assert_ne!(
+            meaning("/homes/one", "/homes/one-other"),
+            meaning("/homes/two", "/homes/two-other")
+        );
     }
 }

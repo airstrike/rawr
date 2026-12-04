@@ -1064,7 +1064,7 @@ impl Graph<Captured> {
                 selected.anonymous,
                 selected.index,
                 canonical,
-                Semantic::Replayed(Fingerprint(Sha256::digest(&stored.canonical).into())),
+                Semantic::Replayed(semantic::Home::current().fingerprint([&stored.canonical[..]])),
                 selected.universe,
                 head,
                 allocation,
@@ -1225,7 +1225,9 @@ impl Graph<Captured> {
         allocation: &mut crate::extract::Allocation,
     ) -> Result<Self> {
         let semantic_fingerprint = match &semantic {
-            Semantic::Captured { semantic, .. } => Fingerprint(Sha256::digest(semantic).into()),
+            Semantic::Captured {
+                semantic: bytes, ..
+            } => semantic::Home::current().fingerprint([bytes.as_slice()]),
             Semantic::Replayed(fingerprint) => *fingerprint,
         };
         let fingerprint = Fingerprint(Sha256::digest(&canonical).into());
