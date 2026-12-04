@@ -14465,6 +14465,19 @@ fn language_std_globs_bind_every_name_of_the_module() {
     assert_eq!(value, 108);
 }
 
+/// A glob of std's target-specific surface, which the portable table
+/// leaves out (D717.1), binds nothing and fails nothing, as glam's `use
+/// core::arch::aarch64::*;` (#2698).
+#[test]
+fn language_a_glob_of_stds_platform_module_binds_nothing() {
+    let value = run(r#"
+        use core::arch::aarch64::*;
+        pub fn run() -> i64 { 3 }
+        run()
+    "#);
+    assert_eq!(value, 3);
+}
+
 #[test]
 fn language_std_arities_take_their_defaults() {
     // std's `HashMap<K, V, S = RandomState>` and `HashSet<T, S>`.

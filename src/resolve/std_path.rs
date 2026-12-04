@@ -469,6 +469,16 @@ fn segment_span(path: &str, reference: Span, index: usize) -> Option<Span> {
 /// public name of it stable Rust may name, in every namespace. `None` for
 /// another path.
 pub(crate) fn glob(module: &str) -> Option<Vec<ImmutableString>> {
+    // A module of std's target-specific surface, which the portable table
+    // leaves out (D717.1), as glam's `use core::arch::aarch64::*;`: its
+    // glob binds no name rawr reads, and a path through it misses on its
+    // own, where the glob failed though no crate's demand could give it
+    // (#2698).
+    if module.split("::").next().is_some_and(std_table::is_root)
+        && std_table::target_specific(module)
+    {
+        return Some(Vec::new());
+    }
     std_segments(module)?;
     if !std_table::is_module(module) {
         return None;
