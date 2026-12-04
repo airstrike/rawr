@@ -1197,6 +1197,28 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// A call's types, `types`, as its instance is chosen by them: each
+    /// resolved, and a literal only the callee's bounds take, as `24` of
+    /// `.rounded(24)` for `impl Into<Radius>`, at rustc's fallback `i32`
+    /// or `f64` once the body is lowered, as its reading settled it
+    /// (`fall_back_open_literals`).
+    #[cfg(feature = "rust-import")]
+    fn instance_types(&mut self, types: &[Ty]) -> Vec<Ty> {
+        let resolved = types
+            .iter()
+            .map(|ty| self.inference.resolve(ty))
+            .collect::<Vec<_>>();
+        if self.collecting_instances || !resolved.iter().any(|ty| literal_fallback(ty).is_some()) {
+            return resolved;
+        }
+        for ty in &resolved {
+            if let Some(fallback) = literal_fallback(ty) {
+                self.unify_type(ty, &fallback);
+            }
+        }
+        types.iter().map(|ty| self.inference.resolve(ty)).collect()
+    }
+
     /// `function`'s instance for the types `substitution` gives its generic
     /// parameters, when rawr compiles it per instantiation (D629). Each such
     /// call is recorded, so the instances its callers use are known.
@@ -1228,13 +1250,10 @@ impl<'a> Parser<'a> {
             .collect::<Vec<_>>();
         self.instance_calls
             .push((function.key.clone(), types.clone(), call));
+        let resolved = self.instance_types(&types);
         let Some(instances) = self.models.instances.templates.get(&function.key) else {
             return Ok(function);
         };
-        let resolved = types
-            .iter()
-            .map(|ty| self.inference.resolve(ty))
-            .collect::<Vec<_>>();
         // A generic of this body's own reaching one compiled per
         // instantiation makes this body one too.
         self.reaches_host |= resolved.iter().any(names_param);
@@ -1481,13 +1500,10 @@ impl<'a> Parser<'a> {
             .collect::<Vec<_>>();
         self.instance_calls
             .push((definition.key().clone(), types.clone(), call));
+        let resolved = self.instance_types(&types);
         let Some(instances) = self.models.instances.templates.get(definition.key()) else {
             return Ok(definition);
         };
-        let resolved = types
-            .iter()
-            .map(|ty| self.inference.resolve(ty))
-            .collect::<Vec<_>>();
         self.reaches_host |= resolved.iter().any(names_param);
         let instance = self
             .called_instance(&resolved, call)

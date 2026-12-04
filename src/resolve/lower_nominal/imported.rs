@@ -1152,6 +1152,24 @@ pub(super) fn take_instance_calls(
         .collect()
 }
 
+/// Rust's fallback once a body is read to its end: a literal its calls
+/// leave open, as `24` of `.rounded(24)` that only `impl Into<Radius>`
+/// bounds, is an `i32` or `f64`, as rustc settles it, so the call has an
+/// instance at that type (`take_instance_calls`).
+#[cfg(feature = "rust-import")]
+pub(super) fn fall_back_open_literals(parser: &mut Parser<'_>) {
+    let open = parser
+        .instance_calls
+        .iter()
+        .flat_map(|(_, types, _)| types.iter())
+        .map(|ty| parser.inference.resolve(ty))
+        .filter_map(|ty| super::ty::literal_fallback(&ty).map(|fallback| (ty, fallback)))
+        .collect::<Vec<_>>();
+    for (ty, fallback) in open {
+        parser.unify_type(&ty, &fallback);
+    }
+}
+
 /// Each template whose instances a body's reading read: each one its calls
 /// bind (`bind_instance`), those `take_instance_calls` drops among them.
 #[cfg(feature = "rust-import")]
@@ -1993,9 +2011,12 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
                 // A body that fails here fails again where it is lowered.
                 // Its output fixes what its calls leave open, as a `-> impl
                 // Widget<Message>` fixes a theme by the trait's defaults.
-                let _ = parser
+                let read = parser
                     .expect_output(definition.output.as_ref())
                     .and_then(|()| parser.parse_function_body(definition));
+                if read.is_ok() {
+                    fall_back_open_literals(&mut parser);
+                }
                 let found = kept::Found {
                     templates: called_templates(&parser),
                     calls: take_instance_calls(&mut parser),
@@ -2063,9 +2084,12 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
                 if let Ok(mut parser) = parser {
                     parser.symbolic_only = true;
                     parser.collecting_instances = true;
-                    let _ = parser
+                    let read = parser
                         .expect_output(Some(definition.output()))
                         .and_then(|()| parser.parse_method_body(definition));
+                    if read.is_ok() {
+                        fall_back_open_literals(&mut parser);
+                    }
                     found.templates = called_templates(&parser);
                     found.calls = take_instance_calls(&mut parser);
                     found.impl_uses = take_impl_uses(&mut parser);
