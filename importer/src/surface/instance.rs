@@ -815,6 +815,23 @@ impl Arguments {
         self.predicates = predicates;
     }
 
+    /// An instance of type arguments alone that no program's use made,
+    /// its predicates not yet proven: one the floor holds at the class
+    /// (`stand_in::configured`, D1156.3).
+    pub(crate) fn configured(types: Box<[convert::Type]>) -> Self {
+        Self {
+            types,
+            constants: Box::default(),
+            binders: Box::default(),
+            callable: None,
+            functions: Box::default(),
+            mappers: Box::default(),
+            predicates: Box::default(),
+            slots: Box::default(),
+            impls: Box::default(),
+        }
+    }
+
     /// This instance with the type argument at `position` filled by a
     /// trait's stand-in, `stand_in`, its predicates not yet proven, for
     /// an instance whose arguments are types alone (D1156.3). `None` for

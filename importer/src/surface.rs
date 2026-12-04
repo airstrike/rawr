@@ -676,6 +676,16 @@ impl SnapshotBuilder {
 }
 
 impl Origin {
+    /// The origin of an entry the configuration makes, which no use site
+    /// names (`stand_in::configured`).
+    fn configured() -> Self {
+        Self {
+            source: Box::default(),
+            byte_start: 0,
+            byte_end: 0,
+        }
+    }
+
     /// Promote one checked Rawr use-site range into bounded demand evidence.
     #[doc(hidden)]
     pub fn checked(source: &str, byte_start: u32, byte_end: u32) -> Result<Self, Error> {
@@ -1053,6 +1063,19 @@ impl<'contract, B> Compiler<'contract, B> {
 
     /// Canonically sort, deduplicate, encode, and seal this symbolic demand.
     pub fn seal(mut self) -> Result<Demand<Sealed, B>, Error> {
+        // Each trait impl member of a nameable generic type at the class,
+        // which no use names before a save's program value fills it
+        // (D1156.3).
+        let origin = Origin::configured();
+        for (outcome, types) in stand_in::configured(self.contract) {
+            let selector = outcome.identity().selector().clone();
+            self.anticipate(
+                outcome,
+                &selector,
+                instance::Arguments::configured(types),
+                &origin,
+            );
+        }
         self.entries.append(&mut self.anticipated);
         self.entries.sort_unstable();
         self.entries.dedup();
