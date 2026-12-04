@@ -1158,6 +1158,18 @@ impl<'a> Parser<'a> {
         error
     }
 
+    /// `error`, a call of a method a crate type declares inherently and
+    /// the running build holds no native code for: a miss of an instance of
+    /// a type the build holds natively, which a save refuses at the call
+    /// and never prepares for (D1157.3).
+    #[cfg(feature = "rust-import")]
+    fn resident_method_miss(&mut self, error: Error) -> Error {
+        if let Some(site) = self.native_site() {
+            site.record_resident(&error, "calling the method");
+        }
+        error
+    }
+
     /// `error`, at a `!` call of the dependency path `qualified` where
     /// the retained facades hold no macro, as a miss preparation answers:
     /// they hold a path's macro only when the program named the path when

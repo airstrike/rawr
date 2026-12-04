@@ -1480,7 +1480,7 @@ impl<'a> Parser<'a> {
                     && let Some(error) =
                         self.unread_inherent(&proof.definition, &member, member_span)
                 {
-                    return Err(self.native_miss(true, error));
+                    return Err(self.resident_method_miss(error));
                 }
                 // Rust probes the receiver by value before it autorefs it:
                 // on a value (not a reference), a trait function taking

@@ -177,6 +177,40 @@ fn terminal_member_absence_requires_a_resolved_imported_type() {
     assert!(matches!(failure(&engine, source), Error::Source(_)));
 }
 
+/// A call of a method a crate type declares inherently, which the running
+/// build holds no native code for, misses an instance of a type the build
+/// holds natively: a save refuses it at the call and never prepares, as
+/// a from-source `Container::diff` calls `Tree::diff_children` (D1157.3).
+#[test]
+fn an_unbound_inherent_method_of_a_resident_type_is_a_resident_miss() {
+    let mut engine = compiler();
+    let mut builder =
+        host::facade::Builder::new("declared", host::facade::Abi::new(1).unwrap()).unwrap();
+    builder
+        .imported_type(
+            "Tree",
+            host::type_def::import::Identity::new([71; 32]),
+            &[],
+            Box::default(),
+            Box::default(),
+            Shared::new(host::type_def::Shape::Opaque),
+            &mut host::TestImportAllocation::default(),
+        )
+        .unwrap();
+    builder.inherent("Tree", &["diff_children"]);
+    engine
+        .register_host_facade(builder.finish().unwrap())
+        .unwrap();
+    let source = "use declared::Tree; pub fn sample(tree: &mut Tree) { tree.diff_children(); }";
+    let Error::ResidentMiss { what, .. } = failure(&engine, source) else {
+        panic!("an unbound inherent method of a resident type is a resident miss");
+    };
+    assert_eq!(
+        what,
+        "calling the method `diff_children` of `declared::Tree`"
+    );
+}
+
 /// A missing adapter is generated on demand. One of the wrong kind can
 /// only come from a rawr bug, so it panics naming the invariant (D664).
 #[test]

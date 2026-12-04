@@ -251,6 +251,11 @@ fn resident_miss(used: &str, error: &resolve::Error) -> String {
             let item = item.strip_prefix("__rawr_source_").unwrap_or(&item);
             format!("{used} of `{item}`")
         }
+        resolve::Error::UnknownMember { owner, member, .. } => {
+            let owner = host::path::public(owner);
+            let owner = owner.strip_prefix("__rawr_source_").unwrap_or(&owner);
+            format!("{used} `{member}` of `{owner}`")
+        }
         _ => used.to_owned(),
     }
 }
