@@ -773,6 +773,9 @@ impl Plan {
                 ..
             } = *held;
             settled.push(crate::bindings::Settled::Read {
+                shared: (self.sharing.staged.as_ref() == Some(bindings))
+                    .then(|| self.sharing.directory(shared).cloned())
+                    .flatten(),
                 directory: bindings.clone(),
                 key: shared.key.to_string(),
                 crate_name: opened.meta.crate_name.clone(),

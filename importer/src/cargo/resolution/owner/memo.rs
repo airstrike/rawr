@@ -198,6 +198,7 @@ impl Memo {
             .iter()
             .map(|used| Settled::Read {
                 directory: used.directory.clone(),
+                shared: None,
                 key: used.key.clone(),
                 crate_name: used.crate_name.clone(),
                 scripts: used.scripts.clone(),
@@ -231,6 +232,7 @@ pub(super) fn remember(rawr: &Path, resolution: &Resolution<'_>) {
             crate_name,
             scripts,
             inputs,
+            ..
         } = settled
         else {
             return;
@@ -480,6 +482,7 @@ mod tests {
         std::fs::write(&declared, "first").unwrap();
         std::fs::create_dir(&tree).unwrap();
         let settled = [Settled::Read {
+            shared: None,
             directory: bindings.clone(),
             key: "iced".to_owned(),
             crate_name: "iced".to_owned(),

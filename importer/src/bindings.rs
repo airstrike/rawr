@@ -707,6 +707,10 @@ pub(crate) enum Settled {
         /// The bindings directory the table was read from: rawr's home,
         /// or the project's for a path closure.
         directory: PathBuf,
+        /// Where a table read from where this project staged it publishes:
+        /// rawr's home, or the project's own store for a path closure.
+        /// `None` for any other read, or when a memo gave it.
+        shared: Option<PathBuf>,
         key: String,
         crate_name: String,
         scripts: BTreeMap<String, Vec<Script>>,
@@ -1239,20 +1243,41 @@ impl Settlement {
                 }
                 Settled::Read {
                     directory,
+                    shared,
                     key,
                     crate_name,
                     scripts,
                     ..
                 } => {
-                    // This project's own extraction, with drift its rerun
-                    // confirmed or outputs it cannot compare: extracting
-                    // again would give it back.
+                    // This project's own extraction, read where it was
+                    // staged by a round after the one that extracted it, or
+                    // by a start that prepared again after it: it publishes
+                    // as the extraction would when its build scripts gave
+                    // the nightly what they give this project's build
+                    // (D609.4, D1153.1). One with drift its rerun confirmed,
+                    // or outputs it cannot compare, stays: extracting again
+                    // would give it back.
                     if directory == staged {
-                        kept_local(
-                            &key,
-                            &crate_name,
-                            "it was read from the tables this project staged",
-                        );
+                        let differs = scripts.iter().find_map(|(package, recorded)| {
+                            Some((package, difference(recorded, project(package))?))
+                        });
+                        match (shared, differs) {
+                            (Some(shared), None) => publish_staged(&key, shared, &staged),
+                            (None, _) => kept_local(
+                                &key,
+                                &crate_name,
+                                "it was read from the tables this project staged",
+                            ),
+                            (Some(_), Some((package, difference))) => kept_local(
+                                &key,
+                                &crate_name,
+                                &format!(
+                                    "the build script of `{}` gave the nightly other output: \
+                                     {difference}",
+                                    package_name(package),
+                                ),
+                            ),
+                        }
                         continue;
                     }
                     let differs = scripts.iter().find_map(|(package, recorded)| {
@@ -1520,6 +1545,32 @@ fn runner_scripts(rawr: &Path) -> Option<BTreeMap<String, Vec<Script>>> {
 /// copy: the driver's copy moves in, or goes when the entry already holds
 /// the same bytes. An entry whose table and metadata are unchanged is not
 /// written. A settled table is no longer staged.
+/// Publish the table this project staged under `key` to `shared`, its
+/// metadata as staged: the nightly's build-script outputs and the inputs
+/// the replay checks ([`stage`]).
+fn publish_staged(key: &str, shared: PathBuf, staged: &Path) {
+    let Some(opened) = open(staged, key) else {
+        return;
+    };
+    let mut publish = Publish {
+        bindings: shared,
+        table: opened.path().to_path_buf(),
+        meta: opened.meta.clone(),
+    };
+    // The staged entry's lease goes before publishing evicts it.
+    drop(opened);
+    if publish.meta.inputs.is_none() {
+        kept_local(
+            key,
+            &publish.meta.crate_name,
+            "its build inputs were not captured",
+        );
+        return;
+    }
+    publish.meta.retain_named(&publish.table);
+    publish_entry(key, &publish, staged);
+}
+
 fn publish_entry(key: &str, publish: &Publish, staged: &Path) {
     let Ok(bytes) = serde_json::to_vec(&publish.meta) else {
         return;
@@ -1894,6 +1945,7 @@ mod tests {
         assert_eq!(recorded[&package], [script("first")]);
         drop(entry);
         let read = || Settled::Read {
+            shared: None,
             directory: bindings.clone(),
             key: "demo".to_owned(),
             crate_name: "demo".to_owned(),
@@ -1955,6 +2007,7 @@ mod tests {
         );
         let scripts = BTreeMap::from([(package.clone(), vec![script("first")])]);
         let read = Settled::Read {
+            shared: None,
             directory: super::staged(&rawr),
             key: "demo".to_owned(),
             crate_name: "demo".to_owned(),
@@ -1983,6 +2036,71 @@ mod tests {
         }
         .settle()
         .unwrap();
+        assert_eq!(read_entry(&bindings, "demo").unwrap().table, b"units");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A table this start extracted, read only where it was staged, as
+    /// by a start that prepared again after the round that extracted it,
+    /// publishes when its build scripts gave the nightly what they give the
+    /// project's build (D609.4, D1153.1).
+    #[test]
+    fn a_table_read_only_where_its_start_staged_it_publishes() {
+        if !home::alone("bindings::tests::a_table_read_only_where_its_start_staged_it_publishes") {
+            return;
+        }
+        let root = scratch("staged-alone");
+        let bindings = root.join("bindings");
+        let package = "registry+https://index#demo@1.0.0".to_owned();
+        let table = root.join("table");
+        fs::write(&table, b"units").unwrap();
+        let rawr = runner(
+            &root.join("project"),
+            &BTreeMap::from([(package.clone(), vec![script("first")])]),
+        );
+        let scripts = BTreeMap::from([(package.clone(), vec![script("first")])]);
+        let extracted = Settled::Extracted {
+            key: "demo".to_owned(),
+            packages: vec![package.clone()],
+            inputs_packages: vec![package.clone()],
+            nightly: Some(scripts.clone()),
+            publish: Box::new(Publish {
+                bindings: bindings.clone(),
+                table,
+                meta: meta(BTreeMap::new()),
+            }),
+            unshared: None,
+        };
+        let staged = super::staged(&rawr);
+        super::stage(
+            &staged,
+            &["demo"],
+            &[(&extracted, crate::input::bindings::Inputs::fixture())],
+        );
+        let read = |shared: Option<PathBuf>| Settled::Read {
+            shared,
+            directory: staged.clone(),
+            key: "demo".to_owned(),
+            crate_name: "demo".to_owned(),
+            scripts: scripts.clone(),
+            inputs: crate::input::bindings::Inputs::fixture(),
+        };
+        let settle = |read: Settled| {
+            Settlement {
+                entries: vec![read],
+                local_closures: Box::default(),
+                flags: Default::default(),
+                bindings: Some(bindings.clone()),
+                rawr: Some(rawr.clone()),
+                nightly: None,
+            }
+            .settle()
+            .unwrap();
+        };
+        // A read a memo gave names no destination, and stays.
+        settle(read(None));
+        assert!(read_entry(&bindings, "demo").is_none());
+        settle(read(Some(bindings.clone())));
         assert_eq!(read_entry(&bindings, "demo").unwrap().table, b"units");
         fs::remove_dir_all(root).unwrap();
     }
@@ -2305,6 +2423,7 @@ mod tests {
         // or removed, and nothing reaches the home.
         Settlement {
             entries: vec![Settled::Read {
+                shared: None,
                 directory: staged.clone(),
                 key: "demo".to_owned(),
                 crate_name: "demo".to_owned(),
@@ -2471,6 +2590,7 @@ mod tests {
             .unwrap();
             let error = Settlement {
                 entries: vec![Settled::Read {
+                    shared: None,
                     directory: bindings.clone(),
                     key: "key".to_owned(),
                     crate_name: "fixture".to_owned(),
@@ -2516,6 +2636,7 @@ mod tests {
         .unwrap();
         let refused = Settlement {
             entries: vec![Settled::Read {
+                shared: None,
                 directory: bindings.clone(),
                 key: "key".to_owned(),
                 crate_name: "fixture".to_owned(),
@@ -2785,6 +2906,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         // The second, in its own target directory, reads them.
         let second = super::Observed::read(&build("second", "match"));
         let read = || Settled::Read {
+            shared: None,
             directory: bindings.clone(),
             key: "shared".to_owned(),
             crate_name: "per-build-paths".to_owned(),
@@ -2886,6 +3008,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         // A shared table made where the script gave yet another output may
         // be a stale run: it goes, and the run prepares again.
         let read = |output: &str| Settled::Read {
+            shared: None,
             directory: bindings.clone(),
             key: "demo".to_owned(),
             crate_name: "fixture".to_owned(),
