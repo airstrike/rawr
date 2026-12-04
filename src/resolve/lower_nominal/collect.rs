@@ -92,6 +92,33 @@ impl<'a> Parser<'a> {
         }))
     }
 
+    /// The path a use of the item at `path` that `selector` names is
+    /// recorded at, which a runner's build must hold byte for byte: an
+    /// associated const by its type's one path, as a struct's field is,
+    /// since the floor's binding names it in the type's own module and a
+    /// body may name it through its crate root's re-export
+    /// (`iced_core::Size::ZERO` is `iced_core::size::Size::ZERO`), and
+    /// any other item by `path` itself.
+    #[cfg(feature = "rust-import")]
+    fn used_path(
+        &self,
+        path: &str,
+        selector: &rawr_import::surface::identity::Selector,
+    ) -> ImmutableString {
+        if !matches!(
+            selector,
+            rawr_import::surface::identity::Selector::AssociatedConstant { .. }
+        ) {
+            return path.into();
+        }
+        path.rsplit_once("::")
+            .and_then(|(owner, name)| {
+                let route = self.models.host.imported_type_path(owner)?;
+                Some(format!("{route}::{name}").into())
+            })
+            .unwrap_or_else(|| path.into())
+    }
+
     #[cfg(feature = "rust-import")]
     pub(super) fn collect_imported_op(
         &mut self,
@@ -124,7 +151,7 @@ impl<'a> Parser<'a> {
                 .host
                 .imported_type_path(path)
                 .map_or_else(|| path.into(), |route| route.to_string().into()),
-            _ => path.into(),
+            _ => self.used_path(path, selector),
         };
         let index = self.reserve_imported_use(path.len(), selector)?;
         let context = self
@@ -608,13 +635,11 @@ impl<'a> Parser<'a> {
                 .resolve(output)
                 .collect_dependencies(dependencies);
         }
-        let path_bytes = item
-            .imported_path_len()
-            .expect("guard proves an imported item path");
         let selector = item
             .imported_identity()
             .expect("guard proves an imported selector");
-        self.reserve_imported_use(path_bytes, selector)?;
+        let path = self.used_path(&item.path(), selector);
+        self.reserve_imported_use(path.len(), selector)?;
         let mapper_count = arguments
             .clone()
             .filter(|(ty, _, _)| {
@@ -888,7 +913,7 @@ impl<'a> Parser<'a> {
         })?;
         context.uses.push(ImportedUse {
             source: context.source,
-            path: item.path().into(),
+            path,
             selector,
             types,
             open,

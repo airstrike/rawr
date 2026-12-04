@@ -916,6 +916,7 @@ pub(crate) fn functions(
         match item.keyword {
             "fn" if named => bound.function(&tokens, item, None, &unnamed),
             "static" if public && named => bound.static_item(&tokens, item, &unnamed),
+            "const" if public && named => bound.constant(&tokens, item, None, &unnamed),
             "struct" | "enum" if public && named => {
                 bound.declaration(item);
                 if item.keyword == "struct" {
@@ -1840,6 +1841,48 @@ impl Bound<'_> {
         );
     }
 
+    /// A read of the const `item`, a module's or, with `owner`, an
+    /// inherent impl's, by value: `Size::ZERO`. Rust copies a const's
+    /// value at each read, so its binding gives it as a function would.
+    fn constant(
+        &mut self,
+        tokens: &[(Token<'_>, usize)],
+        item: &ModuleItem<'_>,
+        owner: Option<&Owner>,
+        unnamed: &dyn Fn(&str) -> bool,
+    ) {
+        let Some(name) = item.name.filter(|name| *name != "_") else {
+            return;
+        };
+        let header = &tokens[item.header.clone()];
+        let Some((_, colon)) = header
+            .first()
+            .filter(|(token, _)| *token == Token::Punct(b':'))
+        else {
+            return;
+        };
+        let Some((_, equals)) = header
+            .iter()
+            .find(|(token, _)| *token == Token::Punct(b'='))
+        else {
+            return;
+        };
+        let ty = self.spelled(colon + 1..*equals, owner).trim().to_owned();
+        if unnamed(&ty) {
+            return;
+        }
+        let path = match owner {
+            Some(owner) => format!("{}::{}", turbofished(&owner.ty), spelled(name)),
+            None => spelled(name),
+        };
+        let binding = self.next_name();
+        let opening = self.opening();
+        let _ = writeln!(
+            self.written,
+            "{opening}fn {binding}() -> {ty} {{\n    {path}\n}}"
+        );
+    }
+
     /// One binding per selector of the struct or enum `item` (D1157.2),
     /// at `arguments`, its parameters' types, when it is generic: a
     /// shared borrow of each public field of a struct, and a value of
@@ -2062,6 +2105,18 @@ impl Bound<'_> {
         self.impl_lifetimes = lifetimes;
         let body = &tokens[item.header.end + 1..item.end];
         for method in polyglot::module_items(self.text, body) {
+            // An inherent impl's public const, which a body run from
+            // source reads by value, as iced_core's `Tree::new` reads
+            // `Size::ZERO`. A trait impl's is its trait's to select.
+            if method.keyword == "const"
+                && owner.qualified.is_none()
+                && public(body, &method)
+                && let Some(name) = method.name.filter(|name| wanted(name))
+            {
+                self.key = format!("{key}{name}");
+                self.constant(body, &method, Some(&owner), unnamed);
+                continue;
+            }
             if method.keyword == "fn"
                 && let Some(name) = method.name.filter(|name| wanted(name))
             {
@@ -2741,6 +2796,34 @@ mod tests {
             "{written}"
         );
         assert_eq!(written.matches("Limits::loose(").count(), 1, "{written}");
+    }
+
+    /// An inherent impl's public const and a module's public const bind
+    /// by a read of their value, as a body run from source reads
+    /// iced_core's `Size::ZERO`; a private one, a trait impl's and an
+    /// unnamed one bind nothing (#2698).
+    #[test]
+    fn a_public_const_binds_by_a_read_of_its_value() {
+        let text = "pub struct Size { pub width: f32 }\n\
+                    impl Size {\n\
+                        pub const ZERO: Size = Size { width: 0.0 };\n\
+                        const HIDDEN: Self = Size { width: 1.0 };\n\
+                    }\n\
+                    impl Default for Size {\n\
+                        const NONE: u8 = 0;\n\
+                        fn default() -> Self { Size::ZERO }\n\
+                    }\n\
+                    pub const UNIT: f32 = 1.0;\n\
+                    pub const _: () = ();\n";
+        let written = super::functions(text, &[], &|_| true, &super::Instances::new());
+        assert!(
+            written.contains("() -> Size {\n    Size::ZERO\n}"),
+            "{written}"
+        );
+        assert!(written.contains("() -> f32 {\n    UNIT\n}"), "{written}");
+        for unbound in ["HIDDEN", "NONE", "-> ()"] {
+            assert!(!written.contains(unbound), "{unbound}: {written}");
+        }
     }
 
     /// A concrete struct or enum the module binds binds one structural

@@ -1331,3 +1331,59 @@ fn an_unfixed_crate_type_argument_is_ambiguous_by_its_bound() {
         assert_eq!(report.notes().collect::<Vec<_>>(), notes, "{source}");
     }
 }
+
+/// An associated const a body names through its crate root's re-export
+/// of the type and one named through the type's defining module are one
+/// use at one path, the type's, which the floor's binding in the defining
+/// module names too, so the runner's coverage holds both (#2698).
+#[test]
+fn an_associated_const_is_used_at_its_types_one_path() {
+    let identity = host::type_def::import::Identity::new([0x61; 32]);
+    let mut builder = facade::Builder::new("native", facade::Abi::new(1).unwrap()).unwrap();
+    let mut allocation = host::TestImportAllocation::default();
+    builder.module("size").unwrap();
+    for path in ["size::Size", "Size"] {
+        builder
+            .imported_type(
+                path,
+                identity,
+                &[],
+                Box::default(),
+                Box::default(),
+                host::type_def::Shape::Opaque.into(),
+                &mut allocation,
+            )
+            .unwrap();
+    }
+    let zero = identity::Selector::AssociatedConstant {
+        item: identity::Definition::authenticated([0x62; 32]),
+    };
+    for path in ["size::Size::ZERO", "Size::ZERO"] {
+        builder
+            .item(
+                item::Definition::associated_value(
+                    path,
+                    type_ref::Type::builtin(type_ref::Builtin::I64),
+                )
+                .unwrap()
+                .imported(zero.clone()),
+            )
+            .unwrap();
+    }
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(builder.finish().unwrap())
+        .unwrap();
+    let engine = Shared::new(engine);
+    let (_, collected) = parity(
+        &engine,
+        "pub fn run() -> i64 { native::Size::ZERO + native::size::Size::ZERO }",
+    );
+    let paths = collected
+        .uses
+        .iter()
+        .filter(|used| used.selector == zero)
+        .map(|used| used.path.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(paths, ["native::Size::ZERO", "native::Size::ZERO"]);
+}
