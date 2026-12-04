@@ -920,6 +920,102 @@ impl Parser<'_> {
         })
     }
 
+    /// The associated type `member` of the crate type `base` and its trait:
+    /// the one the crate's impl of the trait that fits `base` gives, at
+    /// the impl's parameters, as monomorphization reads `Renderer::
+    /// Paragraph` of a body whose `Renderer` is iced's `fallback::
+    /// Renderer<wgpu::Renderer, tiny_skia::Renderer>`. The trait is
+    /// `written`, as `<Theme as Catalog>::Class` writes it, else the one
+    /// trait declaring `member` whose impl fits. A value that is itself a
+    /// projection on a crate type, as that impl's `A::Paragraph`, is read
+    /// the same way. `None` when no one impl fits, or its value leaves a
+    /// type open.
+    pub(super) fn host_projection(
+        &mut self,
+        base: &Ty,
+        written: Option<&str>,
+        member: &str,
+    ) -> Option<(ImmutableString, Ty)> {
+        self.host_projection_at(base, written, member, BOUND_DEPTH)
+    }
+
+    fn host_projection_at(
+        &mut self,
+        base: &Ty,
+        written: Option<&str>,
+        member: &str,
+        depth: usize,
+    ) -> Option<(ImmutableString, Ty)> {
+        let depth = depth.checked_sub(1)?;
+        let base = self.inference.resolve(base);
+        if !matches!(base, Ty::Host { .. }) || !settled(&base) {
+            return None;
+        }
+        let host = self.models.host.clone();
+        let identities = match written {
+            Some(written) => {
+                let parsed = crate::host::path::Path::parse(written).ok()?;
+                vec![host.trait_header(&parsed)?.identity]
+            }
+            None => host.traits_declaring(member),
+        };
+        let mut found = Vec::<(ImmutableString, Ty)>::new();
+        for identity in identities {
+            let Some(trait_name) = host.trait_name(&identity) else {
+                continue;
+            };
+            for (header, owner) in host.owned_impl_headers(identity) {
+                let Some((_, value)) = header
+                    .associated
+                    .iter()
+                    .find(|(name, _)| name.as_str() == member)
+                else {
+                    continue;
+                };
+                let checkpoint = self.inference.checkpoint();
+                let projected = self
+                    .fit(header, owner, &[], Some(&base), &BTreeMap::new())
+                    .and_then(|(mut parameters, _)| {
+                        self.instantiate_host_type(
+                            value,
+                            &mut parameters,
+                            "impl",
+                            Span::NONE,
+                            owner,
+                            None,
+                        )
+                        .ok()
+                    })
+                    .map(|value| self.inference.resolve(&value));
+                self.inference.rollback(checkpoint);
+                let projected = match projected {
+                    Some(Ty::Projection(inner, inner_trait, inner_member)) => self
+                        .host_projection_at(
+                            &inner,
+                            (!inner_trait.is_empty()).then_some(inner_trait.as_str()),
+                            &inner_member,
+                            depth,
+                        )
+                        .map(|(_, ty)| ty),
+                    projected => projected,
+                };
+                let Some(projected) = projected.filter(settled) else {
+                    continue;
+                };
+                if !found
+                    .iter()
+                    .any(|(kept, ty)| *kept == trait_name && *ty == projected)
+                {
+                    found.push((trait_name.clone(), projected));
+                }
+            }
+        }
+        match <[_; 1]>::try_from(found) {
+            Ok([found]) => Some(found),
+            Err(_) => None,
+        }
+    }
+
     /// `header`'s parameters and self type, unified with the trait
     /// arguments `given` and the self type `fixed`, each parameter `fill`
     /// names at its type: what is left open stays open.

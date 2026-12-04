@@ -318,7 +318,8 @@ struct Boxed;
 /// Square`, a native instance of it at each `M` a call fixes, and
 /// `square()`, which makes a `Square`. `Shape::paint(&mut self, impl
 /// Into<u32>)` takes a parameter its argument fills, and `impl<M> Shape<M>
-/// for Boxed<M>` gives it, its `M` fixed by the receiver's type.
+/// for Boxed<M>` gives it, its `M` fixed by the receiver's type. `Shape`
+/// declares `type Size`, which Square's impl gives as `u32`.
 fn shapes_facade() -> host::facade::Definition {
     use rawr_import::classify::representability::signature::argument_impl_name;
     let identity = [0x61; 32];
@@ -339,7 +340,7 @@ fn shapes_facade() -> host::facade::Definition {
             Box::from([None]),
             None,
             None,
-            Box::default(),
+            Box::from(["Size".into()]),
             Box::default(),
         )
         .unwrap()
@@ -350,7 +351,10 @@ fn shapes_facade() -> host::facade::Definition {
             self_type: host::type_ref::Type::registered("Square").unwrap(),
             bounds: Box::default(),
             projections: Box::default(),
-            associated: Box::default(),
+            associated: Box::from([(
+                "Size".into(),
+                host::type_ref::Type::builtin(host::type_ref::Builtin::primitive("u32").unwrap()),
+            )]),
             defaulted: Box::default(),
         })
         .unwrap()
@@ -590,6 +594,30 @@ pub fn main() {
         !paths.iter().any(|path| path.contains("__rawr_self")),
         "no use is a trait's method over Self: {paths:?}"
     );
+}
+
+/// A program's generic body that names its parameter's associated type,
+/// at an instance whose parameter is a crate's type, reads the crate
+/// impl's type, as monomorphization does: `T::Size` at `Square` is the
+/// `u32` its impl of `Shape` gives, as iced's `Renderer::Paragraph` at
+/// its fallback renderer is that impl's.
+#[test]
+fn a_projection_at_a_crate_type_is_its_impls_associated_type() {
+    let mut engine = Engine::new();
+    engine.register_host_facade(shapes_facade()).unwrap();
+    let source = r"
+#[derive(Clone)] enum Message { Tick }
+fn size<T: shapes::Shape<Message>>(shape: T) -> u32 {
+    let sizes: Vec<T::Size> = vec![7];
+    let _ = shape;
+    sizes[0]
+}
+pub fn main() { let _ = size(shapes::square()); }
+";
+    let mut allocation = host::TestImportAllocation::default();
+    if let Err(error) = Output::transform_plain(&engine, &snapshot(source), &mut allocation, None) {
+        panic!("the fixture compiles: {error:?}");
+    }
 }
 
 /// A save that edits one module parses only that module: a module parsed

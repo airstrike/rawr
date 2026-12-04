@@ -228,13 +228,25 @@ impl<'a> Parser<'a> {
             let base = self.parse_local_type()?;
             let written = if matches!(self.peek(), Token::As) {
                 self.next();
-                Some(self.expect_name("trait in a qualified type path")?.0)
+                Some(self.expect_name("trait in a qualified type path")?)
             } else {
                 None
             };
             self.expect(Token::GreaterThan, "'>' in a qualified type path")?;
             self.expect(Token::DoubleColon, "'::' after a qualified type path")?;
             let (member, member_span) = self.expect_qualified_name()?;
+            #[cfg(feature = "rust-import")]
+            {
+                let native = written
+                    .as_ref()
+                    .and_then(|(name, span)| self.native_trait(name, name, *span));
+                if (written.is_none() || native.is_some())
+                    && let Some(ty) = self.crate_projection(&base, native.as_deref(), &member)
+                {
+                    return Ok(ty);
+                }
+            }
+            let written = written.map(|(name, _)| name);
             let trait_name = self.projection_trait(&base, written, &member, member_span)?;
             return Ok(self
                 .inference
@@ -429,6 +441,12 @@ impl<'a> Parser<'a> {
         {
             self.next();
             let (member, member_span) = self.expect_qualified_name()?;
+            #[cfg(feature = "rust-import")]
+            if !matches!(self.peek(), Token::DoubleColon)
+                && let Some(ty) = self.crate_projection(&base, None, &member)
+            {
+                return Ok(ty);
+            }
             if !matches!(self.peek(), Token::DoubleColon | Token::LessThan) {
                 let trait_name = self.projection_trait(&base, None, &member, member_span)?;
                 return Ok(self.inference.resolve(&Ty::Projection(
@@ -1282,6 +1300,32 @@ impl<'a> Parser<'a> {
                 .trait_name(&header.identity)
                 .unwrap_or_else(|| path.into()),
         )
+    }
+
+    /// The associated type `member` of `base`, a crate type, as the crate's
+    /// impl of the trait `written` (or of the one trait declaring `member`
+    /// whose impl fits) gives it, as monomorphization reads a projection
+    /// on a parameter an instance fixes to a crate type: `Renderer::
+    /// Paragraph` at iced's `fallback::Renderer<..>`, or `<Theme as
+    /// Catalog>::Class<'a>` at iced's `Theme`. A generic associated
+    /// type's lifetimes follow it and are skipped. `None` for any other
+    /// base, or no one impl that fits.
+    #[cfg(feature = "rust-import")]
+    fn crate_projection(&mut self, base: &Ty, written: Option<&str>, member: &str) -> Option<Ty> {
+        let (_, ty) = self.host_projection(base, written, member)?;
+        if matches!(self.peek(), Token::LessThan) && matches!(self.peek_second(), Token::Apostrophe)
+        {
+            self.next();
+            while self.skip_lifetime() {
+                if matches!(self.peek(), Token::Comma) {
+                    self.next();
+                }
+            }
+            if matches!(self.peek(), Token::GreaterThan) {
+                self.next();
+            }
+        }
+        Some(ty)
     }
 
     /// Whether the crate trait `trait_name` declares the associated type
