@@ -42,17 +42,13 @@ pub struct Definition {
     shape: Option<Shared<Shape>>,
     projections: Box<[Projection]>,
     exact_arity: bool,
-    /// The parameters' defaults and the associated types an opaque type
-    /// binds. Few types have either, so they share one box, and the field
-    /// is `None` when a type has neither.
+    /// The parameters' defaults, the associated types an opaque type
+    /// binds and a crate type's inherent names. Few types have any of them,
+    /// so they share one box, and the field is `None` when a type has none.
     generics: Option<Box<Generics>>,
-    /// The names of a crate type's public inherent items, sorted, which a
-    /// check knows though no level read an item of one (D1127.2).
-    #[cfg_attr(feature = "rust-import", serde(default))]
-    inherent: Box<[ImmutableString]>,
 }
 
-/// The rarely present parts of a [`Definition`]'s parameters.
+/// The rarely present parts of a [`Definition`].
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 struct Generics {
@@ -72,6 +68,10 @@ struct Generics {
     /// `canvas::Geometry<Renderer>` writes the defaulted parameter of an
     /// alias whose type names none of them.
     dropped: usize,
+    /// The names of a crate type's public inherent items, sorted, which a
+    /// check knows though no level read an item of one (D1127.2).
+    #[cfg_attr(feature = "rust-import", serde(default))]
+    inherent: Box<[ImmutableString]>,
 }
 
 /// An associated type an opaque type binds: its trait's definition
@@ -286,6 +286,12 @@ impl Definition {
                         .associated
                         .len()
                         .checked_mul(std::mem::size_of::<Associated>())?,
+                )?
+                .checked_add(
+                    generics
+                        .inherent
+                        .len()
+                        .checked_mul(std::mem::size_of::<ImmutableString>())?,
                 )?,
         };
         std::mem::size_of::<Self>()
@@ -349,7 +355,6 @@ impl Definition {
             projections: projections.into_boxed_slice(),
             exact_arity: self.exact_arity,
             generics: self.generics.clone(),
-            inherent: self.inherent.clone(),
         })
     }
 
@@ -392,7 +397,6 @@ impl Definition {
             projections: Box::default(),
             exact_arity: true,
             generics: None,
-            inherent: Box::default(),
         })
     }
 
@@ -410,7 +414,6 @@ impl Definition {
             projections: Box::default(),
             exact_arity: false,
             generics: None,
-            inherent: Box::default(),
         }
     }
 
@@ -462,9 +465,9 @@ impl Definition {
                     associated: Box::default(),
                     future: None,
                     dropped: 0,
+                    inherent: Box::default(),
                 })
             }),
-            inherent: Box::default(),
         })
     }
 
@@ -565,7 +568,9 @@ impl Definition {
     /// The type, with the names of its public inherent items, sorted.
     #[cfg(feature = "rust-import")]
     pub(crate) fn with_inherent(mut self, inherent: Box<[ImmutableString]>) -> Self {
-        self.inherent = inherent;
+        if !inherent.is_empty() {
+            self.generics.get_or_insert_default().inherent = inherent;
+        }
         self
     }
 
@@ -574,9 +579,16 @@ impl Definition {
     /// never the call's (D1127.2).
     #[cfg(feature = "rust-import")]
     pub(crate) fn inherent(&self, name: &str) -> bool {
-        self.inherent
+        self.inherent_names()
             .binary_search_by(|held| held.as_str().cmp(name))
             .is_ok()
+    }
+
+    /// The names of the crate type's public inherent items, sorted.
+    fn inherent_names(&self) -> &[ImmutableString] {
+        self.generics
+            .as_ref()
+            .map_or(&[], |generics| &generics.inherent)
     }
 
     /// How many type arguments a path may write that the type drops: an
@@ -662,7 +674,7 @@ impl Definition {
             && self.exact_arity == other.exact_arity
             && self.defaults() == other.defaults()
             && self.dropped() == other.dropped()
-            && self.inherent == other.inherent
+            && self.inherent_names() == other.inherent_names()
     }
 
     pub(crate) fn contract(&self) -> Contract {
