@@ -253,3 +253,19 @@ fn a_sibling_of_a_held_member_joins_at_its_instance() {
         None
     );
 }
+
+/// An impl's trait reference leads with `Self`, which is left out; a
+/// bound's leaves it out already, so its arguments stay, as `T: Catalog`
+/// gives none.
+#[test]
+fn a_trait_reference_s_arguments_are_read_past_self() {
+    let ty = |name: &str| model::Type::Primitive(name.into());
+    let led = [
+        model::Argument::Type(ty("u8")),
+        model::Argument::Type(ty("bool")),
+    ];
+    assert_eq!(past_self(&led, Some(&ty("u8"))), vec![&led[1]]);
+    let bare = [model::Argument::Type(ty("bool"))];
+    assert_eq!(past_self(&bare, Some(&ty("u8"))), vec![&bare[0]]);
+    assert!(past_self(&[], Some(&ty("u8"))).is_empty());
+}

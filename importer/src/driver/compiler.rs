@@ -145,10 +145,12 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // middle-level path's trait impl headers (`Unit::Headers`) and its
 // inherent items of one name (`Unit::InherentMember`, D1127.2). Schema 119
 // records beside a crate's calls each touch of a type's structure its
-// generic bodies make (D1157.1). `driver.rs`,
+// generic bodies make (D1157.1). Schema 120 reads each function of a
+// crate's generic trait impl for a demanded type, as `From::from` of
+// `impl<M, T> From<Text<T>> for Element<M, T>` (D1158.2, D1159). `driver.rs`,
 // `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
 // move with it.
-const PROTOCOL_SCHEMA: u32 = 119;
+const PROTOCOL_SCHEMA: u32 = 120;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -3235,6 +3237,43 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
                                     implementors,
                                     &mut selected,
                                 )?;
+                            }
+                            // A crate's generic impl of a trait for the
+                            // demanded type gives each of the trait's
+                            // functions too, as `ui`'s `From<Text<T>> for
+                            // Element<M, T>` gives `from`: no prepared
+                            // binding names a generic impl's member, and a
+                            // program's held instance of its types joins it
+                            // (D1158.2, D1159).
+                            if !self.is_sysroot_crate(impl_id.krate)?
+                                && self.tcx.generics_of(impl_id).own_params.iter().any(
+                                    |parameter| {
+                                        matches!(
+                                            parameter.kind,
+                                            ty::GenericParamDefKind::Type { .. }
+                                        )
+                                    },
+                                )
+                            {
+                                let functions = self
+                                    .tcx
+                                    .associated_items(trait_id)
+                                    .in_definition_order()
+                                    .filter(|item| {
+                                        self.tcx.def_kind(item.def_id) == DefKind::AssocFn
+                                    })
+                                    .map(|item| item.def_id)
+                                    .collect::<Vec<_>>();
+                                self.edge(functions.len())?;
+                                for item in functions {
+                                    self.select_trait_item_for_impl(
+                                        impl_id,
+                                        trait_id,
+                                        item,
+                                        implementors,
+                                        &mut selected,
+                                    )?;
+                                }
                             }
                             if !self.is_sysroot_crate(trait_id.krate)? {
                                 let types = self

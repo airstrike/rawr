@@ -248,12 +248,20 @@ impl Index {
         SCANS.with(|scans| scans.set(scans.get() + 1));
         let mut by_trait = BTreeMap::<_, Vec<_>>::new();
         let mut by_identity = BTreeMap::new();
+        let mut generic = 0;
         for (index, implementation) in graph.implementations().enumerate() {
             let model::Trait::Trait { id, .. } = implementation.trait_ref() else {
                 continue;
             };
             if implementation.polarity() != model::Polarity::Positive {
                 continue;
+            }
+            if implementation
+                .generics()
+                .parameters()
+                .any(|parameter| matches!(parameter.kind(), model::ParameterKind::Type { .. }))
+            {
+                generic += implementation.associated().len();
             }
             by_trait
                 .entry(graph.surface_definition(id))
@@ -272,6 +280,7 @@ impl Index {
                     .then(|| (graph.surface_definition(definition.id()), name.into()))
             })
             .collect();
+        crate::progress::generic_members(generic);
         Self {
             by_trait,
             by_identity,
@@ -441,11 +450,11 @@ impl<'g> Impls<'g> {
             return None;
         };
         let ty = self.converted(implementation.self_type())?;
-        let arguments = self.trait_arguments(id, arguments)?;
+        let arguments = self.trait_arguments(id, arguments, Some(implementation.self_type()))?;
         let generics = implementation.generics();
         let mut bounds = Vec::new();
         let mut equalities = Vec::new();
-        let mut bound = |ty: convert::Type, bound: &model::Bound| -> Option<()> {
+        let mut bound = |model_self: &model::Type, bound: &model::Bound| -> Option<()> {
             match bound {
                 model::Bound::MaybeSized => Some(()),
                 model::Bound::Trait {
@@ -455,9 +464,9 @@ impl<'g> Impls<'g> {
                     binders,
                 } if binders.is_empty() => {
                     bounds.push(Goal::new(
-                        ty,
+                        self.converted(model_self)?,
                         self.graph.surface_definition(trait_id),
-                        self.trait_arguments(trait_id, arguments)?,
+                        self.trait_arguments(trait_id, arguments, Some(model_self))?,
                     ));
                     Some(())
                 }
@@ -469,14 +478,18 @@ impl<'g> Impls<'g> {
                 bounds: declared, ..
             } = parameter.kind()
             {
+                let parameter = model::Type::Parameter {
+                    owner: parameter.owner().clone(),
+                    index: parameter.index(),
+                };
                 for declared in declared {
-                    bound(convert::Type::Parameter(parameter.index()), declared)?;
+                    bound(&parameter, declared)?;
                 }
             }
         }
         for predicate in generics.predicates() {
             match predicate {
-                model::Predicate::Bound { ty, bound: of } => bound(self.converted(ty)?, of)?,
+                model::Predicate::Bound { ty, bound: of } => bound(ty, of)?,
                 model::Predicate::LifetimeOutlives { .. }
                 | model::Predicate::TypeOutlives { .. } => {}
                 model::Predicate::ProjectionEquality { projection, ty } => {
@@ -564,7 +577,7 @@ impl<'g> Impls<'g> {
             goal: Goal::new(
                 self.converted(projected)?,
                 self.graph.surface_definition(trait_id),
-                self.trait_arguments(trait_id, &arguments[1..])?,
+                self.trait_arguments(trait_id, &arguments[1..], None)?,
             ),
             name: name.into(),
         })
@@ -577,12 +590,27 @@ impl<'g> Impls<'g> {
         &self,
         trait_id: &api::identity::Definition,
         arguments: &[model::Argument],
+        self_ty: Option<&model::Type>,
     ) -> Option<Box<[convert::Type]>> {
-        let definition = self
+        let generics = self
             .graph
-            .definition_at(self.graph.definition_index(trait_id)?)?;
-        let model::Kind::Trait { generics, .. } = definition.kind() else {
-            return None;
+            .definition_index(trait_id)
+            .and_then(|index| self.graph.definition_at(index))
+            .and_then(|definition| match definition.kind() {
+                model::Kind::Trait { generics, .. } => Some(generics),
+                _ => None,
+            });
+        let Some(generics) = generics else {
+            // A trait whose generics the graph doesn't give, as core's
+            // `From`: an impl's trait reference leads with `Self`, which
+            // `self_ty` is, and a bound's leaves it out.
+            return past_self(arguments, self_ty)
+                .into_iter()
+                .map(|argument| match argument {
+                    model::Argument::Type(ty) => self.converted(ty),
+                    model::Argument::Lifetime(_) | model::Argument::Const(_) => None,
+                })
+                .collect();
         };
         let parameters = generics
             .parameters()
@@ -600,6 +628,25 @@ impl<'g> Impls<'g> {
                 model::Argument::Lifetime(_) | model::Argument::Const(_) => None,
             })
             .collect()
+    }
+}
+
+/// A trait reference's arguments other than its lifetimes and `Self`,
+/// for a trait whose generics the graph doesn't give: an impl's trait reference leads
+/// with `Self`, which `self_ty` is, and a bound's leaves it out.
+fn past_self<'a>(
+    arguments: &'a [model::Argument],
+    self_ty: Option<&model::Type>,
+) -> Vec<&'a model::Argument> {
+    let types = arguments
+        .iter()
+        .filter(|argument| !matches!(argument, model::Argument::Lifetime(_)))
+        .collect::<Vec<_>>();
+    match (types.split_first(), self_ty) {
+        (Some((model::Argument::Type(first), rest)), Some(self_ty)) if first == self_ty => {
+            rest.to_vec()
+        }
+        _ => types,
     }
 }
 

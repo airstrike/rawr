@@ -731,6 +731,17 @@ pub(crate) fn joined(members: usize) {
     }
 }
 
+/// With `RAWR_VERBOSE`, say how many members of crates' generic trait
+/// impls the contract holds, which a type's demand reads with it
+/// (D1158.2, D1159).
+pub(crate) fn generic_members(members: usize) {
+    if verbose() {
+        say(&format!(
+            "rawr-import: the contract holds {members} members of generic trait impls"
+        ));
+    }
+}
+
 /// How many adapter bodies the runner's generation rendered of each kind,
 /// with their bytes (#2698).
 static ADAPTERS: std::sync::Mutex<std::collections::BTreeMap<&'static str, (usize, usize)>> =
