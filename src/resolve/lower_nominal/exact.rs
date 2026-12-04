@@ -442,12 +442,35 @@ impl Parser<'_> {
                 }
             }
             // The trait's members over `Self`: a generic body's call through
-            // its bound selects these, whether the impl overrides the member
-            // or leaves it. Each is bound once, under the first of the
+            // its bound selects these where the impl leaves the member to
+            // the trait, or its own member leaves a parameter open or has an
+            // inherent namesake. A member the impl gives with all its
+            // parameters fixed is the call's at this type, as
+            // monomorphization calls it, so its form over `Self` is never
+            // used (#2698). Each is bound once, under the first of the
             // trait's paths that has it (`bind_member` keys it by its item).
+            let owner_parameters = proof
+                .alias
+                .as_ref()
+                .unwrap_or(&proof.definition)
+                .parameters();
+            let impl_member = |name: &str| {
+                let mut own = host
+                    .members(&owner_path)
+                    .filter(|member| member.path_ref().name() == name)
+                    .peekable();
+                own.peek().is_some()
+                    && own.all(|member| {
+                        member.trait_of() == Some(&identity)
+                            && !super::trait_call::leaves_parameter_open(member, owner_parameters)
+                    })
+            };
             let trait_parameters = header_arguments(&names, given);
             for written in &paths {
                 for member in host.members(&format!("{written}::__rawr_self")) {
+                    if impl_member(member.path_ref().name()) {
+                        continue;
+                    }
                     let types =
                         member_parameters(member, &[], &trait_parameters, Some(&found.self_type));
                     self.bind_member(member, types, None, span);

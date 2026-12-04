@@ -2193,12 +2193,13 @@ impl<'a> Parser<'a> {
     }
 
     /// Whether the type `ty`'s own member `member` leaves a type
-    /// parameter open that none of its inputs or its output names, as `M`
-    /// of a crate's `impl<M> Diffed<M> for Mark` leaves `label`'s, where a
-    /// generic body's bound selected the trait's method at `member_span`
+    /// parameter open (`leaves_parameter_open`), as `M` of a crate's
+    /// `impl<M> Diffed<M> for Mark` leaves `label`'s, where a generic
+    /// body's bound selected the trait's method at `member_span`
     /// (`seed_selections`): the trait's method over its `Self` takes the
     /// parameter from the body's bound, as rustc's generic body calls
-    /// through it.
+    /// through it. A member that leaves none open is the impl's, which
+    /// the instance calls as monomorphization does (#2698).
     #[cfg(feature = "rust-import")]
     pub(super) fn spliced_unfixed(&self, ty: &Ty, member: &str, member_span: Span) -> bool {
         if self.spliced_trait_member(member, member_span).is_none() {
@@ -2208,27 +2209,21 @@ impl<'a> Parser<'a> {
             Ty::Reference { target, .. } => self.inference.resolve(&target),
             ty => ty,
         };
-        let Some(own) = resolved
+        let Some(definition) = resolved
             .host_alias()
             .cloned()
             .or_else(|| self.imported_member_owner(&resolved, member))
-            .and_then(|definition| {
-                self.models
-                    .host_items(&format!("{}::{member}", definition.path()))
-            })
         else {
             return false;
         };
-        own.iter().all(|item| {
-            let signature = item.signature();
-            signature.type_parameters().any(|(name, _)| {
-                !signature
-                    .parameters()
-                    .iter()
-                    .chain(std::iter::once(signature.output()))
-                    .any(|ty| ty.mentions_parameter(&name))
-            })
-        })
+        let Some(own) = self
+            .models
+            .host_items(&format!("{}::{member}", definition.path()))
+        else {
+            return false;
+        };
+        own.iter()
+            .all(|item| leaves_parameter_open(item, definition.parameters()))
     }
 
     /// Whether the member `member` of the type `ty` is only a namesake of
@@ -2557,6 +2552,41 @@ impl Parser<'_> {
         self.require_type(&owner, &value.ty, call)?;
         Ok(value)
     }
+}
+
+/// Whether the crate type's member `item` leaves one of its type
+/// parameters open: none of its inputs, its output or, for a method, its
+/// receiver's type names it, as `M` of a crate's `impl<M> Diffed<M> for
+/// Mark` is open in `label(&self)`, while `A` and `B` of `impl<A, B>
+/// Renderer for fallback::Renderer<A, B>` are the receiver's in
+/// `fill_quad(&mut self, ..)`. Only a call through the trait gives an open
+/// one. `owner` holds the type's own parameters, which the receiver's
+/// arguments give where the member names none of its own.
+#[cfg(feature = "rust-import")]
+pub(super) fn leaves_parameter_open(
+    item: &crate::host::item::Definition,
+    owner: &[ImmutableString],
+) -> bool {
+    let signature = item.signature();
+    let by_receiver = |name: &str| {
+        item.receiver().is_some()
+            && match signature.instance() {
+                Some(instance) => instance.mentions_parameter(name),
+                None => item
+                    .receiver_parameters()
+                    .unwrap_or(owner)
+                    .iter()
+                    .any(|own| own.as_str() == name),
+            }
+    };
+    signature.type_parameters().any(|(name, _)| {
+        !by_receiver(&name)
+            && !signature
+                .parameters()
+                .iter()
+                .chain(std::iter::once(signature.output()))
+                .any(|ty| ty.mentions_parameter(&name))
+    })
 }
 
 /// The Rust name of the settled scalar `ty`, a number, `bool` or `char`,

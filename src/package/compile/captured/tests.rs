@@ -315,10 +315,14 @@ struct Boxed;
 
 /// The `shapes` crate's facade: its trait `Shape<M>`, whose method
 /// `boxed` over `Self` a program's type calls, and `impl<M> Shape<M> for
-/// Square`, a native instance of it at each `M` a call fixes.
+/// Square`, a native instance of it at each `M` a call fixes, and
+/// `square()`, which makes a `Square`. `Shape::paint(&mut self, impl
+/// Into<u32>)` takes a parameter its argument fills, and `impl<M> Shape<M>
+/// for Boxed<M>` gives it, its `M` fixed by the receiver's type.
 fn shapes_facade() -> host::facade::Definition {
+    use rawr_import::classify::representability::signature::argument_impl_name;
     let identity = [0x61; 32];
-    let own = rawr_import::classify::representability::signature::argument_impl_name(0);
+    let own = argument_impl_name(0);
     let mut builder =
         host::facade::Builder::new("shapes", host::facade::Abi::new(1).unwrap()).unwrap();
     builder.type_::<Square>("Square", &[], &[]).unwrap();
@@ -344,6 +348,21 @@ fn shapes_facade() -> host::facade::Definition {
             trait_identity: identity,
             arguments: Box::from([host::type_ref::Type::parameter("M").unwrap()]),
             self_type: host::type_ref::Type::registered("Square").unwrap(),
+            bounds: Box::default(),
+            projections: Box::default(),
+            associated: Box::default(),
+            defaulted: Box::default(),
+        })
+        .unwrap()
+        .impl_header(host::facade::ImplHeader {
+            parameters: Box::from(["M".into()]),
+            trait_identity: identity,
+            arguments: Box::from([host::type_ref::Type::parameter("M").unwrap()]),
+            self_type: host::type_ref::Type::applied(
+                "Boxed",
+                [host::type_ref::Type::parameter("M").unwrap()],
+            )
+            .unwrap(),
             bounds: Box::default(),
             projections: Box::default(),
             associated: Box::default(),
@@ -383,6 +402,56 @@ fn shapes_facade() -> host::facade::Definition {
                 item: Definition::authenticated([0x63; 32]),
             })
             .implementing(Some(identity)),
+        )
+        .unwrap();
+    // `fn paint(&mut self, width: impl Into<u32>)`, whose `impl` is a
+    // parameter the call's argument fills, after `Self`'s over `Self`.
+    let paint = |own: Option<&str>| {
+        let width = argument_impl_name(u32::from(own.is_some()));
+        let mut signature = host::signature::Builder::new();
+        signature.type_parameter("M", &[]).unwrap();
+        if let Some(own) = own {
+            signature.type_parameter(own, &[]).unwrap();
+            signature.parameter(host::type_ref::Type::reference(
+                true,
+                host::type_ref::Type::parameter(own).unwrap(),
+            ));
+        }
+        signature.type_parameter(&*width, &[]).unwrap();
+        signature.parameter(host::type_ref::Type::parameter(&*width).unwrap());
+        signature.finish()
+    };
+    builder
+        .item(
+            host::item::Definition::function("Shape::__rawr_self::paint", paint(Some(&own)))
+                .unwrap()
+                .imported(Selector::Function {
+                    item: Definition::authenticated([0x65; 32]),
+                }),
+        )
+        .unwrap()
+        .item(
+            host::item::Definition::method(
+                "Boxed::paint",
+                crate::receiver::Mode::Mutable,
+                paint(None),
+            )
+            .unwrap()
+            .imported(Selector::Function {
+                item: Definition::authenticated([0x66; 32]),
+            })
+            .implementing(Some(identity)),
+        )
+        .unwrap();
+    let mut square = host::signature::Builder::new();
+    square.output(host::type_ref::Type::registered("Square").unwrap());
+    builder
+        .item(
+            host::item::Definition::function("square", square.finish())
+                .unwrap()
+                .imported(Selector::Function {
+                    item: Definition::authenticated([0x64; 32]),
+                }),
         )
         .unwrap();
     let mut allocation = host::TestImportAllocation::default();
@@ -449,6 +518,77 @@ pub fn main() {{ let _ = shown(); }}
         cache.instances_bound() - before,
         bound,
         "the save binds no instance again"
+    );
+}
+
+/// A program's generic body that calls a crate trait's method through its
+/// bound, at an instance whose `Self` is a crate's own type with an impl
+/// of the trait, calls that impl's member, as monomorphization does: the
+/// use is `shapes::Square::boxed`, and never the trait's method over
+/// `Self` at `Square`, which the runner holds only for a program's type.
+#[test]
+fn a_bound_call_at_a_crate_type_calls_its_impl_member() {
+    let mut engine = Engine::new();
+    engine.register_host_facade(shapes_facade()).unwrap();
+    let source = r"
+#[derive(Clone)] enum Message { Tick }
+fn show<T: shapes::Shape<Message>>(shape: T) -> shapes::Boxed<Message> { shape.boxed() }
+pub fn main() { let _ = show(shapes::square()); }
+";
+    let mut allocation = host::TestImportAllocation::default();
+    let output = Output::transform_plain(&engine, &snapshot(source), &mut allocation, None)
+        .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
+    let paths = output
+        .imported
+        .uses
+        .iter()
+        .map(|used| used.path.to_string())
+        .collect::<Vec<_>>();
+    assert!(
+        paths.iter().any(|path| path == "shapes::Square::boxed"),
+        "the call is Square's impl member: {paths:?}"
+    );
+    assert!(
+        !paths
+            .iter()
+            .any(|path| path == "shapes::Shape::__rawr_self::boxed"),
+        "no use is the trait's method over Self: {paths:?}"
+    );
+}
+
+/// A bound call whose method takes an `impl Trait` argument, through a
+/// `&mut` of the parameter, as iced's `draw_background` calls
+/// `renderer.fill_quad(quad, background)`, calls the impl's member at the
+/// crate type too: the impl's parameters are the receiver type's, as
+/// `fallback::Renderer<A, B>`'s are, and the argument fills the `impl`.
+#[test]
+fn a_bound_call_through_a_borrow_at_a_generic_crate_type_calls_its_impl_member() {
+    let mut engine = Engine::new();
+    engine.register_host_facade(shapes_facade()).unwrap();
+    let source = r"
+#[derive(Clone)] enum Message { Tick }
+fn paint<T: shapes::Shape<Message>>(shape: &mut T) { shape.paint(3u32); }
+pub fn main() {
+    let mut boxed: shapes::Boxed<Message> = shapes::Shape::boxed(shapes::square());
+    paint(&mut boxed);
+}
+";
+    let mut allocation = host::TestImportAllocation::default();
+    let output = Output::transform_plain(&engine, &snapshot(source), &mut allocation, None)
+        .unwrap_or_else(|error| panic!("the fixture compiles: {error:?}"));
+    let paths = output
+        .imported
+        .uses
+        .iter()
+        .map(|used| used.path.to_string())
+        .collect::<Vec<_>>();
+    assert!(
+        paths.iter().any(|path| path == "shapes::Boxed::paint"),
+        "the call is Boxed's impl member: {paths:?}"
+    );
+    assert!(
+        !paths.iter().any(|path| path.contains("__rawr_self")),
+        "no use is a trait's method over Self: {paths:?}"
     );
 }
 
