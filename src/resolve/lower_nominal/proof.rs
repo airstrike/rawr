@@ -386,7 +386,7 @@ impl<'a> Parser<'a> {
 
     /// Whether `ty` has `capability`. A std trait of a type std declares is
     /// std's impl of it, selected from the std table as rustc selects it
-    /// (D711 step 3), where the table states the impl (`std_states`). The
+    /// (D711 step 3), where the table states the impl (`std_impl::states`). The
     /// rest are rawr's facts
     /// about its own values (`Send`, `'static`), its iterators, and the
     /// program's impls, derives and bounds.
@@ -398,7 +398,7 @@ impl<'a> Parser<'a> {
         }
         let ty = self.inference.resolve(ty);
         if let Some(definition) = capability.std_trait()
-            && std_states(&ty, capability)
+            && std_impl::states(&ty, capability)
             && std_impl::declares(&ty)
         {
             return std_impl::holds(&mut std_impl::Probe(self), definition, &ty, &[], true, 0)
@@ -901,23 +901,5 @@ impl<'a> Parser<'a> {
                 return Err(unpassable(ty.name(&self.models), operation, span));
             }
         })
-    }
-}
-
-/// Whether std's table states `ty`'s impl of the std trait `capability`.
-/// rustc makes `Clone` and `Copy` of a tuple itself, `!`'s impls are of a
-/// type stable Rust doesn't name, and the table writes the lengths of std's
-/// per-length `Default` impls for arrays as their anonymous constants.
-fn std_states(ty: &Ty, capability: capability::Kind) -> bool {
-    match ty {
-        Ty::Never => false,
-        Ty::Unit | Ty::Tuple(_) => {
-            !matches!(capability, capability::Kind::Clone | capability::Kind::Copy)
-        }
-        Ty::Array {
-            kind: sequence::Kind::Array(_),
-            ..
-        } => capability != capability::Kind::Default,
-        _ => true,
     }
 }

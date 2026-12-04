@@ -285,6 +285,24 @@ impl Solve for Probe<'_, '_> {
     }
 }
 
+/// Whether std's table states `ty`'s impl of the std trait `capability`.
+/// rustc makes `Clone` and `Copy` of a tuple itself, `!`'s impls are of a
+/// type stable Rust doesn't name, and the table writes the lengths of std's
+/// per-length `Default` impls for arrays as their anonymous constants.
+pub(super) fn states(ty: &Ty, capability: capability::Kind) -> bool {
+    match ty {
+        Ty::Never => false,
+        Ty::Unit | Ty::Tuple(_) => {
+            !matches!(capability, capability::Kind::Clone | capability::Kind::Copy)
+        }
+        Ty::Array {
+            kind: sequence::Kind::Array(_),
+            ..
+        } => capability != capability::Kind::Default,
+        _ => true,
+    }
+}
+
 /// Whether std declares `ty`, a resolved type, so that std's table states
 /// its impls of std's traits.
 pub(super) fn declares(ty: &Ty) -> bool {
@@ -474,12 +492,16 @@ pub(super) fn holds(
         }
         None => arguments,
     };
-    if keys(solver, side).is_some() {
+    let ty = solver.resolved(side);
+    let name = trait_name(trait_);
+    // A tuple's `Clone` is rustc's own, which the table doesn't state: it
+    // holds as its members' do, as `K: Clone` of `HashMap<(i64, i64), char>`'s
+    // `Clone` needs.
+    let stated = capability::Kind::from_derive(name).is_none_or(|kind| states(&ty, kind));
+    if stated && keys(solver, side).is_some() {
         return select(solver, trait_, side, arguments, strict, depth).map(|_| ());
     }
     let unmet = || (side.clone(), arguments.first().cloned());
-    let ty = solver.resolved(side);
-    let name = trait_name(trait_);
     // A literal of a kind still to be inferred: the kind rawr runs it as
     // stands for every kind it may take, and binds nothing.
     if strict && let Ty::Int(Int::Var(_)) | Ty::Float(Float::Var(_)) = ty {
