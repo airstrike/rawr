@@ -4638,6 +4638,8 @@ name = "rawr-location"
 version = "0.5.24"
 dependencies = [
  "rawr-toml-edit",
+ "serde",
+ "serde_json",
  "thiserror 2.0.19",
 ]
 

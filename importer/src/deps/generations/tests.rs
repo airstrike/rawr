@@ -124,7 +124,7 @@ fn a_wait_names_the_env_build_directory_and_its_holder() {
             said.send(line.to_owned()).unwrap();
         })
         .unwrap();
-        assert!(waiting.as_path().join(super::LOCK).is_file());
+        assert!(waiting.lock_path().is_file());
         drop(lock);
     });
     let message = message.recv().unwrap();

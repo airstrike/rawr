@@ -18,6 +18,10 @@ pub struct BuildDir(PathBuf);
 /// The directory in an env that holds its build directories.
 const BUILD: &str = "build";
 
+/// The lock in a build directory that each of rawr's builds there holds,
+/// and that retiring the directory takes alone.
+const LOCK: &str = "rawr-build.lock";
+
 impl Generation {
     /// The generation of the rustc commit `commit`, the rustflags
     /// `rustflags` and the Cargo profile `profile`, named
@@ -75,6 +79,13 @@ impl BuildDir {
     #[must_use]
     pub fn as_path(&self) -> &Path {
         &self.0
+    }
+
+    /// The lock each of rawr's builds in the directory holds, and that
+    /// retiring it takes alone.
+    #[must_use]
+    pub fn lock_path(&self) -> PathBuf {
+        self.0.join(LOCK)
     }
 
     /// The generation the directory holds.

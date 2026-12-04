@@ -16,8 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use serde::Deserialize;
-use serde::Serialize;
+use rawr_location::env::units;
 
 use super::named::Named;
 use crate::bridge::generate;
@@ -60,24 +59,6 @@ impl Before {
             .is_ok_and(|time| time < self.started)
     }
 }
-
-/// What one workspace's last runner build in the directory named, and the
-/// units rawr's builds made there that are still on disk.
-#[derive(Serialize, Deserialize)]
-struct Record {
-    version: u32,
-    workspace: PathBuf,
-    named: BTreeSet<String>,
-    made: BTreeSet<String>,
-}
-
-/// The records' format. A record of another is read as gone. Version 1
-/// counted a project's path package reached through the runner's links
-/// among what rawr made (#1777).
-const VERSION: u32 = 2;
-
-/// Where the records live in the build directory.
-const RECORDS: &str = "rawr-units";
 
 /// A unit on disk: its crate and its entries in `deps`, `.fingerprint` and
 /// `build`.
@@ -122,25 +103,21 @@ pub(crate) fn prune(
         return;
     }
     let held = cargo_locks(&profiles);
-    let records = shared.join(RECORDS);
+    let records = units::directory(shared);
     let own = records.join(record_file(work));
     let mut made = BTreeSet::new();
     let mut protected = BTreeSet::new();
     for entry in fs::read_dir(&records).into_iter().flatten().flatten() {
         let path = entry.path();
-        let record = fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Record>(&bytes).ok())
-            .filter(|record| record.version == VERSION);
-        let Some(record) = record else {
+        let Some(record) = units::Record::read(&path) else {
             let _ = fs::remove_file(&path);
             continue;
         };
-        made.extend(record.made);
+        made.extend(record.made().iter().cloned());
         // A workspace that is gone names nothing; what it made is pruned
         // here like the rest.
-        if path != own && record.workspace.join("Cargo.toml").is_file() {
-            protected.extend(record.named);
+        if path != own && record.is_live() {
+            protected.extend(record.named().iter().cloned());
         } else if path != own {
             let _ = fs::remove_file(&path);
         }
@@ -217,25 +194,18 @@ pub(crate) fn prune(
         }
     }
 
-    let record = Record {
-        version: VERSION,
-        workspace: work.to_path_buf(),
-        named: named.hashes().map(str::to_owned).collect(),
-        made: made
-            .into_iter()
+    let record = units::Record::new(
+        work.to_path_buf(),
+        named.hashes().map(str::to_owned).collect(),
+        made.into_iter()
             .filter(|hash| {
                 present
                     .get(hash)
                     .is_some_and(|unit| unit.entries.iter().any(|path| path.exists()))
             })
             .collect(),
-    };
-    if let Ok(bytes) = serde_json::to_vec(&record) {
-        let staged = own.with_extension(format!("json.{}", std::process::id()));
-        let _ = fs::create_dir_all(&records)
-            .and_then(|()| fs::write(&staged, bytes))
-            .and_then(|()| fs::rename(&staged, &own));
-    }
+    );
+    let _ = record.write(&own);
 }
 
 /// In an env's build directory, remove each crate's incremental directories
@@ -508,43 +478,20 @@ fn remove(path: &Path) {
 /// of this one's removes, whichever rawr built it.
 pub(crate) fn named_elsewhere(shared: &Path, work: &Path) -> BTreeSet<String> {
     let own = record_file(work);
-    live(shared)
+    units::live(shared)
         .filter(|(file, _)| *file != own)
-        .flat_map(|(_, record)| record.named)
+        .flat_map(|(_, record)| record.named().clone())
         .collect()
 }
 
-/// Whether a live record in `shared` names any unit there.
-pub(super) fn named_any(shared: &Path) -> bool {
-    live(shared).next().is_some()
-}
-
-/// The records in `shared` of this format whose workspaces are still
-/// there, with their file names. A record of a gone workspace counts as
-/// absent.
-fn live(shared: &Path) -> impl Iterator<Item = (String, Record)> {
-    fs::read_dir(shared.join(RECORDS))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let record = fs::read(entry.path())
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Record>(&bytes).ok())
-                .filter(|record| {
-                    record.version == VERSION && record.workspace.join("Cargo.toml").is_file()
-                })?;
-            Some((entry.file_name().to_str()?.to_owned(), record))
-        })
-}
-
 /// The path of `work`'s record in the build directory `shared`.
+#[cfg(test)]
 pub(super) fn record_path(shared: &Path, work: &Path) -> PathBuf {
-    shared.join(RECORDS).join(record_file(work))
+    units::directory(shared).join(record_file(work))
 }
 
 /// The file name of the workspace `work`'s record.
-fn record_file(work: &Path) -> String {
+pub(super) fn record_file(work: &Path) -> String {
     format!("{}.json", digest(work))
 }
 
@@ -904,20 +851,13 @@ mod tests {
             &work,
             super::Holder::Project,
         );
-        let record: super::Record = serde_json::from_slice(
-            &fs::read(
-                shared
-                    .join(super::RECORDS)
-                    .join(format!("{}.json", super::digest(&work))),
-            )
-            .unwrap(),
-        )
-        .unwrap();
+        let record =
+            rawr_location::env::units::Record::read(&super::record_path(&shared, &work)).unwrap();
         assert!(
-            !record.made.contains(&hash('c')),
+            !record.made().contains(&hash('c')),
             "the linked package is Cargo's"
         );
-        assert!(record.made.contains(&hash('e')), "the copy is rawr's");
+        assert!(record.made().contains(&hash('e')), "the copy is rawr's");
 
         // A later build names neither: rawr's copy goes, Cargo's unit stays.
         let program = unit(&profile, "app", 'f', Path::new("src/main.rs"), (15, &[]));

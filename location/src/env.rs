@@ -17,6 +17,7 @@ mod retire;
 mod rustflags;
 mod store;
 mod toolchain;
+pub mod units;
 mod update;
 mod users;
 mod wheel;
