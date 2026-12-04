@@ -1173,9 +1173,21 @@ impl Settlement {
         for entry in entries {
             if entry.reruns(&verdicts) {
                 if crate::progress::verbose() {
+                    // The first package that runs again, and what told its
+                    // nightly output from the project build's.
+                    let why = entry
+                        .recorded()
+                        .into_iter()
+                        .find(|(package, _)| verdicts.get(*package) == Some(&rerun::Verdict::Rerun))
+                        .map(|(package, recorded)| {
+                            let difference = difference(recorded, project(package))
+                                .unwrap_or(Difference::Missing);
+                            format!("`{}`: {difference}", package_name(package))
+                        })
+                        .unwrap_or_default();
                     crate::progress::say(&format!(
-                        "rawr-import: the table {} is extracted again: a build script in its \
-                         closure runs again",
+                        "rawr-import: the table {} is extracted again: the build script of {why} \
+                         runs again",
                         entry.key(),
                     ));
                 }
