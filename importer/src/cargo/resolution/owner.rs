@@ -1729,7 +1729,110 @@ enum Parts {
     Remembered(Box<memo::Memo>),
 }
 
+/// What a crate macro's expansion runs against when shared bindings
+/// answered the resolution, so no build of it was kept: its harness built
+/// again in a directory of the project's own, only when an expansion needs
+/// it (D609). The build reads the units the resolution's own check left in
+/// the nightly's directory, so it compiles none of the dependencies again.
+/// It outlives the resolution's API.
+#[derive(Clone)]
+pub struct Expander {
+    evaluation: Rc<Evaluation>,
+}
+
+/// Where an [`Expander`] builds, in the project's Rawr directory.
+const EXPANSION_DIRECTORY: &str = "expand/resolution";
+/// Beside it: the build of the resolution the directory holds
+/// ([`carried::key`]).
+const EXPANSION_KEY: &str = "expand/resolution.key";
+
+impl Expander {
+    /// The basis of this resolution's build: the one its directory holds
+    /// while it is of the same build and its files are there, else one
+    /// built now, which replaces it.
+    ///
+    /// # Errors
+    ///
+    /// The harness can't be prepared or built, or names no crate a macro
+    /// may come from.
+    pub fn basis(&self) -> crate::Result<crate::expand::Basis> {
+        let evaluation = &self.evaluation;
+        let rawr = evaluation.cached.context.rawr();
+        let (root, record) = (rawr.join(EXPANSION_DIRECTORY), rawr.join(EXPANSION_KEY));
+        let attestation = evaluation.cached.attestation.content().digest();
+        let key = carried::key(&evaluation.request, &attestation.as_bytes())
+            .map(|key| crate::extract::engine::hex(&key))
+            .ok_or_else(|| crate::Error::Request {
+                reason: "a crate macro's expansion needs the resolution's Cargo view".into(),
+            })?;
+        if std::fs::read_to_string(&record).is_ok_and(|kept| kept == key)
+            && let Some(basis) = crate::expand::Basis::kept(&root)
+        {
+            return Ok(basis);
+        }
+        let _ = std::fs::remove_file(&record);
+        let node = |operation| {
+            move |source| crate::Error::Node {
+                operation,
+                source: Box::new(source),
+            }
+        };
+        let budget = evaluation.store.graph_budget();
+        let layout = layout::Layout::directory(root.clone(), budget)
+            .map_err(node("an expansion's resolution directory"))?;
+        let limits = &evaluation.limits;
+        let harness = evaluation.request.prepare_harness_in(
+            &layout,
+            &evaluation.cached,
+            limits,
+            limits,
+            cargo::unit::Allocation::begin(limits),
+            &mut super::remembered::Remembered::default(),
+        )?;
+        let built = evaluation.request.build_harness_in(
+            &evaluation.cached,
+            &layout,
+            harness,
+            limits,
+            limits,
+        )?;
+        let cargo::Built { harness, build } = built;
+        let expansion = harness.extraction_plan.expansion(
+            &build,
+            &harness.initial,
+            &harness.metadata,
+            limits,
+            layout.budget(),
+        )?;
+        let basis = crate::expand::Basis::of(&expansion);
+        if basis.externs.is_empty() {
+            return Err(crate::Error::Request {
+                reason: "the resolution built no crate a macro may come from".into(),
+            });
+        }
+        basis.keep(&root).map_err(|source| crate::Error::Io {
+            operation: "keep an expansion's basis",
+            path: root.clone(),
+            source,
+        })?;
+        std::fs::write(&record, key).map_err(|source| crate::Error::Io {
+            operation: "record an expansion's resolution",
+            path: record,
+            source,
+        })?;
+        Ok(basis)
+    }
+}
+
 impl SharedReady {
+    /// What a crate macro's expansion runs against, built when one needs
+    /// it ([`Expander`]).
+    pub(crate) fn expander(&self) -> Expander {
+        Expander {
+            evaluation: Rc::clone(&self.evaluation),
+        }
+    }
+
     /// The replays of the shared tables this run read, for its owner's next
     /// round: none when an earlier run's resolution was remembered.
     pub(crate) fn take_tables(&mut self) -> Option<crate::extract::plan::replayed::Tables> {

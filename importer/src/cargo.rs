@@ -28,6 +28,8 @@ pub(crate) mod internal;
 mod lease;
 pub(crate) mod messages;
 pub mod resolution;
+#[cfg(feature = "rustc-driver")]
+pub use resolution::owner::Expander;
 pub mod toolchain;
 pub mod unit;
 #[doc(hidden)]
@@ -321,6 +323,18 @@ impl Prepared {
                     .filter(|basis| !basis.externs.is_empty())
             }
             resolution::owner::Resolved::Shared(_) | resolution::owner::Resolved::Recorded(_) => {
+                None
+            }
+        }
+    }
+
+    /// What a crate macro's expansion runs against when shared bindings
+    /// answered this resolution: its harness, built again once an
+    /// expansion needs it. `None` for one that kept its own build.
+    pub fn expander(&self) -> Option<Expander> {
+        match &self.owner {
+            resolution::owner::Resolved::Shared(shared) => Some(shared.expander()),
+            resolution::owner::Resolved::Owner(_) | resolution::owner::Resolved::Recorded(_) => {
                 None
             }
         }

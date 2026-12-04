@@ -12,9 +12,17 @@ pub(in crate::cargo) const FINAL_CONFIG: &[u8] = b"[build]\nbuild-dir = \"build/
 
 /// The mutable resolution namespace and its cleanup authority.
 pub(crate) struct Layout {
-    attempt: bundle::Attempt,
+    owner: Owner,
     budget: node::GraphBudget,
     paths: Paths,
+}
+
+/// What owns a layout's files: a store attempt, which seals them into a
+/// bundle or discards them, or a directory of the project's own, which
+/// stays after the layout until its owner replaces it.
+enum Owner {
+    Attempt(bundle::Attempt),
+    Directory,
 }
 
 /// Fixed path data without execution, publication or current owner authority.
@@ -65,7 +73,40 @@ impl Layout {
         let root = attempt.root_budgeted()?;
         let paths = Paths::derive(root, Mode::Create)?;
         Ok(Self {
-            attempt,
+            owner: Owner::Attempt(attempt),
+            budget: budget.clone(),
+            paths,
+        })
+    }
+
+    /// Bind every output path under `root`, a directory of the project's
+    /// own made empty here, whose files stay once the layout goes. It is
+    /// never sealed: its build is read where it lies.
+    pub(crate) fn directory(
+        root: PathBuf,
+        budget: &node::GraphBudget,
+    ) -> Result<Self, node::Error> {
+        fn io(operation: &'static str, path: &Path) -> impl FnOnce(io::Error) -> node::Error {
+            let path = path.to_path_buf();
+            move |source| node::Error::Io {
+                operation,
+                path,
+                source,
+            }
+        }
+        match fs::remove_dir_all(&root) {
+            Ok(()) => {}
+            Err(source) if source.kind() == io::ErrorKind::NotFound => {}
+            Err(source) => return Err(io("clear a resolution directory", &root)(source)),
+        }
+        for partition in ["generated", "build", "target", DECLARED_DIRECTORY] {
+            let path = root.join(partition);
+            fs::create_dir_all(&path)
+                .map_err(io("create a resolution directory's partition", &path))?;
+        }
+        let paths = Paths::derive(root, Mode::Create)?;
+        Ok(Self {
+            owner: Owner::Directory,
             budget: budget.clone(),
             paths,
         })
@@ -83,8 +124,12 @@ impl Layout {
         self.paths.root()
     }
 
-    pub(crate) const fn reference(&self) -> bundle::BundleRef {
-        self.attempt.reference()
+    /// The bundle the store attempt reserved; none for a directory.
+    pub(crate) const fn reference(&self) -> Option<bundle::BundleRef> {
+        match &self.owner {
+            Owner::Attempt(attempt) => Some(attempt.reference()),
+            Owner::Directory => None,
+        }
     }
 
     pub(crate) const fn provisional(&self) -> &Cargo {
@@ -110,7 +155,12 @@ impl Layout {
 
     /// Seal only after the caller has completed every command and output check.
     pub(crate) fn seal(self, seal: Box<[u8]>) -> Result<bundle::Pending, node::Error> {
-        self.attempt.seal_budgeted(seal, &self.budget)
+        match self.owner {
+            Owner::Attempt(attempt) => attempt.seal_budgeted(seal, &self.budget),
+            Owner::Directory => Err(node::Error::State(
+                "a resolution directory of the project's own is never sealed",
+            )),
+        }
     }
 }
 

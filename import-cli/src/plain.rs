@@ -461,7 +461,7 @@ fn prove(
 fn expand(
     graph: &rawr::package::Graph,
     error: &rawr::package::Error,
-    basis: Option<rawr_import::expand::Basis>,
+    basis: Given,
     cargo: &mut rawr_import::cargo::Lane,
     limits: &rawr_import::cargo::Limits,
 ) -> Result<bool, crate::Error> {
@@ -504,7 +504,13 @@ pub fn refresh_expansions(
     let Some(basis) = rawr_import::expand::Basis::kept(&directory) else {
         return Ok(false);
     };
-    keep_expansions(graph, stale, Some(basis), cargo, &graph.rust_limits())?;
+    keep_expansions(
+        graph,
+        stale,
+        Given::built(basis),
+        cargo,
+        &graph.rust_limits(),
+    )?;
     Ok(true)
 }
 
@@ -513,7 +519,7 @@ pub fn refresh_expansions(
 fn keep_expansions(
     graph: &rawr::package::Graph,
     items: &[rawr_import::expand::Item],
-    basis: Option<rawr_import::expand::Basis>,
+    basis: Given,
     cargo: &mut rawr_import::cargo::Lane,
     limits: &rawr_import::cargo::Limits,
 ) -> Result<(), crate::Error> {
@@ -545,7 +551,7 @@ fn keep_expansions(
 fn expand_calls(
     graph: &rawr::package::Graph,
     error: &rawr::package::Error,
-    basis: Option<rawr_import::expand::Basis>,
+    basis: Given,
     cargo: &mut rawr_import::cargo::Lane,
     limits: &rawr_import::cargo::Limits,
 ) -> Result<bool, crate::Error> {
@@ -572,7 +578,7 @@ fn expand_calls(
 fn keep_calls(
     graph: &rawr::package::Graph,
     calls: &[rawr_import::expand::call::Call],
-    basis: Option<rawr_import::expand::Basis>,
+    basis: Given,
     cargo: &mut rawr_import::cargo::Lane,
     limits: &rawr_import::cargo::Limits,
 ) -> Result<(), crate::Error> {
@@ -592,13 +598,32 @@ fn keep_calls(
     .map_err(crate::Error::other)
 }
 
+/// What a round gives the expansions it asks for: the basis its own build
+/// kept, or, when shared bindings answered it, what builds that
+/// resolution's harness again once an expansion needs it.
+#[derive(Clone, Default)]
+struct Given {
+    basis: Option<rawr_import::expand::Basis>,
+    shared: Option<rawr_import::cargo::Expander>,
+}
+
+impl Given {
+    fn built(basis: rawr_import::expand::Basis) -> Self {
+        Self {
+            basis: Some(basis),
+            shared: None,
+        }
+    }
+}
+
 /// What rustc's expansions for `graph` run against, with the pinned
-/// toolchain that runs them: `basis`, else the one the last expansion kept,
-/// each while it names every crate in `roots`, else a resolution's of its
-/// own. It is kept for the next expansion.
+/// toolchain that runs them: `basis`'s own, else its shared resolution's,
+/// else the one the last expansion kept, each while it names every crate in
+/// `roots`, else a resolution's of its own. It is kept for the next
+/// expansion.
 fn expansion_basis(
     graph: &rawr::package::Graph,
-    basis: Option<rawr_import::expand::Basis>,
+    basis: Given,
     roots: &[&str],
     cargo: &mut rawr_import::cargo::Lane,
     limits: &rawr_import::cargo::Limits,
@@ -618,8 +643,21 @@ fn expansion_basis(
         .ok_or_else(|| Error::other("cannot expand a macro in a crate with no Rust dependency"))?;
     let native = request.pinned_native(limits).map_err(Error::other)?;
     let names_roots = |basis: &expand::Basis| roots.iter().all(|root| basis.names(root));
+    let Given { basis, shared } = basis;
+    let shared = || {
+        let built = shared?.basis();
+        if let Err(error) = &built
+            && rawr_import::progress::verbose()
+        {
+            eprintln!(
+                "rawr-import: the shared resolution's harness gave no expansion basis: {error}"
+            );
+        }
+        built.ok()
+    };
     let basis = match basis
         .filter(names_roots)
+        .or_else(|| shared().filter(names_roots))
         .or_else(|| expand::Basis::kept(&directory).filter(names_roots))
     {
         Some(basis) => basis,
@@ -1106,12 +1144,21 @@ fn prepare_round(
         // derive's once the program, loaded again, asks for it. The
         // program's snapshot holds the basis (#2156), so a new one loads the
         // program again for a snapshot of it.
-        let basis = prepared.expansion_basis();
-        if let Some(basis) = &basis {
+        let basis = Given {
+            basis: prepared.expansion_basis(),
+            shared: prepared.expander(),
+        };
+        if let Some(built) = &basis.basis {
             let retired =
-                rawr_import::expand::kept::retire(&project, basis).map_err(Error::other)?;
+                rawr_import::expand::kept::retire(&project, built).map_err(Error::other)?;
             if !retired.calls.is_empty() {
-                keep_calls(&graph, &retired.calls, Some(basis.clone()), cargo, &limits)?;
+                keep_calls(
+                    &graph,
+                    &retired.calls,
+                    Given::built(built.clone()),
+                    cargo,
+                    &limits,
+                )?;
             }
             if retired.basis {
                 again("the expansions' basis changed");

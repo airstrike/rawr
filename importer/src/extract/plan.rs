@@ -1128,6 +1128,26 @@ impl Plan {
         &self.protocol_directory
     }
 
+    /// What a crate macro's expansion runs against in `build`, this plan's
+    /// own build: its selected crates' artifacts bound as the probe binds
+    /// them, with no probe run.
+    pub(crate) fn expansion(
+        self,
+        build: &crate::input::build::Build,
+        graph: &unit::BuildGraph,
+        metadata: &unit::Metadata,
+        limits: &cargo::Limits,
+        budget: &crate::node::GraphBudget,
+    ) -> Result<Expansion> {
+        let probe = self.bind(build, graph, limits, Some(budget))?;
+        Ok(Expansion::of(
+            &probe.selected_target,
+            &probe.dependency_directories,
+            &probe.entries,
+            build.macro_libraries(&metadata.declared_packages()),
+        ))
+    }
+
     /// The packages whose build scripts the closures of the crates this
     /// plan extracts run, by package id: their outputs decide the tables.
     pub(crate) fn script_packages(&self) -> std::collections::BTreeSet<&str> {
