@@ -4411,12 +4411,70 @@ fn a_native_field_path_read_after_its_field_moved_is_cargo_s_e0382() {
 }
 
 /// A save that first converts a widget into an element by `.into()`, as
-/// inboard's `text(..).size(20).into()`, demands the crate's `From` impl
-/// the running program's native build doesn't cover: the save prepares
-/// again with it, and the program draws the new subtitle (#1896).
+/// an iced view's `text(..).size(20).into()`, at the crate's own theme.
+/// The start holds `boxed` at the marked `Message`, a mirror, and the
+/// crate's `Theme`, so the program's adapters hold the crate's `From`
+/// impl there, its bound proven by the crate's `impl Catalog for Theme`,
+/// and the save swaps in place with the program's state kept (D1159).
 #[test]
-fn a_save_whose_into_needs_a_crate_s_from_impl_prepares_again_with_it() {
+fn a_save_whose_into_needs_a_crate_s_from_impl_at_its_own_theme_swaps_in_place() {
     let root = crate::support::fresh("islands-palette-into");
+    copy(Path::new(PALETTE), &root);
+    let home = root.join("src/home.rs");
+    let main = root.join("src/main.rs");
+    edit(
+        &main,
+        "ui::Element<'a, Message, theme::Theme>",
+        "ui::Element<'a, Message>",
+    );
+    edit(
+        &main,
+        "let theme = theme::Theme::default();",
+        "let theme = ui::Theme::default();",
+    );
+    edit(
+        &home,
+        "text(label).size(20).into()",
+        "text(label).size(20).boxed()",
+    );
+    let events = root.join("events.jsonl");
+    let stop = root.join("stop");
+    let mut run = start(
+        &root,
+        &[
+            ("ISLANDS_STOP", stop.clone()),
+            ("RAWR_MCP_EVENTS", events.clone()),
+        ],
+    );
+    run.until(|line| line.starts_with("tick ") && line.ends_with(" Mail@12 in crate ink"));
+    edit(
+        &home,
+        "text(label).size(12).boxed()",
+        "text(label).size(14).into()",
+    );
+    run.until(|line| line.starts_with("tick ") && line.ends_with(" Mail@14 in crate ink"));
+    fs::write(&stop, "").unwrap();
+    run.told(&events, |text| {
+        text.contains("{\"event\":\"ended\",\"status\":0}")
+    });
+    run.child.kill().unwrap();
+    run.wait();
+    let seen = run.seen.join("\n");
+    assert!(!seen.contains("preparing again"), "{seen}");
+    assert!(!seen.contains("restarting the program"), "{seen}");
+}
+
+/// A save that first converts a widget into an element by `.into()` at
+/// the program's own theme, which implements the crate's `Catalog` its
+/// `From` impl is bounded on. The start holds `boxed` at the marked
+/// `Message` and `Theme`, both mirrors, so it holds `Element<Message,
+/// Theme>` and `Text<Theme>`: the program's adapters hold the crate's
+/// `From` impl there, its bound proven by the program's `impl Catalog for
+/// Theme` its build carries, and the save swaps in place with the
+/// program's state kept (D1159).
+#[test]
+fn a_save_whose_into_needs_a_crate_s_from_impl_at_a_program_theme_swaps_in_place() {
+    let root = crate::support::fresh("islands-palette-into-program");
     copy(Path::new(PALETTE), &root);
     let home = root.join("src/home.rs");
     edit(
@@ -4446,4 +4504,7 @@ fn a_save_whose_into_needs_a_crate_s_from_impl_prepares_again_with_it() {
     });
     run.child.kill().unwrap();
     run.wait();
+    let seen = run.seen.join("\n");
+    assert!(!seen.contains("preparing again"), "{seen}");
+    assert!(!seen.contains("restarting the program"), "{seen}");
 }

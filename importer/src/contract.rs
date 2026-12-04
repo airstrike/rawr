@@ -54,6 +54,9 @@ pub struct Contract<P: Phase> {
     /// Each path's root alias and first segment where that segment is a
     /// crate's hidden one, in the graph's order, listed once.
     segments: std::sync::OnceLock<Box<[Segment]>>,
+    /// The crates' trait impls a seal proves a bound by, read once for the
+    /// configuration (`surface::joined`, D1159).
+    trait_impls: std::sync::OnceLock<crate::surface::joined::Index>,
     phase: std::marker::PhantomData<fn() -> P>,
 }
 
@@ -112,6 +115,7 @@ impl Contract<Classified> {
             allocation,
             chain,
             bindings: std::sync::OnceLock::new(),
+            trait_impls: std::sync::OnceLock::new(),
             reaches: std::sync::Mutex::default(),
             segments: std::sync::OnceLock::new(),
             phase: std::marker::PhantomData,
@@ -452,6 +456,13 @@ impl Contract<Classified> {
         )
     }
 
+    /// The crates' trait impls a seal proves a bound by, read on the first
+    /// seal that asks and kept with the contract (D1159).
+    pub(crate) fn trait_impls(&self) -> &crate::surface::joined::Index {
+        self.trait_impls
+            .get_or_init(|| crate::surface::joined::Index::of(&self.graph))
+    }
+
     /// Look up a classified outcome by its semantic surface identity.
     #[must_use]
     pub fn outcome(
@@ -465,6 +476,26 @@ impl Contract<Classified> {
             .filter_map(|index| self.outcomes.get(*index as usize))
             .map(|outcome| crate::classify::Outcome::new(outcome, &self.definitions))
             .find_map(|outcome| binding_outcome(outcome, identity))
+    }
+
+    /// The outcome whose implementations hold `identity`, an associated
+    /// item's: `Text` of `Text::boxed`. `None` for an item of no type.
+    pub(crate) fn owner(
+        &self,
+        identity: &crate::surface::identity::Identity,
+    ) -> Option<crate::classify::Outcome<'_>> {
+        let bindings = self.bindings.get_or_init(|| self.index_bindings());
+        bindings
+            .get(&identity.binding())?
+            .iter()
+            .filter_map(|index| self.outcomes.get(*index as usize))
+            .map(|outcome| crate::classify::Outcome::new(outcome, &self.definitions))
+            .find(|outcome| {
+                outcome
+                    .implementations()
+                    .flat_map(crate::classify::ImplementationOutcome::associated)
+                    .any(|associated| binding_outcome(associated, identity).is_some())
+            })
     }
 
     /// Each binding the outcomes and their associated outcomes have, with

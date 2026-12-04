@@ -1050,6 +1050,21 @@ impl crate::Engine {
             }
         }
 
+        // The program's impls of crates' traits its build carries, which
+        // prove a bound at an instance of its types its own adapters hold
+        // a trait impl member at (D1159).
+        for native in &impls {
+            let script = &native.script;
+            if !script.generics().is_empty() {
+                continue;
+            }
+            let Some(identity) =
+                crate::resolve::crate_trait_identity(&registry, script.trait_path())
+            else {
+                continue;
+            };
+            compiler.carry(script.owner().clone(), identity, script.arguments().into());
+        }
         snapshot
             .revalidate()
             .map_err(Error::from)

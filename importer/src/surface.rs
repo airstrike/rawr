@@ -18,6 +18,7 @@ pub mod facade;
 pub mod headers;
 pub mod identity;
 pub mod instance;
+pub(crate) mod joined;
 #[cfg(not(target_arch = "wasm32"))]
 mod kept;
 pub mod member;
@@ -299,6 +300,10 @@ pub struct Compiler<'contract, B> {
     /// The contract's traits with a stand-in, found once, at the first
     /// instance a stand-in could fill.
     stand_ins: std::cell::OnceCell<stand_in::Traits>,
+    /// The program's impls of crates' traits its build carries for its
+    /// mirrors ([`Compiler::carry`]), which prove a bound at an instance
+    /// of its types (D1159).
+    carried: Vec<joined::Goal>,
 }
 
 /// A classified outcome of a contract and a selector it takes, as only
@@ -800,6 +805,7 @@ impl Contract<Classified> {
             self_members: std::cell::OnceCell::new(),
             anticipated: Vec::new(),
             stand_ins: std::cell::OnceCell::new(),
+            carried: Vec::new(),
         })
     }
 }
@@ -1053,6 +1059,24 @@ impl<'contract, B> Compiler<'contract, B> {
         });
     }
 
+    /// Take the program's impl of the crate trait `trait_identity`, at
+    /// `arguments`, for `owner`, which its build carries: rawr's copy of a
+    /// native root's crate holds a mirror's impls as Rust (#1249). A bound
+    /// at an instance of the program's types is proven by it (D1159).
+    #[doc(hidden)]
+    pub fn carry(
+        &mut self,
+        owner: crate::classify::representability::convert::Type,
+        trait_identity: [u8; 32],
+        arguments: Box<[crate::classify::representability::convert::Type]>,
+    ) {
+        self.carried.push(joined::Goal::new(
+            owner,
+            identity::Definition::authenticated(trait_identity),
+            arguments,
+        ));
+    }
+
     /// The identity of the item or instance required last, which a
     /// check asks the last runner about (D1120.2).
     #[doc(hidden)]
@@ -1063,11 +1087,18 @@ impl<'contract, B> Compiler<'contract, B> {
 
     /// Canonically sort, deduplicate, encode, and seal this symbolic demand.
     pub fn seal(mut self) -> Result<Demand<Sealed, B>, Error> {
+        let mut impls = joined::Impls::new(self.contract);
+        for goal in std::mem::take(&mut self.carried) {
+            impls.carry(goal);
+        }
         // Each trait impl member of a nameable generic type at the class,
-        // which no use names before a save's program value fills it
-        // (D1156.3).
+        // which no use names before a save's program value fills it, once
+        // its impl's bounds hold there (D1156.3, D1159).
         let origin = Origin::configured();
         for (outcome, types) in stand_in::configured(self.contract) {
+            if !joined::proven_member(outcome, &types, &impls) {
+                continue;
+            }
             let selector = outcome.identity().selector().clone();
             self.anticipate(
                 outcome,
@@ -1075,6 +1106,35 @@ impl<'contract, B> Compiler<'contract, B> {
                 instance::Arguments::configured(types),
                 &origin,
             );
+        }
+        // Each trait impl member whose header's types the program's own
+        // entries hold at an instance of its types, the program's
+        // adapters' (D1159).
+        let held = joined::Held::of(self.contract, &self.entries);
+        if !held.is_empty() {
+            let before = self.anticipated.len();
+            for (outcome, types) in joined::members(self.contract, &held, &impls) {
+                let selector = outcome.identity().selector().clone();
+                let crossing = held.crossing(&types);
+                self.anticipate(
+                    outcome,
+                    &selector,
+                    instance::Arguments::configured(types).with_impls(crossing),
+                    &origin,
+                );
+            }
+            let used = self
+                .entries
+                .iter()
+                .map(|entry| &entry.identity)
+                .collect::<std::collections::BTreeSet<_>>();
+            let added = self.anticipated[before..]
+                .iter()
+                .filter(|entry| !used.contains(&entry.identity))
+                .map(|entry| &entry.identity)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+            crate::progress::joined(added);
         }
         self.entries.append(&mut self.anticipated);
         self.entries.sort_unstable();
