@@ -96,12 +96,15 @@ impl Ahead {
                     .as_ref()
                     .is_some_and(|scripts| scripts.is_subset(&given))
                 {
+                    observer.complete();
                     let _ = child.kill();
                     break;
                 }
             }
         }
-        let _ = child.wait();
+        if child.wait().is_ok_and(|status| status.success()) {
+            observer.complete();
+        }
         crate::process::released(child.id());
         if crate::progress::verbose() {
             eprintln!(

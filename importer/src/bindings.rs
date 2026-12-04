@@ -246,20 +246,6 @@ fn tree_files(root: &Path) -> std::io::Result<BTreeMap<String, String>> {
         .collect()
 }
 
-/// What a project's own `cargo check` gave its build scripts, read as soon
-/// as it ends. The files a script wrote stay in its `OUT_DIR` only until the
-/// next build of the same target directory runs it again, which may be a
-/// build on another toolchain while rawr still extracts.
-pub struct Observed(Option<BTreeMap<String, Vec<Script>>>);
-
-impl Observed {
-    /// Read the build scripts' results that cargo's JSON `messages` name.
-    #[must_use]
-    pub fn read(messages: &[u8]) -> Self {
-        Self(scripts_from_messages(messages))
-    }
-}
-
 /// Build-script results by package id, from cargo's JSON messages.
 pub(crate) fn scripts_from_messages(messages: &[u8]) -> Option<BTreeMap<String, Vec<Script>>> {
     scripts_in(&crate::cargo::messages::Messages::parse(messages))
@@ -1095,15 +1081,23 @@ impl Settlement {
         )
     }
 
-    /// [`Settlement::settle`] after `rawr check`, whose project build is the
-    /// `cargo check` beside it, as [`Observed`] read it when it ended
-    /// (D609.4, #661).
+    /// [`Settlement::settle`] after `rawr check`, whose runner may not be
+    /// built: the project's outputs are its runner build's, else those its
+    /// runner's build scripts gave at the runner's profile, run ahead of
+    /// its build ([`early`]), once they have all run (D609.4, D1160.7). With
+    /// neither, nothing is settled, and the tables stay as they are.
     ///
     /// # Errors
     ///
     /// As [`Settlement::settle`].
-    pub fn settle_checked(self, observed: &Observed) -> Result<(), Error> {
-        self.settle_with(observed.0.clone())
+    pub fn settle_checked(self) -> Result<(), Error> {
+        let Some(rawr) = &self.rawr else {
+            return Ok(());
+        };
+        match runner_scripts(rawr).or_else(|| early::complete(rawr)) {
+            Some(stable) => self.settle_with(Some(stable)),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn settle_with(
@@ -2907,7 +2901,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         let rawr = root.join("rawr");
         let table = root.join("table");
         fs::write(&table, b"units").unwrap();
-        let settle = |entry: Settled, observed: &super::Observed| {
+        let settle = |entry: Settled, observed: &Option<BTreeMap<String, Vec<Script>>>| {
             Settlement {
                 entries: vec![entry],
                 local_closures: Box::default(),
@@ -2916,7 +2910,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
                 rawr: Some(rawr.clone()),
                 nightly: None,
             }
-            .settle_checked(observed)
+            .settle_with(observed.clone())
         };
         let extracted = |key: &str| Settled::Extracted {
             key: key.to_owned(),
@@ -2931,12 +2925,12 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
             unshared: None,
         };
         // The first project publishes.
-        let first = super::Observed::read(&build("first", "match"));
+        let first = super::scripts_from_messages(&build("first", "match"));
         settle(extracted("shared"), &first).unwrap();
         let recorded = read_entry(&bindings, "shared").unwrap().meta.scripts;
         assert_eq!(recorded, nightly);
         // The second, in its own target directory, reads them.
-        let second = super::Observed::read(&build("second", "match"));
+        let second = super::scripts_from_messages(&build("second", "match"));
         let read = || Settled::Read {
             shared: None,
             directory: bindings.clone(),
@@ -2950,12 +2944,12 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         // A project whose script writes another `generated.rs` shares
         // nothing: its extraction is not published, and the shared table
         // is refused, naming the file.
-        let differs = super::Observed::read(&build("differs", "generated"));
+        let differs = super::scripts_from_messages(&build("differs", "generated"));
         let package = &packages[0];
         assert_eq!(
             super::difference(
                 &nightly[package],
-                differs.0.as_ref().unwrap().get(package).map(Vec::as_slice),
+                differs.as_ref().unwrap().get(package).map(Vec::as_slice),
             ),
             Some(super::Difference::File("generated.rs".to_owned()))
         );
@@ -3221,6 +3215,30 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         let replays = super::replays(&rawr, &nightly, &packages);
         let (_, given) = replays.iter().find(|(name, _)| *name == entry).unwrap();
         assert!(given.contains("runner"), "{given}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// `rawr check` settles against the outputs the runner's build scripts
+    /// gave ahead of its build only once they have all run: a check that
+    /// stopped short is no evidence, and the tables stay (D1160.7).
+    #[test]
+    fn a_check_settles_against_the_runner_s_early_outputs_only_once_complete() {
+        let root = scratch("early-complete");
+        let rawr = root.join("rawr");
+        let out_dir = root.join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        fs::write(out_dir.join("generated.rs"), b"pub const N: u8 = 1;").unwrap();
+        let package = "registry+https://index#demo@1.0.0";
+        let mut observer = super::early::Observer::before_runner(&rawr).unwrap();
+        observer.line(&executed(package, &out_dir, "runner"));
+        drop(observer);
+        assert!(super::early::complete(&rawr).is_none(), "it stopped short");
+        let mut observer = super::early::Observer::before_runner(&rawr).unwrap();
+        observer.line(&executed(package, &out_dir, "runner"));
+        observer.complete();
+        drop(observer);
+        let complete = super::early::complete(&rawr).unwrap();
+        assert_eq!(complete[package][0].cfgs, ["runner"]);
         fs::remove_dir_all(root).unwrap();
     }
 

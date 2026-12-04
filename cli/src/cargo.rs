@@ -68,9 +68,6 @@ pub struct Outcome {
     pub failure: Option<String>,
     /// Each error and warning as data (see [`crate::diagnostic`]).
     pub diagnostics: Vec<serde_json::Value>,
-    /// Cargo's `build-script-executed` messages, one JSON line each: what
-    /// the project's toolchain gave its build scripts (D609.4).
-    pub build_scripts: Vec<String>,
 }
 
 impl Outcome {
@@ -145,10 +142,6 @@ impl Outcome {
             let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else {
                 continue;
             };
-            if message["reason"] == "build-script-executed" {
-                outcome.build_scripts.push(line.to_owned());
-                continue;
-            }
             if message["reason"] != "compiler-message" {
                 continue;
             }

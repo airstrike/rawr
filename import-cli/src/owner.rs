@@ -35,7 +35,8 @@ struct Initial {
 /// Rust imports are resolved and extracted and the Rawr source is checked
 /// against them. No runner is built; `rawr run` builds it. The shared
 /// bindings the check used or extracted come back with the source, to
-/// settle against the project's `cargo check` ([`settle_checked`]).
+/// settle against the build-script outputs of the project's runner build
+/// ([`settle_checked`]).
 pub fn check(
     target: &rawr::project::Target,
     graph: Option<rawr::package::Graph>,
@@ -146,48 +147,6 @@ impl From<diagnostic::Report> for Unchecked {
     }
 }
 
-/// The project's `cargo check`, beside `rawr check`.
-pub struct Checked {
-    /// What cargo said.
-    pub status: rawr_cli::cargo::Status,
-    /// Its build scripts' outputs, read as it ended; none when cargo
-    /// itself failed.
-    observed: Option<rawr_import::bindings::Observed>,
-}
-
-/// A `cargo check` that runs while rawr checks, read as soon as it ends:
-/// a build script's files stay in its `OUT_DIR` only until another build
-/// of the same target directory, perhaps on another toolchain, runs it
-/// again.
-pub struct Checking(std::thread::JoinHandle<Checked>);
-
-impl Checking {
-    /// Wait for `pending` on a thread of its own.
-    #[must_use]
-    pub fn start(pending: rawr_cli::cargo::Pending) -> Self {
-        Self(std::thread::spawn(move || {
-            let status = pending.finish();
-            let observed = match &status {
-                rawr_cli::cargo::Status::Finished(outcome) if outcome.failure.is_none() => {
-                    Some(rawr_import::bindings::Observed::read(
-                        outcome.build_scripts.join("\n").as_bytes(),
-                    ))
-                }
-                _ => None,
-            };
-            Checked { status, observed }
-        }))
-    }
-
-    /// What the check came to.
-    #[must_use]
-    pub fn finish(self) -> Checked {
-        self.0
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-    }
-}
-
 /// The project's `cargo check` beside `rawr run` or `rawr test`, read for
 /// its status alone: the runner's own build settles the shared bindings
 /// (D609.4), so no build script's outputs are read. It waits for the
@@ -225,37 +184,27 @@ impl Companion {
     }
 }
 
-/// Publish, or refuse, the shared bindings a check used or extracted, once
-/// the project's own `cargo check` has run their build scripts, as a run
-/// does after its runner build (D609.4, #661). A `cargo check` that failed
-/// on its own, or didn't run, gives no evidence, and the tables stay in the
-/// project. A table whose build scripts gave the nightly other outputs is
-/// checked again, once its stale run is cleaned (D742).
+/// Publish, or refuse, the shared bindings a check used or extracted,
+/// against the build-script outputs of the project's runner build, as a run
+/// does after its runner build (D609.4, #661): those its runner's scripts
+/// gave at the runner's profile when the runner was never built (D1160.7).
+/// Without them the tables stay in the project. A table whose build scripts
+/// gave the nightly other outputs is checked again, once its stale run is
+/// cleaned (D742).
 ///
-/// A failed check's report is [`Unchecked::report`]'s, `None` when cargo's
-/// report is the whole of it.
+/// A failed check's report is [`Unchecked::report`]'s, with `cargo`'s
+/// status, `None` when cargo's report is the whole of it.
 pub fn settle_checked(
     mut checked: Result<(PathBuf, rawr_import::bindings::Settlement), Unchecked>,
-    cargo: Option<&Checked>,
+    cargo: Option<&rawr_cli::cargo::Status>,
     target: &rawr::project::Target,
     profile: &dyn crate::Profile,
 ) -> Result<PathBuf, Option<diagnostic::Report>> {
-    let status = cargo.map(|cargo| &cargo.status);
-    let reported = |unchecked: Unchecked| unchecked.report(status);
-    let Some(Checked {
-        status: rawr_cli::cargo::Status::Finished(outcome),
-        observed: Some(observed),
-    }) = cargo
-    else {
-        return checked.map(|(source, _)| source).map_err(reported);
-    };
-    if outcome.failure.is_some() {
-        return checked.map(|(source, _)| source).map_err(reported);
-    }
+    let reported = |unchecked: Unchecked| unchecked.report(cargo);
     let mut restarts = crate::Restarts::default();
     loop {
         let (source, settlement) = checked.map_err(reported)?;
-        match settlement.settle_checked(observed) {
+        match settlement.settle_checked() {
             Ok(()) => return Ok(source),
             Err(error) if restarts.again(&error) => checked = check(target, None, profile),
             Err(error) => return Err(Some(framework(error, fallback(target).ok()))),
