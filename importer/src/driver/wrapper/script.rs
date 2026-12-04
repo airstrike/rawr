@@ -5,15 +5,16 @@
 //! gives the nightly other `cfg`s and `rustc-env` values than the
 //! project's stable toolchain, so the nightly's table of the crate would
 //! differ from the one the project's build compiles. The unit is
-//! compiled with the project's `cfg`s and values instead, and a note
-//! beside the script's run says so ([`crate::record::replayed_beside`]):
-//! rawr reads Cargo's message of the run as the compile took it.
+//! compiled with the project's `cfg`s and values instead.
 //!
-//! A unit whose run gave the project's output already compiles as Cargo
-//! asks, with no note. The nightly's run still writes `OUT_DIR`, whose
+//! Every unit given an entry tracks it, so another output compiles it
+//! again, and a note beside the script's run says what the compile took
+//! ([`crate::record::replayed_beside`]): rawr reads Cargo's message of the
+//! run as the compile took it, and a run with no note was compiled before
+//! its entry was given. The nightly's run still writes `OUT_DIR`, whose
 //! files are compared as before. A variable only the nightly's run sets
-//! can't be taken away from rustc, so such a unit compiles with the
-//! nightly's output and its table stays with the project.
+//! can't be taken away from rustc, so such a unit takes the nightly's
+//! output and its table stays with the project.
 
 use std::env;
 use std::fs;
@@ -22,22 +23,22 @@ use std::path::{Path, PathBuf};
 
 use crate::record;
 
-/// The project's output of one build script, for one unit that the
-/// nightly's run of the script would otherwise give its own.
+/// A unit given the project's output of its package's build script.
 pub(super) struct Replay {
     entry: String,
     value: String,
-    project: record::Script,
     nightly: record::Script,
+    /// The project's output when the unit takes it: none when the run gave
+    /// the same, or when the project's can't replace the run's.
+    project: Option<record::Script>,
     note: PathBuf,
 }
 
 impl Replay {
-    /// The replay the unit Cargo compiles in this process takes: the
-    /// project's output the unit's [`record::script_entry`] carries, with
-    /// each value under `OUT_DIR` in the unit's own `OUT_DIR`. A note an
-    /// earlier compile left beside the run goes first, so the note always
-    /// tells this compile.
+    /// The entry of the unit Cargo compiles in this process: the project's
+    /// output its [`record::script_entry`] carries, with each value under
+    /// `OUT_DIR` in the unit's own `OUT_DIR`. A note an earlier compile left
+    /// beside the run goes first, so the note always tells this compile.
     ///
     /// # Errors
     ///
@@ -67,34 +68,33 @@ impl Replay {
         let Some(nightly) = ran(&out_dir) else {
             return Ok(None);
         };
+        for (_, value) in &mut project.env {
+            *value = within(value, &out_dir);
+        }
         let unset = nightly
             .env
             .iter()
             .any(|(name, _)| !project.env.iter().any(|(kept, _)| kept == name));
-        if unset {
-            return Ok(None);
-        }
-        for (_, value) in &mut project.env {
-            *value = within(value, &out_dir);
-        }
-        if same(&nightly, &project) {
-            return Ok(None);
-        }
+        let project = (!unset && !same(&nightly, &project)).then_some(project);
         Ok(Some(Self {
             entry,
             value,
-            project,
             nightly,
+            project,
             note,
         }))
     }
 
-    /// `compiler`'s arguments with the nightly run's `cfg`s taken out and
+    /// `compiler`'s arguments, with the nightly run's `cfg`s taken out and
     /// the project's put in, and each of the project's values set as the
-    /// unit's environment for `env!` and `option_env!`.
+    /// unit's environment for `env!` and `option_env!`, when the unit takes
+    /// the project's output.
     pub(super) fn arguments(&self, compiler: &[String]) -> Vec<String> {
+        let Some(project) = &self.project else {
+            return compiler.to_vec();
+        };
         let mut taken = self.nightly.cfgs.clone();
-        let mut arguments = Vec::with_capacity(compiler.len() + 2 * self.project.cfgs.len());
+        let mut arguments = Vec::with_capacity(compiler.len() + 2 * project.cfgs.len());
         let mut rest = compiler.iter();
         while let Some(argument) = rest.next() {
             if argument == "--cfg" {
@@ -109,13 +109,13 @@ impl Replay {
             }
             arguments.push(argument.clone());
         }
-        for cfg in &self.project.cfgs {
+        for cfg in &project.cfgs {
             arguments.extend(["--cfg".to_owned(), cfg.clone()]);
         }
-        if !self.project.env.is_empty() {
+        if !project.env.is_empty() {
             arguments.push("-Zunstable-options".to_owned());
         }
-        for (name, value) in &self.project.env {
+        for (name, value) in &project.env {
             arguments.extend(["--env-set".to_owned(), format!("{name}={value}")]);
         }
         arguments
@@ -132,7 +132,8 @@ impl Replay {
     ///
     /// The note can't be written.
     pub(super) fn note(&self) -> Result<(), String> {
-        let bytes = serde_json::to_vec(&self.project).map_err(|error| error.to_string())?;
+        let taken = self.project.as_ref().unwrap_or(&self.nightly);
+        let bytes = serde_json::to_vec(taken).map_err(|error| error.to_string())?;
         fs::write(&self.note, bytes)
             .map_err(|error| format!("writing {}: {error}", self.note.display()))
     }

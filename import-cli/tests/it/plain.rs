@@ -1589,7 +1589,14 @@ fn a_build_script_cfg_only_the_nightly_gives_compiles_as_the_projects_build() {
         .filter_map(|entry| {
             let path = entry.ok()?.path().join("meta.json");
             let meta: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-            (meta["crate_name"] == "adapter_drift_fixture").then_some(meta)
+            // The home outlives the test, and each run commits the
+            // fixture anew: only this run's revision counts.
+            let revision = text(&revision.stdout);
+            let ours = meta["scripts"]
+                .as_object()?
+                .keys()
+                .any(|package| package.contains(revision.trim()));
+            (meta["crate_name"] == "adapter_drift_fixture" && ours).then_some(meta)
         })
         .count();
     assert_eq!(published, 1, "the project's API was not shared");

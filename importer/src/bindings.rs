@@ -1359,32 +1359,76 @@ fn kept_local(crate_name: &str, why: &str) {
 /// the nightly's table the project's answer. A package the project's build
 /// ran twice, or that two sources give at one version, is left to the
 /// nightly's own run.
-pub(crate) fn replays(rawr: &Path) -> Vec<(String, String)> {
-    let Some(scripts) = runner_scripts(rawr) else {
-        return Vec::new();
-    };
-    let mut replays = BTreeMap::<String, Option<String>>::new();
-    for (package, runs) in &scripts {
-        let Some(version) = package_version(package) else {
-            continue;
-        };
-        let script = match runs.as_slice() {
-            [run] => serde_json::to_string(&crate::record::Script {
-                cfgs: run.cfgs.clone(),
-                env: run.env.clone(),
-            })
-            .ok(),
-            _ => None,
-        };
-        replays
-            .entry(crate::record::script_entry(package_name(package), version))
-            .and_modify(|kept| *kept = None)
-            .or_insert(script);
+///
+/// A project whose build hasn't run yet takes what the shared `nightly`
+/// directory's builds last took, so its first build compiles no unit again
+/// for want of an output; its settlement then compares the project's own.
+/// A project's outputs are kept there as the last taken.
+pub(crate) fn replays(rawr: &Path, nightly: &Path) -> Vec<(String, String)> {
+    let last = nightly.join(LAST_REPLAYED);
+    let mut replays = fs::read(&last)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<BTreeMap<String, String>>(&bytes).ok())
+        .unwrap_or_default();
+    if let Some(scripts) = runner_scripts(rawr) {
+        let mut project = BTreeMap::<String, Option<String>>::new();
+        for (package, runs) in &scripts {
+            let Some(entry) = script_entry_of(package) else {
+                continue;
+            };
+            let script = match runs.as_slice() {
+                [run] => serde_json::to_string(&crate::record::Script {
+                    cfgs: run.cfgs.clone(),
+                    env: run.env.clone(),
+                })
+                .ok(),
+                _ => None,
+            };
+            project
+                .entry(entry)
+                .and_modify(|kept| *kept = None)
+                .or_insert(script);
+        }
+        for (entry, script) in project {
+            match script {
+                Some(script) => replays.insert(entry, script),
+                None => replays.remove(&entry),
+            };
+        }
+        write_last(&last, &replays);
     }
-    replays
-        .into_iter()
-        .filter_map(|(entry, script)| Some((entry, script?)))
-        .collect()
+    replays.into_iter().collect()
+}
+
+/// Where a shared nightly directory keeps the build-script outputs its
+/// builds last took in place of their own ([`replays`]).
+const LAST_REPLAYED: &str = ".rawr-replayed.json";
+
+/// Replace the file at `path` with `replays`, whole. Best effort: an output
+/// not kept is taken from the project's build once it runs.
+fn write_last(path: &Path, replays: &BTreeMap<String, String>) {
+    let Ok(bytes) = serde_json::to_vec(replays) else {
+        return;
+    };
+    let temporary = path.with_extension(format!("json.{}", std::process::id()));
+    let written = path
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(&temporary, bytes))
+        .and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+}
+
+/// The variable that gives the units of the Cargo package `package` (an
+/// id) the project's output of its build script
+/// ([`crate::record::script_entry`]).
+pub(crate) fn script_entry_of(package: &str) -> Option<String> {
+    Some(crate::record::script_entry(
+        package_name(package),
+        package_version(package)?,
+    ))
 }
 
 fn runner_scripts(rawr: &Path) -> Option<BTreeMap<String, Vec<Script>>> {

@@ -726,6 +726,23 @@ pub(in crate::cargo) fn shared_build(
     let named = native
         .run(&command, limits.process)?
         .checked(Program::Cargo)?;
+    // A unit compiled before its package's build-script output was given
+    // compiles again at the next build, with it (D609.4).
+    let entries: std::collections::BTreeSet<String> = environment
+        .iter()
+        .filter_map(|(key, _)| key.to_str())
+        .filter(|key| {
+            crate::record::is_tracked_by_wrapper(key) && key.starts_with(crate::record::SCRIPT)
+        })
+        .map(str::to_owned)
+        .collect();
+    let unnoted = super::relocate::invalidate_unnoted(&named, &entries)?;
+    if unnoted > 0 && crate::progress::verbose() {
+        eprintln!(
+            "rawr-import: {unnoted} units compiled without their build-script output, and the \
+             next build compiles them with it"
+        );
+    }
     // A build that stops for calls checks again, at the next one, each
     // named unit that wrote none (D1135.2).
     if request.stops_for_calls() {

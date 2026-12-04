@@ -168,6 +168,72 @@ fn replayed(out_dir: &Path) -> Option<crate::record::Script> {
     serde_json::from_slice(&note).ok()
 }
 
+/// Remove the fingerprint of each library unit whose package a variable of
+/// `entries` gives its build script's output ([`crate::record::SCRIPT`])
+/// and whose run has no note beside it, as this build's messages name
+/// them, and say how many were removed. Such a unit was compiled before
+/// its entry was given, so Cargo keeps it fresh with the nightly run's
+/// output; the next build compiles it with the project's (D609.4). The
+/// caller holds the shared directory's lock.
+pub(in crate::cargo) fn invalidate_unnoted(
+    messages: &[u8],
+    entries: &std::collections::BTreeSet<String>,
+) -> Result<usize> {
+    let parsed = messages
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+        .collect::<Vec<_>>();
+    let unnoted = parsed
+        .iter()
+        .filter(|message| {
+            message.get("reason").and_then(Value::as_str) == Some("build-script-executed")
+        })
+        .filter(|message| {
+            package(message)
+                .and_then(crate::bindings::script_entry_of)
+                .is_some_and(|entry| entries.contains(&entry))
+        })
+        .filter(|message| {
+            message
+                .get("out_dir")
+                .and_then(Value::as_str)
+                .and_then(|out_dir| crate::record::replayed_beside(Path::new(out_dir)))
+                .is_some_and(|note| !note.is_file())
+        })
+        .filter_map(package)
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut invalidated = 0;
+    for message in &parsed {
+        if message.get("reason").and_then(Value::as_str) != Some("compiler-artifact")
+            || !package(message).is_some_and(|package| unnoted.contains(package))
+        {
+            continue;
+        }
+        let files = message.get("filenames").and_then(Value::as_array);
+        for rmeta in files
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|file| file.ends_with(".rmeta"))
+            .map(Path::new)
+        {
+            if crate::record::invalidate(rmeta).map_err(|source| Error::Io {
+                operation: "invalidate a unit compiled without its build-script output",
+                path: rmeta.to_path_buf(),
+                source,
+            })? {
+                invalidated += 1;
+            }
+        }
+    }
+    Ok(invalidated)
+}
+
+/// The package id a Cargo message names.
+fn package(message: &Value) -> Option<&str> {
+    message.get("package_id").and_then(Value::as_str)
+}
+
 /// Remove the fingerprint of each unit of a crate `called` names whose
 /// `.rmeta` in the shared directory has no calls beside it, as this build's
 /// messages name them, and say how many were removed. Such a unit was

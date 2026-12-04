@@ -81,11 +81,11 @@ pub struct Script {
     pub env: Vec<(String, String)>,
 }
 
-/// Where the wrapper notes the [`Script`] a unit was compiled with in place
-/// of the output of the build-script run whose `OUT_DIR` is `out_dir`:
-/// beside the run's own `output`, so Cargo's message of the run can be
-/// read as the compile took it. Each compile of the unit replaces or
-/// removes it.
+/// Where the wrapper notes the [`Script`] a unit given a [`script_entry`]
+/// was compiled with, for the build-script run whose `OUT_DIR` is
+/// `out_dir`: beside the run's own `output`, so Cargo's message of the run
+/// can be read as the compile took it. Each compile of the unit replaces or
+/// removes it, and a run with none was compiled before its entry was given.
 #[must_use]
 pub fn replayed_beside(out_dir: &Path) -> Option<PathBuf> {
     Some(out_dir.parent()?.join(REPLAYED))
