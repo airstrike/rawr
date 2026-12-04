@@ -17,7 +17,6 @@
 //! a mirror. A bound no proof reaches leaves the member out, never to
 //! rustc.
 
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::api::{self, model};
@@ -226,26 +225,71 @@ fn visit(ty: &convert::Type, each: &mut impl FnMut(&convert::Type)) {
     }
 }
 
+/// The crates' trait impls by their trait and by their identity, and each
+/// std trait's name: a function of the crate configuration, read once per
+/// loaded contract ([`crate::contract::Contract::trait_impls`]) and only
+/// indexed into by each seal after, a save's too.
+pub(crate) struct Index {
+    by_trait: BTreeMap<identity::Definition, Vec<usize>>,
+    by_identity: BTreeMap<identity::Implementation, usize>,
+    std: BTreeMap<identity::Definition, Box<str>>,
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// How many times this thread read a graph's trait impls whole.
+    static SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Index {
+    /// Read `graph`'s trait impls once.
+    pub(crate) fn of(graph: &api::Graph<api::Extracted>) -> Self {
+        #[cfg(test)]
+        SCANS.with(|scans| scans.set(scans.get() + 1));
+        let mut by_trait = BTreeMap::<_, Vec<_>>::new();
+        let mut by_identity = BTreeMap::new();
+        for (index, implementation) in graph.implementations().enumerate() {
+            let model::Trait::Trait { id, .. } = implementation.trait_ref() else {
+                continue;
+            };
+            if implementation.polarity() != model::Polarity::Positive {
+                continue;
+            }
+            by_trait
+                .entry(graph.surface_definition(id))
+                .or_default()
+                .push(index);
+            by_identity.insert(identity::Implementation::of(implementation), index);
+        }
+        let std = graph
+            .definitions()
+            .filter(|definition| matches!(definition.kind(), model::Kind::Trait { .. }))
+            .filter_map(|definition| {
+                let mut path = definition.display_path();
+                let first = path.next()?;
+                let name = path.last()?;
+                STD.contains(&first)
+                    .then(|| (graph.surface_definition(definition.id()), name.into()))
+            })
+            .collect();
+        Self {
+            by_trait,
+            by_identity,
+            std,
+        }
+    }
+}
+
 /// What proves a bound at an instance: the crates' trait impls, the std
 /// traits the runner's class implements, and the program's impls the
 /// build carries for its mirrors.
 pub(crate) struct Impls<'g> {
     graph: &'g api::Graph<api::Extracted>,
+    index: &'g Index,
     /// Each impl of the program's the build carries for a type that no
     /// proxy names: rawr's copy of a native root's crate holds it as
     /// Rust (`impl ui::Catalog for Theme` of a marked `Theme`).
     carried: BTreeSet<Goal>,
-    /// The crates' trait impls by their trait and by their identity, read
-    /// once at the first proof.
-    read: OnceCell<Read<'g>>,
-}
-
-/// The crates' trait impls, as [`Impls`] reads them once.
-struct Read<'g> {
-    by_trait: BTreeMap<identity::Definition, Vec<&'g model::Implementation>>,
-    by_identity: BTreeMap<identity::Implementation, &'g model::Implementation>,
-    /// Each std trait's name, by its identity.
-    std: BTreeMap<identity::Definition, &'g str>,
 }
 
 /// The crate impl a proof selected for a goal, with its parameters at the
@@ -256,11 +300,13 @@ struct Selected<'g> {
 }
 
 impl<'g> Impls<'g> {
-    pub(crate) fn new(graph: &'g api::Graph<api::Extracted>) -> Self {
+    pub(crate) fn new(
+        contract: &'g crate::contract::Contract<crate::contract::Classified>,
+    ) -> Self {
         Self {
-            graph,
+            graph: contract.raw_graph(),
+            index: contract.trait_impls(),
             carried: BTreeSet::new(),
-            read: OnceCell::new(),
         }
     }
 
@@ -275,52 +321,19 @@ impl<'g> Impls<'g> {
         self.carried.insert(goal);
     }
 
-    fn read(&self) -> &Read<'g> {
-        self.read.get_or_init(|| {
-            let mut by_trait = BTreeMap::<_, Vec<_>>::new();
-            let mut by_identity = BTreeMap::new();
-            for implementation in self.graph.implementations() {
-                let model::Trait::Trait { id, .. } = implementation.trait_ref() else {
-                    continue;
-                };
-                if implementation.polarity() != model::Polarity::Positive {
-                    continue;
-                }
-                by_trait
-                    .entry(self.graph.surface_definition(id))
-                    .or_default()
-                    .push(implementation);
-                by_identity.insert(identity::Implementation::of(implementation), implementation);
-            }
-            let std = self
-                .graph
-                .definitions()
-                .filter(|definition| matches!(definition.kind(), model::Kind::Trait { .. }))
-                .filter_map(|definition| {
-                    let mut path = definition.display_path();
-                    let first = path.next()?;
-                    let name = path.last()?;
-                    STD.contains(&first)
-                        .then(|| (self.graph.surface_definition(definition.id()), name))
-                })
-                .collect();
-            Read {
-                by_trait,
-                by_identity,
-                std,
-            }
-        })
-    }
-
     /// The header of the trait impl `implementation`, when it is one each
     /// of whose bounds a proof can take.
     pub(crate) fn header(&self, implementation: identity::Implementation) -> Option<Header> {
-        self.header_of(self.read().by_identity.get(&implementation)?)
+        let index = *self.index.by_identity.get(&implementation)?;
+        self.header_of(self.graph.implementation_at(index)?)
     }
 
     /// Whether the std trait `trait_identity` is `name`.
     fn is_std(&self, trait_identity: identity::Definition, name: &str) -> bool {
-        self.read().std.get(&trait_identity) == Some(&name)
+        self.index
+            .std
+            .get(&trait_identity)
+            .is_some_and(|known| **known == *name)
     }
 
     /// Whether `goal` holds: `Sized` of any type a value has, a std trait
@@ -353,8 +366,9 @@ impl<'g> Impls<'g> {
 
     /// The crate impl that implements `goal`, its own bounds holding.
     fn select(&self, goal: &Goal, depth: u8) -> Option<Selected<'g>> {
-        let candidates = self.read().by_trait.get(&goal.trait_identity)?;
-        candidates.iter().find_map(|implementation| {
+        let candidates = self.index.by_trait.get(&goal.trait_identity)?;
+        candidates.iter().find_map(|index| {
+            let implementation = self.graph.implementation_at(*index)?;
             // An impl for another nominal type is passed over unread.
             if let (model::Type::Definition { id, .. }, convert::Type::Nominal { definition, .. }) =
                 (implementation.self_type(), &goal.ty)

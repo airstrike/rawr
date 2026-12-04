@@ -54,6 +54,9 @@ pub struct Contract<P: Phase> {
     /// Each path's root alias and first segment where that segment is a
     /// crate's hidden one, in the graph's order, listed once.
     segments: std::sync::OnceLock<Box<[Segment]>>,
+    /// The crates' trait impls a seal proves a bound by, read once for the
+    /// configuration (`surface::joined`, D1159).
+    trait_impls: std::sync::OnceLock<crate::surface::joined::Index>,
     phase: std::marker::PhantomData<fn() -> P>,
 }
 
@@ -112,6 +115,7 @@ impl Contract<Classified> {
             allocation,
             chain,
             bindings: std::sync::OnceLock::new(),
+            trait_impls: std::sync::OnceLock::new(),
             reaches: std::sync::Mutex::default(),
             segments: std::sync::OnceLock::new(),
             phase: std::marker::PhantomData,
@@ -450,6 +454,13 @@ impl Contract<Classified> {
             scratch_bytes,
             stage,
         )
+    }
+
+    /// The crates' trait impls a seal proves a bound by, read on the first
+    /// seal that asks and kept with the contract (D1159).
+    pub(crate) fn trait_impls(&self) -> &crate::surface::joined::Index {
+        self.trait_impls
+            .get_or_init(|| crate::surface::joined::Index::of(&self.graph))
     }
 
     /// Look up a classified outcome by its semantic surface identity.

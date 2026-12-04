@@ -69,10 +69,15 @@ fn held(types: &[convert::Type]) -> Held {
     held
 }
 
-/// A graph with no impl of the test's traits, so a bound holds only by
+/// A contract with no impl of the test's traits, so a bound holds only by
 /// what the program carries.
-fn graph() -> api::Graph<api::Extracted> {
+fn contract() -> crate::Contract<crate::Classified> {
     crate::test_fixture::graph()
+        .classify(
+            &crate::classify::Policy::standard(),
+            &crate::limits::Limits::standard(),
+        )
+        .expect("fixture graph classifies")
 }
 
 /// A start that holds `boxed` at `(Message, Theme, Text<Theme>)`, both
@@ -88,8 +93,8 @@ fn a_member_whose_header_the_start_holds_joins_at_the_mirror_instance() {
         nominal(TEXT, [theme.clone()]),
         nominal(ELEMENT, [message.clone(), theme.clone()]),
     ]);
-    let graph = graph();
-    let mut impls = Impls::new(&graph);
+    let contract = contract();
+    let mut impls = Impls::new(&contract);
     impls.carry(Goal::new(
         theme.clone(),
         definition(CATALOG),
@@ -111,8 +116,8 @@ fn a_member_whose_bound_fails_is_not_written() {
         nominal(TEXT, [theme.clone()]),
         nominal(ELEMENT, [message, theme]),
     ]);
-    let graph = graph();
-    let impls = Impls::new(&graph);
+    let contract = contract();
+    let impls = Impls::new(&contract);
     assert!(joined(&from_header(), &from_signature(), &[], &held, &impls).is_empty());
 }
 
@@ -127,8 +132,8 @@ fn a_member_whose_header_type_is_not_held_does_not_join() {
         nominal(TEXT, [other.clone()]),
         nominal(ELEMENT, [message, theme.clone()]),
     ]);
-    let graph = graph();
-    let mut impls = Impls::new(&graph);
+    let contract = contract();
+    let mut impls = Impls::new(&contract);
     impls.carry(Goal::new(theme, definition(CATALOG), Box::default()));
     impls.carry(Goal::new(other, definition(CATALOG), Box::default()));
     assert!(joined(&from_header(), &from_signature(), &[], &held, &impls).is_empty());
@@ -143,9 +148,39 @@ fn a_carried_impl_for_the_class_proves_no_bound() {
         arguments: Box::default(),
         holder: convert::Holder::Proxy,
     };
-    let graph = graph();
-    let mut impls = Impls::new(&graph);
+    let contract = contract();
+    let mut impls = Impls::new(&contract);
     let goal = Goal::new(class, definition(CATALOG), Box::default());
     impls.carry(goal.clone());
     assert!(!impls.holds(&goal));
+}
+
+/// The crates' trait impls are read once for the contract: a second
+/// seal's proofs, a save's, index into what the first read.
+#[test]
+fn a_second_seal_reads_no_trait_impl_again() {
+    let contract = contract();
+    let goal = Goal::new(
+        mirror("palette::theme::Theme"),
+        definition(CATALOG),
+        Box::default(),
+    );
+    let before = SCANS.with(std::cell::Cell::get);
+    for _ in 0..2 {
+        let mut compiler = contract
+            .compiler(
+                (),
+                crate::surface::Snapshot::from_rawr_digest([1; 32]),
+                &crate::limits::Limits::standard(),
+            )
+            .expect("the fixture compiler opens");
+        compiler.carry(
+            goal.ty.clone(),
+            *goal.trait_identity.as_bytes(),
+            Box::default(),
+        );
+        compiler.seal().expect("the fixture demand seals");
+        assert!(!Impls::new(&contract).holds(&goal));
+    }
+    assert_eq!(SCANS.with(std::cell::Cell::get) - before, 1);
 }

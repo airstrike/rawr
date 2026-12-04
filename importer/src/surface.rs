@@ -18,7 +18,7 @@ pub mod facade;
 pub mod headers;
 pub mod identity;
 pub mod instance;
-mod joined;
+pub(crate) mod joined;
 #[cfg(not(target_arch = "wasm32"))]
 mod kept;
 pub mod member;
@@ -1087,7 +1087,7 @@ impl<'contract, B> Compiler<'contract, B> {
 
     /// Canonically sort, deduplicate, encode, and seal this symbolic demand.
     pub fn seal(mut self) -> Result<Demand<Sealed, B>, Error> {
-        let mut impls = joined::Impls::new(self.contract.raw_graph());
+        let mut impls = joined::Impls::new(self.contract);
         for goal in std::mem::take(&mut self.carried) {
             impls.carry(goal);
         }
