@@ -404,6 +404,7 @@ impl crate::Engine {
                 if let Some(refused) = refused_bindings(
                     "resolving",
                     |error| demanded_miss(contract, error),
+                    |owner| paths.outcomes(owner).next().is_some(),
                     crate_bindings.as_ref(),
                     &sources,
                     (failure.primary.index(), &failure.error),
@@ -645,6 +646,7 @@ impl crate::Engine {
                         && let Some(refused) = refused_bindings(
                             "lowering",
                             |error| demanded_miss(contract, error),
+                            |owner| paths.outcomes(owner).next().is_some(),
                             crate_bindings.as_ref(),
                             &sources,
                             (source.index(), resolution),
@@ -1534,6 +1536,7 @@ fn failed_natives(
 fn refused_bindings<'e>(
     phase: &str,
     demandable: impl Fn(&crate::resolve::Error) -> Option<(String, bool, bool)>,
+    held: impl Fn(&str) -> bool,
     bindings: Option<&super::crate_source::Bindings>,
     sources: &[diagnostic::Source],
     first: (usize, &'e crate::resolve::Error),
@@ -1550,6 +1553,23 @@ fn refused_bindings<'e>(
         let Some((module, items)) = bound_items(bindings, sources, source, error) else {
             continue;
         };
+        // A structural row's field or variant its type's classification
+        // lacks, where the classification holds the type: the type's
+        // shape was read whole, so no demand of the member gives it, and
+        // the row is refused in this round (D1127.3).
+        let structural = !items.is_empty()
+            && items
+                .iter()
+                .all(|item| !item.starts_with("impl#") && item.contains('.'));
+        let owner = match error {
+            crate::resolve::Error::UnknownMember { owner, .. }
+            | crate::resolve::Error::NoItem { owner, .. } => Some(owner.as_str()),
+            _ => None,
+        };
+        if structural && owner.is_some_and(&held) {
+            refused.entry(module).or_default().extend(items);
+            continue;
+        }
         match demandable(error) {
             Some(first) => {
                 // One unit's unresolved imports, gathered in one error, each
@@ -6798,6 +6818,7 @@ mod tests {
         let refused = super::refused_bindings(
             "resolving",
             |_| None,
+            |_| false,
             Some(&bindings),
             &sources,
             (1, &sum),
@@ -6819,6 +6840,7 @@ mod tests {
         assert!(super::refused_bindings(
             "resolving",
             |_| None,
+            |_| false,
             Some(&bindings),
             &sources,
             (1, &sum),
@@ -6987,6 +7009,7 @@ mod tests {
         let missed = super::refused_bindings(
             "resolving",
             demandable,
+            |_| false,
             Some(&bindings),
             &sources,
             (1, &error),
@@ -6999,6 +7022,71 @@ mod tests {
             .map(|(path, ..)| path)
             .collect::<Vec<_>>();
         assert_eq!(paths, ["parts::tally::LocalPinned", "parts::tally::Pinned"]);
+    }
+
+    /// A structural row's field its type's classification lacks, where
+    /// the classification holds the type, is refused in the round that
+    /// misses it: the type's shape was read whole, so no demand of the
+    /// field gives it, and asking first only checks again (#2698).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_rows_field_its_held_types_shape_lacks_is_refused_at_once() {
+        let text = "pub struct Pair { pub left: u8 }\n";
+        let written = crate::package::crate_source::bound::functions(
+            text,
+            &[],
+            &|_| true,
+            &Default::default(),
+        );
+        let at = written.find("__a0.left").expect(&written) + "__a0.".len();
+        let line = written[..at].matches('\n').count() + 1;
+        let column = at - written[..at].rfind('\n').map_or(0, |end| end + 1) + 1;
+        let position = crate::Position::new(
+            u16::try_from(line).expect("a short text"),
+            u16::try_from(column).expect("a short text"),
+        );
+        let error = crate::resolve::Error::UnknownMember {
+            owner: "demo::Pair".into(),
+            member: "left".into(),
+            reference: crate::Span::new(position, position),
+        };
+        let directory =
+            std::env::temp_dir().join(format!("rawr-row-refused-{}", std::process::id()));
+        let file = directory.join("set.refused");
+        let _ = std::fs::remove_file(&file);
+        let bindings = crate::package::crate_source::Bindings {
+            unbound: Vec::new(),
+            file: file.clone(),
+            modules: vec![(1, Box::new(["demo".into(), "pair".into()]))],
+        };
+        let sources = [
+            crate::diagnostic::Source::new("main.rs", "fn main() {}").expect("source"),
+            crate::diagnostic::Source::new("pair.rs", written.as_str()).expect("source"),
+        ];
+        let demandable = |error: &crate::resolve::Error| match error {
+            crate::resolve::Error::UnknownMember { owner, member, .. } => {
+                Some((format!("{owner}::{member}"), false, true))
+            }
+            _ => None,
+        };
+        let refused = super::refused_bindings(
+            "lowering",
+            demandable,
+            |owner| owner == "demo::Pair",
+            Some(&bindings),
+            &sources,
+            (1, &error),
+            [],
+        )
+        .expect("the row is refused");
+        assert!(refused.rust_misses().is_empty());
+        assert_eq!(
+            refused.to_string(),
+            "rawr's check refused 1 prepared items; check it again"
+        );
+        let kept = std::fs::read_to_string(&file).expect("the refusal is kept");
+        assert_eq!(kept.lines().collect::<Vec<_>>(), ["demo::pair\tPair.left"]);
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// A binding's miss a demand may give refuses nothing yet: the check
@@ -7055,6 +7143,7 @@ mod tests {
         let missed = super::refused_bindings(
             "resolving",
             demandable,
+            |_| false,
             Some(&bindings),
             &sources,
             (1, &sum),
