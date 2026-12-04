@@ -44,7 +44,7 @@ const CONTRACT_SCHEMA: u32 = 7;
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 350;
+const CLASSIFIER_VERSION: u32 = 351;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -3717,7 +3717,25 @@ impl<'graph> Context<'graph> {
                 continue;
             }
             // `T: Mul<T>` ties nothing new; `R: SampleRange<T>` ties `T`.
+            // A borrowed object input's own parameter is the one exception:
+            // its bound is all that says which trait's object fills it, as
+            // `Operation<()>` of iced's `operate(.., operation: &mut dyn
+            // Operation)`, so it names its trait at its arguments, as a
+            // bound with no arguments does, and a binding made ahead of a
+            // call fills it with that object (#2698).
             if !converted.iter().any(|ty| names_other_parameter(ty, *index)) {
+                let object = generics.parameters().any(|parameter| {
+                    parameter.index() == *index
+                        && parameter
+                            .name()
+                            .starts_with(representability::signature::OBJECT_INPUT)
+                });
+                if object && trait_id.unit().authority().sysroot().is_none() {
+                    relations.push(
+                        Relation::new(*index, converted, Box::default())
+                            .of_trait(*self.graph.surface_definition(trait_id).as_bytes()),
+                    );
+                }
                 continue;
             }
             let mut cases = Vec::new();
