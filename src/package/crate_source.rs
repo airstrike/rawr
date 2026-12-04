@@ -454,6 +454,33 @@ impl Prepared {
             .get(module)
             .is_some_and(|names| names.contains(name))
     }
+
+    /// Whether a module that imports the type `derived` binds its derives
+    /// and concrete trait impls (D1158.1): only a type the set binds and
+    /// the direct dependencies make nameable, whose defining module isn't
+    /// among `defining`, the opened ones, which bind their own, and only
+    /// the first importer, which `claimed` keeps.
+    pub(crate) fn imports_derived(
+        &self,
+        derived: &bound::Derived,
+        defining: &std::collections::BTreeSet<Box<[ImmutableString]>>,
+        claimed: &mut std::collections::BTreeSet<(Box<[ImmutableString]>, String)>,
+    ) -> bool {
+        derived.defined().is_some_and(|(module, name)| {
+            self.binds_type(module, name)
+                && self.seeds_type(module, name)
+                && !defining.contains(module)
+                && claimed.insert((Box::from(module), name.to_owned()))
+        })
+    }
+
+    /// Whether the type `name` of `module` is one the direct dependencies
+    /// make nameable, which brings its whole set of trait impls (D1158.2).
+    pub(crate) fn seeds_type(&self, module: &[ImmutableString], name: &str) -> bool {
+        self.instances
+            .get(module)
+            .is_some_and(|instances| instances.contains_key(&format!("{}{name}", bound::DERIVED)))
+    }
 }
 
 /// The module at the root of a crate's canonical copy that names each
@@ -1049,6 +1076,50 @@ pub(crate) fn name<S: AsRef<str>>(path: &[S]) -> ImmutableString {
         name.push_str(segment.as_ref());
     }
     name.into()
+}
+
+#[cfg(all(test, feature = "rust-import", not(target_arch = "wasm32")))]
+mod imported_tests {
+    use crate::ImmutableString;
+
+    /// A type's derives and concrete trait impls bind once: in the
+    /// module that defines them when it is opened, else in the first
+    /// module that imports it, and only for a type the direct
+    /// dependencies make nameable (D1158.1–2).
+    #[test]
+    fn a_types_derives_bind_once_and_only_for_a_seed() {
+        let module: Box<[ImmutableString]> = Box::new(["kit".into(), "border".into()]);
+        let derived = super::bound::derived(
+            "#[derive(Clone, Default)]\npub struct Border;\n",
+            "Border",
+            &|name| Some(name.to_owned()),
+        )
+        .expect("the type's derives")
+        .defined_at(module.clone(), "Border");
+        let mut prepared = super::Prepared::default();
+        prepared
+            .modules
+            .entry(module.clone())
+            .or_default()
+            .insert("Border".to_owned());
+        let none = std::collections::BTreeSet::new();
+        let mut claimed = std::collections::BTreeSet::new();
+        // Not a seed: a record's member brings only itself.
+        assert!(!prepared.imports_derived(&derived, &none, &mut claimed));
+        prepared
+            .instances
+            .entry(module.clone())
+            .or_default()
+            .entry(format!("{}Border", super::bound::DERIVED))
+            .or_default()
+            .insert(Vec::new());
+        // Its defining module is opened: that module binds them.
+        let defining = [module].into_iter().collect();
+        assert!(!prepared.imports_derived(&derived, &defining, &mut claimed));
+        // Else the first importer alone.
+        assert!(prepared.imports_derived(&derived, &none, &mut claimed));
+        assert!(!prepared.imports_derived(&derived, &none, &mut claimed));
+    }
 }
 
 #[cfg(test)]

@@ -82,6 +82,12 @@ pub(crate) struct Reached {
     /// impl, which reach reaches whole once its types are, though no body
     /// names the member.
     pub(crate) trait_impl: Option<TraitImpl>,
+    /// The type of the graph the impl it is a member of is for.
+    pub(crate) self_type: Option<ItemId>,
+    /// Whether it is reached only with its whole impl, which joined once
+    /// the types in its header were reached: no text, record or seed
+    /// names it (D1158.2).
+    pub(crate) joined: bool,
 }
 
 /// The trait of a trait impl a [`Reached`] member is of.
@@ -300,6 +306,7 @@ impl<'c> Walk<'c> {
             imports: BTreeMap::new(),
             cells: None,
             typed: None,
+            named: BTreeSet::new(),
         }
     }
 }
@@ -365,6 +372,9 @@ struct Walk<'c> {
     /// The calls rustc's check recorded in the linked crates' generic
     /// bodies, which fix a generic member at an instance (D1131.2).
     typed: Option<fixed::Typed>,
+    /// Each impl member something other than its whole impl reaches: a
+    /// text, a record or a seed (D1158.2).
+    named: BTreeSet<Node>,
 }
 
 /// What one node's text writes, resolved where it is (D1129.1): a row of
@@ -579,6 +589,9 @@ impl Walk<'_> {
     }
 
     fn visit(&mut self, node: Node) {
+        if matches!(node, Node::Member(..)) && !matches!(self.from, Some(Node::Impl(_))) {
+            self.named.insert(node);
+        }
         if self.reached.insert(node) {
             self.pending.push(node);
         }
@@ -1305,6 +1318,8 @@ impl Walk<'_> {
                         file: module.file.clone(),
                         bytes: item.bytes.clone(),
                         trait_impl: None,
+                        self_type: None,
+                        joined: false,
                     });
                 }
                 Node::Member(impl_, index) => {
@@ -1321,6 +1336,8 @@ impl Walk<'_> {
                             impl_,
                             module.impls[impl_.impl_].trait_path.as_deref(),
                         ),
+                        self_type: self.self_type(impl_),
+                        joined: !self.named.contains(node),
                     });
                 }
                 Node::Provided(trait_item, index) => {
@@ -1335,6 +1352,8 @@ impl Walk<'_> {
                         file: module.file.clone(),
                         bytes: item.members[index].bytes.clone(),
                         trait_impl: None,
+                        self_type: None,
+                        joined: false,
                     });
                 }
                 Node::Impl(_) | Node::Header(_) => {}

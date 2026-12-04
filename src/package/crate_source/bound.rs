@@ -42,6 +42,12 @@ pub(crate) const MEMBER: &str = ".member";
 /// type's name, a `.` and the member's.
 pub(crate) const REFUSED: &str = "refused#";
 
+/// What starts the key of a type whose derives its module binds, before
+/// its name: a type the direct dependencies make nameable brings its
+/// whole set of trait impls, and another only what a record names
+/// (D1158.2).
+pub(crate) const DERIVED: &str = "derived#";
+
 /// The prefix of each function that binds a concrete item.
 pub(super) const BINDING: &str = "__rawr_bind_";
 
@@ -845,6 +851,7 @@ pub(crate) fn functions(
         }
         if let (Some(name), "struct" | "enum", true, true) =
             (item.name, item.keyword, public, named)
+            && instances.contains_key(&format!("{DERIVED}{name}"))
             && let Some(derives) = derives_of(&tokens, item)
         {
             // The module's own trait impls are bound as its items.
@@ -2706,6 +2713,24 @@ mod tests {
         }
     }
 
+    /// A module binds its own type's derives only for a type the direct
+    /// dependencies make nameable, which the set marks (D1158.2).
+    #[test]
+    fn a_types_own_derives_bind_only_for_a_seed() {
+        let text = "#[derive(Clone)]\npub struct Seed;\n#[derive(Clone)]\npub struct Tail;\n";
+        let mut instances = super::Instances::new();
+        instances
+            .entry(format!("{}Seed", super::DERIVED))
+            .or_default()
+            .insert(Vec::new());
+        let written = super::functions(text, &[], &|_| true, &instances);
+        assert!(
+            written.contains("<Seed as Clone>::clone(__a0)"),
+            "{written}"
+        );
+        assert!(!written.contains("<Tail as Clone>"), "{written}");
+    }
+
     /// A tuple variant whose field's type starts with `[` binds with that
     /// type, as zeno's `Format::CustomSubpixel([f32; 3])`, which read as an
     /// attribute and bound with no type (#2698).
@@ -2928,7 +2953,14 @@ mod tests {
                 ("Shade for Border".to_owned(), super::PROJECTED),
             ]
         );
-        let bound = super::functions(text, &[imported], &|_| true, &Default::default());
+        // `Style` is a type the direct dependencies make nameable, so the
+        // module binds its derives (D1158.2).
+        let mut seeds = super::Instances::new();
+        seeds
+            .entry(format!("{}Style", super::DERIVED))
+            .or_default()
+            .insert(Vec::new());
+        let bound = super::functions(text, &[imported], &|_| true, &seeds);
         for expected in [
             "() -> &'static Counter {\n    &SHADED\n}",
             "(__a0: Tint, __a1: usize) -> Style {\n    Style { tint: __a0, order: __a1 }\n}",

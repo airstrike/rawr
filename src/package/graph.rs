@@ -2363,6 +2363,16 @@ impl<'a> Builder<'a> {
         // What every module's text reads of the refusals: an import any
         // module refused is gone from each.
         let refused = made::Key::new("refused").debug(&prepared.refused).finish();
+        // A type's derives and concrete trait impls bind once, in the
+        // module that defines them (D1158.1): an importing module binds
+        // them only when that module isn't opened, the first of them to
+        // import it, and only for a type the direct dependencies make
+        // nameable (D1158.2).
+        let defining = opened
+            .iter()
+            .filter_map(|(.., (_, _, at, _, _))| at.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut claimed = std::collections::BTreeSet::new();
         for (path, found, text, (selecting, selected), (kept, bound, at, refusing, included)) in
             opened
         {
@@ -2370,14 +2380,10 @@ impl<'a> Builder<'a> {
                 .imported
                 .iter()
                 .filter(|derived| {
-                    derived
-                        .defined()
-                        .is_some_and(|(module, name)| prepared.binds_type(module, name))
-                })
-                .filter(|derived| {
                     !at.as_ref()
                         .is_some_and(|at| prepared.refused(at, derived.name()))
                 })
+                .filter(|derived| prepared.imports_derived(derived, &defining, &mut claimed))
                 .cloned()
                 .collect::<Vec<_>>();
             for derived in &imported {

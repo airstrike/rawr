@@ -65,6 +65,16 @@ fn producer_of(
     ))
 }
 
+/// Whether `item` is a concrete trait impl's member reached only with its
+/// whole impl, of a type that isn't among `seeds`, the types the direct
+/// dependencies make nameable: such a type brings only the members a text
+/// or a record names (D1158.2).
+fn tail_join(item: &super::reach::Reached, seeds: &BTreeSet<super::index::scope::ItemId>) -> bool {
+    item.trait_impl == Some(super::reach::TraitImpl::Other)
+        && item.joined
+        && item.self_type.is_some_and(|ty| !seeds.contains(&ty))
+}
+
 /// The format of a prepared set's file, which [`key`] covers. Format 10
 /// seeds every item the direct dependencies make nameable (D1127.5),
 /// format 11 refuses a binding's miss only after its demand (D1127.3), and
@@ -118,7 +128,10 @@ fn producer_of(
 /// Format 51 holds each inherent impl's member a recorded call names at
 /// the instance and own arguments the call fixes (D1157.2), and format 52
 /// each item's route through another module's re-export (D1152.5).
-const FORMAT: u32 = 52;
+/// Format 53 joins a concrete trait impl whole only for a type the
+/// direct dependencies make nameable, and keeps each such type's derives
+/// with its module (D1158.2).
+const FORMAT: u32 = 53;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -258,6 +271,23 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
         }
     }
     let reach = Reach::prepared(&crates, &within, Some(cells), Some(typed));
+    // The types the direct dependencies make nameable (D1123.1), whose
+    // whole set of trait impls the runner holds: a type that enters
+    // through a recorded call or touch brings only what the record names
+    // (D1158.2).
+    let seed_types = crates
+        .nameable()
+        .1
+        .into_iter()
+        .filter(|item| {
+            matches!(
+                crates.item_kind(*item),
+                super::index::package::Kind::Struct
+                    | super::index::package::Kind::Enum
+                    | super::index::package::Kind::Union
+            )
+        })
+        .collect::<BTreeSet<_>>();
     // A crate a generic body reaches natively is bound with the set by its
     // library's name, behind its hidden dependency where the program names
     // it by none, as `parts` behind `events` is: P is an upper bound of
@@ -278,7 +308,9 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
     // crate root's items and an inline module's are prepared as a module
     // file's are (D1123.4).
     for item in reach.items.iter().filter(|item| {
-        !item.generic && item.trait_impl != Some(super::reach::TraitImpl::Destructor)
+        !item.generic
+            && item.trait_impl != Some(super::reach::TraitImpl::Destructor)
+            && !tail_join(item, &seed_types)
     }) {
         let Some(index) = graph.index_of(&item.canonical.package) else {
             continue;
@@ -325,6 +357,19 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
         inclusion.parts = included.parts.iter().map(seed_of).collect();
         inclusion.private = included.private;
         prepared.included.insert(seed_of(canonical), inclusion);
+    }
+    // Each seed type's derives, which its own module binds (D1158.1–2).
+    for item in &seed_types {
+        let canonical = crates.canonical(*item);
+        if let Some(key) = module_key(item.module.package, &canonical.module) {
+            prepared
+                .instances
+                .entry(key)
+                .or_default()
+                .entry(format!("{}{}", super::bound::DERIVED, canonical.name))
+                .or_default()
+                .insert(Vec::new());
+        }
     }
     let direct = graph
         .dependencies_of(root)
@@ -1388,6 +1433,46 @@ fn read(text: &str) -> Prepared {
 
 #[cfg(test)]
 mod tests {
+    /// A concrete trait impl's member reached only with its whole impl
+    /// joins the set only for a type the direct dependencies make
+    /// nameable; one a text or record names, a seed type's, and a
+    /// destructor's rule stay as they were (D1158.2).
+    #[test]
+    fn a_tail_types_trait_impl_joins_only_by_what_a_record_names() {
+        use super::super::index::scope::{Canonical, ItemId, ModuleId};
+        use super::super::reach::{Reached, TraitImpl};
+        let ty = |item| ItemId {
+            module: ModuleId {
+                package: 0,
+                module: 0,
+            },
+            item,
+        };
+        let member = |self_type, joined| Reached {
+            canonical: Canonical {
+                package: "glam".to_owned(),
+                module: Vec::new(),
+                name: "impl#0::add".to_owned(),
+            },
+            kind: super::super::index::package::Kind::Fn,
+            generic: false,
+            file: std::path::PathBuf::new(),
+            bytes: 0..0,
+            trait_impl: Some(TraitImpl::Other),
+            self_type: Some(self_type),
+            joined,
+        };
+        let seeds = [ty(0)].into_iter().collect();
+        assert!(!super::tail_join(&member(ty(0), true), &seeds));
+        assert!(super::tail_join(&member(ty(1), true), &seeds));
+        assert!(!super::tail_join(&member(ty(1), false), &seeds));
+        let inherent = Reached {
+            trait_impl: None,
+            ..member(ty(1), true)
+        };
+        assert!(!super::tail_join(&inherent, &seeds));
+    }
+
     /// A type of a private module is spelled by its crate root's
     /// re-export, and one with no path another crate can write by none. A
     /// private type only generic code holds is spelled by none, as its
