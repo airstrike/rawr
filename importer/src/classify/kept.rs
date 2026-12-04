@@ -193,10 +193,16 @@ impl Kept {
     /// Each item's record a classification of `graph` may take: the last
     /// one this owner classified, then each crate's kept records, read now
     /// if not yet.
+    ///
+    /// Only a classification anew asks for them, of an API whose
+    /// classification is stored nowhere, so the parts the last replay kept
+    /// are another classification's: they are dropped first, and a round
+    /// never holds the last round's parts beside its own (#2698).
     pub(crate) fn earlier(
         &mut self,
         graph: &api::Graph<impl api::Phase>,
     ) -> Vec<&super::items::Items> {
+        self.held = None;
         self.load(graph);
         let kept = self.items.as_deref().into_iter();
         #[cfg(feature = "rustc-driver")]

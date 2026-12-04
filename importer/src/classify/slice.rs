@@ -134,14 +134,14 @@ impl Context<'_> {
         match result {
             Ok(plan) => {
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(plan)))
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(plan)))
             }
             Err(Failure::Reject(kind)) => {
                 self.retained_items.set(retained_before.0);
                 self.retained_bytes.set(retained_before.1);
                 self.retain_span(blanket.span())?;
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(
                     Representability::Rejected(reject::Reason::classification(
                         kind,
                         blanket.span().clone(),

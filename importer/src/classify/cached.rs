@@ -90,7 +90,7 @@ pub(crate) fn authority(policy: &Policy) -> Result<Vec<u8>, Error> {
 
 /// Owned canonical classification, without a current contract or node chain.
 pub(crate) struct Product {
-    canonical: std::sync::Arc<[u8]>,
+    canonical: std::sync::Arc<Box<[u8]>>,
     /// The parts a capture classified, for the API it classified: a replay
     /// of the same API shares them instead of decoding the bytes again.
     captured: Option<Captured>,
@@ -132,7 +132,7 @@ impl Product {
         let mut parts = parts;
         let canonical = parts.encoded.take().ok_or(Error::Canonical)?;
         Ok(Self {
-            canonical,
+            canonical: std::sync::Arc::new(canonical),
             captured: Some(Captured {
                 semantic: graph.semantic_fingerprint(),
                 seed,
@@ -177,7 +177,7 @@ impl node::Value for Product {
         if self.canonical.is_empty() {
             return Err(node::Error::Codec("cached generic contract is empty"));
         }
-        Ok(Box::from(&*self.canonical))
+        Ok(self.canonical.as_ref().clone())
     }
 
     fn into_encoded(self) -> Result<Box<[u8]>, node::Error> {
@@ -199,14 +199,17 @@ impl node::Value for Product {
         )))
     }
 
-    // The store's bytes are copied once, into the shared buffer the
-    // product keeps: never into an owned one first.
     fn decode(bytes: &[u8]) -> Result<Self, node::Error> {
+        Self::decode_owned(bytes.into())
+    }
+
+    // The store's bytes are the buffer the product keeps, never copied.
+    fn decode_owned(bytes: Box<[u8]>) -> Result<Self, node::Error> {
         if bytes.is_empty() {
             return Err(node::Error::Codec("cached generic contract is empty"));
         }
         Ok(Self {
-            canonical: bytes.into(),
+            canonical: std::sync::Arc::new(bytes),
             captured: None,
         })
     }

@@ -3721,6 +3721,7 @@ mod table {
     use serde::ser::Error as _;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use serde_json::value::RawValue;
+    use sha2::{Digest as _, Sha256};
 
     use super::{Item, ItemBody, TypeBody, TypeDefinition};
 
@@ -3794,18 +3795,20 @@ mod table {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         // Bodies are the same when they are written the same, though the
-        // generator made them apart.
-        let mut index = HashMap::<String, u32>::new();
+        // generator made them apart. Each is found by its digest, so its
+        // text is held once, in the plan (#2698).
+        let mut index = HashMap::<[u8; 32], u32>::new();
         let mut bodies = Vec::new();
         let mut paths = Vec::with_capacity(entries.len());
         for entry in entries {
             let body = serde_json::to_string(entry.body()).map_err(S::Error::custom)?;
+            let digest = Sha256::digest(body.as_bytes()).into();
             let next = u32::try_from(bodies.len()).map_err(S::Error::custom)?;
-            let position = match index.get(&body) {
+            let position = match index.get(&digest) {
                 Some(&position) => position,
                 None => {
-                    bodies.push(RawValue::from_string(body.clone()).map_err(S::Error::custom)?);
-                    index.insert(body, next);
+                    bodies.push(RawValue::from_string(body).map_err(S::Error::custom)?);
+                    index.insert(digest, next);
                     next
                 }
             };

@@ -117,7 +117,7 @@ impl Cached {
 /// is what the store keeps as parts (`payload`), so publishing copies none
 /// of it.
 pub(crate) struct Product {
-    bytes: std::sync::Arc<[u8]>,
+    bytes: std::sync::Arc<Box<[u8]>>,
 }
 
 impl Product {
@@ -152,7 +152,7 @@ impl Product {
             return Err(node::Error::Codec("cached bindings plan is empty"));
         }
         Ok(Self {
-            bytes: std::sync::Arc::from(bytes),
+            bytes: std::sync::Arc::new(bytes),
         })
     }
 }
@@ -172,11 +172,11 @@ impl node::Value for Product {
     const PARTS: bool = true;
 
     fn encode(&self) -> Result<Box<[u8]>, node::Error> {
-        Ok(Box::from(&*self.bytes))
+        Ok(self.bytes.as_ref().clone())
     }
 
     fn into_encoded(self) -> Result<Box<[u8]>, node::Error> {
-        Ok(Box::from(&*self.bytes))
+        Ok(std::sync::Arc::unwrap_or_clone(self.bytes))
     }
 
     fn payload(&self) -> Result<crate::store::Payload, node::Error> {
@@ -186,7 +186,7 @@ impl node::Value for Product {
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, node::Error> {
-        Self::capture(bytes.to_vec().into_boxed_slice())
+        Self::capture(bytes.into())
     }
 
     fn decode_owned(bytes: Box<[u8]>) -> Result<Self, node::Error> {

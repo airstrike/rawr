@@ -108,7 +108,9 @@ enum OutcomeEvidence {
         definition: crate::surface::identity::Definition,
         index: u32,
     },
-    Inline(Box<representability::Representability>),
+    /// Shared, never copied: every path to a target places one set of its
+    /// ledgers (`sets`), and each placement shares its items' plans.
+    Inline(std::sync::Arc<representability::Representability>),
 }
 
 /// One Contract-borrowed classified outcome and its exact representability proof.
@@ -202,10 +204,19 @@ struct CanonicalSupport<'a> {
 }
 
 /// Items as the store writes them, each its canonical bytes
-/// (`items::Fragment`), in `order` (`layout`) or as they are.
+/// (`items::Fragment`), in `order` (`layout`).
 struct Spliced<'a> {
     fragments: &'a [items::Fragment],
-    order: Option<&'a layout::Order>,
+    order: &'a layout::Order,
+}
+
+/// Outcomes as the store writes them, each its canonical bytes, in the
+/// order they are. Written once to count the contract's bytes, then once
+/// into them, dropping each outcome's bytes as they are written: the
+/// contract never sits beside a second copy of its outcomes (#2698).
+struct Drained {
+    fragments: std::cell::RefCell<std::vec::IntoIter<items::Fragment>>,
+    draining: Cell<bool>,
 }
 
 /// Outcome or implementation records as the store writes them, each list
@@ -243,7 +254,7 @@ struct Canonical<'a> {
     compiler_abi: u32,
     support: CanonicalSupport<'a>,
     definitions: Spliced<'a>,
-    outcomes: Spliced<'a>,
+    outcomes: Drained,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -315,7 +326,7 @@ pub(crate) struct ClassifiedParts {
     /// The canonical encoding a classification just made, which its cached
     /// product takes to store (`cached::Product::capture_from`). Parts
     /// decoded from the store, or shared, have none.
-    encoded: Option<std::sync::Arc<[u8]>>,
+    encoded: Option<Box<[u8]>>,
     pub(crate) fingerprint: contract::fingerprint::Fingerprint,
     allocation: contract::Usage,
     /// What a facade reads of each outcome, by digest (`resolved`), when
@@ -4703,20 +4714,31 @@ impl Serialize for Spliced<'_> {
         S: Serializer,
     {
         let mut sequence = serializer.serialize_seq(Some(self.fragments.len()))?;
-        match self.order {
-            Some(order) => {
-                for index in order.indices() {
-                    let fragment = self
-                        .fragments
-                        .get(index)
-                        .ok_or_else(|| serde::ser::Error::custom("the order names no item"))?;
-                    sequence.serialize_element(&*fragment.bytes)?;
-                }
+        for index in self.order.indices() {
+            let fragment = self
+                .fragments
+                .get(index)
+                .ok_or_else(|| serde::ser::Error::custom("the order names no item"))?;
+            sequence.serialize_element(&*fragment.bytes)?;
+        }
+        sequence.end()
+    }
+}
+
+impl Serialize for Drained {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut fragments = self.fragments.borrow_mut();
+        let mut sequence = serializer.serialize_seq(Some(fragments.len()))?;
+        if self.draining.get() {
+            for fragment in fragments.by_ref() {
+                sequence.serialize_element(&*fragment.bytes)?;
             }
-            None => {
-                for fragment in self.fragments {
-                    sequence.serialize_element(&*fragment.bytes)?;
-                }
+        } else {
+            for fragment in fragments.as_slice() {
+                sequence.serialize_element(&*fragment.bytes)?;
             }
         }
         sequence.end()
@@ -4997,7 +5019,7 @@ impl<P: api::Phase> api::Graph<P> {
                     worker.start_item();
                     let (outcome, keys, charged) =
                         worker.measured(|| worker.classify(path, &definitions))?;
-                    let record = items::Export::new(&outcome, charged, sets)?;
+                    let (record, outcome) = items::Export::new(outcome, charged, sets)?;
                     Ok((outcome, own, items::Found::Fresh { record, keys }))
                 },
             );
@@ -5083,14 +5105,22 @@ impl<P: api::Phase> api::Graph<P> {
                 },
                 definitions: Spliced {
                     fragments: &plan_fragments,
-                    order: Some(&definition_order),
+                    order: &definition_order,
                 },
-                outcomes: Spliced {
-                    fragments: &outcome_fragments,
-                    order: None,
+                outcomes: Drained {
+                    fragments: std::cell::RefCell::new(outcome_fragments.into_iter()),
+                    draining: Cell::new(false),
                 },
             };
+            // Counted first, so the buffer is allocated once at its size,
+            // never grown past it.
+            let mut counted = Counted::default();
+            serde_json::to_writer(&mut counted, &canonical_value).map_err(|_| Error::Encoding)?;
             let mut encoded = Encoded::default();
+            if encoded.bytes.try_reserve_exact(counted.bytes).is_err() {
+                return Err(Error::Allocation);
+            }
+            canonical_value.outcomes.draining.set(true);
             let result = serde_json::to_writer(&mut encoded, &canonical_value);
             if encoded.exhausted {
                 return Err(Error::Allocation);
@@ -5133,7 +5163,7 @@ impl<P: api::Phase> api::Graph<P> {
                 outcomes: outcomes.into(),
                 support: support.into(),
                 canonical: canonical.len(),
-                encoded: Some(canonical.into()),
+                encoded: Some(canonical),
                 fingerprint,
                 allocation,
                 resolved: Some(resolved),
@@ -5254,7 +5284,7 @@ impl ClassifiedParts {
     /// canonically when captured, so they are trusted as they are: they are
     /// decoded once, never encoded again to prove them canonical.
     pub(super) fn decode(
-        bytes: &std::sync::Arc<[u8]>,
+        bytes: &[u8],
         graph: &api::Graph<impl api::Phase>,
         policy: &Policy,
     ) -> Result<Self, Error> {
@@ -5324,7 +5354,9 @@ impl StoredOutcome {
                     index: u32::try_from(index).map_err(|_| Error::IndexOverflow)?,
                 }
             }
-            (None, Some(representability)) => OutcomeEvidence::Inline(Box::new(representability)),
+            (None, Some(representability)) => {
+                OutcomeEvidence::Inline(std::sync::Arc::new(representability))
+            }
             _ => return Err(Error::Canonical),
         };
         let mut implementations = Vec::new();
@@ -5985,13 +6017,14 @@ fn enforce_outcome_nameability(
         context.retain_span(span)?;
         context.retain_inline_representability()?;
         let span = span.clone();
-        outcome.evidence =
-            OutcomeEvidence::Inline(Box::new(representability::Representability::Rejected(
+        outcome.evidence = OutcomeEvidence::Inline(std::sync::Arc::new(
+            representability::Representability::Rejected(
                 representability::reject::Reason::classification(
                     representability::reject::Kind::UnnameableType,
                     span,
                 ),
-            )));
+            ),
+        ));
     }
     if !nameable {
         rejected.push(*place);
@@ -6270,7 +6303,7 @@ impl<'graph> Context<'graph> {
                     identity: crate::surface::identity::Identity::unavailable(path.key())?,
                     name: name.into(),
                     origin: None,
-                    evidence: OutcomeEvidence::Inline(Box::new(
+                    evidence: OutcomeEvidence::Inline(std::sync::Arc::new(
                         representability::Representability::Excluded(
                             representability::exclude::Reason::policy(
                                 reason.clone(),
@@ -6297,7 +6330,7 @@ impl<'graph> Context<'graph> {
                     identity: crate::surface::identity::Identity::unavailable(path.key())?,
                     name: name.into(),
                     origin: None,
-                    evidence: OutcomeEvidence::Inline(Box::new(
+                    evidence: OutcomeEvidence::Inline(std::sync::Arc::new(
                         representability::Representability::Rejected(
                             representability::reject::Reason::extraction(reason, span.clone()),
                         ),
@@ -6807,7 +6840,7 @@ impl<'graph> Context<'graph> {
             Err(Failure::Operational(error)) => return Err(error),
         };
         self.retain_inline_representability()?;
-        Ok(OutcomeEvidence::Inline(Box::new(plan)))
+        Ok(OutcomeEvidence::Inline(std::sync::Arc::new(plan)))
     }
 
     /// The methods of each trait an opaque `impl Trait` type the function
@@ -7479,14 +7512,14 @@ impl<'graph> Context<'graph> {
         match result {
             Ok(plan) => {
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(plan)))
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(plan)))
             }
             Err(Failure::Reject(kind)) => {
                 self.retained_items.set(retained_before.0);
                 self.retained_bytes.set(retained_before.1);
                 self.retain_span(method.span())?;
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(
                     Representability::Rejected(reject::Reason::classification(
                         kind,
                         method.span().clone(),
@@ -7659,11 +7692,12 @@ impl<'graph> Context<'graph> {
                 .into_boxed_slice(),
             Err(_) => Box::default(),
         };
-        let evidence = OutcomeEvidence::Inline(Box::new(converted.unwrap_or_else(|kind| {
-            representability::Representability::Rejected(
-                representability::reject::Reason::classification(kind, method.span().clone()),
-            )
-        })));
+        let evidence =
+            OutcomeEvidence::Inline(std::sync::Arc::new(converted.unwrap_or_else(|kind| {
+                representability::Representability::Rejected(
+                    representability::reject::Reason::classification(kind, method.span().clone()),
+                )
+            })));
         Ok(Some(OutcomeRecord {
             export: export.key().clone(),
             identity,
@@ -7982,14 +8016,14 @@ impl<'graph> Context<'graph> {
         match result {
             Ok(plan) => {
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(plan)))
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(plan)))
             }
             Err(Failure::Reject(kind)) => {
                 self.retained_items.set(retained_before.0);
                 self.retained_bytes.set(retained_before.1);
                 self.retain_span(method.span())?;
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(
                     Representability::Rejected(reject::Reason::classification(
                         kind,
                         method.span().clone(),
@@ -8175,14 +8209,14 @@ impl<'graph> Context<'graph> {
         match classified {
             Ok(plan) => {
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(plan)))
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(plan)))
             }
             Err(Failure::Reject(kind)) => {
                 self.retained_items.set(retained_before.0);
                 self.retained_bytes.set(retained_before.1);
                 self.retain_span(method.span())?;
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(
                     Representability::Rejected(reject::Reason::classification(
                         kind,
                         method.span().clone(),
@@ -8263,7 +8297,7 @@ impl<'graph> Context<'graph> {
             Some(kind) => {
                 self.retain_span(implementation.span())?;
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(
                     Representability::Rejected(reject::Reason::classification(
                         kind,
                         implementation.span().clone(),
@@ -8363,7 +8397,7 @@ impl<'graph> Context<'graph> {
             _ => return Ok(evidence),
         };
         self.retain_inline_representability()?;
-        Ok(OutcomeEvidence::Inline(Box::new(at_instance)))
+        Ok(OutcomeEvidence::Inline(std::sync::Arc::new(at_instance)))
     }
 
     /// The method of a trait's impl for a number that takes another type,
@@ -8491,14 +8525,14 @@ impl<'graph> Context<'graph> {
         match result {
             Ok(plan) => {
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(plan)))
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(plan)))
             }
             Err(Failure::Reject(kind)) => {
                 self.retained_items.set(retained_before.0);
                 self.retained_bytes.set(retained_before.1);
                 self.retain_span(implementation.span())?;
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(
                     Representability::Rejected(reject::Reason::classification(
                         kind,
                         implementation.span().clone(),
@@ -8570,14 +8604,14 @@ impl<'graph> Context<'graph> {
         match self.function(signature, generics) {
             Ok(plan) => {
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(plan)))
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(plan)))
             }
             Err(Failure::Reject(kind)) => {
                 self.retained_items.set(retained_before.0);
                 self.retained_bytes.set(retained_before.1);
                 self.retain_span(implementation.span())?;
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(
                     Representability::Rejected(reject::Reason::classification(
                         kind,
                         implementation.span().clone(),
@@ -8788,14 +8822,14 @@ impl<'graph> Context<'graph> {
         match result {
             Ok(plan) => {
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(plan)))
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(plan)))
             }
             Err(Failure::Reject(kind)) => {
                 self.retained_items.set(retained_before.0);
                 self.retained_bytes.set(retained_before.1);
                 self.retain_span(implementation.span())?;
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(
                     Representability::Rejected(reject::Reason::classification(
                         kind,
                         implementation.span().clone(),
@@ -9023,14 +9057,14 @@ impl<'graph> Context<'graph> {
         match result {
             Ok(plan) => {
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(plan)))
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(plan)))
             }
             Err(Failure::Reject(kind)) => {
                 self.retained_items.set(retained_before.0);
                 self.retained_bytes.set(retained_before.1);
                 self.retain_span(implementation.span())?;
                 self.retain_inline_representability()?;
-                Ok(OutcomeEvidence::Inline(Box::new(
+                Ok(OutcomeEvidence::Inline(std::sync::Arc::new(
                     Representability::Rejected(reject::Reason::classification(
                         kind,
                         implementation.span().clone(),
@@ -18976,6 +19010,26 @@ pub enum Error {
     Canonical,
     #[error("content-addressed generic classification failed")]
     Node(#[source] Box<crate::node_parts::Error>),
+}
+
+/// How many bytes are written, kept nowhere.
+#[derive(Default)]
+struct Counted {
+    bytes: usize,
+}
+
+impl Write for Counted {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.bytes = self
+            .bytes
+            .checked_add(buffer.len())
+            .ok_or_else(|| io::Error::other("the canonical contract's length overflowed"))?;
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Write for Encoded {

@@ -621,26 +621,35 @@ impl Definition {
 
 impl Export {
     /// A fresh record of `outcome`, its own digest and premises given when
-    /// gathered: its ledgers are a set of `sets`, when they move.
+    /// gathered: its ledgers are a set of `sets`, when they move. The
+    /// outcome comes back with its ledgers placed from that set, so every
+    /// path to the target shares their plans rather than holding its own
+    /// (#2698).
     pub(super) fn new(
-        outcome: &OutcomeRecord,
+        mut outcome: OutcomeRecord,
         charged: Charged,
         sets: &Sets,
-    ) -> Result<Self, Error> {
-        let implementations = sets.share(outcome)?;
-        let outcome = if implementations.is_some() {
-            sets::bare(outcome)
-        } else {
-            outcome.clone()
+    ) -> Result<(Self, OutcomeRecord), Error> {
+        let implementations = sets.share(&outcome)?;
+        let record = match implementations
+            .as_ref()
+            .and_then(|shared| shared.set.as_deref())
+        {
+            Some(set) => {
+                outcome.implementations = sets::place(set, &outcome);
+                sets::bare(&outcome)
+            }
+            None => outcome.clone(),
         };
-        Ok(Self {
+        let record = Self {
             own: [0; 32],
-            outcome,
+            outcome: record,
             implementations,
             charged,
             premises: Box::default(),
             fresh: false,
-        })
+        };
+        Ok((record, outcome))
     }
 
     /// The outcome again, each plan it names found in `plans`, the plans of

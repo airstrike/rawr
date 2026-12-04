@@ -12,8 +12,9 @@ pub enum Payload {
     Parts(Box<[u8]>),
     /// The encoding the value itself holds, kept as the manifest of its
     /// parts: the value keeps the one buffer, so publishing copies none of
-    /// it.
-    Shared(std::sync::Arc<[u8]>),
+    /// it. The buffer is the one its encoding was written into, moved in
+    /// behind the `Arc`, never copied into one (#2698).
+    Shared(std::sync::Arc<Box<[u8]>>),
     /// The manifest of a value read back from the store, whose parts the
     /// store already keeps.
     Manifest(Box<[u8]>),
