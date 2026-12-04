@@ -46,11 +46,34 @@ pub struct Contract<P: Phase> {
     /// the outcomes it is under, built once on the first lookup
     /// ([`Contract::outcome`]).
     bindings: std::sync::OnceLock<Bindings>,
+    /// What [`Contract::hidden_owner_paths`] reads of the graph for each
+    /// root, made once for the root: a check that misses thousands of
+    /// members walks the graph's exports once per root, not once per miss
+    /// (#2698).
+    reaches: std::sync::Mutex<Reaches>,
+    /// Each path's root alias and first segment where that segment is a
+    /// crate's hidden one, in the graph's order, listed once.
+    segments: std::sync::OnceLock<Box<[Segment]>>,
     phase: std::marker::PhantomData<fn() -> P>,
 }
 
 /// The index of each outcome under which each binding is found.
 type Bindings = std::collections::HashMap<crate::surface::identity::Binding, Vec<u32>>;
+
+/// A path's root alias and its first segment, a crate's hidden one.
+type Segment = (Box<str>, Box<str>);
+
+/// What each root reaches of the others, by the root.
+type Reaches = std::collections::HashMap<Box<str>, std::sync::Arc<Reach>>;
+
+/// What one root reaches of the others (`Contract::hidden_owner_paths`).
+struct Reach {
+    /// The root's own paths, each with what it names.
+    own: std::collections::HashMap<Box<[Box<str>]>, api::identity::Definition>,
+    /// Each other root's prefix, root alias first, below which it names
+    /// what this root names at the same path.
+    prefixes: Box<[Box<[Box<str>]>]>,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Usage {
@@ -89,6 +112,8 @@ impl Contract<Classified> {
             allocation,
             chain,
             bindings: std::sync::OnceLock::new(),
+            reaches: std::sync::Mutex::default(),
+            segments: std::sync::OnceLock::new(),
             phase: std::marker::PhantomData,
         }
     }
@@ -184,45 +209,35 @@ impl Contract<Classified> {
             return Vec::new();
         };
         let rest = segments.collect::<Vec<_>>();
-        let exports = || {
-            self.graph.exports().filter_map(|outcome| match outcome {
-                api::ledger::Path::Imported(export) => Some(export),
-                _ => None,
-            })
-        };
-        // `alias`'s own paths, each with what it names.
-        let own = exports()
-            .filter(|export| export.key().root_alias() == root)
-            .map(|export| (export.key().path().collect::<Vec<_>>(), export.target()))
-            .collect::<std::collections::HashMap<_, _>>();
+        let reach = self.reach(root);
         let mut hidden = Vec::new();
         // Another root reaches `alias`'s crate at a prefix below which it
         // names what `alias` names at the same path: its hidden segment, or
         // a module re-exporting the crate whole, as ratzilla's `pub use
         // ratatui;`. The type is at `a::Type` there; the shortest prefix
         // is the crate's root.
-        for export in exports().filter(|export| export.key().root_alias() != root) {
-            let path = export.key().path().collect::<Vec<_>>();
-            let reached =
-                (1..path.len()).find(|&split| own.get(&path[split..]) == Some(&export.target()));
-            if let Some(split) = reached {
-                hidden.push(
-                    std::iter::once(export.key().root_alias())
-                        .chain(path[..split].iter().copied())
-                        .chain(rest.iter().copied())
-                        .collect::<Vec<_>>()
-                        .join("::"),
-                );
-            }
+        for prefix in &reach.prefixes {
+            hidden.push(
+                prefix
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .chain(rest.iter().copied())
+                    .collect::<Vec<_>>()
+                    .join("::"),
+            );
         }
+        let rest_key = rest
+            .iter()
+            .map(|segment| Box::from(*segment))
+            .collect::<Box<[Box<str>]>>();
         // The crate that defines the type, as ratatui re-exports
         // ratatui-core's `Terminal`: under each root whose table reaches
         // that crate's segment, the type at its own path there.
-        if let Some(target) = own.get(&rest)
+        if let Some(target) = reach.own.get(&rest_key)
             && let Some(definition) = self
                 .graph
                 .definitions()
-                .find(|definition| definition.id() == *target)
+                .find(|definition| definition.id() == target)
         {
             let unit = target.unit();
             let segment = format!(
@@ -232,10 +247,9 @@ impl Contract<Classified> {
                 unit.stable_crate_id()
             );
             let below = definition.display_path().collect::<Vec<_>>().join("::");
-            for export in exports() {
-                let key = export.key();
-                if key.root_alias() != root && key.path().next() == Some(segment.as_str()) {
-                    hidden.push(format!("{}::{segment}::{below}", key.root_alias()));
+            for (alias, first) in self.segments() {
+                if **alias != *root && **first == *segment {
+                    hidden.push(format!("{alias}::{segment}::{below}"));
                 }
             }
         }
@@ -243,18 +257,16 @@ impl Contract<Classified> {
         // Level` is named where only one crate's `log` reaches tracing: under
         // each root whose table reaches that crate's segment, the type at
         // the same path there.
-        if own.is_empty() {
+        if reach.own.is_empty() {
             let prefix = format!("{}{root}_", api::ledger::CRATE_SEGMENT);
-            for export in exports() {
-                let key = export.key();
-                if let Some(segment) = key.path().next()
-                    && segment.strip_prefix(prefix.as_str()).is_some_and(|id| {
-                        id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
-                    })
+            for (alias, segment) in self.segments() {
+                if segment
+                    .strip_prefix(prefix.as_str())
+                    .is_some_and(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()))
                 {
                     hidden.push(
-                        std::iter::once(key.root_alias())
-                            .chain(std::iter::once(segment))
+                        std::iter::once(&**alias)
+                            .chain(std::iter::once(&**segment))
                             .chain(rest.iter().copied())
                             .collect::<Vec<_>>()
                             .join("::"),
@@ -265,6 +277,75 @@ impl Contract<Classified> {
         hidden.sort_unstable();
         hidden.dedup();
         hidden
+    }
+
+    /// What `root` reaches of the other roots, made on its first ask.
+    fn reach(&self, root: &str) -> std::sync::Arc<Reach> {
+        let mut reaches = self
+            .reaches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(reach) = reaches.get(root) {
+            return std::sync::Arc::clone(reach);
+        }
+        let exports = || {
+            self.graph.exports().filter_map(|outcome| match outcome {
+                api::ledger::Path::Imported(export) => Some(export),
+                _ => None,
+            })
+        };
+        let own = exports()
+            .filter(|export| export.key().root_alias() == root)
+            .map(|export| {
+                (
+                    export.key().path().map(Box::from).collect::<Box<[_]>>(),
+                    export.target().clone(),
+                )
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        let mut prefixes = Vec::new();
+        for export in exports().filter(|export| export.key().root_alias() != root) {
+            let path = export
+                .key()
+                .path()
+                .map(Box::from)
+                .collect::<Vec<Box<str>>>();
+            let reached =
+                (1..path.len()).find(|&split| own.get(&path[split..]) == Some(export.target()));
+            if let Some(split) = reached {
+                prefixes.push(
+                    std::iter::once(Box::from(export.key().root_alias()))
+                        .chain(path[..split].iter().cloned())
+                        .collect(),
+                );
+            }
+        }
+        let reach = std::sync::Arc::new(Reach {
+            own,
+            prefixes: prefixes.into_boxed_slice(),
+        });
+        reaches.insert(root.into(), std::sync::Arc::clone(&reach));
+        reach
+    }
+
+    /// Each path's root alias and first segment where that segment is a
+    /// crate's hidden one.
+    fn segments(&self) -> &[Segment] {
+        self.segments.get_or_init(|| {
+            self.graph
+                .exports()
+                .filter_map(|outcome| match outcome {
+                    api::ledger::Path::Imported(export) => {
+                        let key = export.key();
+                        let first = key.path().next()?;
+                        first
+                            .starts_with(api::ledger::CRATE_SEGMENT)
+                            .then(|| (Box::from(key.root_alias()), Box::from(first)))
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
     }
 
     /// What the name index of the dependency `path` (`alias::a::b`)
