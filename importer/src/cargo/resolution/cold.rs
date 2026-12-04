@@ -764,6 +764,7 @@ pub(in crate::cargo) fn shared_build(
         build: kind,
         target: &request.target,
         profile: &request.profile,
+        start: crate::deps::nightly::start(),
     };
     crate::deps::nightly::prune(&shared, &named, &key);
     drop(lock);
