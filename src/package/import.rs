@@ -1267,28 +1267,11 @@ impl Rounds {
         registry: &crate::host::Registry,
     ) -> Vec<(Box<[ImmutableString]>, String)> {
         let given = seeds.len();
-        // A crate the program doesn't name itself is bound under its
-        // hidden name (`located::hidden_name`), as iced_core's
-        // `__rawr_source_iced_core::widget::tree::Tree`.
-        let spellings = |path: &str| {
-            [
-                path.to_owned(),
-                super::crate_source::located::hidden_name(path).to_string(),
-            ]
-        };
         let closed = closed_callees(
             &self.included,
             seeds,
-            |path| {
-                spellings(path)
-                    .iter()
-                    .all(|spelled| registry.entry(spelled).is_none())
-            },
-            |path| {
-                spellings(path).iter().any(|spelled| {
-                    super::crate_source::interpreted::resident_type(spelled, registry)
-                })
-            },
+            |path| !super::crate_source::interpreted::held(path, registry),
+            |path| super::crate_source::interpreted::resident_type(path, registry),
         );
         if closed.len() > given
             && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1")

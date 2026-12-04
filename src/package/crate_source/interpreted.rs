@@ -430,7 +430,36 @@ pub(crate) fn resident(using: &ImportedUse, registry: &crate::host::Registry) ->
 /// natively: resident, so neither it nor a member of its impls runs from
 /// source (D1156.1).
 pub(crate) fn resident_type(path: &str, registry: &crate::host::Registry) -> bool {
-    registry.type_(&crate::host::path::public(path)).is_some()
+    bound_paths(path)
+        .iter()
+        .any(|bound| registry.type_(&crate::host::path::public(bound)).is_some())
+}
+
+/// Whether `registry`, the build's, holds the crate item at `path`
+/// natively at some instance.
+pub(crate) fn held(path: &str, registry: &crate::host::Registry) -> bool {
+    bound_paths(path)
+        .iter()
+        .any(|bound| registry.entry(bound).is_some())
+}
+
+/// The paths the build may bind the crate item at `path` by: from its
+/// crate's own name, which a crate the program depends on binds, and from
+/// the program's hidden dependency on the crate, which one it reaches only
+/// through others binds (`located::hidden_name`): iced_core's
+/// `iced_core::size::Size` is `__rawr_source_iced_core::size::Size`. A path
+/// written either way gives both.
+fn bound_paths(path: &str) -> [String; 2] {
+    let (first, rest) = path.split_once("::").unwrap_or((path, ""));
+    let own = super::located::Graph::hidden_library(first).unwrap_or(first);
+    let join = |root: &str| {
+        if rest.is_empty() {
+            root.to_owned()
+        } else {
+            format!("{root}::{rest}")
+        }
+    };
+    [join(own), join(&super::located::hidden_name(own))]
 }
 
 /// The path of the crate item `using` names, by its segments: a trait's
