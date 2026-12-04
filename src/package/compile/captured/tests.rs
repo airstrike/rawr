@@ -509,7 +509,8 @@ fn shapes_facade() -> host::facade::Definition {
                 .implementing(Some(identity)),
         )
         .unwrap();
-    // `trait Visit {}`, which has an object, and `fn visit(&self, visitor:
+    // `trait Visit {}`, whose header records no stand-in object, as iced's
+    // `Operation`'s doesn't, and `fn visit(&self, visitor:
     // &mut dyn Visit)`, whose object input is a parameter of its own.
     let visit_identity = [0x6a; 32];
     builder
@@ -519,7 +520,7 @@ fn shapes_facade() -> host::facade::Definition {
             Box::default(),
             Box::default(),
             None,
-            Some(Box::default()),
+            None,
             Box::default(),
             Box::default(),
         )

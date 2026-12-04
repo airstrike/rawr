@@ -947,9 +947,19 @@ impl Parser<'_> {
             if !is_object_input(&name) {
                 continue;
             }
-            let Some((relation, trait_name)) =
-                self.stand_in_bound(member.signature().relations(), &name)
-            else {
+            // The one bound on it that names a trait: it needs no stand-in,
+            // only the trait whose object fills it.
+            let bounds = member
+                .signature()
+                .relations()
+                .iter()
+                .filter(|relation| relation.parameter() == name.as_str())
+                .filter_map(|relation| {
+                    let trait_name = self.models.host.trait_name(&relation.trait_identity()?)?;
+                    Some((relation, trait_name))
+                })
+                .collect::<Vec<_>>();
+            let [(relation, trait_name)] = &bounds[..] else {
                 continue;
             };
             let mut parameters = known.clone();
@@ -972,7 +982,7 @@ impl Parser<'_> {
             self.inference.rollback(checkpoint);
             if let Some(arguments) = arguments.filter(|arguments| arguments.iter().all(settled)) {
                 let object = Ty::Dyn(
-                    trait_name,
+                    trait_name.clone(),
                     arguments
                         .into_iter()
                         .enumerate()

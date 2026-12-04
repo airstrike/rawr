@@ -223,7 +223,7 @@ impl Parser<'_> {
     /// implements too: a provided method over a trait's `Self`
     /// (`surface::member`) bounds it by the trait and by each supertrait
     /// the trait's predicates name.
-    pub(super) fn stand_in_bound<'r>(
+    fn stand_in_bound<'r>(
         &self,
         relations: &'r [crate::host::signature::Relation],
         name: &str,
