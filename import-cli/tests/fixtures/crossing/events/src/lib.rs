@@ -1990,18 +1990,40 @@ pub mod widgets {
 
         impl Tree {
             /// Reconcile the tree with `new_children`, as iced's
-            /// `Tree::diff_children`: it counts each child and the labels
-            /// it shows.
+            /// `Tree::diff_children`, through the module's free function of
+            /// its name.
             pub fn diff_children<Message, Theme, Renderer>(
                 &mut self,
                 new_children: &mut [impl Widget<Message, Theme, Renderer>],
             ) {
-                self.children = new_children.len();
-                for child in new_children.iter_mut() {
-                    let mut labels = Vec::new();
-                    child.labels(&mut labels);
-                    self.children += labels.len();
-                }
+                diff_children(&mut self.children, new_children);
+            }
+        }
+
+        /// Reconcile `children` with `new_children`, as iced's free
+        /// `diff_children`: it counts each child and the labels it shows,
+        /// through `diff_children_custom`.
+        pub fn diff_children<Message, Theme, Renderer>(
+            children: &mut usize,
+            new_children: &mut [impl Widget<Message, Theme, Renderer>],
+        ) {
+            diff_children_custom(children, new_children, |widget| {
+                let mut labels = Vec::new();
+                widget.labels(&mut labels);
+                labels.len()
+            });
+        }
+
+        /// Reconcile `children` with `new_children` by `count`, as iced's
+        /// `diff_children_custom`.
+        pub fn diff_children_custom<T>(
+            children: &mut usize,
+            new_children: &mut [T],
+            count: impl Fn(&T) -> usize,
+        ) {
+            *children = new_children.len();
+            for child in new_children.iter() {
+                *children += count(child);
             }
         }
     }
