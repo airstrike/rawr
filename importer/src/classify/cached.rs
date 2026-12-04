@@ -90,7 +90,12 @@ pub(crate) fn authority(policy: &Policy) -> Result<Vec<u8>, Error> {
 
 /// Owned canonical classification, without a current contract or node chain.
 pub(crate) struct Product {
-    canonical: std::sync::Arc<Box<[u8]>>,
+    /// The canonical bytes, while the store hasn't kept them. A product
+    /// this process classified hands them to the store when it is published
+    /// and replays from its parts after, so the contract's bytes are not
+    /// held while its facade is generated (#2698). A decoded product keeps
+    /// them, as it replays from them.
+    canonical: std::sync::Mutex<Option<std::sync::Arc<Box<[u8]>>>>,
     /// The parts a capture classified, for the API it classified: a replay
     /// of the same API shares them instead of decoding the bytes again.
     captured: Option<Captured>,
@@ -132,7 +137,7 @@ impl Product {
         let mut parts = parts;
         let canonical = parts.encoded.take().ok_or(Error::Canonical)?;
         Ok(Self {
-            canonical: std::sync::Arc::new(canonical),
+            canonical: std::sync::Mutex::new(Some(std::sync::Arc::new(canonical))),
             captured: Some(Captured {
                 semantic: graph.semantic_fingerprint(),
                 seed,
@@ -156,8 +161,19 @@ impl Product {
             Some(captured) if captured.semantic == graph.semantic_fingerprint() => {
                 captured.parts.share(captured.seed, graph.allocation())
             }
-            _ => ClassifiedParts::decode(&self.canonical, graph, policy),
+            _ => {
+                let bytes = self.bytes().ok_or(Error::Canonical)?;
+                ClassifiedParts::decode(&bytes, graph, policy)
+            }
         }
+    }
+
+    /// The canonical bytes, while the product holds them.
+    fn bytes(&self) -> Option<std::sync::Arc<Box<[u8]>>> {
+        self.canonical
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -174,10 +190,13 @@ impl node::Value for Product {
     const PARTS: bool = true;
 
     fn encode(&self) -> Result<Box<[u8]>, node::Error> {
-        if self.canonical.is_empty() {
+        let bytes = self.bytes().ok_or(node::Error::Codec(
+            "a published generic contract keeps no bytes",
+        ))?;
+        if bytes.is_empty() {
             return Err(node::Error::Codec("cached generic contract is empty"));
         }
-        Ok(self.canonical.as_ref().clone())
+        Ok(bytes.as_ref().clone())
     }
 
     fn into_encoded(self) -> Result<Box<[u8]>, node::Error> {
@@ -190,13 +209,28 @@ impl node::Value for Product {
         self.payload()
     }
 
+    // A captured product's bytes go to the store, which drops them once
+    // its parts are kept; its parts replay it after.
     fn payload(&self) -> Result<crate::store::Payload, node::Error> {
-        if self.canonical.is_empty() {
+        let mut canonical = self
+            .canonical
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bytes = match &*canonical {
+            Some(bytes) if self.captured.is_none() => std::sync::Arc::clone(bytes),
+            Some(_) => canonical.take().ok_or(node::Error::Codec(
+                "a published generic contract keeps no bytes",
+            ))?,
+            None => {
+                return Err(node::Error::Codec(
+                    "a published generic contract keeps no bytes",
+                ));
+            }
+        };
+        if bytes.is_empty() {
             return Err(node::Error::Codec("cached generic contract is empty"));
         }
-        Ok(crate::store::Payload::Shared(std::sync::Arc::clone(
-            &self.canonical,
-        )))
+        Ok(crate::store::Payload::Shared(bytes))
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, node::Error> {
@@ -209,7 +243,7 @@ impl node::Value for Product {
             return Err(node::Error::Codec("cached generic contract is empty"));
         }
         Ok(Self {
-            canonical: std::sync::Arc::new(bytes),
+            canonical: std::sync::Mutex::new(Some(std::sync::Arc::new(bytes))),
             captured: None,
         })
     }
@@ -302,7 +336,7 @@ mod tests {
         let extracted = crate::test_fixture::support_outcomes();
         let captured_product = Product::capture(&captured, &policy, &limits).unwrap();
         let current_product = Product::capture(&extracted, &policy, &limits).unwrap();
-        assert_eq!(captured_product.canonical, current_product.canonical);
+        assert_eq!(captured_product.bytes(), current_product.bytes());
         let parts = captured_product.replay(&captured, &policy).unwrap();
         let owned_facade = crate::surface::facade::Plan::encode_parts(&captured, &parts).unwrap();
         let current = extracted.classify(&policy, &limits).unwrap();
@@ -371,12 +405,12 @@ mod tests {
             .expect("the source classification completes");
         let expected = Box::<[u8]>::from(&**parts.encoded.as_ref().expect("a fresh encoding"));
         let product = Product {
-            canonical: expected.clone().into(),
+            canonical: std::sync::Mutex::new(Some(std::sync::Arc::new(expected.clone()))),
             captured: None,
         };
         let bytes = product.encode().expect("the generic product encodes");
         let decoded = Product::decode(&bytes).expect("the generic product decodes");
-        let replayed = ClassifiedParts::decode(&decoded.canonical, &graph, &policy)
+        let replayed = ClassifiedParts::decode(&decoded.encode().unwrap(), &graph, &policy)
             .expect("the generic product replays");
         let contract = replayed.into_contract(graph, None);
         let expected_fingerprint: [u8; 32] = sha2::Sha256::digest(expected).into();
@@ -410,7 +444,7 @@ mod tests {
             .parts
             .encoded
             .is_none());
-        assert_eq!(shared.canonical, product.canonical.len());
+        assert_eq!(shared.canonical, product.encode().unwrap().len());
         assert_eq!(shared.canonical, decoded.canonical);
         assert_eq!(shared.fingerprint, decoded.fingerprint);
         assert_eq!(shared.allocation, decoded.allocation);
@@ -427,7 +461,7 @@ mod tests {
         let graph = crate::test_fixture::interleaved_support_outcomes();
         let product = Product::capture(&graph, &policy, &limits).expect("classify the graph");
         let stored: serde_json::Value =
-            serde_json::from_slice(&product.canonical).expect("the stored bytes are JSON");
+            serde_json::from_slice(&product.encode().unwrap()).expect("the stored bytes are JSON");
         let provenances = stored["support"]
             .as_array()
             .expect("support is a sequence")
@@ -450,7 +484,7 @@ mod tests {
             "each provenance's edges are adjacent"
         );
         let captured = &product.captured.as_ref().expect("captured").parts;
-        let decoded = ClassifiedParts::decode(&product.canonical, &graph, &policy)
+        let decoded = ClassifiedParts::decode(&product.encode().unwrap(), &graph, &policy)
             .expect("the stored bytes replay");
         assert_eq!(decoded.support, captured.support);
         assert_eq!(decoded.definitions, captured.definitions);
