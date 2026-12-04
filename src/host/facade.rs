@@ -1481,9 +1481,10 @@ impl Builder {
                 resolved.push(item.resolve(&self.root, &declared)?);
             }
             resolved.sort_by_key(host::item::Definition::fingerprint);
+            let own = resolved.iter().any(|item| trait_member(item).is_none());
             for (index, item) in resolved.iter().enumerate() {
                 for existing in &resolved[..index] {
-                    if same_namespace(existing, item)
+                    if contend(own, existing, item)
                         && existing.signature().same_inputs(item.signature())?
                     {
                         return Err(host::Error::DuplicateFacadeOverloadInputs {
@@ -1869,7 +1870,7 @@ pub(crate) fn admit(
     #[cfg(feature = "rust-import")]
     {
         let conflicts = |existing: &host::item::Definition| -> Result<bool, host::Error> {
-            Ok(same_namespace(existing, &item)
+            Ok(rivals(existing, &item)
                 && (!compatible_overload(existing, &item)
                     || existing.signature().same_inputs(item.signature())?))
         };
@@ -1892,9 +1893,7 @@ pub(crate) fn admit(
             *declarations = kept;
         }
     }
-    if let Some(existing) = declarations
-        .iter()
-        .find(|existing| same_namespace(existing, &item))
+    if let Some(existing) = declarations.iter().find(|existing| rivals(existing, &item))
         && !compatible_overload(existing, &item)
     {
         return Err(host::Error::IncompatibleFacadeOverload {
@@ -1940,17 +1939,29 @@ pub(crate) fn admit_imported(
 
 #[cfg(feature = "rust-import")]
 pub(crate) fn sort_items(items: &mut [host::item::Definition]) -> Result<(), host::Error> {
+    // At one path, a type's own members before its trait impls' members,
+    // which a lookup of the path reaches only when it has none
+    // (`named`).
     items.sort_by(|left, right| {
         left.path_ref()
             .cmp(right.path_ref())
+            .then_with(|| trait_member(left).cmp(&trait_member(right)))
             .then_with(|| left.fingerprint().cmp(&right.fingerprint()))
     });
     for (index, item) in items.iter().enumerate() {
+        // Sorted so, a path whose first item is the type's own has its
+        // trait impls' members shadowed (`named`): they contend with
+        // nothing.
+        let first = items[..index]
+            .iter()
+            .rposition(|existing| existing.path_ref() != item.path_ref())
+            .map_or(0, |before| before + 1);
+        let own = trait_member(&items[first]).is_none();
         for existing in items[..index]
             .iter()
             .rev()
             .take_while(|existing| existing.path_ref() == item.path_ref())
-            .filter(|existing| same_namespace(existing, item))
+            .filter(|existing| contend(own, existing, item))
         {
             if !compatible_overload(existing, item) {
                 return Err(host::Error::IncompatibleFacadeOverload {
@@ -1969,6 +1980,56 @@ pub(crate) fn sort_items(items: &mut [host::item::Definition]) -> Result<(), hos
         }
     }
     Ok(())
+}
+
+/// Whether two items at one path are overloads of each other, which
+/// overload rules apply to: items of one namespace, both the type's own
+/// or both trait impls' members. A type's own method and a trait impl's
+/// member of the same name are never overloads, as iced's builder
+/// `Application::theme(self, f)` and `Program::theme(&self, ..)` of `impl
+/// Program for Application<P>`: Rust's path and method lookup take the
+/// type's own and shadow the trait's, which is reached through the trait
+/// (`named`). Two traits' members of one name stay rivals, which a call's
+/// context picks between (`host::family`).
+pub(crate) fn rivals(left: &host::item::Definition, right: &host::item::Definition) -> bool {
+    same_namespace(left, right) && trait_member(left).is_some() == trait_member(right).is_some()
+}
+
+/// Whether two items at one path contend as overloads, `own` telling
+/// whether the path holds a member of the type's own: they are
+/// [`rivals`], and not two trait impls' members the type's own shadows
+/// (`named`).
+pub(crate) fn contend(
+    own: bool,
+    left: &host::item::Definition,
+    right: &host::item::Definition,
+) -> bool {
+    rivals(left, right) && !(own && trait_member(left).is_some())
+}
+
+/// The trait whose impl the imported `item` is a member of, when it is a
+/// trait impl's.
+pub(crate) fn trait_member(item: &host::item::Definition) -> Option<&[u8; 32]> {
+    #[cfg(feature = "rust-import")]
+    return item.trait_of();
+    #[cfg(not(feature = "rust-import"))]
+    {
+        let _ = item;
+        None
+    }
+}
+
+/// What a lookup of one path finds among `items`, the items there sorted
+/// as [`sort_items`] sorts them: the type's own members, which shadow its
+/// trait impls' members of the same name as Rust's lookup does, or the
+/// trait impls' members when the type has none of that name. A trait's
+/// member is still each item of the path, which a binding of the trait's
+/// impl reads (`Registry::members`).
+pub(crate) fn named(items: &[host::item::Definition]) -> &[host::item::Definition] {
+    match items.iter().position(|item| trait_member(item).is_some()) {
+        Some(0) | None => items,
+        Some(own) => &items[..own],
+    }
 }
 
 /// Rust keeps macros apart from values, so a macro and a function may share a
@@ -2169,7 +2230,7 @@ impl Definition {
         if let Some(held) = &self.held {
             return held.items(&path);
         }
-        item_group(&self.items, &path)
+        item_group(&self.items, &path).map(named)
     }
 
     /// Export an opaque proof for a type declared by this finished facade.

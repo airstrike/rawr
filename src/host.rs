@@ -2323,7 +2323,7 @@ fn item_group<'a>(
 ) -> Option<&'a [item::Definition]> {
     let start = items.partition_point(|item| item.path_ref() < path);
     let end = items.partition_point(|item| item.path_ref() <= path);
-    (start != end).then_some(&items[start..end])
+    (start != end).then(|| facade::named(&items[start..end]))
 }
 
 #[cfg(test)]
@@ -2633,6 +2633,84 @@ mod tests {
                 .is_none());
             assert!(registry.entry(&format!("shapes::Size::{name}")).is_none());
         }
+    }
+
+    /// A type's own method shadows a trait impl's member of the same name,
+    /// as iced's builder `Application::theme(self, f)` does `Program::
+    /// theme(&self)` of `impl<P: Program> Program for Application<P>`:
+    /// the two are no overloads of each other, a lookup of the type's path
+    /// finds the type's own alone, and the trait's member stays among the
+    /// type's members, where a binding of the trait's impl reads it.
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn a_types_own_method_shadows_a_trait_members_of_its_name() {
+        let method = |mode, theme: bool| {
+            let mut signature = super::signature::Builder::new();
+            if theme {
+                signature.parameter(super::type_ref::Type::unit());
+            }
+            super::item::Definition::method("Application::theme", mode, signature.finish()).unwrap()
+        };
+        let program = [0x71; 32];
+        let typed = |root: &str| {
+            let mut builder = facade::Builder::new(root, facade::Abi::new(1).unwrap()).unwrap();
+            builder
+                .imported_type(
+                    "Application",
+                    type_def::import::Identity::new([0x72; 32]),
+                    &[],
+                    Box::default(),
+                    Box::default(),
+                    type_def::Shape::Opaque.into(),
+                    &mut super::TestImportAllocation::default(),
+                )
+                .unwrap();
+            builder
+        };
+        let mut builder = typed("app");
+        builder
+            .item(method(crate::receiver::Mode::Shared, false).implementing(Some(program)))
+            .unwrap();
+        // Another trait's member of the name, which the type's own shadows
+        // as well, so the two contend with nothing.
+        builder
+            .item(method(crate::receiver::Mode::Shared, false).implementing(Some([0x73; 32])))
+            .unwrap();
+        builder
+            .item(method(crate::receiver::Mode::Owned, true))
+            .unwrap();
+        let mut registry = Registry::new();
+        registry.install(builder.finish().unwrap()).unwrap();
+
+        let found = registry.overloads("app::Application::theme").unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].receiver(), Some(crate::receiver::Mode::Owned));
+        assert!(found[0].trait_of().is_none());
+        let members = registry
+            .members("app::Application")
+            .filter(|member| member.trait_of() == Some(&program))
+            .collect::<Vec<_>>();
+        assert_eq!(members.len(), 1);
+        assert_eq!(registry.members("app::Application").count(), 3);
+        assert_eq!(members[0].receiver(), Some(crate::receiver::Mode::Shared));
+
+        // With no method of its own of that name, the trait's member is
+        // what the type's path finds.
+        let mut builder = typed("lone");
+        builder
+            .item(
+                super::item::Definition::method(
+                    "Application::theme",
+                    crate::receiver::Mode::Shared,
+                    super::signature::Builder::new().finish(),
+                )
+                .unwrap()
+                .implementing(Some(program)),
+            )
+            .unwrap();
+        registry.install(builder.finish().unwrap()).unwrap();
+        let found = registry.overloads("lone::Application::theme").unwrap();
+        assert_eq!(found[0].trait_of(), Some(&program));
     }
 
     #[derive(Clone)]

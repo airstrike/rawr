@@ -49,10 +49,15 @@ impl Pending {
     ) -> Result<Admission, host::Error> {
         let mut conflict = None;
         let mut distinct_methods = true;
+        // A type's own member of the path shadows its trait impls' members
+        // there (`facade::named`), so theirs contend with nothing.
+        let own = methods
+            .iter()
+            .any(|method| host::facade::trait_member(method).is_none());
         for (index, method) in methods.iter().enumerate() {
             for prior in &methods[..index] {
                 distinct_methods &= distinct(prior, method);
-                if prior.kind().is_macro() != method.kind().is_macro() {
+                if !host::facade::contend(own, prior, method) {
                     continue;
                 }
                 if prior.signature().same_inputs(method.signature())? {

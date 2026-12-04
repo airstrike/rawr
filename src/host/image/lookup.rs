@@ -138,7 +138,7 @@ impl Held {
     /// The items a lookup of `path` finds, when the facade holds some there
     /// apart from a family.
     pub(crate) fn items(&self, path: &host::path::Path) -> Option<&[host::item::Definition]> {
-        let items = self.group_at(self.group_index(path)?).items();
+        let items = host::facade::named(self.group_at(self.group_index(path)?).items());
         (!items.is_empty()).then_some(items)
     }
 
