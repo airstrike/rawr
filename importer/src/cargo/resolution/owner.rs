@@ -1282,7 +1282,11 @@ impl Evaluation {
             let mut parts = self
                 .shared_parts(&carrying.basis(carrying.plan()), &mut tables)
                 .map_err(|_| node::Error::Importer(Box::new(crate::Error::Unanswered)))?;
-            parts.settled.extend(std::mem::take(&mut left.settled));
+            // Settling keeps the first entry of each key: the tables the
+            // probe extracted publish, where the hit only read them staged.
+            let mut settled = std::mem::take(&mut left.settled);
+            settled.append(&mut parts.settled);
+            parts.settled = settled;
             left.shared = Some(parts);
             return Err(node::Error::State(SHARED));
         }
