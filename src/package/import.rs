@@ -548,12 +548,17 @@ impl crate::Engine {
                 // with it (#662).
                 let unknowns = failure.take_unknowns();
                 // The crate macro calls the pass found with no expansion,
+                // and each `use` of a crate macro rustc hasn't resolved,
                 // which a round that checks again for another reason
                 // expands with it, rather than finding them by failing
                 // once its other misses are settled (D1156.4).
                 #[cfg(not(target_arch = "wasm32"))]
                 let expanding = |error: super::Error| {
-                    let calls = macro_calls(&unknowns);
+                    let calls = macro_calls(
+                        unknowns
+                            .iter()
+                            .chain(unresolved.iter().map(|(_, error)| error)),
+                    );
                     if calls.is_empty() {
                         error
                     } else {
@@ -1884,9 +1889,8 @@ fn said_host_imports<'e>(
 /// The call each of `unknowns`, a pass's misses, asks rustc to expand
 /// (#1125).
 #[cfg(not(target_arch = "wasm32"))]
-fn macro_calls(unknowns: &[crate::resolve::Error]) -> Vec<Box<[u8]>> {
+fn macro_calls<'e>(unknowns: impl Iterator<Item = &'e crate::resolve::Error>) -> Vec<Box<[u8]>> {
     unknowns
-        .iter()
         .filter_map(|unknown| match unknown {
             crate::resolve::Error::MacroExpansionRequired { call, .. } => Some(call.clone()),
             _ => None,
@@ -7276,11 +7280,21 @@ mod tests {
                 reference: crate::Span::NONE,
             },
         ];
+        // A `use` of a crate macro rustc hasn't resolved, which the check
+        // finds before lowering, is carried as a call too.
+        let used = call::Call::used("iced::widget::column");
+        let unresolved = crate::resolve::Error::MacroExpansionRequired {
+            path: "iced::widget::column".into(),
+            call: serde_json::to_vec(&used).unwrap().into(),
+            reference: crate::Span::NONE,
+        };
         let refused = crate::package::Error::import(super::Error::PreparedRefused { count: 1 });
         assert!(refused.rust_macro_calls().is_empty());
-        let carried = refused.with_rust_macro_calls(super::macro_calls(&unknowns));
+        let carried = refused.with_rust_macro_calls(super::macro_calls(
+            unknowns.iter().chain(std::iter::once(&unresolved)),
+        ));
         assert!(carried.crate_sources_grew());
-        assert_eq!(carried.rust_macro_calls(), [column]);
+        assert_eq!(carried.rust_macro_calls(), [column, used]);
     }
 
     /// A structural row's field its type's classification lacks, where
