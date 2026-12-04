@@ -1150,12 +1150,33 @@ impl<'a> Parser<'a> {
         Some(imported.native?.at(imported.source))
     }
 
+    /// `error`, a proven miss of what the running build holds natively.
+    /// A member of a crate type the build holds, as a method of `Text`'s
+    /// `Widget` impl it was built without, is a resident miss, which a save
+    /// refuses at the use and never prepares for (D1157.3); any other is
+    /// the miss a preparation answers.
     #[cfg(feature = "rust-import")]
     fn native_miss(&mut self, proven: bool, error: Error) -> Error {
+        if proven && self.resident_owner(&error) {
+            return self.resident_member_miss(error, "using the member");
+        }
         if proven && let Some(site) = self.native_site() {
             site.record(&error);
         }
         error
+    }
+
+    /// Whether `error` misses a member of a crate type the running build
+    /// holds natively.
+    #[cfg(feature = "rust-import")]
+    fn resident_owner(&self, error: &Error) -> bool {
+        let Error::UnknownMember { owner, .. } = error else {
+            return false;
+        };
+        self.models
+            .host
+            .type_(&crate::host::path::public(owner))
+            .is_some_and(|definition| definition.identity().imported().is_some())
     }
 
     /// `error`, a call of a member of a crate type the running build holds

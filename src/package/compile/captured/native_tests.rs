@@ -157,8 +157,13 @@ pub(crate) fn structure(engine: &mut Engine) -> identity::Selector {
     constructor
 }
 
+/// A member a crate type the running build holds natively lacks there, as
+/// `Text`'s `Widget::overlay` that a from-source `Container` calls on its
+/// content, is a resident miss whatever form names it: a save refuses it
+/// at the use and never prepares (D1157.3). A program's own type's is the
+/// program's error.
 #[test]
-fn terminal_member_absence_requires_a_resolved_imported_type() {
+fn terminal_member_absence_of_a_resident_type_is_a_resident_miss() {
     let mut engine = compiler();
     structure(&mut engine);
     for source in [
@@ -169,8 +174,8 @@ fn terminal_member_absence_requires_a_resolved_imported_type() {
     ] {
         let error = failure(&engine, source);
         assert!(
-            matches!(error, Error::NativeMiss(_)),
-            "imported member lost provenance: {source}: {error}"
+            matches!(error, Error::ResidentMiss { .. }),
+            "a resident type's member miss is refused, never prepared: {source}: {error}"
         );
     }
     let source = "struct Cell { value: i64 } pub fn sample(value: Cell) { value.new_method(); }";
