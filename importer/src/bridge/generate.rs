@@ -14610,6 +14610,7 @@ fn render_adapter_body(
     let around = ReachedAround::enter();
     let start = output.len();
     render_adapter_steps(plan, cohort, profile, facade, output)?;
+    crate::progress::adapter_rendered(operation_kind(plan), output.len() - start);
     let scopes = around.scopes();
     let openings = scopes
         .iter()
@@ -14622,6 +14623,21 @@ fn render_adapter_body(
             .map_err(request::unwritable)?;
     }
     Ok(())
+}
+
+/// What `plan`'s adapter does, by its operation, for the runner's verbose
+/// split of its sources (#2698).
+fn operation_kind(plan: &Plan) -> &'static str {
+    match plan.operation() {
+        Operation::Declaration { .. } => "declarations",
+        Operation::StructConstructor { .. } => "struct literals",
+        Operation::StructField { .. } => "fields",
+        Operation::EnumVariant { .. } => "variants",
+        Operation::Function { .. } => "function calls",
+        Operation::Method { .. } => "method calls",
+        Operation::Constant { .. } => "constants",
+        Operation::Builder { .. } => "builders",
+    }
 }
 
 /// The statements of `plan`'s adapter body (`render_adapter_body`).

@@ -706,6 +706,44 @@ pub(crate) fn rendered() {
     RENDERED.set(true);
 }
 
+/// How many adapter bodies the runner's generation rendered of each kind,
+/// with their bytes (#2698).
+static ADAPTERS: std::sync::Mutex<std::collections::BTreeMap<&'static str, (usize, usize)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Count one adapter body of `kind`, `bytes` long, toward the next
+/// [`runner_generated`].
+pub(crate) fn adapter_rendered(kind: &'static str, bytes: usize) {
+    if !verbose() {
+        return;
+    }
+    let mut adapters = ADAPTERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (count, total) = adapters.entry(kind).or_default();
+    *count += 1;
+    *total += bytes;
+}
+
+/// The adapter bodies counted since the last call, by kind, as one line's
+/// text: `fields 3,604 in 9.1 MB`.
+fn adapters_said() -> String {
+    let taken = std::mem::take(
+        &mut *ADAPTERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    let mut sorted = taken.into_iter().collect::<Vec<_>>();
+    sorted.sort_by_key(|(_, (_, bytes))| std::cmp::Reverse(*bytes));
+    sorted
+        .iter()
+        .map(|(kind, (count, bytes))| {
+            format!("{kind} {count} in {:.1} MB", *bytes as f64 / 1_048_576.0)
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// With `RAWR_VERBOSE`, say how long generating a runner's sources took,
 /// `took`, and how many of its `files` it rendered: all of them, or none
 /// when it kept an earlier rendering of the same inputs (#1816, #1821).
@@ -716,6 +754,12 @@ pub(crate) fn runner_generated(took: Duration, files: usize) {
             "rawr-import: the runner's sources were generated in {:.1} s: rendered {rendered} of {files} files",
             took.as_secs_f64()
         ));
+        let adapters = adapters_said();
+        if !adapters.is_empty() {
+            say(&format!(
+                "rawr-import: the runner's adapter bodies by kind: {adapters}"
+            ));
+        }
     }
 }
 
@@ -2987,5 +3031,20 @@ mod source_split_tests {
         );
         assert_eq!(names["lib.rs"], 5);
         assert!(!names.contains_key("Cargo.toml"));
+    }
+
+    /// The adapter bodies a generation rendered are said by kind, the
+    /// largest first, and counted afresh for the next generation (#2698).
+    #[test]
+    fn the_adapter_bodies_are_said_by_kind() {
+        let mut adapters = super::ADAPTERS.lock().unwrap();
+        adapters.insert("fields", (2, 3 * 1_048_576));
+        adapters.insert("method calls", (1, 1_048_576));
+        drop(adapters);
+        assert_eq!(
+            super::adapters_said(),
+            "fields 2 in 3.0 MB, method calls 1 in 1.0 MB"
+        );
+        assert_eq!(super::adapters_said(), "");
     }
 }
