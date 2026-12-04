@@ -478,6 +478,26 @@ impl Contract<Classified> {
             .find_map(|outcome| binding_outcome(outcome, identity))
     }
 
+    /// The outcome whose implementations hold `identity`, an associated
+    /// item's: `Text` of `Text::boxed`. `None` for an item of no type.
+    pub(crate) fn owner(
+        &self,
+        identity: &crate::surface::identity::Identity,
+    ) -> Option<crate::classify::Outcome<'_>> {
+        let bindings = self.bindings.get_or_init(|| self.index_bindings());
+        bindings
+            .get(&identity.binding())?
+            .iter()
+            .filter_map(|index| self.outcomes.get(*index as usize))
+            .map(|outcome| crate::classify::Outcome::new(outcome, &self.definitions))
+            .find(|outcome| {
+                outcome
+                    .implementations()
+                    .flat_map(crate::classify::ImplementationOutcome::associated)
+                    .any(|associated| binding_outcome(associated, identity).is_some())
+            })
+    }
+
     /// Each binding the outcomes and their associated outcomes have, with
     /// the outcomes, in order, it is found under: one walk of the contract
     /// in place of one per lookup.

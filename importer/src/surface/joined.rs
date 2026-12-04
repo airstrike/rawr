@@ -616,6 +616,8 @@ pub(crate) struct Held {
     /// Each trait impl a held entry is a member of, with the types that
     /// member's parameters take: the impl is held at those (D1159).
     members: BTreeMap<identity::Implementation, BTreeSet<Bindings>>,
+    /// The trait impl members the entries hold, which join nowhere again.
+    own: BTreeSet<identity::Definition>,
 }
 
 impl Held {
@@ -630,6 +632,7 @@ impl Held {
             by_head: BTreeMap::new(),
             crossing: Vec::new(),
             members: BTreeMap::new(),
+            own: BTreeSet::new(),
         };
         for entry in entries {
             let identity = &entry.identity;
@@ -672,6 +675,21 @@ impl Held {
                         .entry(implementation)
                         .or_default()
                         .insert(bindings);
+                    held.own.extend(identity.definition());
+                }
+                // A method's own type, which its plan names by none of
+                // its inputs: `Text<Theme>` of `Text::<Theme>::boxed`.
+                if let representability::Representability::Invocation(plan) = representability
+                    && let Some(owner) = contract.owner(identity)
+                    && let Some(definition) = owner.identity().definition()
+                    && let Some(parameters) = type_parameters(owner.representability())
+                    && parameters == plan.container_parameters()
+                    && let Some(arguments) = types.get(..parameters)
+                {
+                    held.insert(&convert::Type::Nominal {
+                        definition,
+                        arguments: arguments.into(),
+                    });
                 }
             } else if let (
                 representability::Representability::Struct(_)
@@ -850,6 +868,22 @@ pub(crate) fn proven(
     own_bounds_are_the_impl_s(header, predicates) && impls.bounds_hold(header, &bindings, 0)
 }
 
+/// How many type parameters the struct or enum of `representability`
+/// takes.
+fn type_parameters(representability: &representability::Representability) -> Option<usize> {
+    let parameters = match representability {
+        representability::Representability::Struct(plan) => plan.parameters(),
+        representability::Representability::Enum(plan) => plan.parameters(),
+        _ => return None,
+    };
+    Some(
+        parameters
+            .iter()
+            .filter(|parameter| parameter.kind() == signature::Kind::Type)
+            .count(),
+    )
+}
+
 /// Each trait impl member of a type `held` holds, with each instance of
 /// it [`joined`] gives: the entries the program's adapters hold beside
 /// its own uses (D1159).
@@ -884,7 +918,11 @@ pub(crate) fn members<'contract>(
                 // At each instance a held member of the same impl takes,
                 // whose types fix every parameter of the impl, as iced's
                 // `Widget::overlay` of a `Text` the start draws and lays out.
-                for bindings in siblings.into_iter().flatten() {
+                let own = member
+                    .identity()
+                    .definition()
+                    .is_some_and(|definition| held.own.contains(&definition));
+                for bindings in siblings.into_iter().flatten().filter(|_| !own) {
                     if let Some(types) = sibling(
                         &header,
                         form.signature(),
@@ -963,8 +1001,10 @@ fn trait_member<'contract>(
     impls: &Impls<'_>,
 ) -> Option<(Header, &'contract representability::callable::Item)> {
     member.trait_of()?;
-    let representability::Representability::FunctionItem(item) = member.representability() else {
-        return None;
+    let item = match member.representability() {
+        representability::Representability::FunctionItem(item) => item,
+        representability::Representability::Invocation(plan) => plan.item(),
+        _ => return None,
     };
     Some((impls.header(member.identity().implementation()?)?, item))
 }

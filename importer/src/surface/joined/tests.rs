@@ -64,6 +64,7 @@ fn held(types: &[convert::Type]) -> Held {
         by_head: BTreeMap::new(),
         crossing: Vec::new(),
         members: BTreeMap::new(),
+        own: BTreeSet::new(),
     };
     for ty in types {
         held.insert(ty);
