@@ -7,6 +7,7 @@
 
 use std::fmt::Write as _;
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::package::polyglot::{self, ModuleItem, Token};
 use crate::ImmutableString;
@@ -43,6 +44,20 @@ pub(crate) const REFUSED: &str = "refused#";
 
 /// The prefix of each function that binds a concrete item.
 pub(super) const BINDING: &str = "__rawr_bind_";
+
+/// How many binding functions this process wrote, each a body rawr's
+/// check lowers, and how many of them bind a structural row (D1157.2).
+static WRITTEN: AtomicUsize = AtomicUsize::new(0);
+static STRUCTURAL: AtomicUsize = AtomicUsize::new(0);
+
+/// How many binding functions this process wrote, and how many of them
+/// bind a structural row (D1157.2).
+pub(crate) fn written() -> (usize, usize) {
+    (
+        WRITTEN.load(Ordering::Relaxed),
+        STRUCTURAL.load(Ordering::Relaxed),
+    )
+}
 
 /// The comment that opens each binding function after its attribute, then
 /// the item it binds ([`bound_item`]).
@@ -1289,7 +1304,14 @@ impl Bound<'_> {
 
     fn next_name(&mut self) -> String {
         self.count += 1;
+        WRITTEN.fetch_add(1, Ordering::Relaxed);
         format!("{BINDING}{}", self.count)
+    }
+
+    /// The next binding's name, for a structural row (D1157.2).
+    fn structural_name(&mut self) -> String {
+        STRUCTURAL.fetch_add(1, Ordering::Relaxed);
+        self.next_name()
     }
 
     /// A call of the function `item`, a method of `owner` when given.
@@ -1687,7 +1709,7 @@ impl Bound<'_> {
                             .map(|(at, field)| format!("{}: __a{at}", field.name))
                             .collect::<Vec<_>>();
                         self.key = format!("{name}.");
-                        let binding = self.next_name();
+                        let binding = self.structural_name();
                         let opening = self.opening();
                         let _ = writeln!(
                             self.written,
@@ -1707,7 +1729,7 @@ impl Bound<'_> {
                         continue;
                     }
                     self.key = format!("{name}.{}", field.name);
-                    let binding = self.next_name();
+                    let binding = self.structural_name();
                     let opening = self.opening();
                     let _ = writeln!(
                         self.written,
@@ -1751,7 +1773,7 @@ impl Bound<'_> {
                         ),
                     };
                     self.key = format!("{name}.{}", variant.name);
-                    let binding = self.next_name();
+                    let binding = self.structural_name();
                     let opening = self.opening();
                     let _ = writeln!(
                         self.written,

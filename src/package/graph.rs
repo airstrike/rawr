@@ -2330,6 +2330,7 @@ impl<'a> Builder<'a> {
                 finding.elapsed().as_secs_f64()
             );
         }
+        let bindings_before = super::crate_source::bound::written();
         if opened.is_empty() {
             return Ok(());
         }
@@ -2489,6 +2490,16 @@ impl<'a> Builder<'a> {
                 made.generic.clone(),
                 None,
             )?;
+        }
+        if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+            let (written, structural) = super::crate_source::bound::written();
+            eprintln!(
+                "rawr: {} opened modules wrote {} binding functions, {} of them structural rows \
+                 (D1157.2)",
+                places.len(),
+                written - bindings_before.0,
+                structural - bindings_before.1,
+            );
         }
         // One line per crate and rule, in verbose mode, once a process: a
         // crate's types are imported by many of its modules, each of which
