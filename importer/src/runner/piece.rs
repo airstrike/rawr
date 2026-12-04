@@ -41,7 +41,7 @@ use super::build::floor::{DIGEST_FILE, UNITS_FILE};
 use super::manifest::File;
 use crate::bridge::generate::item;
 use crate::bridge::generate::member::DIRECTORY;
-use crate::bridge::generate::TABLES_PATH;
+use crate::bridge::generate::{DIGESTS_EXTENSION, TABLES_PATH, TABLE_DIGESTS_PATH};
 
 /// The runner binary's module, whose items under `#[cfg(test)]` no runner
 /// builds.
@@ -298,7 +298,7 @@ impl Changed {
                 continue;
             }
             match *path {
-                TABLES_PATH | BINDINGS_PATH => {}
+                TABLES_PATH | TABLE_DIGESTS_PATH | BINDINGS_PATH => {}
                 // Its tests, as the producers of each adapter's value, are
                 // never built into a runner.
                 RUNNER_PATH if built(old) == built(new) => {}
@@ -330,9 +330,11 @@ impl Changed {
                         adapter_module(path).ok_or_else(|| Error::Changes(path.into()))?;
                     let modules = members.entry(root.to_owned()).or_default();
                     // A module that's gone leaves the tables, and one that
-                    // changed or is new is the piece's.
+                    // changed or is new is the piece's, as is one whose
+                    // table's digests changed.
                     if new.is_some()
-                        && let Some(module) = file.strip_suffix(".rs")
+                        && let Some(module) =
+                            file.strip_suffix(".rs").or_else(|| module_of_digests(file))
                         && file != DECLARATIONS
                         && file != APPLICATIONS
                     {
@@ -445,6 +447,10 @@ impl Changed {
                     format!("{module}/{name}.rs"),
                     file(&format!("{directory}/{name}.rs"))?.to_vec(),
                 ));
+                sources.push((
+                    format!("{module}/{name}.{DIGESTS_EXTENSION}"),
+                    file(&format!("{directory}/{name}.{DIGESTS_EXTENSION}"))?.to_vec(),
+                ));
                 tables = tables.replace(
                     &format!("::{key}::__rawr_adapters::{name}::ADAPTERS,"),
                     &format!("crate::{module}::{name}::ADAPTERS,"),
@@ -473,6 +479,10 @@ impl Changed {
         ));
         sources.push(("lib.rs".to_owned(), root.into_bytes()));
         sources.push(("rawr_tables.rs".to_owned(), tables.into_bytes()));
+        sources.push((
+            "rawr_tables.digests".to_owned(),
+            file(TABLE_DIGESTS_PATH)?.to_vec(),
+        ));
         sources.push(("carrier".to_owned(), carrier.to_vec()));
         sources.push((
             "imported_bindings.bin".to_owned(),
@@ -861,7 +871,13 @@ fn adapter_module(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix(DIRECTORY)?.strip_prefix('/')?;
     let rest = rest.strip_prefix(ADAPTERS)?;
     let (root, file) = rest.split_once("/src/")?;
-    (!file.contains('/') && file != "lib.rs" && file.ends_with(".rs")).then_some((root, file))
+    let module = file.ends_with(".rs") || module_of_digests(file).is_some();
+    (!file.contains('/') && file != "lib.rs" && module).then_some((root, file))
+}
+
+/// The module whose table reads the blob of digests `file`.
+fn module_of_digests(file: &str) -> Option<&str> {
+    file.strip_suffix(DIGESTS_EXTENSION)?.strip_suffix('.')
 }
 
 #[cfg(test)]

@@ -47,7 +47,9 @@ fn exact_operation_forms_emit_rooted_normalized_thunks() {
 
 /// Whether `path` is an adapter module, in its root's crate (#1670).
 fn is_adapter_module(path: &str) -> bool {
-    path.starts_with("rawr-crates/adapters-") && path.contains("/src/rawr_adapters_")
+    path.starts_with("rawr-crates/adapters-")
+        && path.contains("/src/rawr_adapters_")
+        && path.ends_with(".rs")
 }
 
 /// The adapters are one crate per imported root, one module per identity
@@ -79,7 +81,7 @@ fn one_adapter_change_rewrites_only_its_module_file() {
     assert!(modules > 1, "adapters split into modules");
 
     // The first outcome whose removal leaves its module in place.
-    let (after, module) = (0..32)
+    let (after, module, blobs) = (0..32)
         .find_map(|skip| {
             let after = sources(p3::Surface::Without(skip));
             let changed = before
@@ -88,15 +90,21 @@ fn one_adapter_change_rewrites_only_its_module_file() {
                 .filter(|(left, right)| left != right)
                 .map(|(left, _)| left.0.clone())
                 .collect::<Vec<_>>();
-            // A demand change also restamps `src/rawr_surface.rs`;
+            // A demand change also restamps `src/rawr_surface.rs`, and the
+            // module's table may name fewer digests in the blob beside it;
             // every other source stays byte-identical.
+            let blob = |module: &str| module.replace(".rs", ".digests");
+            let (blobs, changed) = changed
+                .into_iter()
+                .partition::<Vec<_>, _>(|path| path.ends_with(".digests"));
             match changed.as_slice() {
                 [module, stamps]
                     if after.len() == before.len()
                         && is_adapter_module(module)
+                        && blobs.iter().all(|path| *path == blob(module))
                         && stamps == "src/rawr_surface.rs" =>
                 {
-                    Some((after, module.clone()))
+                    Some((after, module.clone(), blobs))
                 }
                 _ => None,
             }
@@ -125,14 +133,16 @@ fn one_adapter_change_rewrites_only_its_module_file() {
         .collect::<Vec<_>>();
     std::thread::sleep(std::time::Duration::from_millis(20));
     let surface = "src/rawr_surface.rs";
-    assert_eq!(
-        sync(&after),
-        [PathBuf::from(&module), PathBuf::from(surface)]
-    );
+    let mut synced = vec![PathBuf::from(&module), PathBuf::from(surface)];
+    synced.extend(blobs.iter().map(PathBuf::from));
+    let mut written = sync(&after);
+    written.sort();
+    synced.sort();
+    assert_eq!(written, synced);
     for ((path, _), stamp) in before.iter().zip(stamps) {
         assert_eq!(
             modified(path) != stamp,
-            *path == module || path == surface,
+            *path == module || path == surface || blobs.contains(path),
             "{path}"
         );
     }

@@ -25,6 +25,9 @@ fn running() -> Vec<File> {
         file("rawr-crates/adapters-semver/src/rawr_adapters_semver_3.rs", "old 3"),
         file("rawr-crates/adapters-semver/src/rawr_adapters_semver_4.rs", "same 4"),
         file("rawr-crates/adapters-semver/src/rawr_applications.rs", ""),
+        file("src/rawr_tables.digests", "tables"),
+        file("rawr-crates/adapters-semver/src/rawr_adapters_semver_3.digests", "old 3"),
+        file("rawr-crates/adapters-semver/src/rawr_adapters_semver_4.digests", "same 4"),
     ]
 }
 
@@ -67,6 +70,12 @@ fn a_build_that_changes_adapter_modules_and_tables_grows_a_piece_of_them() {
         "fn new() -> semver::Version { todo!() }"
     );
     assert_eq!(source("imported_bindings.bin"), "new");
+    // Each table reads its digests beside it (#2698).
+    assert_eq!(source("rawr_tables.digests"), "tables");
+    assert_eq!(
+        source("__rawr_piece_semver/rawr_adapters_semver_3.digests"),
+        "old 3"
+    );
 
     // The floor links two `read-fonts`, which the changed module never
     // names, so the piece names neither.
@@ -116,11 +125,37 @@ fn a_build_that_changes_the_runner_or_its_stamps_grows_no_piece() {
     assert!(Changed::between(&running(), &next).is_err());
 }
 
+/// A module whose table names other digests at the same indices changes
+/// only its blob, and the piece holds the module with it (#2698).
+#[test]
+fn a_build_that_changes_a_modules_digests_grows_a_piece_of_that_module() {
+    let mut next = running();
+    next[10] = file(
+        "rawr-crates/adapters-semver/src/rawr_adapters_semver_4.digests",
+        "new 4",
+    );
+    let changed = Changed::between(&running(), &next).expect("a piece holds it");
+    let sources = changed
+        .sources(&next, b"carrier")
+        .expect("its sources render");
+    let paths = sources
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .collect::<Vec<_>>();
+    assert!(paths.contains(&"__rawr_piece_semver/rawr_adapters_semver_4.rs"));
+    assert!(paths.contains(&"__rawr_piece_semver/rawr_adapters_semver_4.digests"));
+    assert!(!paths.contains(&"__rawr_piece_semver/rawr_adapters_semver_3.rs"));
+}
+
 #[test]
 fn an_adapter_module_is_named_by_its_crates_root_and_file() {
     assert_eq!(
         adapter_module("rawr-crates/adapters-iced/src/rawr_adapters_iced_3.rs"),
         Some(("iced", "rawr_adapters_iced_3.rs"))
+    );
+    assert_eq!(
+        adapter_module("rawr-crates/adapters-iced/src/rawr_adapters_iced_3.digests"),
+        Some(("iced", "rawr_adapters_iced_3.digests"))
     );
     assert_eq!(adapter_module("rawr-crates/adapters-iced/src/lib.rs"), None);
     assert_eq!(adapter_module("rawr-crates/base/src/rawr_runner.rs"), None);
