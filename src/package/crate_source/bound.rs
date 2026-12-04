@@ -2386,21 +2386,30 @@ impl Bound<'_> {
     }
 
     /// The type the concrete impl `item` is for, and its trait: `None` for
-    /// an impl with lifetime parameters, or of a generic type's instance,
-    /// which is left to the program's uses.
+    /// an impl with parameters, a trait's impl for a generic type's
+    /// instance, which is left to the program's uses, and an impl for a
+    /// type at lifetimes (`lifetime_owner`). An inherent impl of a generic
+    /// type at concrete arguments is a concrete impl, as iced_core's `impl
+    /// Rectangle<f32>`, whose members its prepared set names as any seed
+    /// type's (D1123.1, D1158.2): they bind through a turbofish,
+    /// `Rectangle::<f32>::intersection`.
     fn impl_owner(&self, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> Option<Owner> {
         let header = &tokens[item.header.clone()];
-        let owner_tokens = header
+        let for_at = header
             .iter()
-            .position(|(token, _)| matches!(token, Token::Ident("for", _)))
-            .map_or(header, |at| &header[at + 1..]);
-        let arguments = header
+            .position(|(token, _)| matches!(token, Token::Ident("for", _)));
+        let owner_tokens = for_at.map_or(header, |at| &header[at + 1..]);
+        let parameters = header
             .first()
-            .is_some_and(|(token, _)| *token == Token::Punct(b'<'))
-            || owner_tokens
-                .iter()
-                .any(|(token, _)| *token == Token::Punct(b'<'));
-        if arguments || item.header.end >= item.end {
+            .is_some_and(|(token, _)| *token == Token::Punct(b'<'));
+        let instance = owner_tokens
+            .iter()
+            .any(|(token, _)| *token == Token::Punct(b'<'));
+        let lifetimes = owner_tokens
+            .iter()
+            .any(|(_, at)| self.text.as_bytes().get(*at) == Some(&b'\''));
+        if parameters || instance && (for_at.is_some() || lifetimes) || item.header.end >= item.end
+        {
             return None;
         }
         let start = header.first().map_or(0, |(_, at)| *at);
@@ -2824,6 +2833,32 @@ mod tests {
         for unbound in ["HIDDEN", "NONE", "-> ()"] {
             assert!(!written.contains(unbound), "{unbound}: {written}");
         }
+    }
+
+    /// An inherent impl of a generic type at concrete arguments binds its
+    /// members by a turbofish, as iced_core's `impl Rectangle<f32>` binds
+    /// `intersection` and `INFINITE`; a trait's impl for the instance and
+    /// an impl with parameters bind none (#2698).
+    #[test]
+    fn an_inherent_impl_at_concrete_arguments_binds_its_members() {
+        let text = "pub struct Rectangle<T = f32> { pub x: T }\n\
+                    impl Rectangle<f32> {\n\
+                        pub const INFINITE: Self = Rectangle { x: 0.0 };\n\
+                        pub fn intersection(&self, other: &Rectangle<f32>) -> Option<Rectangle<f32>> { None }\n\
+                    }\n\
+                    impl From<Rectangle<u32>> for Rectangle<f32> {\n\
+                        fn from(rectangle: Rectangle<u32>) -> Self { Rectangle { x: 0.0 } }\n\
+                    }\n";
+        let written = super::functions(text, &[], &|_| true, &super::Instances::new());
+        assert!(
+            written.contains("Rectangle::<f32>::intersection(__a0, __a1)"),
+            "{written}"
+        );
+        assert!(
+            written.contains("-> Rectangle<f32> {\n    Rectangle::<f32>::INFINITE\n}"),
+            "{written}"
+        );
+        assert!(!written.contains("::from("), "{written}");
     }
 
     /// A concrete struct or enum the module binds binds one structural
