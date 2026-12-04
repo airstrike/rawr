@@ -1268,6 +1268,10 @@ fn prepare_round(
                     Err(rawr_import::checked::Evaluation::Transform(Error::Rawr(error)))
                         if error.prepared_missed().is_some() =>
                     {
+                        // The crate macro calls the same pass found are
+                        // expanded with it, never in a round of their own
+                        // (D1156.4).
+                        expand_calls(&graph, &error, basis.clone(), cargo, &limits)?;
                         let refused = error.prepared_missed().is_some_and(|count| count > 0);
                         if let Some(missed) =
                             crate::new_demand(&error, &request_demand, Level::Headers, &graph)
@@ -1310,6 +1314,7 @@ fn prepare_round(
                     Err(rawr_import::checked::Evaluation::Transform(Error::Rawr(error)))
                         if error.crate_sources_grew() =>
                     {
+                        expand_calls(&graph, &error, basis.clone(), cargo, &limits)?;
                         again(&error);
                         return Ok(Round::Again(Resolve::Last));
                     }

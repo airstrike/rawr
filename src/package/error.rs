@@ -367,10 +367,9 @@ impl Error {
     #[doc(hidden)]
     #[must_use]
     pub fn rust_macro_calls(&self) -> Vec<rawr_import::expand::call::Call> {
-        let Some(own) = self.rust_macro_call() else {
-            return Vec::new();
-        };
-        let mut calls = vec![own];
+        // A failure for another reason carries the calls its pass found
+        // too, which its next round expands with it (D1156.4).
+        let mut calls = self.rust_macro_call().into_iter().collect::<Vec<_>>();
         for call in &self.rust_macro_calls {
             if let Ok(call) = serde_json::from_slice(call)
                 && !calls.contains(&call)

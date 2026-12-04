@@ -547,6 +547,19 @@ impl crate::Engine {
                 // What the pass missed besides this failure, asked for
                 // with it (#662).
                 let unknowns = failure.take_unknowns();
+                // The crate macro calls the pass found with no expansion,
+                // which a round that checks again for another reason
+                // expands with it, rather than finding them by failing
+                // once its other misses are settled (D1156.4).
+                #[cfg(not(target_arch = "wasm32"))]
+                let expanding = |error: super::Error| {
+                    let calls = macro_calls(&unknowns);
+                    if calls.is_empty() {
+                        error
+                    } else {
+                        error.with_rust_macro_calls(calls)
+                    }
+                };
                 // Each later body's failure, whose bindings are refused
                 // with this one's (D1120.4).
                 #[cfg(not(target_arch = "wasm32"))]
@@ -661,7 +674,7 @@ impl crate::Engine {
                             others.iter().map(|(source, error)| (source.index(), error)),
                         )
                     {
-                        return Err(proving(refused));
+                        return Err(expanding(proving(refused)));
                     }
                     if let Some(source) = source {
                         let refused = refused_instances(
@@ -674,7 +687,7 @@ impl crate::Engine {
                         if let Some(grew) =
                             next_round(&project, &crate_source_records, &sources, &refused)
                         {
-                            return Err(proving(grew));
+                            return Err(expanding(proving(grew)));
                         }
                         if !at_resident_type(resolution)
                             && let Some(grew) = unincluded_miss(&crate_unincluded, resolution)
@@ -695,7 +708,7 @@ impl crate::Engine {
                                     grown(&project, &crate_source_records, &cause, &failed)
                                 })
                         {
-                            return Err(proving(grew));
+                            return Err(expanding(proving(grew)));
                         }
                     }
                 }
@@ -1836,6 +1849,19 @@ fn said_host_imports<'e>(
             }
         }
     }
+}
+
+/// The call each of `unknowns`, a pass's misses, asks rustc to expand
+/// (#1125).
+#[cfg(not(target_arch = "wasm32"))]
+fn macro_calls(unknowns: &[crate::resolve::Error]) -> Vec<Box<[u8]>> {
+    unknowns
+        .iter()
+        .filter_map(|unknown| match unknown {
+            crate::resolve::Error::MacroExpansionRequired { call, .. } => Some(call.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The line of the source at its index of `sources` where `error` is,
@@ -7192,6 +7218,39 @@ mod tests {
             .map(|(path, ..)| path)
             .collect::<Vec<_>>();
         assert_eq!(paths, ["parts::tally::LocalPinned", "parts::tally::Pinned"]);
+    }
+
+    /// A round that checks again for another reason, as refusing prepared
+    /// items, carries the crate macro calls its pass found with no
+    /// expansion, so the round expands them with it rather than finding
+    /// them by failing once its other misses are settled (D1156.4).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_refusing_round_carries_its_passs_macro_calls() {
+        use rawr_import::expand::call;
+        let column = call::Call {
+            path: "iced::widget::column".to_owned(),
+            delimiter: call::Delimiter::Bracket,
+            input: "text(\"hello\")".to_owned(),
+            place: call::Place::Expression,
+        };
+        let unknowns = [
+            crate::resolve::Error::MacroExpansionRequired {
+                path: "iced::widget::column".into(),
+                call: serde_json::to_vec(&column).unwrap().into(),
+                reference: crate::Span::NONE,
+            },
+            crate::resolve::Error::UnknownMember {
+                owner: "demo::Pair".into(),
+                member: "left".into(),
+                reference: crate::Span::NONE,
+            },
+        ];
+        let refused = crate::package::Error::import(super::Error::PreparedRefused { count: 1 });
+        assert!(refused.rust_macro_calls().is_empty());
+        let carried = refused.with_rust_macro_calls(super::macro_calls(&unknowns));
+        assert!(carried.crate_sources_grew());
+        assert_eq!(carried.rust_macro_calls(), [column]);
     }
 
     /// A structural row's field its type's classification lacks, where
