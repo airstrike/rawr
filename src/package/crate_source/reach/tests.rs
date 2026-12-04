@@ -1074,3 +1074,79 @@ fn a_recorded_call_fixes_an_inherent_member_at_its_instance() {
         )]
     );
 }
+
+/// A type alias is transparent, as rustc expands it, so what a check
+/// includes with a from-source member follows the generic alias its
+/// signature names through a module of the crate, with that module, as
+/// iced_widget's `Tooltip::style` names `container::StyleFn` after `use
+/// crate::container;`, where `container` is a module and a function
+/// (D1152.5).
+#[test]
+fn an_inclusion_follows_the_alias_its_member_names() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/tmp")
+        .join(format!("rawr-reach-{}-aliased", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("styled/src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"aliased\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nstyled = { path = \"styled\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("styled/Cargo.toml"),
+        "[package]\nname = \"styled\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("styled/src/lib.rs"),
+        "pub mod container {\n    \
+             pub type StyleFn<'a, T> = Box<dyn Fn(&T) -> u16 + 'a>;\n    \
+             pub fn container<T>(value: T) -> T { value }\n}\n\
+         mod helpers {\n    pub use crate::container::container;\n}\n\
+         pub use helpers::*;\n\
+         pub mod tip {\n    \
+             use crate::container;\n    \
+             pub struct Tip<'a, T> { pub class: Option<container::StyleFn<'a, T>> }\n    \
+             impl<'a, T> Tip<'a, T> {\n        \
+                 pub fn style(mut self, style: impl Fn(&T) -> u16 + 'a) -> Self {\n            \
+                     self.class = Some(Box::new(style) as container::StyleFn<'a, T>);\n            \
+                     self\n        }\n    }\n}\n",
+    )
+    .unwrap();
+    let main = "fn main() {\n    let tip = styled::tip::Tip::<i32> { class: None };\n    \
+                let _ = tip.style(|_| 3);\n}\n";
+    std::fs::write(root.join("src/main.rs"), main).unwrap();
+    let graph = located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+    let file = root.join("src/main.rs");
+    let crates = Crates::new(graph, &[(Vec::new(), file, main)], None).unwrap();
+    let within = (0..crates.graph().package_ids().count())
+        .filter(|index| !crates.is_program(*index))
+        .collect::<std::collections::BTreeSet<_>>();
+    let reach = Reach::prepared(&crates, &within, None, None);
+    let _ = std::fs::remove_dir_all(&root);
+    let (_, style) = reach
+        .included
+        .iter()
+        .find(|(canonical, _)| canonical.name == "impl#0::style")
+        .unwrap_or_else(|| panic!("no inclusion of style: {:?}", reach.included));
+    let follows = style
+        .follows
+        .iter()
+        .map(|canonical| (canonical.module.join("::"), canonical.name.clone()))
+        .collect::<Vec<_>>();
+    assert!(
+        follows.contains(&("container".to_owned(), "StyleFn".to_owned())),
+        "{follows:?}"
+    );
+    let (_, alias) = reach
+        .included
+        .iter()
+        .find(|(canonical, _)| canonical.name == "StyleFn")
+        .unwrap_or_else(|| panic!("no inclusion of StyleFn: {:?}", reach.included));
+    assert!(!alias.names.is_empty(), "{alias:?}");
+    assert!(alias.alias, "{alias:?}");
+    assert!(!style.alias, "{style:?}");
+}

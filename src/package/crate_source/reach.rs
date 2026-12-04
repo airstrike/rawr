@@ -67,6 +67,9 @@ pub(crate) struct Included {
     /// can't name has no forwarder (D1137.1): a from-source body's use of
     /// it fails wherever it is, so the body includes it.
     pub(crate) private: bool,
+    /// Whether it is a type alias, which rustc expands where it is named,
+    /// so it has no native form of its own to hold (D1152.5).
+    pub(crate) alias: bool,
 }
 
 /// One crate item a program reaches.
@@ -1397,6 +1400,11 @@ impl Walk<'_> {
             let entry = included.entry(self.node_canonical(node)).or_default();
             entry.names.extend(self.included_names(node));
             entry.private |= !self.nameable(node);
+            entry.alias |= matches!(node, Node::Item(item)
+                if self.crates.package(item.module.package).modules[item.module.module].items
+                    [item.item]
+                    .kind
+                    == Kind::Type);
             entry.follows.extend(
                 closures
                     .typed(node)

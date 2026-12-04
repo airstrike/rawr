@@ -1638,8 +1638,13 @@ fn closed_callees(
             // read where the build binds it, by its identity
             // (`Inclusion::bound`): a resident type, or a member of one of
             // its impls, stays native, and so does a callee the build
-            // holds.
-            if let Some(bound) = &callee_inclusion.bound {
+            // holds. A type alias is no type the build holds: rustc expands
+            // it where it is named, so its module opens with the body that
+            // names it, as `container::StyleFn` in iced_widget's
+            // `Tooltip::style` (D1152.5).
+            if let Some(bound) = &callee_inclusion.bound
+                && !callee_inclusion.alias
+            {
                 let owner = match member {
                     Some(_) => bound
                         .rsplit_once("::")
@@ -7608,6 +7613,50 @@ mod tests {
                 "c|tree|impl#0::diff_children",
                 "c|tree|diff_children",
                 "c|tree|diff_children_custom"
+            ]
+        );
+    }
+
+    /// A type alias a from-source body names joins the round with it,
+    /// though its bound path reads as a resident type, as iced_widget's
+    /// `container::StyleFn` is a `Box<dyn Fn>` the build holds: rustc
+    /// expands an alias where it is named, so the build holds no alias of
+    /// its own (D1152.5).
+    #[test]
+    fn a_round_closes_over_the_alias_its_body_names() {
+        let module = |path: &str| -> Box<[crate::ImmutableString]> {
+            path.split("::").map(crate::ImmutableString::from).collect()
+        };
+        let mut included = std::collections::BTreeMap::new();
+        included.insert(
+            "w|tooltip|impl#0::style".to_owned(),
+            crate::package::crate_source::Inclusion {
+                names: [(module("w::tooltip"), "style".to_owned())].into(),
+                follows: ["w|container|StyleFn".to_owned()].into(),
+                bound: Some("w::Tooltip::style".to_owned()),
+                ..Default::default()
+            },
+        );
+        included.insert(
+            "w|container|StyleFn".to_owned(),
+            crate::package::crate_source::Inclusion {
+                names: [(module("w::container"), "StyleFn".to_owned())].into(),
+                bound: Some("w::container::StyleFn".to_owned()),
+                alias: true,
+                ..Default::default()
+            },
+        );
+        let closed = super::closed_callees(
+            &included,
+            vec![(module("w::tooltip"), "w|tooltip|impl#0::style".to_owned())],
+            |_| false,
+            |bound| bound == "w::container::StyleFn",
+        );
+        assert_eq!(
+            closed,
+            [
+                (module("w::tooltip"), "w|tooltip|impl#0::style".to_owned()),
+                (module("w::container"), "w|container|StyleFn".to_owned()),
             ]
         );
     }
