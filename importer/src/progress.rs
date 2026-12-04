@@ -706,6 +706,19 @@ pub(crate) fn rendered() {
     RENDERED.set(true);
 }
 
+/// With `RAWR_VERBOSE`, say how the runner's tables split: the adapter
+/// table's lines and the structural rows (`bridge::generate::TABLES_PATH`).
+pub(crate) fn tables_split(adapters: usize, structural: usize) {
+    if verbose() {
+        say(&format!(
+            "rawr-import: the runner's tables hold {:.1} MB of adapter lines and {:.1} MB of \
+             structural rows",
+            adapters as f64 / 1_048_576.0,
+            structural as f64 / 1_048_576.0,
+        ));
+    }
+}
+
 /// How many adapter bodies the runner's generation rendered of each kind,
 /// with their bytes (#2698).
 static ADAPTERS: std::sync::Mutex<std::collections::BTreeMap<&'static str, (usize, usize)>> =

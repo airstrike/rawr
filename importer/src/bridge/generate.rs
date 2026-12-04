@@ -9690,6 +9690,7 @@ fn render_source(
         )?;
         write_program(program_files, &proxies, sources)?;
     }
+    crate::progress::tables_split(table.len(), structural.len());
     let mut tables = b"static ADAPTER_MODULES: &[&[Adapter]] = &[\n".to_vec();
     tables.extend_from_slice(&table);
     tables.extend_from_slice(b"];\n\n");
