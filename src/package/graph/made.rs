@@ -41,8 +41,9 @@ pub(super) struct ModuleText<'a> {
     pub(super) kept: bool,
     /// The names an instance includes from source.
     pub(super) included: &'a BTreeSet<String>,
-    /// The names it re-exports of from-source items no seed includes,
-    /// which its text leaves out (`generic::without_unheld_reexports`).
+    /// The names its `use`s bind of functions the build binds only once a
+    /// seed includes them, none of which does: its text leaves them out
+    /// (`generic::without_unheld_reexports`).
     pub(super) unheld: &'a BTreeSet<String>,
     /// The prepared items it binds.
     pub(super) bound: &'a BTreeSet<String>,
@@ -121,10 +122,11 @@ impl ModuleText<'_> {
                     .refusing
                     .is_some_and(|module| self.prepared.refused(module, import))
         });
-        // A kept module's re-export of a from-source item no seed includes
-        // names nothing its check can bind (#2698).
+        // A `use` of a function the build binds only once a seed includes
+        // it names nothing its check can bind while none does (#2698).
+        let selected = generic::without_unheld_reexports(&selected, self.unheld);
         let selected = if self.kept {
-            generic::without_unheld_reexports(&selected, self.unheld)
+            selected
         } else {
             generic::without_reexports(&selected)
         };

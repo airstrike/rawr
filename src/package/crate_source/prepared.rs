@@ -133,8 +133,10 @@ fn tail_join(item: &super::reach::Reached, seeds: &BTreeSet<super::index::scope:
 /// with its module (D1158.2).
 /// Format 54 holds where the build binds each from-source item
 /// (`Inclusion::bound`), and format 55 each route whose item runs from
-/// source, with that item's module and name (`Prepared::sourced`).
-const FORMAT: u32 = 55;
+/// source, with that item's module and name (`Prepared::sourced`), and
+/// format 56 each opened module's `use` of a function the build binds only
+/// once a seed includes it.
+const FORMAT: u32 = 56;
 
 /// Where each linked crate's cell of calls is kept, under rawr's home
 /// (D1132.2).
@@ -681,6 +683,21 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
             }
         }
     }
+    // Each function an opened module's `use` names that the build binds
+    // only once a seed includes it (`unbound_uses`, #2698).
+    let opened = reach
+        .included
+        .values()
+        .flat_map(|included| included.names.iter())
+        .map(|(package, module, _)| (*package, module.clone()))
+        .chain(prepared.modules.keys().filter_map(|key| {
+            let (package, _) = roots.iter().find(|(_, root)| **root == key[0])?;
+            let module = key[1..].iter().map(ToString::to_string).collect();
+            Some((*package, module))
+        }))
+        .collect::<BTreeSet<_>>();
+    let unbound = unbound_uses(&crates, &roots, &prepared.modules, opened);
+    prepared.sourced.extend(unbound);
     for (module, spellings) in spelled_modules {
         let Some(crate_root) = roots.get(&module.package) else {
             continue;
@@ -990,6 +1007,78 @@ fn spelled(
         path.push('>');
     }
     Some(path)
+}
+
+/// The module of a function a `use` names, by the program's path to it,
+/// and the function's name (`Prepared::sourced`).
+type Unbound = (Box<[ImmutableString]>, String);
+
+/// Each function a `use` of one of `opened`'s modules names that the build
+/// binds only once a seed includes it, by the program's path to the name
+/// the `use` binds, with the function's module, by the program's path to
+/// it, and its name: one that runs from source, and, in a private `use`,
+/// a native one `modules` binds nowhere, as skrifa's `pub(crate) use
+/// scale::{compute_unscaled_style_metrics, ..}` that no from-source body
+/// calls. A body's native callee is always bound, and a public `use` of a
+/// native function is how the program may name it, so both stay. While no
+/// seed includes such a function, its module's text leaves the name out
+/// (`generic::without_unheld_reexports`, #2698).
+fn unbound_uses(
+    crates: &Crates,
+    roots: &BTreeMap<usize, ImmutableString>,
+    modules: &BTreeMap<Box<[ImmutableString]>, BTreeSet<String>>,
+    opened: BTreeSet<(usize, Vec<String>)>,
+) -> Vec<(String, Unbound)> {
+    use super::index::package::{Kind, Namespace, Visibility};
+    use super::index::scope::{ModuleId, Resolved};
+    let key = |package: usize, path: &[String]| {
+        roots.get(&package).map(|root| {
+            std::iter::once(root.clone())
+                .chain(path.iter().map(|segment| segment.as_str().into()))
+                .collect::<Box<[ImmutableString]>>()
+        })
+    };
+    let mut unbound = Vec::new();
+    for (package, path) in opened {
+        let declared = crates.package(package);
+        let (Some(index), Some(spelled)) = (declared.module_at(&path), key(package, &path)) else {
+            continue;
+        };
+        let module = ModuleId {
+            package,
+            module: index,
+        };
+        let spelled = spelled
+            .iter()
+            .map(ImmutableString::as_str)
+            .collect::<Vec<_>>()
+            .join("::");
+        for import in &declared.modules[index].imports {
+            let Some(name) = &import.bound else {
+                continue;
+            };
+            let Some(Resolved::Item(item)) =
+                crates.resolve(module, std::slice::from_ref(name), Namespace::Value)
+            else {
+                continue;
+            };
+            if item.module == module || crates.item_kind(item) != Kind::Fn {
+                continue;
+            }
+            let canonical = crates.canonical(item);
+            let Some(target) = key(item.module.package, &canonical.module) else {
+                continue;
+            };
+            let bound = modules
+                .get(&target)
+                .is_some_and(|names| names.contains(&canonical.name));
+            let private = import.visibility != Visibility::Public;
+            if crates.item_from_source(item) || private && !bound {
+                unbound.push((format!("{spelled}::{name}"), (target, canonical.name)));
+            }
+        }
+    }
+    unbound
 }
 
 /// The path the build binds the crate item `canonical` at, in
@@ -1754,8 +1843,75 @@ mod tests {
         assert_eq!(public.as_deref(), Some("overlay"));
     }
 
-    /// An item the check refused is bound no more in its configuration,
-    /// and refusing it again adds nothing (D1120.4).
+    /// An opened module's `use` of a function the build binds only once a
+    /// seed includes it is found: a from-source one, public or not, and a
+    /// native one a private `use` names that the set binds nowhere. A bound
+    /// native function and a public `use` of a native one stay (#2698).
+    #[test]
+    fn a_use_of_a_function_no_build_binds_unseeded_is_found() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/tmp")
+            .join(format!("rawr-prepared-{}-unbound", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("shapes/src")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"unbound\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             publish = false\n\n[dependencies]\nshapes = { path = \"shapes\" }\n\n[workspace]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("shapes/Cargo.toml"),
+            "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             publish = false\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("shapes/src/lib.rs"),
+            "pub fn never<T>(value: T) -> T { value }\npub fn exit() {}\n\
+             mod scale { pub(crate) fn compute() {} pub(crate) fn bound() {} }\n\
+             pub mod metrics {\n    pub(crate) use crate::scale::{bound, compute};\n    \
+             pub use crate::{exit, never};\n}\n",
+        )
+        .unwrap();
+        let main = "fn main() {}\n";
+        std::fs::write(root.join("src/main.rs"), main).unwrap();
+        let graph = super::super::located::graph(&root.join("Cargo.toml")).expect("cargo metadata");
+        let package = graph
+            .dependencies_of(graph.root_package().expect("the program's package"))
+            .find(|(name, _)| *name == "shapes")
+            .map(|(_, index)| index)
+            .expect("the shapes package");
+        let crates =
+            super::Crates::new(graph, &[(Vec::new(), root.join("src/main.rs"), main)], None)
+                .expect("the crates' index");
+        let roots =
+            std::collections::BTreeMap::from([(package, crate::ImmutableString::from("shapes"))]);
+        let scale: Box<[crate::ImmutableString]> = Box::from(["shapes".into(), "scale".into()]);
+        let modules = std::collections::BTreeMap::from([(
+            scale.clone(),
+            std::collections::BTreeSet::from(["bound".to_owned()]),
+        )]);
+        let opened = std::collections::BTreeSet::from([(package, vec!["metrics".to_owned()])]);
+        let mut unbound = super::unbound_uses(&crates, &roots, &modules, opened);
+        let _ = std::fs::remove_dir_all(&root);
+        unbound.sort();
+        assert_eq!(
+            unbound,
+            [
+                (
+                    "shapes::metrics::compute".to_owned(),
+                    (scale, "compute".to_owned())
+                ),
+                (
+                    "shapes::metrics::never".to_owned(),
+                    (Box::from(["shapes".into()]), "never".to_owned())
+                ),
+            ]
+        );
+    }
+
     /// A route whose item runs from source keeps that item's module and
     /// name through the set's file, so a later start reads which of a
     /// kept module's re-exports no seed includes (#2698).
@@ -1776,6 +1932,8 @@ mod tests {
         assert!(read.modules.is_empty());
     }
 
+    /// An item the check refused is bound no more in its configuration,
+    /// and refusing it again adds nothing (D1120.4).
     #[test]
     fn a_refused_item_is_bound_no_more() {
         let directory =

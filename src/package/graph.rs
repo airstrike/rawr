@@ -2222,9 +2222,10 @@ impl<'a> Builder<'a> {
         // the program reaches it by: an instance's item and what its typed
         // edges reach, never a name another module's text writes
         // (D1130.1).
-        // Each kept module's re-exports of from-source items no seed
-        // includes, by the program's path to the module: no check can bind
-        // them, so its text leaves them out (#2698).
+        // Each opened module's `use`s of functions the build binds only once
+        // a seed includes them, none of which does, by the program's path to
+        // the module: no check can bind them, so its text leaves them out
+        // (#2698).
         let mut unheld_at = BTreeMap::<String, std::collections::BTreeSet<String>>::new();
         for (spelled, (module, name)) in &prepared.sourced {
             if included
@@ -2457,16 +2458,12 @@ impl<'a> Builder<'a> {
                     .collect::<Vec<_>>()
                     .join("::")
             };
-            let unheld = if kept {
-                [joined(&path), joined(&kept_path)]
-                    .iter()
-                    .filter_map(|spelled| unheld_at.get(spelled))
-                    .flatten()
-                    .cloned()
-                    .collect()
-            } else {
-                std::collections::BTreeSet::new()
-            };
+            let unheld = [joined(&path), joined(&kept_path)]
+                .iter()
+                .filter_map(|spelled| unheld_at.get(spelled))
+                .flatten()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>();
             // The module's forwarders, at its path from its crate's root
             // in the crate's canonical copy. The copy is of a linked crate,
             // or of a registry or git crate a module of which runs from
