@@ -109,7 +109,7 @@ impl Output {
             if settling == Settling::ByCheck {
                 return None;
             }
-            let count = rounds.grew_at(sources, source, error)?;
+            let count = rounds.grew_at(sources, source, error, &engine.host_registry)?;
             let (path, records) = rounds.kept();
             Some((path, records, count))
         };

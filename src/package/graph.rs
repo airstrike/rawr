@@ -92,6 +92,11 @@ pub struct Package {
     /// (`crate_source::Inclusions::natives`, D1137.2).
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     crate_source_natives: Vec<super::crate_source::Native>,
+    /// What each from-source item includes with it, by its seed
+    /// (`crate_source::Prepared::included`): a runner's round follows an
+    /// opened item's callees through it (D1152.4).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    crate_source_included: BTreeMap<String, super::crate_source::Inclusion>,
     /// The seed of each from-source item no seed included, by its
     /// module's program path and its name
     /// (`crate_source::Inclusions::unincluded`, D1137.2).
@@ -434,6 +439,15 @@ impl Package {
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(crate) fn crate_source_called(&self) -> &[(PathBuf, PathBuf)] {
         &self.crate_source_called
+    }
+
+    /// What each from-source item includes with it, by its seed
+    /// (`crate_source::Prepared::included`).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(crate) fn crate_source_included(
+        &self,
+    ) -> &BTreeMap<String, super::crate_source::Inclusion> {
+        &self.crate_source_included
     }
 
     /// The native callees of the included from-source items whose bodies
@@ -1863,6 +1877,8 @@ impl<'a> Builder<'a> {
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             crate_source_natives: Vec::new(),
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            crate_source_included: BTreeMap::new(),
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             crate_source_unincluded: BTreeMap::new(),
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             crate_source_seeds: None,
@@ -2099,6 +2115,9 @@ impl<'a> Builder<'a> {
                         .map(|(seed, module)| (seed.as_str(), &module[..])),
                 );
                 self.packages[package.0].crate_source_natives = natives;
+                self.packages[package.0]
+                    .crate_source_included
+                    .clone_from(&prepared.included);
                 self.packages[package.0].crate_source_unincluded = unincluded;
                 if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
                     eprintln!(

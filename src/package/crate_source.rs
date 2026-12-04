@@ -173,7 +173,7 @@ pub(crate) struct Prepared {
         reason = "only a Cargo package's start includes per instance"
     )
 )]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Inclusion {
     pub(crate) names: std::collections::BTreeSet<(Box<[ImmutableString]>, String)>,
     pub(crate) follows: std::collections::BTreeSet<String>,

@@ -1203,6 +1203,9 @@ pub(crate) struct Rounds {
     natives: Vec<(usize, Vec<super::crate_source::Native>)>,
     /// The from-source items no seed included (D1137.2).
     unincluded: super::crate_source::Unincluded,
+    /// What each from-source item includes with it, by its seed, whose
+    /// callees a round follows (`closed`).
+    included: std::collections::BTreeMap<String, super::crate_source::Inclusion>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1218,7 +1221,50 @@ impl Rounds {
             },
             natives: graph.entry_package().crate_source_natives(graph.sources()),
             unincluded: graph.entry_package().crate_source_unincluded(),
+            included: graph.entry_package().crate_source_included().clone(),
         }
+    }
+
+    /// `seeds`, each with its module, and in turn each callee of theirs
+    /// in their own crate that `registry`, the running build's, holds no
+    /// native code for: a free function or an inherent member (D1152.4).
+    /// A runner's round includes them all at once, as reach follows a
+    /// body's call edges, never one failure at a time (D1120.4, D1156.4).
+    /// A callee the build holds stays native, and a cold start, whose
+    /// runner is built for its demand, never comes here.
+    fn closed(
+        &self,
+        seeds: Vec<(Box<[ImmutableString]>, String)>,
+        registry: &crate::host::Registry,
+    ) -> Vec<(Box<[ImmutableString]>, String)> {
+        closed_callees(&self.included, seeds, |path| registry.entry(path).is_none())
+    }
+
+    /// Keep `instances`, each with its unheld callees (`closed`), as
+    /// records of their places for the next round: `next_round`, closed.
+    fn next_round_closed(
+        &self,
+        sources: &[diagnostic::Source],
+        instances: &[super::crate_source::interpreted::Instance],
+        registry: &crate::host::Registry,
+    ) -> Option<usize> {
+        let mut count = None;
+        for instance in instances {
+            let Some(cause) = self
+                .records
+                .cause(sources, instance.source.index(), instance.span)
+            else {
+                continue;
+            };
+            let canonical = &instance.item.canonical;
+            let seed =
+                super::crate_source::seed(&canonical.package, &canonical.module, &canonical.name);
+            let seeds = self.closed(vec![(instance.module.clone(), seed)], registry);
+            if grown(&self.project, &self.records, &cause, &seeds).is_some() {
+                *count.get_or_insert(0) += seeds.len();
+            }
+        }
+        count
     }
 
     /// How many instances `error`, a failure at `source` of `sources` in a
@@ -1233,6 +1279,7 @@ impl Rounds {
         sources: &[diagnostic::Source],
         source: usize,
         error: &crate::resolve::Error,
+        registry: &crate::host::Registry,
     ) -> Option<usize> {
         // An import the running build's registry doesn't hold, as a
         // module's glob of its forwarders, is the build's miss to prepare,
@@ -1253,11 +1300,12 @@ impl Rounds {
         // interpreted instance cell, with the type and its module staying
         // native (D1152.4, D1156.1). A method with no source form stays the
         // save's refusal (D1157.3).
-        if let Some(grew) = self.member_from_source(sources, source, error) {
+        if let Some(grew) = self.member_from_source(sources, source, error, registry) {
             return Some(grew);
         }
         let failed = unincluded_miss(&self.unincluded, error)
             .or_else(|| failed_natives(&self.natives, sources, source, error))?;
+        let failed = self.closed(failed, registry);
         let cause = self.records.cause(sources, source, error.primary_span())?;
         grown(&self.project, &self.records, &cause, &failed).map(|_| failed.len())
     }
@@ -1273,6 +1321,7 @@ impl Rounds {
         sources: &[diagnostic::Source],
         source: usize,
         error: &crate::resolve::Error,
+        registry: &crate::host::Registry,
     ) -> Option<usize> {
         let crate::resolve::Error::UnknownMember { owner, member, .. } = error else {
             return None;
@@ -1288,7 +1337,7 @@ impl Rounds {
             crate::program::source::Id::from_index(source),
             error.primary_span(),
         )?;
-        next_round(&self.project, &self.records, sources, &[instance]).map(|_| 1)
+        self.next_round_closed(sources, &[instance], registry)
     }
 
     /// Whether `uncovered`, the crate generic uses of the compile's
@@ -1316,7 +1365,8 @@ impl Rounds {
             |_| false,
             |using| super::crate_source::interpreted::resident(using, registry),
         );
-        next_round(&self.project, &self.records, sources, &interpreted).is_some()
+        self.next_round_closed(sources, &interpreted, registry)
+            .is_some()
     }
 
     /// Whether `first`, the crate types the compile's uses reach at a
@@ -1437,6 +1487,70 @@ fn grown(
     Some(super::Error::import(Error::CrateSourcesGrew {
         count: seeds.len(),
     }))
+}
+
+/// `seeds`, each with its module, and in turn each callee of theirs in
+/// their own crate, a free function or an inherent member, whose path
+/// `lacks` says the running build holds no native code for, with its
+/// module (`Rounds::closed`). A seed is `package|module|name`, and
+/// `included` gives each one's callees and the names its module keeps it
+/// by: a member's path is its type's, then its name.
+#[cfg(not(target_arch = "wasm32"))]
+fn closed_callees(
+    included: &std::collections::BTreeMap<String, super::crate_source::Inclusion>,
+    seeds: Vec<(Box<[ImmutableString]>, String)>,
+    lacks: impl Fn(&str) -> bool,
+) -> Vec<(Box<[ImmutableString]>, String)> {
+    let package = |seed: &str| seed.split('|').next().unwrap_or_default().to_owned();
+    let mut closed = seeds;
+    let mut seen = closed
+        .iter()
+        .map(|(_, seed)| seed.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut at = 0;
+    while let Some((_, caller)) = closed.get(at).cloned() {
+        at += 1;
+        let Some(inclusion) = included.get(&caller) else {
+            continue;
+        };
+        for callee in &inclusion.follows {
+            if package(callee) != package(&caller) || seen.contains(callee) {
+                continue;
+            }
+            let name = callee.rsplit('|').next().unwrap_or(callee);
+            let member = match name.split_once("::") {
+                Some((impl_, member)) if impl_.starts_with("impl#") => Some(member),
+                // A trait's member stays its trait's, held at its stand-in.
+                Some(_) => continue,
+                None => None,
+            };
+            let Some(callee_names) = included.get(callee).map(|callee| &callee.names) else {
+                continue;
+            };
+            let own = member.unwrap_or(name);
+            let Some((module, kept)) = callee_names
+                .iter()
+                .find(|(_, kept)| kept == own)
+                .or_else(|| callee_names.first())
+            else {
+                continue;
+            };
+            let module_path = module
+                .iter()
+                .map(ImmutableString::as_str)
+                .collect::<Vec<_>>()
+                .join("::");
+            let path = match member {
+                Some(member) => format!("{module_path}::{kept}::{member}"),
+                None => format!("{module_path}::{name}"),
+            };
+            if lacks(&path) {
+                seen.insert(callee.clone());
+                closed.push((module.clone(), callee.clone()));
+            }
+        }
+    }
+    closed
 }
 
 /// The from-source item `error` misses in a program module of a crate
@@ -7167,5 +7281,74 @@ mod tests {
             "{kept}"
         );
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A runner's round includes an opened item and in turn each callee of
+    /// its crate the running build holds no native code for, at once: a
+    /// from-source `Tree::diff_children` brings the free `diff_children`
+    /// and `diff_children_custom` (D1152.4, D1156.4). A callee the build
+    /// holds, one of another crate and a trait's member stay native.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_round_closes_an_opened_items_unheld_callees_of_its_crate() {
+        use crate::ImmutableString;
+        let module = |path: &str| -> Box<[ImmutableString]> {
+            path.split("::").map(ImmutableString::from).collect()
+        };
+        let mut included = std::collections::BTreeMap::new();
+        for (seed, at, name, follows) in [
+            (
+                "c|tree|impl#0::diff_children",
+                "c::tree",
+                "Tree",
+                &["c|tree|diff_children", "c|tree|impl#0::bound"][..],
+            ),
+            (
+                "c|tree|diff_children",
+                "c::tree",
+                "diff_children",
+                &[
+                    "c|tree|diff_children_custom",
+                    "o|layout|placed",
+                    "c|tree|Widget::size",
+                ][..],
+            ),
+            (
+                "c|tree|diff_children_custom",
+                "c::tree",
+                "diff_children_custom",
+                &[][..],
+            ),
+            ("c|tree|impl#0::bound", "c::tree", "Tree", &[][..]),
+            ("o|layout|placed", "o::layout", "placed", &[][..]),
+            ("c|tree|Widget::size", "c::tree", "Widget", &[][..]),
+        ] {
+            included.insert(
+                seed.to_owned(),
+                crate::package::crate_source::Inclusion {
+                    names: [(module(at), name.to_owned())].into(),
+                    follows: follows.iter().map(|follow| (*follow).to_owned()).collect(),
+                    ..Default::default()
+                },
+            );
+        }
+        let held = ["c::tree::Tree::bound"];
+        let closed = super::closed_callees(
+            &included,
+            vec![(module("c::tree"), "c|tree|impl#0::diff_children".to_owned())],
+            |path| !held.contains(&path),
+        );
+        let seeds = closed
+            .iter()
+            .map(|(_, seed)| seed.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            seeds,
+            [
+                "c|tree|impl#0::diff_children",
+                "c|tree|diff_children",
+                "c|tree|diff_children_custom"
+            ]
+        );
     }
 }
