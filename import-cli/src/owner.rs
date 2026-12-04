@@ -635,7 +635,10 @@ fn session(
     // A `rawr mcp` that started this run hears what happens (D537.3–4),
     // and the death of whatever started it, a server, a shell or a test,
     // ends the run and its program.
-    rawr_cli::events::watch_parent(|| drop(rawr_import::process::retire_owned()));
+    rawr_cli::events::watch_parent(|| {
+        rawr_cli::cargo::retire();
+        drop(rawr_import::process::retire_owned());
+    });
     if rawr_cli::events::supervised() {
         rawr_import::progress::listen(rawr_cli::events::building);
     }

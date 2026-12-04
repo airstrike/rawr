@@ -63,6 +63,7 @@ fn retire_on_termination() -> std::io::Result<()> {
                     break signal;
                 }
             };
+            rawr_cli::cargo::retire();
             let _owned = rawr_import::process::retire_owned();
             rawr_import::process::settle();
             rawr_cli::events::session::retire();

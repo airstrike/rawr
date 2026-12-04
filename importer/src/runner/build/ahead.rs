@@ -16,7 +16,10 @@
 //! dependencies and its build-script runs. Once every build script of the
 //! project's resolve has run, the check stops, before it checks the
 //! libraries the runner builds anyway. The user's `target/debug` is not
-//! touched.
+//! touched. Each path package of the project is keyed by its manifest, as
+//! the project's own check keys it, so a project whose root package shares
+//! another's name and version reads none of that one's units as its own
+//! (D1160.7, #2423).
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -61,7 +64,12 @@ struct Ahead {
 
 impl Ahead {
     fn run(self, mut observer: crate::bindings::early::Observer) {
-        let scripts = self.scripts();
+        let metadata = self.metadata();
+        let scripts = metadata.as_deref().and_then(scripted);
+        let keys = metadata
+            .as_deref()
+            .map(rawr_location::env::keyed::configs)
+            .unwrap_or_default();
         let mut command = self.cargo();
         command
             .arg("check")
@@ -72,6 +80,9 @@ impl Ahead {
             .arg(self.rawr.join(TARGET))
             .arg("--config")
             .arg(config("build.build-dir", &self.build.to_string_lossy()));
+        for key in keys {
+            command.arg("--config").arg(key);
+        }
         if let Some(level) = resident_level(&self.project) {
             command
                 .arg("--config")
@@ -128,9 +139,9 @@ impl Ahead {
         command
     }
 
-    /// The packages of the project's resolve for its target that have a
-    /// build script, by package id. `None` when Cargo doesn't say.
-    fn scripts(&self) -> Option<BTreeSet<String>> {
+    /// `cargo metadata` of the project's resolve for its target. `None`
+    /// when Cargo doesn't say.
+    fn metadata(&self) -> Option<Vec<u8>> {
         let output = self
             .cargo()
             .args(["metadata", "--format-version", "1", "--filter-platform"])
@@ -141,10 +152,7 @@ impl Ahead {
             .stderr(Stdio::null())
             .output()
             .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        scripted(&output.stdout)
+        output.status.success().then_some(output.stdout)
     }
 }
 
