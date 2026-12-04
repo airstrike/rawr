@@ -1,7 +1,8 @@
 //! A GUI library in iced's shape: an `Element` in a `core` module that
 //! the crate root re-exports, a `Text` widget whose `From` impl into
-//! `Element` is generic over the message and the theme, as iced's is, and
-//! an extension trait that boxes any widget.
+//! `Element` is generic over the message and the theme, as iced's is, a
+//! theme of its own that an element takes when a program names none, as
+//! `iced::Theme`, and an extension trait that boxes any widget.
 
 pub mod core {
     //! The crate's core types, as `iced_core`.
@@ -11,8 +12,9 @@ pub mod core {
 
         use crate::Widget;
 
-        /// A widget of any type, as iced's `Element<'a, Message, Theme>`.
-        pub struct Element<'a, M, T> {
+        /// A widget of any type, as iced's `Element<'a, Message, Theme>`,
+        /// whose theme is the crate's own unless a program names another.
+        pub struct Element<'a, M, T = crate::Theme> {
             widget: Box<dyn Widget<M, T> + 'a>,
         }
 
@@ -38,6 +40,17 @@ pub use core::Element;
 /// A theme's text styles, as iced's `text::Catalog`.
 pub trait Catalog {
     fn ink(&self) -> String;
+}
+
+/// The crate's own theme, as `iced::Theme`: the one an element is drawn
+/// against when a program names none.
+#[derive(Debug, Clone, Default)]
+pub struct Theme;
+
+impl Catalog for Theme {
+    fn ink(&self) -> String {
+        "crate ink".to_owned()
+    }
 }
 
 /// A widget, drawn against a theme.
