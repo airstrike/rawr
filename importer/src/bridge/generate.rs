@@ -9424,6 +9424,7 @@ fn render_source(
         .map_err(request::unwritable)?;
     // Structural rows bind to installed facades; without a facade plan there
     // are none, so no row could be admitted.
+    let mut digests = Digests::default();
     let mut written = std::collections::BTreeSet::new();
     for (plan, signature) in plans
         .iter()
@@ -9454,104 +9455,44 @@ fn render_source(
         )) {
             continue;
         }
-        write!(
-            output,
-            "    __rawr_internal::package::import::runner::StructuralRow::new({:?}, {:?}, ",
-            plan.export().root_alias(),
-            structural_owner(plan),
-        )
-        .map_err(request::unwritable)?;
-        byte_array(output, selector)?;
-        output.write_all(b", ").map_err(request::unwritable)?;
-        byte_array(output, plan.identity().as_bytes())?;
-        output.write_all(b", ").map_err(request::unwritable)?;
-        byte_array(output, signature)?;
-        write!(output, ", {}, {kind})", arguments(plan)?).map_err(request::unwritable)?;
-        render_structural_instance(plan, output)?;
+        let mut row = |identity: &[u8; 32], arguments: u32, kind: &dyn std::fmt::Display| {
+            render_structural_row(
+                plan,
+                [selector, identity, signature],
+                arguments,
+                kind,
+                &mut digests,
+                output,
+            )
+        };
+        row(plan.identity().as_bytes(), arguments(plan)?, &kind)?;
         for matcher in matchers(plan) {
-            write!(
-                output,
-                "    __rawr_internal::package::import::runner::StructuralRow::new({:?}, {:?}, ",
-                plan.export().root_alias(),
-                structural_owner(plan),
-            )
-            .map_err(request::unwritable)?;
-            byte_array(output, selector)?;
-            output.write_all(b", ").map_err(request::unwritable)?;
-            byte_array(output, &matcher.identity(plan))?;
-            output.write_all(b", ").map_err(request::unwritable)?;
-            byte_array(output, signature)?;
-            writeln!(
-                output,
-                ", 1, __rawr_internal::package::import::runner::StructuralKind::{})",
-                matcher.kind()
-            )
-            .map_err(request::unwritable)?;
-            render_structural_instance(plan, output)?;
+            row(
+                &matcher.identity(plan),
+                1,
+                &structural_kind_path(&matcher.kind()),
+            )?;
         }
         if has_store(plan) {
-            write!(
-                output,
-                "    __rawr_internal::package::import::runner::StructuralRow::new({:?}, {:?}, ",
-                plan.export().root_alias(),
-                structural_owner(plan),
-            )
-            .map_err(request::unwritable)?;
-            byte_array(output, selector)?;
-            output.write_all(b", ").map_err(request::unwritable)?;
-            byte_array(output, &store_identity(plan))?;
-            output.write_all(b", ").map_err(request::unwritable)?;
-            byte_array(output, signature)?;
-            writeln!(
-                output,
-                ", 2, __rawr_internal::package::import::runner::StructuralKind::Store)"
-            )
-            .map_err(request::unwritable)?;
-            render_structural_instance(plan, output)?;
+            row(&store_identity(plan), 2, &structural_kind_path("Store"))?;
         }
         if has_lender(plan) {
-            write!(
-                output,
-                "    __rawr_internal::package::import::runner::StructuralRow::new({:?}, {:?}, ",
-                plan.export().root_alias(),
-                structural_owner(plan),
-            )
-            .map_err(request::unwritable)?;
-            byte_array(output, selector)?;
-            output.write_all(b", ").map_err(request::unwritable)?;
-            byte_array(output, &lender_identity(plan))?;
-            output.write_all(b", ").map_err(request::unwritable)?;
-            byte_array(output, signature)?;
-            writeln!(
-                output,
-                ", 1, __rawr_internal::package::import::runner::StructuralKind::Borrow {{ field: 0 }})"
-            )
-            .map_err(request::unwritable)?;
-            render_structural_instance(plan, output)?;
-        }
-        if has_lender(plan) {
-            write!(
-                output,
-                "    __rawr_internal::package::import::runner::StructuralRow::new({:?}, {:?}, ",
-                plan.export().root_alias(),
-                structural_owner(plan),
-            )
-            .map_err(request::unwritable)?;
-            byte_array(output, selector)?;
-            output.write_all(b", ").map_err(request::unwritable)?;
-            byte_array(output, &mutable_lender_identity(plan))?;
-            output.write_all(b", ").map_err(request::unwritable)?;
-            byte_array(output, signature)?;
-            writeln!(
-                output,
-                ", 1, __rawr_internal::package::import::runner::StructuralKind::LendMut)"
-            )
-            .map_err(request::unwritable)?;
-            render_structural_instance(plan, output)?;
+            row(
+                &lender_identity(plan),
+                1,
+                &structural_kind_path("Borrow { field: 0 }"),
+            )?;
+            row(
+                &mutable_lender_identity(plan),
+                1,
+                &structural_kind_path("LendMut"),
+            )?;
         }
     }
     output.write_all(b"];\n\n").map_err(request::unwritable)?;
-    let structural = output.split_off(structural_at);
+    let mut structural = Digests::declaration(TABLE_DIGESTS, "rawr_tables.digests").into_bytes();
+    structural.extend_from_slice(&output.split_off(structural_at));
+    sources.push((TABLE_DIGESTS_PATH.into(), digests.blob));
     render_execution_tests(plans, output)?;
     let runner = if profile.owns_product_lifecycle() {
         LIFECYCLE_PROFILE_RUNNER_MAIN
@@ -9585,11 +9526,8 @@ fn render_source(
     for modules in units.values() {
         for indices in modules.values() {
             for index in indices {
-                render_rows(
-                    &plans[*index],
-                    signatures.get(*index),
-                    &mut rendered[*index].rows,
-                )?;
+                let Rendered { rows, digests, .. } = &mut rendered[*index];
+                render_rows(&plans[*index], signatures.get(*index), rows, digests)?;
             }
             for index in indices {
                 let plan = &plans[*index];
@@ -9822,11 +9760,13 @@ impl Members {
     }
 }
 
-/// One plan's rendered parts: its rows in its module's table, its adapter,
-/// matchers, store and lender, and its application helpers.
+/// One plan's rendered parts: its rows in its module's table, with the
+/// digests they name in its file's blob, its adapter, matchers, store and
+/// lender, and its application helpers.
 #[derive(Default)]
 struct Rendered {
     rows: Vec<u8>,
+    digests: Vec<[u8; 32]>,
     body: Vec<u8>,
     helpers: Vec<u8>,
 }
@@ -10154,12 +10094,21 @@ fn write_adapters(
             file.write_all(PROGRAM_TRAIT_IMPORTS)
                 .map_err(request::unwritable)?;
         }
+        let blob = format!("{module}.{DIGESTS_EXTENSION}");
+        file.extend_from_slice(Digests::declaration(MODULE_DIGESTS, &blob).as_bytes());
         file.write_all(b"\npub static ADAPTERS: &[Adapter] = &[\n")
             .map_err(request::unwritable)?;
+        let mut digests = Digests::default();
         for index in indices {
-            file.extend_from_slice(&rendered[*index].rows);
+            let Rendered {
+                rows,
+                digests: named,
+                ..
+            } = &rendered[*index];
+            digests.fill(MODULE_DIGESTS, rows, named, &mut file)?;
         }
         file.write_all(b"];\n\n").map_err(request::unwritable)?;
+        sources.push((format!("{directory}/{blob}").into(), digests.blob));
         let path: Box<str> = format!("{directory}/{module}.rs").into();
         for index in indices {
             let start = span_offset(&file)?;
@@ -10213,20 +10162,23 @@ fn write_program(
 }
 
 /// The adapter table's rows for `plan`: its own, each variant's matchers,
-/// each field's store and its lender.
+/// each field's store and its lender, each digest a [`DIGEST_SLOT`] kept in
+/// `digests`.
 fn render_rows(
     plan: &Plan,
     signature: &[u8; 32],
     file: &mut Vec<u8>,
+    digests: &mut Vec<[u8; 32]>,
 ) -> Result<(), request::Error> {
+    let selector = plan.selector().unwrap_or(&[0; 32]);
     write!(file, "    Adapter {{ identity: ").map_err(request::unwritable)?;
-    byte_array(file, plan.identity().as_bytes())?;
+    digest_slot(plan.identity().as_bytes(), digests, file);
     write!(file, ", signature: ").map_err(request::unwritable)?;
-    byte_array(file, signature)?;
+    digest_slot(signature, digests, file);
     write!(file, ", selector: ").map_err(request::unwritable)?;
-    byte_array(file, plan.selector().unwrap_or(&[0; 32]))?;
+    digest_slot(selector, digests, file);
     write!(file, ", instance: ").map_err(request::unwritable)?;
-    byte_array(file, &instance_key(plan))?;
+    digest_slot(&instance_key(plan), digests, file);
     write!(
         file,
         ", item: {:?}, bound: {}, application: {}, root: {:?}, witness: {}",
@@ -10246,13 +10198,13 @@ fn render_rows(
     .map_err(request::unwritable)?;
     for matcher in matchers(plan) {
         write!(file, "    Adapter {{ identity: ").map_err(request::unwritable)?;
-        byte_array(file, &matcher.identity(plan))?;
+        digest_slot(&matcher.identity(plan), digests, file);
         write!(file, ", signature: ").map_err(request::unwritable)?;
-        byte_array(file, signature)?;
+        digest_slot(signature, digests, file);
         write!(file, ", selector: ").map_err(request::unwritable)?;
-        byte_array(file, plan.selector().unwrap_or(&[0; 32]))?;
+        digest_slot(selector, digests, file);
         write!(file, ", instance: ").map_err(request::unwritable)?;
-        byte_array(file, &[0; 32])?;
+        digest_slot(&[0; 32], digests, file);
         // A matcher gives new values, which take its output's
         // witness: a field's reader gives the field's value alone.
         writeln!(
@@ -10265,13 +10217,13 @@ fn render_rows(
     }
     if has_store(plan) {
         write!(file, "    Adapter {{ identity: ").map_err(request::unwritable)?;
-        byte_array(file, &store_identity(plan))?;
+        digest_slot(&store_identity(plan), digests, file);
         write!(file, ", signature: ").map_err(request::unwritable)?;
-        byte_array(file, signature)?;
+        digest_slot(signature, digests, file);
         write!(file, ", selector: ").map_err(request::unwritable)?;
-        byte_array(file, plan.selector().unwrap_or(&[0; 32]))?;
+        digest_slot(selector, digests, file);
         write!(file, ", instance: ").map_err(request::unwritable)?;
-        byte_array(file, &[0; 32])?;
+        digest_slot(&[0; 32], digests, file);
         writeln!(
             file,
             ", item: \"\", bound: false, application: false, root: {:?}, witness: 0, arguments: 2, invoke: {}, file: file!() }},",
@@ -10282,13 +10234,13 @@ fn render_rows(
     }
     if has_lender(plan) {
         write!(file, "    Adapter {{ identity: ").map_err(request::unwritable)?;
-        byte_array(file, &lender_identity(plan))?;
+        digest_slot(&lender_identity(plan), digests, file);
         write!(file, ", signature: ").map_err(request::unwritable)?;
-        byte_array(file, signature)?;
+        digest_slot(signature, digests, file);
         write!(file, ", selector: ").map_err(request::unwritable)?;
-        byte_array(file, plan.selector().unwrap_or(&[0; 32]))?;
+        digest_slot(selector, digests, file);
         write!(file, ", instance: ").map_err(request::unwritable)?;
-        byte_array(file, &[0; 32])?;
+        digest_slot(&[0; 32], digests, file);
         writeln!(
             file,
             ", item: \"\", bound: false, application: false, root: {:?}, witness: 0, arguments: 1, invoke: {}, file: file!() }},",
@@ -10299,13 +10251,13 @@ fn render_rows(
     }
     if has_lender(plan) {
         write!(file, "    Adapter {{ identity: ").map_err(request::unwritable)?;
-        byte_array(file, &mutable_lender_identity(plan))?;
+        digest_slot(&mutable_lender_identity(plan), digests, file);
         write!(file, ", signature: ").map_err(request::unwritable)?;
-        byte_array(file, signature)?;
+        digest_slot(signature, digests, file);
         write!(file, ", selector: ").map_err(request::unwritable)?;
-        byte_array(file, plan.selector().unwrap_or(&[0; 32]))?;
+        digest_slot(selector, digests, file);
         write!(file, ", instance: ").map_err(request::unwritable)?;
-        byte_array(file, &[0; 32])?;
+        digest_slot(&[0; 32], digests, file);
         writeln!(
             file,
             ", item: \"\", bound: false, application: false, root: {:?}, witness: 0, arguments: 1, invoke: {}_lend_mut, file: file!() }},",
@@ -10521,6 +10473,15 @@ const RUNNER_PATH: &str = "src/rawr_runner.rs";
 /// includes, and a grown piece takes whole with its own modules' lines
 /// (D1149).
 pub(crate) const TABLES_PATH: &str = "src/rawr_tables.rs";
+/// The digests the structural rows name, which the tables read beside them
+/// and a grown piece takes with them.
+pub(crate) const TABLE_DIGESTS_PATH: &str = "src/rawr_tables.digests";
+/// The name the tables read their digests by.
+const TABLE_DIGESTS: &str = "TABLE_DIGESTS";
+/// The name an adapter module reads its table's digests by.
+const MODULE_DIGESTS: &str = "DIGESTS";
+/// The extension of the blob of digests beside a generated file.
+pub(crate) const DIGESTS_EXTENSION: &str = "digests";
 /// The runner's surfaces (D1149): its own build's, from its tables, and the
 /// ones grown pieces bring, the last of which its compiles use when the
 /// owner names no other.
@@ -10975,19 +10936,20 @@ fn plain_segment(name: &str) -> bool {
 }
 
 /// Whether `path` is where a generated source may be: the facade plan, a
-/// `.rs` file in the runner's `src` or its program's directory, or a
-/// member's manifest, build script or `.rs` file in its `src` (`member`).
+/// `.rs` file or a blob of a table's digests in the runner's `src` or its
+/// program's directory, or a member's manifest, build script, `.rs` file or
+/// blob of digests in its `src` (`member`).
 fn generated_source_path(path: &str) -> bool {
-    let source = |path: &str| {
-        path.strip_prefix("src/")
-            .and_then(|name| name.strip_suffix(".rs"))
+    let file = |name: &str| {
+        name.strip_suffix(".rs")
+            .or_else(|| name.strip_suffix(DIGESTS_EXTENSION)?.strip_suffix('.'))
             .is_some_and(plain_segment)
     };
+    let source = |path: &str| path.strip_prefix("src/").is_some_and(file);
     let program = path
         .strip_prefix(PROGRAM_DIRECTORY)
         .and_then(|path| path.strip_prefix('/'))
-        .and_then(|name| name.strip_suffix(".rs"))
-        .is_some_and(plain_segment);
+        .is_some_and(file);
     if path == BINDINGS_PATH || source(path) || program {
         return true;
     }
@@ -12216,17 +12178,42 @@ fn lent_field(index: usize, rust: &str, mutable: bool) -> String {
     )
 }
 
-/// Key a structural row by the same concrete arguments as its adapter.
-fn render_structural_instance(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request::Error> {
+/// One structural row of `plan` for its operation `identity`, keyed by the
+/// same concrete arguments as its adapter, its digests named in `digests`.
+fn render_structural_row(
+    plan: &Plan,
+    [selector, identity, signature]: [&[u8; 32]; 3],
+    arguments: u32,
+    kind: &dyn std::fmt::Display,
+    digests: &mut Digests,
+    output: &mut Vec<u8>,
+) -> Result<(), request::Error> {
+    write!(
+        output,
+        "    __rawr_internal::package::import::runner::StructuralRow::new({:?}, {:?}, ",
+        plan.export().root_alias(),
+        structural_owner(plan),
+    )
+    .map_err(request::unwritable)?;
+    for digest in [selector, identity, signature] {
+        digests.write(TABLE_DIGESTS, digest, output)?;
+        output.write_all(b", ").map_err(request::unwritable)?;
+    }
+    write!(output, "{arguments}, {kind})").map_err(request::unwritable)?;
     let types = plan.structural_instance();
     if !types.is_empty() {
         output
             .write_all(b".with_instance(")
             .map_err(request::unwritable)?;
-        byte_array(output, &crate::surface::instance::key(types))?;
+        digests.write(TABLE_DIGESTS, &crate::surface::instance::key(types), output)?;
         output.write_all(b")").map_err(request::unwritable)?;
     }
     output.write_all(b",\n").map_err(request::unwritable)
+}
+
+/// The runtime's structural kind `kind`.
+fn structural_kind_path(kind: &str) -> String {
+    format!("__rawr_internal::package::import::runner::StructuralKind::{kind}")
 }
 
 /// Where the field named `name` that `plan` reads is among its struct's
@@ -31576,6 +31563,85 @@ fn byte_array(output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), request::Error> 
     output.write_all(b"]").map_err(request::unwritable)
 }
 
+/// Where a rendered table row names a digest that its file's [`Digests`]
+/// gives an index once the file is known: the row's next digest. No
+/// generated text holds a NUL byte.
+const DIGEST_SLOT: u8 = 0;
+
+/// A digest a table row names, written as a [`DIGEST_SLOT`] in the row's
+/// text, with the digest kept in `digests` in the row's order.
+fn digest_slot(digest: &[u8; 32], digests: &mut Vec<[u8; 32]>, output: &mut Vec<u8>) {
+    output.push(DIGEST_SLOT);
+    digests.push(*digest);
+}
+
+/// The digests one generated file's tables name, each once and in the order
+/// they first appear. They lie in a blob beside the file, which the file
+/// reads once as `[[u8; 32]]` (`Digests::declaration`), so a table entry
+/// names a digest by its index instead of writing out its 32 bytes (#2698).
+#[derive(Default)]
+struct Digests {
+    blob: Vec<u8>,
+    indices: std::collections::HashMap<[u8; 32], u32>,
+}
+
+impl Digests {
+    /// The file's declaration of `name`, which reads the blob `file` beside
+    /// it as it compiles.
+    fn declaration(name: &str, file: &str) -> String {
+        format!(
+            "#[allow(dead_code)]\nconst {name}: &[[u8; 32]] = include_bytes!({file:?}).as_chunks::<32>().0;\n"
+        )
+    }
+
+    /// Write `digest` as `name[index]`, its index in the blob, which takes
+    /// the digest the first time it is named.
+    fn write(
+        &mut self,
+        name: &str,
+        digest: &[u8; 32],
+        output: &mut Vec<u8>,
+    ) -> Result<(), request::Error> {
+        let next = u32::try_from(self.indices.len()).map_err(|_| request::Error::Limit {
+            resource: "generated table digests",
+            limit: u32::MAX as usize,
+            actual: self.indices.len(),
+        })?;
+        let Self { blob, indices } = self;
+        let index = *indices.entry(*digest).or_insert_with(|| {
+            blob.extend_from_slice(digest);
+            next
+        });
+        write!(output, "{name}[{index}]").map_err(request::unwritable)
+    }
+
+    /// Write `rows`, each [`DIGEST_SLOT`] in them as the next of `digests`.
+    fn fill(
+        &mut self,
+        name: &str,
+        rows: &[u8],
+        digests: &[[u8; 32]],
+        output: &mut Vec<u8>,
+    ) -> Result<(), request::Error> {
+        let mut digests = digests.iter();
+        let mut pieces = rows.split(|byte| *byte == DIGEST_SLOT);
+        if let Some(first) = pieces.next() {
+            output.extend_from_slice(first);
+        }
+        for piece in pieces {
+            let digest = digests
+                .next()
+                .ok_or_else(|| request::drift("generated table digest"))?;
+            self.write(name, digest, output)?;
+            output.extend_from_slice(piece);
+        }
+        match digests.next() {
+            Some(_) => Err(request::drift("generated table digest")),
+            None => Ok(()),
+        }
+    }
+}
+
 fn signature(plan: &Plan) -> Result<[u8; 32], request::Error> {
     let mut writer = Hashing(Sha256::new());
     serde_json::to_writer(&mut writer, plan).map_err(request::unwritable)?;
@@ -31647,6 +31713,38 @@ fn raw_path(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A table names each digest by its index in its file's blob, which
+    /// holds each digest once, so reading the blob back at a row's indices
+    /// gives the row's digests (#2698).
+    #[test]
+    fn a_tables_digest_round_trips_through_its_blob() {
+        let [first, second] = [[7; 32], [9; 32]];
+        let mut rows = Vec::new();
+        let mut named = Vec::new();
+        rows.extend_from_slice(b"Row { a: ");
+        super::digest_slot(&first, &mut named, &mut rows);
+        rows.extend_from_slice(b", b: ");
+        super::digest_slot(&second, &mut named, &mut rows);
+        rows.extend_from_slice(b", c: ");
+        super::digest_slot(&first, &mut named, &mut rows);
+        rows.extend_from_slice(b" },\n");
+        let mut digests = super::Digests::default();
+        let mut file = Vec::new();
+        digests
+            .fill("DIGESTS", &rows, &named, &mut file)
+            .expect("each slot has its digest");
+        assert_eq!(
+            String::from_utf8(file).expect("tables are UTF-8"),
+            "Row { a: DIGESTS[0], b: DIGESTS[1], c: DIGESTS[0] },\n"
+        );
+        let (chunks, rest) = digests.blob.as_chunks::<32>();
+        assert_eq!((chunks, rest), ([first, second].as_slice(), [].as_slice()));
+        assert_eq!(
+            super::Digests::declaration("DIGESTS", "m.digests"),
+            "#[allow(dead_code)]\nconst DIGESTS: &[[u8; 32]] = include_bytes!(\"m.digests\").as_chunks::<32>().0;\n"
+        );
+    }
+
     /// A scope family is named by the type it holds, so a build that adds a
     /// family leaves every other family's name and declaration as they were:
     /// a save that needs one more leaves the floor's base crate alone.
