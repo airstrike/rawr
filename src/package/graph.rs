@@ -2514,6 +2514,17 @@ impl<'a> Builder<'a> {
                 Ok(made) => made,
                 Err(refusal) => return Err(self.held_private_type(&file, &selected, &refusal)),
             };
+            // Each binding the module's bindings leave out is kept with the
+            // configuration's refusals, with why, as a dropped one is: its
+            // item binds no more, and a later miss of it can say why.
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            if let (Some(refusals), Some(module)) =
+                (&self.packages[package.0].crate_source_refusals, &refusing)
+            {
+                for (item, reason) in &made.left_out {
+                    super::crate_source::prepared::refuse_dropped(refusals, module, item, reason);
+                }
+            }
             self.packages[package.0]
                 .crate_sources
                 .push((file.clone(), text));

@@ -175,26 +175,116 @@ impl Contributions {
     /// then up to [`CANDIDATES`] in all, as another plan may read an
     /// outcome as an earlier one did.
     #[cfg(feature = "rustc-driver")]
-    pub(crate) fn with(&self, later: &Self) -> Self {
-        let mut by_digest = later.by_digest.clone();
-        let mut per_owner = BTreeMap::<Owner<'_>, usize>::new();
+    pub(crate) fn with(self, later: Self) -> Self {
+        let Self {
+            by_digest: earlier,
+            headers,
+            sites,
+            ..
+        } = self;
+        let mut per_owner = BTreeMap::<OwnerKey, usize>::new();
         for kept in later.by_digest.values() {
-            *per_owner.entry(kept.owner()).or_default() += 1;
+            *per_owner.entry(kept.owner_key()).or_default() += 1;
         }
-        for (digest, kept) in &self.by_digest {
-            let count = per_owner.entry(kept.owner()).or_default();
-            if *count < CANDIDATES && !by_digest.contains_key(digest) {
+        let mut by_digest = later.by_digest;
+        for (digest, kept) in earlier {
+            let count = per_owner.entry(kept.owner_key()).or_default();
+            if *count < CANDIDATES && !by_digest.contains_key(&digest) {
                 *count += 1;
-                by_digest.insert(*digest, kept.clone());
+                by_digest.insert(digest, kept);
             }
         }
         Self {
             by_digest,
-            headers: self.headers.with(&later.headers),
-            sites: self.sites.with(&later.sites),
+            headers: headers.with(&later.headers),
+            sites: sites.with(&later.sites),
             fresh: 0,
             written: Written::default(),
         }
+    }
+}
+
+/// [`Contributions`] as their layer writes them, with only the
+/// contributions `keep` takes by what each belongs to, its target or its
+/// unnamed path: another's is parsed and dropped at once, never kept, as a
+/// layer of a crate's facade holds every graph's that reached it (#2698).
+#[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
+pub(crate) struct Read<F>(pub(crate) F);
+
+impl<'de, F: Fn(Option<&crate::surface::identity::Definition>, Option<&str>) -> bool>
+    serde::de::DeserializeSeed<'de> for Read<F>
+{
+    type Value = Contributions;
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_struct("Contributions", &["by_digest", "headers", "sites"], self)
+    }
+}
+
+impl<'de, F: Fn(Option<&crate::surface::identity::Definition>, Option<&str>) -> bool>
+    serde::de::Visitor<'de> for Read<F>
+{
+    type Value = Contributions;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a layer's contributions")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut contributions = Contributions::default();
+        while let Some(field) = map.next_key::<Box<str>>()? {
+            match &*field {
+                "by_digest" => {
+                    contributions.by_digest = map.next_value_seed(Selected(&self.0))?;
+                }
+                "headers" => contributions.headers = map.next_value()?,
+                "sites" => contributions.sites = map.next_value()?,
+                _ => {
+                    map.next_value::<serde::de::IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(contributions)
+    }
+}
+
+/// The entries of a layer's `by_digest` that the filter takes.
+#[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
+struct Selected<'f, F>(&'f F);
+
+impl<'de, F: Fn(Option<&crate::surface::identity::Definition>, Option<&str>) -> bool>
+    serde::de::DeserializeSeed<'de> for Selected<'_, F>
+{
+    type Value = BTreeMap<Digest, Kept>;
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_seq(self)
+    }
+}
+
+impl<'de, F: Fn(Option<&crate::surface::identity::Definition>, Option<&str>) -> bool>
+    serde::de::Visitor<'de> for Selected<'_, F>
+{
+    type Value = BTreeMap<Digest, Kept>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a layer's kept contributions")
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut kept = BTreeMap::new();
+        while let Some((digest, entry)) = seq.next_element::<(Digest, Kept)>()? {
+            if (self.0)(entry.target.as_ref(), entry.unnamed.as_deref()) {
+                kept.insert(digest, entry);
+            }
+        }
+        Ok(kept)
     }
 }
 
@@ -218,8 +308,24 @@ impl<'k> Owner<'k> {
     }
 }
 
+/// What a kept contribution belongs to, owned, so earlier layers' entries
+/// can move into the joined one while it is counted.
+#[cfg(feature = "rustc-driver")]
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+enum OwnerKey {
+    Definition(crate::surface::identity::Definition),
+    Unnamed(Box<str>),
+}
+
 #[cfg(feature = "rustc-driver")]
 impl Kept {
+    fn owner_key(&self) -> OwnerKey {
+        match &self.target {
+            Some(target) => OwnerKey::Definition(*target),
+            None => OwnerKey::Unnamed(self.unnamed.clone().unwrap_or_default()),
+        }
+    }
+
     fn owner(&self) -> Owner<'_> {
         match &self.target {
             Some(target) => Owner::Definition(target),
@@ -229,7 +335,9 @@ impl Kept {
 }
 
 /// `export`'s path as a kept contribution names it, its root alias first.
-fn unnamed(export: &crate::api::identity::Export) -> Result<Box<str>, crate::surface::Error> {
+pub(crate) fn unnamed(
+    export: &crate::api::identity::Export,
+) -> Result<Box<str>, crate::surface::Error> {
     let mut path = String::new();
     let length = export
         .path()
@@ -805,5 +913,69 @@ mod tests {
             written.headers > 0 && written.sites > 0,
             "the fixtures have headers and sites: {written:?}"
         );
+    }
+
+    /// A layer of a crate's facade keeps every graph's contributions that
+    /// reached it, and a read for one graph keeps only those of its own
+    /// items, by the definition each path reaches or the path that reaches
+    /// none; joined with a later layer, the later's come first, each moved
+    /// in, up to [`super::CANDIDATES`] per owner (#2698).
+    #[test]
+    fn a_layer_read_for_a_graph_keeps_its_own_contributions_alone() {
+        use serde::de::DeserializeSeed as _;
+        let definition = |byte: u8| -> crate::surface::identity::Definition {
+            serde_json::from_str(&format!("\"{}\"", format!("{byte:02x}").repeat(32)))
+                .expect("a definition reads from its hex")
+        };
+        let kept = |target: Option<u8>, unnamed: Option<&str>, _: usize| super::Kept {
+            contribution: std::sync::Arc::new(super::Contribution {
+                ops: Box::default(),
+            }),
+            target: target.map(definition),
+            unnamed: unnamed.map(Box::from),
+            fresh: false,
+        };
+        let mut layer = super::Contributions::default();
+        layer
+            .by_digest
+            .insert(super::Digest([1; 32]), kept(Some(1), None, 1));
+        layer
+            .by_digest
+            .insert(super::Digest([2; 32]), kept(Some(2), None, 2));
+        layer
+            .by_digest
+            .insert(super::Digest([3; 32]), kept(None, Some("ours::path"), 3));
+        layer
+            .by_digest
+            .insert(super::Digest([4; 32]), kept(None, Some("theirs::path"), 4));
+        let text = serde_json::to_string(&layer).expect("the layer writes");
+        let ours = definition(1);
+        let read = super::Read(
+            |target: Option<&crate::surface::identity::Definition>, unnamed: Option<&str>| {
+                target == Some(&ours) || unnamed == Some("ours::path")
+            },
+        )
+        .deserialize(&mut serde_json::Deserializer::from_str(&text))
+        .expect("the layer reads");
+        assert_eq!(
+            read.by_digest.keys().copied().collect::<Vec<_>>(),
+            [super::Digest([1; 32]), super::Digest([3; 32])]
+        );
+        #[cfg(feature = "rustc-driver")]
+        {
+            let mut later = super::Contributions::default();
+            later
+                .by_digest
+                .insert(super::Digest([9; 32]), kept(Some(1), None, 9));
+            let joined = read.with(later);
+            assert_eq!(
+                joined.by_digest.keys().copied().collect::<Vec<_>>(),
+                [
+                    super::Digest([1; 32]),
+                    super::Digest([3; 32]),
+                    super::Digest([9; 32])
+                ]
+            );
+        }
     }
 }

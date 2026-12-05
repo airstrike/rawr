@@ -261,18 +261,26 @@ impl Items {
     /// items holds once another classification of them is done. An item's
     /// record of other reads stays beside the later one, as another graph
     /// may read the same as it did, up to [`CANDIDATES`] of them.
+    /// Each record is moved in, never copied: a crate's entry joins its
+    /// layers as they are read (#2698).
     #[cfg(feature = "rustc-driver")]
-    pub(super) fn with(&self, later: &Self) -> Self {
+    pub(super) fn with(self, later: Self) -> Self {
         let mut gathered = Gathered::default();
         for items in [later, self] {
-            for (id, records) in &items.definitions {
+            let Self {
+                keys,
+                definitions,
+                exports,
+                ..
+            } = items;
+            for (id, records) in definitions {
                 for record in records {
-                    gathered.carry_definition(id, items, record);
+                    gathered.carry_owned_definition(&id, &keys, record);
                 }
             }
-            for (export, records) in &items.exports {
+            for (export, records) in exports {
                 for record in records {
-                    gathered.carry_export(export, items, record);
+                    gathered.carry_owned_export(&export, &keys, record);
                 }
             }
         }
@@ -438,11 +446,11 @@ impl Gathered {
     }
 
     /// The premises of a carried item's `premises` in `earlier`.
-    fn carried_premises(&mut self, earlier: &Items, premises: &[u32]) -> Box<[u32]> {
+    fn carried_premises(&mut self, keys: &[(Key, Digested)], premises: &[u32]) -> Box<[u32]> {
         premises
             .iter()
             .map(|index| {
-                let (key, Digested(digest)) = &earlier.keys[*index as usize];
+                let (key, Digested(digest)) = &keys[*index as usize];
                 self.index(key, Some(*digest))
             })
             .collect()
@@ -454,8 +462,16 @@ impl Gathered {
         earlier: &Items,
         record: &Definition,
     ) {
-        let mut record = record.clone();
-        record.premises = self.carried_premises(earlier, &record.premises);
+        self.carry_owned_definition(id, &earlier.keys, record.clone());
+    }
+
+    fn carry_owned_definition(
+        &mut self,
+        id: &api::identity::Definition,
+        keys: &[(Key, Digested)],
+        mut record: Definition,
+    ) {
+        record.premises = self.carried_premises(keys, &record.premises);
         // A carried record was classified by an earlier classification.
         record.fresh = false;
         candidate(
@@ -466,8 +482,16 @@ impl Gathered {
     }
 
     fn carry_export(&mut self, export: &api::identity::Export, earlier: &Items, record: &Export) {
-        let mut record = record.clone();
-        record.premises = self.carried_premises(earlier, &record.premises);
+        self.carry_owned_export(export, &earlier.keys, record.clone());
+    }
+
+    fn carry_owned_export(
+        &mut self,
+        export: &api::identity::Export,
+        keys: &[(Key, Digested)],
+        mut record: Export,
+    ) {
+        record.premises = self.carried_premises(keys, &record.premises);
         record.fresh = false;
         if let Some(Shared {
             digest,

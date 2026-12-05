@@ -36,6 +36,11 @@ struct Private<'t> {
     wrapped: BTreeSet<String>,
     /// The wrapper's methods of each private type, its own methods'.
     methods: BTreeMap<String, String>,
+    /// Each type name the module declares more than once, under `cfg`s
+    /// that choose one, as pulldown-cmark's `struct LookupTable` beside
+    /// `type LookupTable = [bool; 256]`: a copy every configuration shares
+    /// can't spell its value, so no forwarder takes or gives one.
+    unsettled: BTreeSet<&'t str>,
 }
 
 /// How a forwarder's value of a private type crosses as its wrapper.
@@ -63,10 +68,18 @@ impl<'t> Private<'t> {
                 Some((name, cfgs(text, tokens, item)))
             })
             .collect();
+        let mut declared = BTreeSet::new();
+        let unsettled = items
+            .iter()
+            .filter(|item| matches!(item.keyword, "struct" | "enum" | "union" | "type"))
+            .filter_map(|item| item.name)
+            .filter(|name| !declared.insert(*name))
+            .collect();
         Self {
             types,
             wrapped: BTreeSet::new(),
             methods: BTreeMap::new(),
+            unsettled,
         }
     }
 
@@ -94,6 +107,12 @@ impl<'t> Private<'t> {
             }
             None => (Crossing::Owned, ty),
         };
+        if ty
+            .split(|character: char| !(character.is_alphanumeric() || character == '_'))
+            .any(|word| self.unsettled.contains(word))
+        {
+            return None;
+        }
         if self.types.contains_key(rest) {
             return Some(Some((crossing, rest)));
         }
@@ -388,11 +407,16 @@ fn forwarder(
         let parameter = deeper(parameter);
         match binding.receiver {
             Some(borrow) if method && index == 0 => {
-                // A receiver whose lifetime the output names keeps it.
-                let named = match borrow.strip_prefix('&') {
-                    Some(rest) if parameter.contains(super::SELF_LIFETIME) => {
-                        format!("&{} {rest}", super::SELF_LIFETIME)
-                    }
+                // A receiver keeps the lifetime its binding takes it at:
+                // one the output names, or one the crate declares, as
+                // crossbeam's `SeqLock::write(&'static self)`, whose guard
+                // holds the `&'static` borrow.
+                let lifetime = parameter
+                    .split_once(": &'")
+                    .and_then(|(_, rest)| rest.split_once(' '))
+                    .map(|(name, _)| name);
+                let named = match (borrow.strip_prefix('&'), lifetime) {
+                    (Some(rest), Some(name)) => format!("&'{name} {rest}"),
                     _ => borrow.to_owned(),
                 };
                 parameters.push(format!("{named}self"));
@@ -496,6 +520,11 @@ fn fields(
     if body.first().map(|(token, _)| *token) != Some(Token::Punct(b'{')) {
         return;
     }
+    // A packed struct's field has no aligned place a borrow can take, as
+    // aho-corasick's `#[repr(packed)] struct Transition`: rustc refuses
+    // `&self.next` (E0793), and reads a field by copy.
+    let packed = packed(text, tokens, item);
+    let copied = derives_copy(text, tokens, item);
     let wrapped = private.types.contains_key(name);
     let inner = if wrapped { ".0" } else { "" };
     let mut parameters = Vec::new();
@@ -556,6 +585,28 @@ fn fields(
     // child may write, as its crate's own.
     let mut methods = String::new();
     for (field_name, ty) in accessors {
+        // A packed struct's `Copy` field is read by value, and has no
+        // `&mut` accessor; another of its fields has none at all.
+        if packed {
+            let value = (copied || copy_type(&ty))
+                .then(|| private.output(&format!("self{inner}.{field_name}"), &ty))
+                .flatten();
+            let Some(value) = value else {
+                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                    eprintln!(
+                        "rawr: a binding is left out: the field `{field_name}` of the packed \
+                         struct `{name}` is no `Copy` type, so no accessor can read it"
+                    );
+                }
+                continue;
+            };
+            let _ = writeln!(
+                methods,
+                "{cfgs}pub fn {}(&self) -> {ty} {{ {value} }}",
+                crate::package::crate_source::field(field_name, false),
+            );
+            continue;
+        }
         let shared = private.output(&format!("&self{inner}.{field_name}"), &format!("&{ty}"));
         let mutable = private.output(
             &format!("&mut self{inner}.{field_name}"),
@@ -646,6 +697,11 @@ fn variants(
         };
         declared.push(variant);
     }
+    // An enum of no variants, as chrono's `Void`, has no value to match,
+    // and `match &self.0 {}` is no exhaustive match of a reference to it.
+    if declared.is_empty() {
+        return;
+    }
     let mut surface = String::new();
     let mut methods = String::new();
     for variant in &declared {
@@ -682,7 +738,7 @@ fn variants(
         let _ = writeln!(
             methods,
             "{cfgs}pub fn {}(&self) -> bool {{ matches!(self.0, {built} {{ .. }}) }}",
-            crate::package::crate_source::tested(variant.name),
+            crate::package::crate_source::tested(&variant.name),
         );
         let fields = variant.fields();
         // Each field's projection, `None` at another variant (D1144.2).
@@ -699,7 +755,7 @@ fn variants(
                 let _ = writeln!(
                     methods,
                     "{cfgs}pub fn {}({borrow}self) -> Option<{borrow}{ty}> {{ match {reference} {{ {built} {{ {key}: field, .. }} => Some({lent}), _ => None }} }}",
-                    crate::package::crate_source::variant_field(variant.name, key, mutable),
+                    crate::package::crate_source::variant_field(&variant.name, key, mutable),
                 );
             }
         }
@@ -717,7 +773,7 @@ fn variants(
             let _ = writeln!(
                 methods,
                 "{cfgs}pub fn {}(&mut self) -> Option<({})> {{ match &mut self.0 {{ {built} {{ {} }} => Some(({})), _ => None }} }}",
-                crate::package::crate_source::variant_fields_mut(variant.name),
+                crate::package::crate_source::variant_fields_mut(&variant.name),
                 fields
                     .iter()
                     .map(|(_, ty)| format!("&mut {ty},"))
@@ -749,7 +805,7 @@ fn variants(
                 let _ = writeln!(
                     methods,
                     "{cfgs}pub fn {}(self) -> ({}) {{ match self.0 {{ {built} {{ {} }} => ({}), _ => unreachable!() }} }}",
-                    crate::package::crate_source::taken(variant.name),
+                    crate::package::crate_source::taken(&variant.name),
                     outputs.concat(),
                     bindings.join(", "),
                     values.concat(),
@@ -759,7 +815,7 @@ fn variants(
     }
     let names = declared
         .iter()
-        .map(|variant| variant.name)
+        .map(|variant| variant.name.as_str())
         .collect::<Vec<_>>();
     let arms = declared
         .iter()
@@ -782,8 +838,8 @@ fn variants(
 }
 
 /// One variant of an enum, as its module writes it.
-struct Variant<'t> {
-    name: &'t str,
+struct Variant {
+    name: String,
     fields: Fields,
 }
 
@@ -795,12 +851,14 @@ enum Fields {
     Named(Vec<(String, String)>),
 }
 
-impl<'t> Variant<'t> {
+impl Variant {
     /// The variant `declared` writes, its discriminant aside, of the enum
     /// `owner`, which its fields' `Self` names: `None` when a `cfg` is on
-    /// it, an attribute on a field, or it can't be read.
-    fn of(declared: &'t str, owner: &str) -> Option<Self> {
-        let mut declared = declared.trim();
+    /// it, an attribute on a field, or it can't be read. Its comments, as
+    /// a field's doc, are no part of it.
+    fn of(declared: &str, owner: &str) -> Option<Self> {
+        let uncommented = super::uncommented(declared);
+        let mut declared = uncommented.trim();
         // Its attributes, as `#[default]`, whose `#` the split leaves out;
         // a `cfg` among them, or one on a field, leaves the surface unsure.
         while let Some(rest) = declared.strip_prefix('[') {
@@ -820,8 +878,9 @@ impl<'t> Variant<'t> {
         let name = declared[..open.unwrap_or(declared.len())]
             .split('=')
             .next()?
-            .trim();
-        if name.is_empty() || raw(name) || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            .trim()
+            .to_owned();
+        if name.is_empty() || raw(&name) || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
             return None;
         }
         let Some(open) = open else {
@@ -874,19 +933,91 @@ impl<'t> Variant<'t> {
     }
 }
 
+/// Whether `item`'s attributes derive `Copy`, so each of its fields is one.
+fn derives_copy(text: &str, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool {
+    let start = first(tokens, item);
+    tokens[start..item.header.start].windows(3).any(|window| {
+        matches!(
+            window,
+            [(Token::Ident("derive", _), _), (Token::Punct(b'('), open), _]
+                if text[*open..].split(')').next().is_some_and(|inner| {
+                    inner.split([',', '(', ' ']).any(|word| word.trim().rsplit("::").next() == Some("Copy"))
+                })
+        )
+    })
+}
+
+/// Whether `ty`, as written, is a type every crate's `Copy`: a number,
+/// `bool`, `char` or a shared reference.
+fn copy_type(ty: &str) -> bool {
+    let ty = ty.trim();
+    matches!(
+        ty,
+        "u8" | "u16"
+            | "u32"
+            | "u64"
+            | "u128"
+            | "usize"
+            | "i8"
+            | "i16"
+            | "i32"
+            | "i64"
+            | "i128"
+            | "isize"
+            | "f32"
+            | "f64"
+            | "bool"
+            | "char"
+    ) || ty.strip_prefix('&').is_some_and(|rest| {
+        let rest = rest.trim_start();
+        // A lifetime, as `&'a T`.
+        let rest = match rest.strip_prefix('\'') {
+            Some(named) => named
+                .split_once(' ')
+                .map_or("", |(_, rest)| rest.trim_start()),
+            None => rest,
+        };
+        !rest.starts_with("mut ")
+    })
+}
+
+/// Whether `item`'s attributes make it `#[repr(packed)]`, alone or among
+/// other representations, as `#[repr(C, packed(2))]`.
+fn packed(text: &str, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool {
+    let start = first(tokens, item);
+    tokens[start..item.header.start].windows(3).any(|window| {
+        matches!(
+            window,
+            [(Token::Ident("repr", _), _), (Token::Punct(b'('), open), _]
+                if text[*open..].split(')').next().is_some_and(|inner| inner.contains("packed"))
+        )
+    })
+}
+
 /// The parts of `written` apart by its top-level commas, each trimmed,
 /// with no empty one.
 fn top_level(written: &str) -> Vec<&str> {
     let bytes = written.as_bytes();
     let mut parts = Vec::new();
     let mut depth = 0_usize;
+    // A type's generic arguments, opened right after a name or a `::`: a
+    // shift in an array's length (`[i16; 1 << LOOKAHEAD]`) opens none.
+    let mut angle = 0_usize;
     let mut start = 0;
     for (at, byte) in bytes.iter().enumerate() {
+        let before = at.checked_sub(1).map(|before| bytes[before]);
         match byte {
-            b'(' | b'[' | b'{' | b'<' => depth += 1,
-            b'>' if at > 0 && bytes[at - 1] == b'-' => {}
-            b')' | b']' | b'}' | b'>' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 => {
+            b'(' | b'[' | b'{' => depth += 1,
+            b'<' if before.is_some_and(|before| {
+                before.is_ascii_alphabetic() || before == b'_' || before == b':'
+            }) =>
+            {
+                angle += 1;
+            }
+            b'>' if before == Some(b'-') => {}
+            b'>' if angle > 0 => angle -= 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 && angle == 0 => {
                 parts.push(written[start..at].trim());
                 start = at + 1;
             }

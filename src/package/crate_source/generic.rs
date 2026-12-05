@@ -20,7 +20,8 @@
 /// whose glob gives its bodies the module's private items as rustc lets
 /// the module's own name them. A module the program can't name takes its
 /// public items there too ([`super::ITEMS`]): each module has one route to
-/// its items.
+/// its items. Each binding its bindings leave out comes with it
+/// (`bound::LeftOut`).
 pub(crate) fn text<S: AsRef<str>>(
     text: &str,
     path: Option<&[S]>,
@@ -30,7 +31,7 @@ pub(crate) fn text<S: AsRef<str>>(
     reached: &dyn Fn(&str) -> bool,
     bound: &dyn Fn(&str) -> bool,
     instances: &super::bound::Instances,
-) -> String {
+) -> (String, super::bound::LeftOut) {
     let items = super::super::polyglot::generic_items(text, reached);
     let mut generic = String::with_capacity(text.len());
     for (at, character) in text.char_indices() {
@@ -57,10 +58,13 @@ pub(crate) fn text<S: AsRef<str>>(
             generic.push_str(&format!("use {}::{}::*;\n", joined(registry), super::ITEMS));
         }
     }
+    let mut left_out = super::bound::LeftOut::new();
     if bindings == Bindings::Written {
-        generic.push_str(&super::bound::functions(text, imported, bound, instances));
+        let (functions, left) = super::bound::functions_left_out(text, imported, bound, instances);
+        generic.push_str(&functions);
+        left_out = left;
     }
-    generic
+    (generic, left_out)
 }
 
 /// `text` with each of its public `use` declarations blank but its line
@@ -621,7 +625,8 @@ mod tests {
             &|_| true,
             &|_| true,
             &Default::default(),
-        );
+        )
+        .0;
         let (kept, bound) = generic
             .split_once("\n#[allow(dead_code)]")
             .unwrap_or((&generic, ""));
@@ -668,7 +673,8 @@ mod tests {
             &|_| true,
             &|_| true,
             &Default::default(),
-        );
+        )
+        .0;
         let (kept, bound) = generic
             .split_once("\n#[allow(dead_code)]")
             .unwrap_or((&generic, ""));
@@ -715,7 +721,8 @@ mod tests {
             &|_| true,
             &|_| true,
             &Default::default(),
-        );
+        )
+        .0;
         for declared in [
             "impl<'a> __rawr_inherent__Stack<'a> for Stack<'a> {",
             "pub trait __rawr_inherent__Stack<'a> {",
@@ -745,7 +752,8 @@ mod tests {
             &|_| true,
             &|_| true,
             &Default::default(),
-        );
+        )
+        .0;
         for declared in [
             "impl __rawr_inherent__Tally for Tally {",
             "impl __rawr_inherent__Tally__1 for Tally {",
@@ -778,7 +786,8 @@ mod tests {
             &|_| true,
             &|_| true,
             &Default::default(),
-        );
+        )
+        .0;
         assert!(
             generic.contains("impl<M> Diffed<M> for Label {"),
             "{generic}"
@@ -798,7 +807,8 @@ mod tests {
             &|name| name != "Label",
             &|_| true,
             &Default::default(),
-        );
+        )
+        .0;
         assert!(!unreached.contains("for Label {"), "{unreached}");
     }
 

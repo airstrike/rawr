@@ -56,13 +56,19 @@ pub fn calls_entry(manifest: &Path) -> String {
 /// output in place of the nightly's own (D609.4).
 pub const SCRIPT: &str = "RAWR_IMPORT_SCRIPT";
 
-/// The variable [`SCRIPT`] names for the package `name` at `version`, as
-/// Cargo gives a unit `CARGO_PKG_NAME` and `CARGO_PKG_VERSION`. A unit
-/// tracks it in its env dep-info, so another output compiles it again.
+/// The variable [`SCRIPT`] names for the package `name` at `version` with
+/// `features` enabled, as Cargo gives a unit `CARGO_PKG_NAME`,
+/// `CARGO_PKG_VERSION` and a `--cfg feature=".."` for each: a build
+/// script's outputs are a function of all three, so a unit built with other
+/// features finds no entry and takes its own run. A unit tracks the
+/// variable in its env dep-info, so another output compiles it again.
 #[must_use]
-pub fn script_entry(name: &str, version: &str) -> String {
+pub fn script_entry<S: AsRef<str>>(name: &str, version: &str, features: &[S]) -> String {
     use sha2::Digest as _;
-    let digest = sha2::Sha256::digest(format!("{name}@{version}"));
+    let mut features = features.iter().map(AsRef::as_ref).collect::<Vec<_>>();
+    features.sort_unstable();
+    features.dedup();
+    let digest = sha2::Sha256::digest(format!("{name}@{version}[{}]", features.join(",")));
     let mut entry = format!("{SCRIPT}_");
     for byte in &digest[..8] {
         entry.push_str(&format!("{byte:02x}"));

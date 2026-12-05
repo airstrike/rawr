@@ -772,12 +772,23 @@ fn lends_for_static(written: &str) -> bool {
 pub(crate) type Instances =
     std::collections::BTreeMap<String, std::collections::BTreeSet<Vec<(String, String)>>>;
 
+#[cfg(test)]
 pub(crate) fn functions(
     text: &str,
     imported: &[Derived],
     wanted: &dyn Fn(&str) -> bool,
     instances: &Instances,
 ) -> String {
+    functions_left_out(text, imported, wanted, instances).0
+}
+
+/// [`functions`], with each binding they leave out (`LeftOut`).
+pub(crate) fn functions_left_out(
+    text: &str,
+    imported: &[Derived],
+    wanted: &dyn Fn(&str) -> bool,
+    instances: &Instances,
+) -> (String, LeftOut) {
     let tokens = polyglot::placed(text);
     let items = polyglot::module_items(text, &tokens);
     let mut bound = Bound::new(text, &tokens, &items);
@@ -959,7 +970,9 @@ pub(crate) fn functions(
         derived.name.clone_into(&mut bound.key);
         bound.derives(derived);
     }
-    readable(&bound.written)
+    let (kept, mut left_out) = readable(&bound.written);
+    left_out.splice(0..0, bound.left_out.take());
+    (kept, left_out)
 }
 
 /// The name of each item of the generated child that holds the forwarders
@@ -1232,10 +1245,11 @@ pub(crate) fn items_writing<'t>(text: &'t str, name: &str) -> Vec<&'t str> {
 /// Each binding of `written` rawr's parser reads, one function apiece: a
 /// binding whose signature names a type the parser can't read binds
 /// nothing, and the module's other bindings stay (D1120.4).
-fn readable(written: &str) -> String {
+fn readable(written: &str) -> (String, LeftOut) {
     const START: &str = "\n#[allow(dead_code)]\n";
     let engine = crate::Engine::new_raw();
     let mut kept = String::with_capacity(written.len());
+    let mut left_out = LeftOut::new();
     let mut rest = written;
     while !rest.is_empty() {
         let end = rest[1..].find(START).map_or(rest.len(), |at| at + 1);
@@ -1246,11 +1260,46 @@ fn readable(written: &str) -> String {
                 if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
                     eprintln!("rawr: a binding is left out: {error}: {}", binding.trim());
                 }
+                let key = binding
+                    .find(BINDS)
+                    .and_then(|at| binding[at + BINDS.len()..].lines().next())
+                    .unwrap_or_default();
+                left_out.push((key.trim().to_owned(), error.to_string()));
             }
         }
         rest = after;
     }
-    kept
+    (kept, left_out)
+}
+
+/// `declared` without its comments, line and block, doc comments among
+/// them, each a space: a declaration's fields hold no string a comment's
+/// marks could be part of.
+fn uncommented(declared: &str) -> String {
+    let mut kept = String::with_capacity(declared.len());
+    let mut rest = declared;
+    loop {
+        let line = rest.find("//");
+        let block = rest.find("/*");
+        match (line, block) {
+            (Some(at), block) if block.is_none_or(|block| at < block) => {
+                kept.push_str(&rest[..at]);
+                kept.push(' ');
+                rest = rest[at..].find('\n').map_or("", |end| &rest[at + end..]);
+            }
+            (_, Some(at)) => {
+                kept.push_str(&rest[..at]);
+                kept.push(' ');
+                rest = rest[at + 2..]
+                    .find("*/")
+                    .map_or("", |end| &rest[at + 2 + end + 2..]);
+            }
+            _ => {
+                kept.push_str(rest);
+                return kept;
+            }
+        }
+    }
 }
 
 /// The index of `item`'s first token in `tokens`.
@@ -1386,7 +1435,14 @@ struct Bound<'t> {
     /// binding declares them before its own. Such an impl binds only its
     /// opaque plans' calls.
     impl_lifetimes: Option<String>,
+    /// Each binding left out, by its item's key, with why (`LeftOut`).
+    left_out: std::cell::RefCell<LeftOut>,
 }
+
+/// Each binding a module's bindings leave out, by the key of the item it
+/// binds, with why: the configuration's refusals keep them, so a later
+/// miss of the item can say why (#2698).
+pub(crate) type LeftOut = Vec<(String, String)>;
 
 impl<'t> Bound<'t> {
     /// The bindings of `text`, whose tokens are `tokens` and whose module
@@ -1400,6 +1456,7 @@ impl<'t> Bound<'t> {
             projections: projected::Projections::default(),
             consumed: std::collections::BTreeMap::new(),
             impl_lifetimes: None,
+            left_out: std::cell::RefCell::default(),
         };
         bound.projections = projected::Projections::of(&bound, tokens, items);
         bound
@@ -1425,7 +1482,9 @@ impl Bound<'_> {
     /// `type Class<'a> = StyleFn<'a, Self>` is `&StyleFn<'_, Self>`. A
     /// `Self::` the impl gives no value of is left as it is.
     fn normalized(&self, range: Range<usize>, owner: Option<&Owner>) -> String {
-        let mut written = self.text[range].to_owned();
+        // A comment is no part of what it is written beside, as exr's
+        // `-> Result<(usize, usize)> // return frequency max min range`.
+        let mut written = uncommented(&self.text[range]);
         let Some(owner) = owner else {
             return written;
         };
@@ -1714,7 +1773,37 @@ impl Bound<'_> {
         // elided lifetime of the output is, as rustc reads a method.
         let mut self_elided = false;
         for parameter in split(header, open + 1, close) {
-            let written = self.text[parameter.clone()].trim();
+            let mut parameter = parameter;
+            let mut written = self.text[parameter.clone()].trim();
+            // A parameter's `#[cfg(..)]`s are read at the target, as rustc
+            // reads them: of async-io's `#[cfg(unix)] fd: BorrowedFd<'_>` and
+            // `#[cfg(windows)] fd: BorrowedSocket<'_>`, the one that holds is
+            // the binding's, and the other is no parameter. One a crate's
+            // copy can't settle, as a feature's, leaves the function out.
+            // The split leaves a part's first `#` out, so its attributes
+            // start at the `[` after it, where a slice pattern starts at
+            // one too.
+            if self.text[..parameter.start].trim_end().ends_with('#') {
+                let attributed = format!("#{written}");
+                let Some((held, rest)) = polyglot::parameter_cfg(&attributed) else {
+                    let reason = format!(
+                        "`{name}`'s parameter `#{written}` has an attribute a crate's copy \
+                         can't settle"
+                    );
+                    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                        eprintln!("rawr: a binding is left out: {reason}");
+                    }
+                    self.left_out.borrow_mut().push((self.key.clone(), reason));
+                    return None;
+                };
+                if !held {
+                    continue;
+                }
+                let base = &self.text[parameter.clone()];
+                let lead = base.len() - base.trim_start().len();
+                parameter = parameter.start + lead + written.len() - rest.len()..parameter.end;
+                written = self.text[parameter.clone()].trim();
+            }
             let receiver = written
                 .trim_start_matches('&')
                 .trim_start_matches("mut ")
@@ -2533,17 +2622,29 @@ fn closing(tokens: &[(Token<'_>, usize)], at: usize, open: u8, close: u8) -> Opt
 fn split(tokens: &[(Token<'_>, usize)], from: usize, to: usize) -> Vec<Range<usize>> {
     let mut parts = Vec::new();
     let mut depth = 0_usize;
+    // A type's generic arguments, opened after a name or a `::`: a shift
+    // in an array's length (`[i32; 1 << HUFF_LOOKAHEAD]`) opens none.
+    let mut angle = 0_usize;
     let mut start = None;
     for index in from..to {
         let (token, at) = tokens[index];
         if token == Token::Punct(b'#') && depth == 0 && start.is_none() {
             continue;
         }
+        let before = index.checked_sub(1).map(|before| tokens[before].0);
         match token {
-            Token::Punct(b'(' | b'[' | b'{' | b'<') => depth += 1,
-            Token::Punct(b'>') if index > 0 && tokens[index - 1].0 == Token::Punct(b'-') => {}
-            Token::Punct(b')' | b']' | b'}' | b'>') => depth = depth.saturating_sub(1),
-            Token::Punct(b',') if depth == 0 => {
+            Token::Punct(b'(' | b'[' | b'{') => depth += 1,
+            Token::Punct(b'<')
+                if matches!(before, Some(Token::Punct(b':')))
+                    || matches!(before, Some(Token::Ident(name, _))
+                        if name.starts_with(|first: char| first.is_alphabetic() || first == '_')) =>
+            {
+                angle += 1;
+            }
+            Token::Punct(b'>') if before == Some(Token::Punct(b'-')) => {}
+            Token::Punct(b'>') if angle > 0 => angle -= 1,
+            Token::Punct(b')' | b']' | b'}') => depth = depth.saturating_sub(1),
+            Token::Punct(b',') if depth == 0 && angle == 0 => {
                 if let Some(start) = start.take() {
                     parts.push(start..at);
                 }
@@ -3148,6 +3249,30 @@ mod tests {
     /// spelled by the module's paths to them. An impl with a name the
     /// module has no path to, or a method no binding can spell, is left
     /// out with its rule.
+    /// A function whose parameter's `cfg` holds at the target is bound with
+    /// that parameter alone, and one whose parameter names a feature is
+    /// left out with why, which the configuration's refusals keep by the
+    /// item's key (#2698).
+    #[test]
+    fn a_parameter_cfg_binds_at_the_target_or_is_left_out_with_why() {
+        let text = "pub fn set(#[cfg(unix)] fd: u32, #[cfg(windows)] fd: u64) -> u8 { 0 }\n\
+                    pub fn by_feature(#[cfg(feature = \"x\")] fd: u32) -> u8 { 0 }\n";
+        let (written, left_out) =
+            super::functions_left_out(text, &[], &|_| true, &super::Instances::new());
+        let held = if cfg!(unix) { "u32" } else { "u64" };
+        assert!(
+            written.contains(&format!("(__a0: {held}) -> u8")),
+            "{written}"
+        );
+        assert!(!written.contains("by_feature("), "{written}");
+        assert!(
+            left_out
+                .iter()
+                .any(|(key, reason)| key == "by_feature" && reason.contains("can't settle")),
+            "{left_out:?}"
+        );
+    }
+
     #[test]
     fn each_concrete_item_is_named_by_a_function() {
         let text = "pub static SHADED: Counter = Counter { count: 0 };\n\

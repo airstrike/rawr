@@ -24,7 +24,7 @@ use crate::package::polyglot::{self, Token};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 20;
+pub(crate) const FORMAT: u32 = 25;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -351,22 +351,43 @@ pub(crate) fn file(
 /// own. A lint says how a crate is written, never what it runs, and the
 /// copy's generated items are written as the crate never is: its
 /// `#![deny(missing_docs)]` would fail a module's [`ITEMS`], and its
-/// `#![forbid(unsafe_code)]` a wrapper's casts, which no `allow` lifts.
+/// `#![forbid(unsafe_code)]` a wrapper's casts, which no `allow` lifts. A
+/// level under `cfg_attr` is one too, as pulldown-cmark's
+/// `#![cfg_attr(not(feature = "simd"), forbid(unsafe_code))]`.
 fn relaxed(text: &str) -> String {
     let tokens = polyglot::placed(text);
     let mut relaxed = text.to_owned();
-    for window in tokens.windows(4) {
-        let [(Token::Punct(b'#'), _), (Token::Punct(b'!'), _), (Token::Punct(b'['), _), (Token::Ident(level, _), at)] =
-            window
+    let mut index = 0;
+    while index + 2 < tokens.len() {
+        let (Token::Punct(b'#'), Token::Punct(b'!'), Token::Punct(b'[')) =
+            (tokens[index].0, tokens[index + 1].0, tokens[index + 2].0)
         else {
+            index += 1;
             continue;
         };
-        let warned = match *level {
-            "deny" => "warn",
-            "forbid" => "warn  ",
-            _ => continue,
-        };
-        relaxed.replace_range(*at..*at + level.len(), warned);
+        // Each level the attribute names, before its closing `]`.
+        let mut depth = 0_usize;
+        let mut at = index + 2;
+        while let Some((token, start)) = tokens.get(at) {
+            match token {
+                Token::Punct(b'[' | b'(') => depth += 1,
+                Token::Punct(b']' | b')') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Token::Ident(level @ ("deny" | "forbid"), _)
+                    if tokens.get(at + 1).map(|(token, _)| *token) == Some(Token::Punct(b'(')) =>
+                {
+                    let warned = if *level == "deny" { "warn" } else { "warn  " };
+                    relaxed.replace_range(*start..*start + level.len(), warned);
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+        index = at + 1;
     }
     relaxed
 }

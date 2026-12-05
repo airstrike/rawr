@@ -584,6 +584,36 @@ pub(crate) fn cfg_resolved(text: &str, features: &Enabled) -> String {
     resolved
 }
 
+/// Whether the parameter `written` is compiled at the target, as rustc
+/// reads its leading `#[cfg(..)]`s, and the parameter past them: `None`
+/// when one of its attributes isn't a `cfg`, or names a feature or `test`,
+/// which a crate's copy, shared by every configuration, can't settle.
+#[cfg_attr(
+    not(all(feature = "rust-import", not(target_arch = "wasm32"))),
+    allow(dead_code)
+)]
+pub(crate) fn parameter_cfg(written: &str) -> Option<(bool, &str)> {
+    let placed = placed(written);
+    let bare = placed.iter().map(|(token, _)| *token).collect::<Vec<_>>();
+    let target = Enabled::of_names(std::iter::empty());
+    let mut held = true;
+    let mut index = 0;
+    while bare.get(index) == Some(&Token::Punct(b'#')) {
+        let end = attribute_end(&bare, index);
+        let cfg = matches!(bare.get(index + 2), Some(Token::Ident("cfg", _)));
+        let unsettled = bare[index..end]
+            .iter()
+            .any(|token| matches!(token, Token::Ident("feature" | "test", _)));
+        if !cfg || unsettled {
+            return None;
+        }
+        held &= !attribute(&bare, index, &target).0.disabled;
+        index = end;
+    }
+    let rest = placed.get(index).map_or("", |(_, at)| &written[*at..]);
+    Some((held, rest))
+}
+
 /// The index of the last token of the field or variant whose first token
 /// past its attributes is at `index` of `tokens`: its `,`, or the token
 /// before the `}` that closes its struct's or enum's body.

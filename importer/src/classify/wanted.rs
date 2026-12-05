@@ -24,22 +24,49 @@ use super::items::Items;
 pub(crate) struct Wanted {
     definitions: BTreeSet<api::identity::Definition>,
     exports: BTreeSet<api::identity::Export>,
+    /// The definitions as a facade's kept contribution names the one its
+    /// path reaches, and the paths that reach none as it names them: a
+    /// contribution of another graph's outcome is skipped as it is parsed.
+    targets: BTreeSet<crate::surface::identity::Definition>,
+    unnamed: BTreeSet<Box<str>>,
 }
 
 impl Wanted {
     /// The items of `graph` these lack.
     pub(crate) fn missing(&self, graph: &api::Graph<impl api::Phase>) -> Self {
+        let definitions = graph
+            .definition_ids()
+            .filter(|id| !self.definitions.contains(*id))
+            .collect::<Vec<_>>();
+        let exports = graph
+            .export_keys()
+            .filter(|export| !self.exports.contains(*export))
+            .collect::<Vec<_>>();
         Self {
-            definitions: graph
-                .definition_ids()
-                .filter(|id| !self.definitions.contains(*id))
-                .cloned()
+            targets: definitions
+                .iter()
+                .map(|id| crate::surface::identity::Definition::of(id))
                 .collect(),
-            exports: graph
-                .export_keys()
-                .filter(|export| !self.exports.contains(*export))
-                .cloned()
+            unnamed: exports
+                .iter()
+                .filter_map(|export| crate::surface::facade::contribution::unnamed(export).ok())
                 .collect(),
+            definitions: definitions.into_iter().cloned().collect(),
+            exports: exports.into_iter().cloned().collect(),
+        }
+    }
+
+    /// Whether a contribution kept for the definition `target`, or for the
+    /// path `unnamed` that reaches none, is of one of these items.
+    pub(crate) fn holds_contribution(
+        &self,
+        target: Option<&crate::surface::identity::Definition>,
+        unnamed: Option<&str>,
+    ) -> bool {
+        match (target, unnamed) {
+            (Some(target), _) => self.targets.contains(target),
+            (None, Some(unnamed)) => self.unnamed.contains(unnamed),
+            (None, None) => false,
         }
     }
 
@@ -61,6 +88,8 @@ impl Wanted {
     pub(crate) fn extend(&mut self, other: Self) {
         self.definitions.extend(other.definitions);
         self.exports.extend(other.exports);
+        self.targets.extend(other.targets);
+        self.unnamed.extend(other.unnamed);
     }
 }
 

@@ -277,3 +277,152 @@ fn a_copied_member_names_its_trees_workspace_root() {
     let _ = std::fs::remove_dir_all(&tree);
     let _ = std::fs::remove_dir_all(&copy);
 }
+
+/// A private type's method keeps its receiver's borrow as the crate
+/// declares it, as crossbeam-utils' `SeqLock::write(&'static self)` gives a
+/// guard that holds the `&'static` borrow, so its wrapper's method borrows
+/// its receiver for as long and the copy builds.
+#[test]
+fn a_wrappers_method_keeps_its_receivers_declared_lifetime() {
+    let text = "pub struct Cell { lock: SeqLock }\n\
+                struct SeqLock { state: usize }\n\
+                struct Guard { lock: &'static SeqLock }\n\
+                impl SeqLock {\n    \
+                    fn write(&'static self) -> Guard { Guard { lock: self } }\n    \
+                    fn read(&self) -> usize { self.state }\n}\n";
+    let file = super::file(text, true, &|_| None, &|_| false);
+    let generated = &file[file.find("pub(crate) mod __rawr").unwrap_or_default()..];
+    for expected in [
+        "pub fn write(&'static self) -> Guard { Guard(super::SeqLock::write(&self.0)) }",
+        "pub fn read(&self) -> usize { super::SeqLock::read(&self.0) }",
+    ] {
+        assert!(generated.contains(expected), "{expected}\n{file}");
+    }
+}
+
+/// A private enum's variant field with a doc comment is named without it,
+/// as png's `FormatErrorInner::CrcMismatch { /// Stored CRC32 value
+/// crc_val: u32 }`, and a private function whose parameters carry a `cfg`,
+/// as async-io's `set_nonblocking(#[cfg(unix)] fd: BorrowedFd<'_>,
+/// #[cfg(windows)] fd: BorrowedSocket<'_>)`, forwards with the parameter
+/// whose `cfg` holds at the target, as rustc reads it.
+#[test]
+fn a_documented_variant_field_and_a_cfg_parameter_forward_as_rust_reads_them() {
+    let text = "pub struct Error { inner: Inner }\n\
+                enum Inner {\n    \
+                    /// A mismatch.\n    \
+                    Mismatch {\n        \
+                        /// Stored value\n        \
+                        stored: u32,\n        \
+                        /* computed */ computed: u32,\n    },\n}\n\
+                fn set(#[cfg(unix)] fd: u32, #[cfg(windows)] fd: u64) -> u8 { 0 }\n\
+                fn plain(fd: u32) -> u8 { 0 }\n";
+    let file = super::file(text, true, &|_| None, &|_| false);
+    let generated = &file[file.find("pub(crate) mod __rawr").unwrap_or_default()..];
+    for expected in [
+        "pub fn __rawr_field__Mismatch__stored(&self) -> Option<&u32>",
+        "pub fn __rawr_field__Mismatch__computed(&self) -> Option<&u32>",
+        "pub fn plain(",
+    ] {
+        assert!(generated.contains(expected), "{expected}\n{file}");
+    }
+    assert!(!generated.contains("Stored value"), "{file}");
+    // The parameter whose `cfg` holds at the target is the forwarder's.
+    let held = if cfg!(unix) { "u32" } else { "u64" };
+    assert!(
+        generated.contains(&format!(
+            "pub fn set(__a0: {held}) -> u8 {{ super::set(__a0) }}"
+        )),
+        "{file}"
+    );
+    // A feature's `cfg`, which the copy shared by every configuration can't
+    // settle, leaves the function out.
+    let featured = "fn by_feature(#[cfg(feature = \"x\")] fd: u32) -> u8 { 0 }\n";
+    let file = super::file(featured, true, &|_| None, &|_| false);
+    assert!(!file.contains("pub fn by_feature("), "{file}");
+}
+
+/// A field whose array length shifts, as zune-jpeg's `lookup: [i32; 1 <<
+/// HUFF_LOOKAHEAD]`, ends at its own `,`: a shift opens no generic
+/// arguments, so the next field is its own, in a struct and in a variant.
+#[test]
+fn a_shift_in_an_array_length_ends_no_field_but_its_own() {
+    let text = "pub struct Table {\n    \
+                    lookup: [i32; 1 << LOOKAHEAD],\n    \
+                    ac: Option<[i16; 1 << LOOKAHEAD]>,\n    \
+                    values: [u8; 256],\n}\n\
+                pub struct Kept { inner: Inner }\n\
+                enum Inner { Shifted { lookup: [i32; 1 << LOOKAHEAD], values: Vec<u8> } }\n";
+    let file = super::file(text, true, &|_| None, &|_| false);
+    let generated = &file[file.find("pub(crate) mod __rawr").unwrap_or_default()..];
+    for expected in [
+        "pub fn __rawr_field__lookup(&self) -> &[i32; 1 << LOOKAHEAD]",
+        "pub fn __rawr_field__ac(&self) -> &Option<[i16; 1 << LOOKAHEAD]>",
+        "pub fn __rawr_field__values(&self) -> &[u8; 256]",
+        "pub fn __rawr_field__Shifted__values(&self) -> Option<&Vec<u8>>",
+    ] {
+        assert!(generated.contains(expected), "{expected}\n{file}");
+    }
+}
+
+/// The shapes one start's keep-going build found in the union of iced's
+/// examples' crates, each read as rustc reads it: an enum of no variants
+/// (chrono's `Void`) gets no surface, a lint level under `cfg_attr`
+/// (pulldown-cmark's `forbid(unsafe_code)`) warns as a plain one does, an
+/// output a comment follows (exr's `-> Result<(usize, usize)> // ..`) ends
+/// before it, and a type the module declares once per `cfg` (pulldown-
+/// cmark's `struct LookupTable` beside `type LookupTable`) crosses no
+/// forwarder, which a copy every configuration shares can't spell.
+#[test]
+fn the_unions_crate_shapes_copy_as_rustc_reads_them() {
+    let text = "#![cfg_attr(not(feature = \"simd\"), forbid(unsafe_code))]\n\
+                pub struct Held { void: Void }\n\
+                enum Void {}\n\
+                fn range(__a0: &mut [u64]) -> Result<(usize, usize), ()> // max and min\n{ Ok((0, 0)) }\n\
+                #[cfg(feature = \"simd\")]\nstruct Table { simd: [u8; 16] }\n\
+                #[cfg(not(feature = \"simd\"))]\ntype Table = [bool; 256];\n\
+                fn create() -> Table { todo!() }\n";
+    let file = super::file(text, true, &|_| None, &|_| false);
+    assert!(
+        file.starts_with("#![cfg_attr(not(feature = \"simd\"), warn  (unsafe_code))]"),
+        "{file}"
+    );
+    let generated = &file[file.find("pub(crate) mod __rawr").unwrap_or_default()..];
+    assert!(!generated.contains("__rawr_discriminant"), "{file}");
+    assert!(
+        generated.contains(
+            "pub fn range(__a0: &mut [u64]) -> Result<(usize, usize), ()> { super::range(__a0) }"
+        ),
+        "{file}"
+    );
+    assert!(!generated.contains("pub fn create("), "{file}");
+}
+
+/// A packed struct's field has no aligned place to borrow (E0793), so it is
+/// read by copy, as aho-corasick's `#[derive(Clone, Copy)] #[repr(packed)]
+/// struct Transition` is: a `Copy` field's accessor gives its value, and a
+/// field that is no `Copy` type, or a `&mut` accessor, has none.
+#[test]
+fn a_packed_structs_copy_field_is_read_by_value() {
+    let text = "pub struct Held { transition: Transition, named: Named }\n\
+                #[derive(Clone, Copy, Default)]\n#[repr(packed)]\n\
+                struct Transition { byte: u8, next: StateID }\n\
+                #[repr(C, packed(2))]\n\
+                struct Named { len: u32, name: String }\n";
+    let file = super::file(text, true, &|_| None, &|_| false);
+    let generated = &file[file.find("pub(crate) mod __rawr").unwrap_or_default()..];
+    for expected in [
+        "pub fn __rawr_field__next(&self) -> StateID { self.0.next }",
+        "pub fn __rawr_field__byte(&self) -> u8 { self.0.byte }",
+        "pub fn __rawr_field__len(&self) -> u32 { self.0.len }",
+    ] {
+        assert!(generated.contains(expected), "{expected}\n{file}");
+    }
+    for absent in [
+        "__rawr_field_mut__next",
+        "__rawr_field__name(",
+        "&self.0.next",
+    ] {
+        assert!(!generated.contains(absent), "{absent}\n{file}");
+    }
+}

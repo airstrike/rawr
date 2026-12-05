@@ -48,7 +48,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<ExitCode, String> {
     let Some(unit) = unit(compiler) else {
         return pass(compiler);
     };
-    let script = script::Replay::of()?;
+    let script = script::Replay::of(compiler)?;
     let recorded = named(record::ROOTS, &unit.manifest);
     let called = calls::named(&unit.manifest);
     if !recorded && called.is_none() && script.is_none() {

@@ -27,6 +27,10 @@ const KEPT_LOADS: u64 = 4;
 /// below its globs.
 pub(super) struct Made {
     pub(super) generic: String,
+    /// Each binding its bindings leave out, by its item's key, with why,
+    /// which the configuration's refusals keep (#2698).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    pub(super) left_out: crate::package::crate_source::bound::LeftOut,
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     pub(super) demand: crate::package::rust::CrateModuleDemand,
 }
@@ -142,7 +146,7 @@ impl ModuleText<'_> {
                 self.instances,
             )
         };
-        let made = text(&selected, reached);
+        let (made, left_out) = text(&selected, reached);
         let made = if self.kept {
             made
         } else {
@@ -156,10 +160,9 @@ impl ModuleText<'_> {
             generic::Bindings::Written => {
                 let own;
                 let form = if self.kept {
-                    own = generic::without_unused_imports(&text(
-                        &generic::without_reexports(&selected),
-                        &unreached,
-                    ));
+                    own = generic::without_unused_imports(
+                        &text(&generic::without_reexports(&selected), &unreached).0,
+                    );
                     &own
                 } else {
                     &made
@@ -183,8 +186,12 @@ impl ModuleText<'_> {
             }
             generic::Bindings::Left => Default::default(),
         };
+        #[cfg(not(all(feature = "rust-import", not(target_arch = "wasm32"))))]
+        let _ = left_out;
         Ok(Made {
             generic: made,
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            left_out,
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
             demand,
         })

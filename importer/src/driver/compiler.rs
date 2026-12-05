@@ -150,7 +150,7 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // `impl<M, T> From<Text<T>> for Element<M, T>` (D1158.2, D1159). `driver.rs`,
 // `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
 // move with it.
-const PROTOCOL_SCHEMA: u32 = 120;
+const PROTOCOL_SCHEMA: u32 = 121;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,

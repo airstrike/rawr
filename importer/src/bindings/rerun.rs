@@ -314,6 +314,7 @@ mod tests {
             cfgs: Vec::new(),
             env: vec![("VALUE".to_owned(), value.to_owned())],
             files: BTreeMap::from([("generated.rs".to_owned(), "digest".to_owned())]),
+            features: None,
         }]
     }
 
