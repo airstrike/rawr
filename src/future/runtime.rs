@@ -1045,6 +1045,77 @@ thread_local! {
     /// How many calls from native code into script code this thread is
     /// inside (D553.1). A marked `main`'s own frame is not one.
     static DEPTH: Cell<usize> = const { Cell::new(0) };
+    /// How many marked functions' trampolines outside every call from
+    /// native code into script code this thread is inside: they run as
+    /// `main`'s own frame does, so [`DEPTH`] doesn't count them.
+    static CALLS: Cell<usize> = const { Cell::new(0) };
+    /// Where this thread is in the first call after a swap (D553.6).
+    static FIRST: Cell<First> = const { Cell::new(First::Returned) };
+}
+
+/// The first call from native code into the program after a swap
+/// (D553.6): a panic before it returns may come of the swap, as a
+/// framework's check that its hooks keep their order, and restarts the
+/// program; a later one is the program's own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum First {
+    /// A swap was admitted, and no call since returned.
+    #[cfg_attr(
+        not(feature = "rust-import"),
+        expect(dead_code, reason = "only an island's admission swaps")
+    )]
+    Open,
+    /// The program failed in it, or a panic unwound it.
+    Failed,
+    /// It returned, or no swap was admitted.
+    Returned,
+}
+
+/// The thread that owns the program admitted a swap: its first call from
+/// native code from now is the one a panic restarts the program in
+/// (D553.6).
+#[cfg(feature = "rust-import")]
+pub(crate) fn swapped() {
+    FIRST.set(First::Open);
+}
+
+/// The program failed in a call from native code, which panics with its
+/// failure: in the first call after a swap, that panic restarts it.
+#[cfg(feature = "rust-import")]
+pub(crate) fn failed() {
+    if FIRST.get() == First::Open {
+        FIRST.set(First::Failed);
+    }
+}
+
+/// An outermost call from native code into script code ended: the first
+/// one after a swap returned, unless a panic unwinds it.
+fn outermost_ended() {
+    if DEPTH.get() != 0 || CALLS.get() != 0 {
+        return;
+    }
+    match (FIRST.get(), std::thread::panicking()) {
+        (First::Open, true) => FIRST.set(First::Failed),
+        (First::Open, false) => FIRST.set(First::Returned),
+        (First::Failed | First::Returned, _) => {}
+    }
+}
+
+/// The status a runner ends with when its program panicked in the first
+/// call from native code after a swap, or before that call returned: `rawr
+/// run` starts the program again, with the new code (D553.6). A later
+/// panic is the program's own, and ends it with Rust's 101.
+pub const PANICKED_AFTER_SAVE: i32 = 77;
+
+/// The status a runner whose program panicked on this thread ends with:
+/// [`PANICKED_AFTER_SAVE`] when the panic came in the first
+/// call after a swap, or before it returned, and Rust's 101 otherwise.
+#[must_use]
+pub fn panicked() -> i32 {
+    match FIRST.get() {
+        First::Open | First::Failed => PANICKED_AFTER_SAVE,
+        First::Returned => 101,
+    }
 }
 
 /// What other threads hand the thread that owns the program: the
@@ -1163,13 +1234,32 @@ pub fn entry() -> Entry {
 /// the outermost entries that admit newer ones. A native `main` whose
 /// marked `run()` starts iced's event loop takes each save at iced's next
 /// call of `update` or `view`. Inside one, it is an [`entry`].
-#[must_use]
-pub fn trampoline() -> Option<Entry> {
+pub fn trampoline() -> Trampoline {
     if !outermost() {
-        return Some(entry());
+        return Trampoline::Inner(entry());
     }
     admit_offered(Point::Trampoline);
-    None
+    CALLS.set(CALLS.get() + 1);
+    Trampoline::Outermost
+}
+
+/// The guard [`trampoline`] gives: an [`Entry`] inside a call from native
+/// code into script code, and otherwise one that notes the call's end.
+#[must_use]
+pub enum Trampoline {
+    /// Inside a call from native code into script code: an [`Entry`].
+    Inner(Entry),
+    /// Outside every one, as `main`'s own frame runs.
+    Outermost,
+}
+
+impl Drop for Trampoline {
+    fn drop(&mut self) {
+        if let Self::Outermost = self {
+            CALLS.set(CALLS.get().saturating_sub(1));
+            outermost_ended();
+        }
+    }
 }
 
 /// What the outermost entry from native code, or a sleep outside every
@@ -1244,6 +1334,7 @@ pub struct Entry(());
 impl Drop for Entry {
     fn drop(&mut self) {
         DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+        outermost_ended();
     }
 }
 

@@ -2229,6 +2229,7 @@ pub fn admit(bootstrap: Bootstrap) -> Admission {
     }
     install(next);
     crate::future::admitted();
+    crate::future::swapped();
     Admission::Admitted(migrated)
 }
 
