@@ -149,8 +149,9 @@ const DIAGNOSTIC_IDENTITY_BYTES: usize = 224;
 // crate's generic trait impl for a demanded type, as `From::from` of
 // `impl<M, T> From<Text<T>> for Element<M, T>` (D1158.2, D1159). `driver.rs`,
 // `cargo/toolchain.rs` and `extract/protocol.rs` hold the same number and
-// move with it.
-const PROTOCOL_SCHEMA: u32 = 121;
+// move with it. Schema 122 writes each elaborated supertrait of a crate's
+// trait by its crate and definition path, whichever crate extracts it.
+const PROTOCOL_SCHEMA: u32 = 122;
 
 pub(super) struct Invocation {
     pub(super) inventory: bool,
@@ -4055,7 +4056,11 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
 
     /// Each trait rustc elaborates as a supertrait of the trait `def_id`,
     /// transitively, by its path: a sysroot trait's through public
-    /// modules, any other's as rustc prints it.
+    /// modules, any other's by its crate and definition path
+    /// (`crate_path`). rustc prints a path as the extracting crate sees
+    /// it, so iced_widget's `combo_box::Catalog` elaborated
+    /// `text_input::Catalog` there and `iced_widget::text_input::Catalog`
+    /// in iced, and one definition was extracted with two shapes (#2698).
     fn elaborated_supertraits(&mut self, def_id: DefId) -> Result<Vec<String>, String> {
         let mut paths = Vec::new();
         let mut seen = vec![def_id];
@@ -4081,7 +4086,16 @@ impl<'tcx> Builder<'tcx, '_, '_, '_> {
             };
             self.budget.items(1)?;
             paths.push(if visible.is_empty() {
-                self.tcx.def_path_str(supertrait)
+                let path = self.tcx.def_path(supertrait);
+                let names = path
+                    .data
+                    .iter()
+                    .filter_map(|component| component.data.get_opt_name())
+                    .collect::<Vec<_>>();
+                crate_path(
+                    self.tcx.crate_name(supertrait.krate).as_str(),
+                    names.iter().map(|name| name.as_str()),
+                )
             } else {
                 visible.join("::")
             });
@@ -6483,6 +6497,18 @@ fn hex(bytes: &[u8]) -> Result<String, String> {
     Ok(encoded)
 }
 
+/// A definition's path as every crate that reads it writes it: its
+/// crate's name, then the names of its definition path, whichever crate
+/// extracts it.
+fn crate_path<'a>(krate: &str, names: impl Iterator<Item = &'a str>) -> String {
+    let mut path = krate.to_owned();
+    for name in names {
+        path.push_str("::");
+        path.push_str(name);
+    }
+    path
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeSet, HashMap};
@@ -6498,6 +6524,17 @@ mod tests {
         DIAGNOSTIC_SLOT_BYTES, MAX_DEPTH,
     };
     use rustc_hir::def::DefKind;
+
+    /// A crate trait's path starts at its crate whichever crate extracts
+    /// it, as iced_widget's own `text_input::Catalog` is
+    /// `iced_widget::text_input::Catalog` there too (#2698).
+    #[test]
+    fn a_crate_path_starts_at_its_crate() {
+        assert_eq!(
+            super::crate_path("iced_widget", ["text_input", "Catalog"].into_iter()),
+            "iced_widget::text_input::Catalog"
+        );
+    }
 
     #[test]
     fn buffered_sidecar_writer_keeps_bytes_and_counts_every_token() {
