@@ -43,6 +43,8 @@ pub(crate) struct Message<'a> {
     env: Option<Vec<(Cow<'a, str>, Cow<'a, str>)>>,
     #[serde(borrow, default)]
     profile: Option<Profile<'a>>,
+    #[serde(borrow, default)]
+    features: Option<Vec<Cow<'a, str>>>,
 }
 
 /// The profile settings a compiled unit's message names.
@@ -108,6 +110,19 @@ impl Message<'_> {
 
     pub(crate) fn manifest_path(&self) -> Option<&str> {
         self.manifest_path.as_deref()
+    }
+
+    /// The features a compiled unit was built with, sorted, as a
+    /// `compiler-artifact` message names them.
+    pub(crate) fn features(&self) -> Option<Vec<String>> {
+        let mut features = self
+            .features
+            .as_ref()?
+            .iter()
+            .map(|feature| feature.to_string())
+            .collect::<Vec<_>>();
+        features.sort_unstable();
+        Some(features)
     }
 
     /// The first kind of the message's target, as `lib` or `custom-build`.

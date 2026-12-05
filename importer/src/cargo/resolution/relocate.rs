@@ -185,6 +185,10 @@ pub(in crate::cargo) fn invalidate_unnoted(
         .split(|byte| *byte == b'\n')
         .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
         .collect::<Vec<_>>();
+    // Each run's entry is its package's at the features its script was
+    // compiled with, which the build's own messages give.
+    let decoded = crate::cargo::messages::Messages::parse(messages);
+    let features = crate::bindings::script_features(decoded.iter());
     let unnoted = parsed
         .iter()
         .filter(|message| {
@@ -199,7 +203,10 @@ pub(in crate::cargo) fn invalidate_unnoted(
                 return false;
             };
             let Some(entry) = package(message)
-                .and_then(crate::bindings::script_entry_of)
+                .and_then(|package| {
+                    let features = features.get(package)?.as_deref()?;
+                    crate::bindings::script_entry_of(package, features)
+                })
                 .and_then(|entry| entries.get(&entry))
                 .and_then(|entry| serde_json::from_str::<crate::record::Script>(entry).ok())
             else {

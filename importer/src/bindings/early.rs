@@ -39,6 +39,9 @@ static GAVE: Condvar = Condvar::new();
 pub(crate) struct Observer {
     rawr: PathBuf,
     scripts: BTreeMap<String, Vec<Script>>,
+    /// The features each package's script was compiled with so far
+    /// ([`super::script_features`]).
+    features: BTreeMap<String, Option<Vec<String>>>,
 }
 
 impl Observer {
@@ -67,6 +70,7 @@ impl Observer {
         Self {
             rawr,
             scripts: BTreeMap::new(),
+            features: BTreeMap::new(),
         }
     }
 
@@ -74,6 +78,28 @@ impl Observer {
     /// kept, with the files its `OUT_DIR` holds now. Returns the packages
     /// whose scripts the line gave.
     pub(crate) fn line(&mut self, line: &str) -> Vec<String> {
+        // A script's compile names the features its runs are keyed by; a
+        // second set of them leaves the package's runs unsure.
+        if line.contains("\"compiler-artifact\"") && line.contains("\"custom-build\"") {
+            let messages = crate::cargo::messages::Messages::parse(line.as_bytes());
+            for (package, set) in super::script_features(messages.iter()) {
+                let features = self
+                    .features
+                    .entry(package.clone())
+                    .and_modify(|kept| {
+                        if *kept != set {
+                            *kept = None;
+                        }
+                    })
+                    .or_insert(set)
+                    .clone();
+                for run in self.scripts.get_mut(&package).into_iter().flatten() {
+                    run.features.clone_from(&features);
+                }
+            }
+            self.write();
+            return Vec::new();
+        }
         if !line.contains("\"build-script-executed\"") {
             return Vec::new();
         }
@@ -82,14 +108,29 @@ impl Observer {
         };
         let gave = scripts.keys().cloned().collect();
         for (package, runs) in scripts {
+            let features = self.features.get(&package).cloned().flatten();
             let kept = self.scripts.entry(package).or_default();
-            for run in runs {
+            for mut run in runs {
+                run.features.clone_from(&features);
                 if !kept.contains(&run) {
                     kept.push(run);
                     kept.sort_unstable();
                 }
             }
         }
+        self.write();
+        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(given) = running.get_mut(&self.rawr) {
+            given.extend(self.scripts.keys().cloned());
+        }
+        GAVE.notify_all();
+        gave
+    }
+}
+
+impl Observer {
+    /// Write the scripts kept so far where an extraction reads them.
+    fn write(&self) {
         if let Ok(bytes) = serde_json::to_vec(&self.scripts) {
             let path = self.rawr.join(CHECK_SCRIPTS);
             let temporary = path.with_extension(format!("json.{}", std::process::id()));
@@ -100,12 +141,6 @@ impl Observer {
                 let _ = fs::remove_file(temporary);
             }
         }
-        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(given) = running.get_mut(&self.rawr) {
-            given.extend(self.scripts.keys().cloned());
-        }
-        GAVE.notify_all();
-        gave
     }
 }
 

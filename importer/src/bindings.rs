@@ -56,6 +56,12 @@ pub(crate) struct Script {
     pub(crate) cfgs: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
     pub(crate) files: BTreeMap<String, String>,
+    /// The features its package was built with, sorted, when its build
+    /// built the package's script at one set of them alone: a script's
+    /// outputs are a function of its package, version and features, so
+    /// its replay entry is keyed by all three ([`script_entry_of`]).
+    #[serde(default)]
+    pub(crate) features: Option<Vec<String>>,
 }
 
 impl Script {
@@ -75,6 +81,7 @@ impl Script {
             cfgs,
             env,
             files: tree_files(out_dir)?,
+            features: None,
         })
     }
 
@@ -259,6 +266,7 @@ fn scripts_in(
     if !messages.is_complete() {
         return None;
     }
+    let features = script_features(messages.iter());
     let mut scripts = BTreeMap::<String, Vec<Script>>::new();
     for message in messages.iter() {
         if message.reason() != Some("build-script-executed") {
@@ -270,7 +278,8 @@ fn scripts_in(
         let env = message
             .env()?
             .map(|(name, value)| (name.to_owned(), value.to_owned()));
-        let script = Script::new(cfgs, env, out_dir).ok()?;
+        let mut script = Script::new(cfgs, env, out_dir).ok()?;
+        script.features = features.get(package).cloned().flatten();
         let entry = scripts.entry(package.to_owned()).or_default();
         if !entry.contains(&script) {
             entry.push(script);
@@ -278,6 +287,36 @@ fn scripts_in(
         }
     }
     Some(scripts)
+}
+
+/// The features each package's build script was compiled with, by package
+/// id, from the `compiler-artifact` messages of its `custom-build` target:
+/// `None` for a package whose script the build compiled at more than one
+/// set of features, as proc-macro2 with and without `proc-macro`, whose
+/// runs can't be told apart by their messages.
+pub(crate) fn script_features<'m, 'a: 'm>(
+    messages: impl IntoIterator<Item = &'m crate::cargo::messages::Message<'a>>,
+) -> BTreeMap<String, Option<Vec<String>>> {
+    let mut features = BTreeMap::<String, Option<Vec<String>>>::new();
+    for message in messages {
+        if message.reason() != Some("compiler-artifact")
+            || message.target_kind() != Some("custom-build")
+        {
+            continue;
+        }
+        let (Some(package), Some(set)) = (message.package_id(), message.features()) else {
+            continue;
+        };
+        features
+            .entry(package.to_owned())
+            .and_modify(|kept| {
+                if kept.as_ref() != Some(&set) {
+                    *kept = None;
+                }
+            })
+            .or_insert(Some(set));
+    }
+    features
 }
 
 /// Keep the build scripts' results of the runner's build, from its decoded
@@ -1503,22 +1542,29 @@ pub(crate) fn replays(
     });
     if let Some(scripts) = project {
         let mut project = BTreeMap::<String, Option<String>>::new();
+        // Each run by its package, version and features: two runs at one
+        // entry, as two sources give one version, are left to the
+        // nightly's own, and a run whose features its build left unsure
+        // gives no entry.
         for (package, runs) in &scripts {
-            let Some(entry) = script_entry_of(package) else {
-                continue;
-            };
-            let script = match runs.as_slice() {
-                [run] => serde_json::to_string(&crate::record::Script {
+            for run in runs {
+                let Some(entry) = run
+                    .features
+                    .as_deref()
+                    .and_then(|features| script_entry_of(package, features))
+                else {
+                    continue;
+                };
+                let script = serde_json::to_string(&crate::record::Script {
                     cfgs: run.cfgs.clone(),
                     env: run.env.clone(),
                 })
-                .ok(),
-                _ => None,
-            };
-            project
-                .entry(entry)
-                .and_modify(|kept| *kept = None)
-                .or_insert(script);
+                .ok();
+                project
+                    .entry(entry)
+                    .and_modify(|kept| *kept = None)
+                    .or_insert(script);
+            }
         }
         for (entry, script) in project {
             match script {
@@ -1553,12 +1599,13 @@ fn write_last(path: &Path, replays: &BTreeMap<String, String>) {
 }
 
 /// The variable that gives the units of the Cargo package `package` (an
-/// id) the project's output of its build script
+/// id) built with `features` the project's output of its build script
 /// ([`crate::record::script_entry`]).
-pub(crate) fn script_entry_of(package: &str) -> Option<String> {
+pub(crate) fn script_entry_of(package: &str, features: &[String]) -> Option<String> {
     Some(crate::record::script_entry(
         package_name(package),
         package_version(package)?,
+        features,
     ))
 }
 
@@ -1726,6 +1773,7 @@ mod tests {
             cfgs: vec![cfg.to_owned()],
             env: Vec::new(),
             files: BTreeMap::from([("generated.rs".to_owned(), "digest".to_owned())]),
+            features: Some(Vec::new()),
         }
     }
 
@@ -3156,6 +3204,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
                 .iter()
                 .map(|(name, digest)| ((*name).to_owned(), (*digest).to_owned()))
                 .collect(),
+            features: None,
         };
         let package = "registry+https://github.com/rust-lang/crates.io-index#objc2@0.6.3";
         let recorded = BTreeMap::from([(
@@ -3170,6 +3219,17 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         };
         assert!(super::made_under(&recorded, &current(&["stable"])));
         assert!(!super::made_under(&recorded, &current(&["nightly"])));
+    }
+
+    /// One line of cargo's JSON output: `package`'s build script was
+    /// compiled with `features`.
+    fn compiled(package: &str, features: &[&str]) -> String {
+        serde_json::json!({
+            "reason": "compiler-artifact", "package_id": package,
+            "target": {"kind": ["custom-build"], "name": "build-script-build"},
+            "features": features, "filenames": []
+        })
+        .to_string()
     }
 
     /// One line of cargo's JSON output: `package`'s build script ran with
@@ -3196,9 +3256,10 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         fs::write(out_dir.join("generated.rs"), b"pub const N: u8 = 1;").unwrap();
         let package = "registry+https://index#demo@1.0.0";
         let packages = BTreeSet::from([package]);
-        let entry = super::script_entry_of(package).unwrap();
+        let entry = super::script_entry_of(package, &[]).unwrap();
         let mut observer = super::early::Observer::before_runner(&rawr).unwrap();
         observer.line(r#"{"reason":"compiler-artifact","package_id":"other"}"#);
+        observer.line(&compiled(package, &[]));
         observer.line(&executed(package, &out_dir, "project"));
         let replays = super::replays(&rawr, &nightly, &packages);
         drop(observer);
@@ -3215,6 +3276,61 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         let replays = super::replays(&rawr, &nightly, &packages);
         let (_, given) = replays.iter().find(|(name, _)| *name == entry).unwrap();
         assert!(given.contains("runner"), "{given}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A build script's outputs are its package's at a version and a set of
+    /// features: one build's run at each of two sets gives two entries,
+    /// a unit at a third set finds none and takes its own run, and one
+    /// build that compiled the script at two sets leaves its runs unsure,
+    /// as proc-macro2's with and without `proc-macro` (#2698).
+    #[test]
+    fn a_script_s_entry_is_its_package_s_at_its_features() {
+        let root = scratch("early-features");
+        let nightly = root.join("nightly");
+        fs::create_dir_all(&nightly).unwrap();
+        let out_dir = root.join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        let package = "registry+https://index#proc-macro2@1.0.107";
+        let packages = BTreeSet::from([package]);
+        let given = |rawr: &Path, features: &[&str], cfg: &str| {
+            let mut observer = super::early::Observer::before_runner(rawr).unwrap();
+            observer.line(&compiled(package, features));
+            observer.line(&executed(package, &out_dir, cfg));
+            let replays = super::replays(rawr, &nightly, &packages);
+            drop(observer);
+            replays.into_iter().collect::<BTreeMap<_, _>>()
+        };
+        let entry = |features: &[&str]| {
+            let features = features.iter().map(|feature| (*feature).to_owned());
+            super::script_entry_of(package, &features.collect::<Vec<_>>()).unwrap()
+        };
+        let wrapped = entry(&["default", "proc-macro"]);
+        let bare = entry(&[]);
+        assert_ne!(wrapped, bare);
+        given(
+            &root.join("one"),
+            &["proc-macro", "default"],
+            "wrap_proc_macro",
+        );
+        let replays = given(&root.join("two"), &[], "bare");
+        assert!(replays[&wrapped].contains("wrap_proc_macro"), "{replays:?}");
+        assert!(replays[&bare].contains("bare"), "{replays:?}");
+        assert!(
+            !replays.contains_key(&entry(&["proc-macro"])),
+            "{replays:?}"
+        );
+        // One build that compiled the script at two sets can't tell its
+        // runs apart, so neither run gives an entry.
+        let rawr = root.join("both");
+        let mut observer = super::early::Observer::before_runner(&rawr).unwrap();
+        observer.line(&compiled(package, &["default", "proc-macro"]));
+        observer.line(&compiled(package, &["span"]));
+        observer.line(&executed(package, &out_dir, "unsure"));
+        drop(observer);
+        assert!(super::early::scripts(&rawr).unwrap()[package]
+            .iter()
+            .all(|run| run.features.is_none()));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -3261,6 +3377,7 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
         fs::write(out_dir.join("generated.rs"), b"pub const N: u8 = 1;").unwrap();
         let package = "registry+https://index#demo@1.0.0";
         let mut observer = super::early::Observer::before_runner(&rawr).unwrap();
+        observer.line(&compiled(package, &[]));
         observer.line(&executed(package, &out_dir, "project"));
         drop(observer);
         let replays = super::replays(&rawr, &nightly, &BTreeSet::from([package]));

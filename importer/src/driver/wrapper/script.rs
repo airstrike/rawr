@@ -23,6 +23,28 @@ use std::path::{Path, PathBuf};
 
 use crate::record;
 
+/// The features `compiler`, a unit's rustc arguments, enables: each
+/// `--cfg feature=".."` Cargo passes, as its build script saw them.
+fn features(compiler: &[String]) -> Vec<String> {
+    let mut features = Vec::new();
+    let mut rest = compiler.iter();
+    while let Some(argument) = rest.next() {
+        let cfg = match argument.strip_prefix("--cfg") {
+            Some("") => rest.next().map(String::as_str),
+            Some(joined) => joined.strip_prefix('='),
+            None => None,
+        };
+        if let Some(feature) = cfg
+            .and_then(|cfg| cfg.strip_prefix("feature="))
+            .and_then(|value| value.strip_prefix('"'))
+            .and_then(|value| value.strip_suffix('"'))
+        {
+            features.push(feature.to_owned());
+        }
+    }
+    features
+}
+
 /// A unit given the project's output of its package's build script.
 pub(super) struct Replay {
     entry: String,
@@ -35,15 +57,17 @@ pub(super) struct Replay {
 }
 
 impl Replay {
-    /// The entry of the unit Cargo compiles in this process: the project's
-    /// output its [`record::script_entry`] carries, with each value under
+    /// The entry of the unit Cargo compiles in this process, by its
+    /// package and the features `compiler`'s `--cfg feature=".."`s enable:
+    /// the project's output its [`record::script_entry`] carries, with each
+    /// value under
     /// `OUT_DIR` in the unit's own `OUT_DIR`. A note an earlier compile left
     /// beside the run goes first, so the note always tells this compile.
     ///
     /// # Errors
     ///
     /// The earlier note can't be removed, or the entry isn't a script.
-    pub(super) fn of() -> Result<Option<Self>, String> {
+    pub(super) fn of(compiler: &[String]) -> Result<Option<Self>, String> {
         let Some(out_dir) = env::var_os("OUT_DIR").map(PathBuf::from) else {
             return Ok(None);
         };
@@ -59,7 +83,7 @@ impl Replay {
         else {
             return Ok(None);
         };
-        let entry = record::script_entry(&name, &version);
+        let entry = record::script_entry(&name, &version, &features(compiler));
         let Ok(value) = env::var(&entry) else {
             return Ok(None);
         };
