@@ -83,6 +83,9 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
     let mut lending = BTreeMap::new();
     let mut method_calls = Vec::new();
     let mut dropped = Vec::new();
+    // Each instance each source's bodies looked up, those that bind
+    // nothing among them, which a kept check is valid by (D1167.2).
+    let mut looked = BTreeMap::<crate::program::source::Id, super::demand::BoundInstances>::new();
     for checked in &bodies {
         let source = checked.source;
         if reused.contains(&source) {
@@ -109,6 +112,7 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
         let mut found = BTreeSet::new();
         let mut charges = Vec::new();
         let mut reads = Vec::new();
+        let looked = looked.entry(source).or_default();
         let mut lower = |recover: bool, failure: &mut Option<rawr_import::surface::Error>| {
             let mut recording = kept::Recording {
                 inner: &mut *allocation,
@@ -117,8 +121,7 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
             let lowered = checked.lower(
                 (engine, program),
                 &models,
-                offset,
-                recover,
+                (offset, recover),
                 ImportedContext {
                     native: None,
                     allocation: &mut recording,
@@ -128,6 +131,7 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
                     dependencies: &mut found,
                     reads: &mut reads,
                 },
+                looked,
             );
             charges.append(&mut recording.charges);
             lowered
@@ -213,6 +217,7 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
                     found.uses,
                     found.dependencies,
                     kept::Outside::new(found.charges, found.reads),
+                    looked.get(&source),
                 );
             }
         }
@@ -403,14 +408,15 @@ impl CheckedBody<'_> {
     /// Lower the body of `program` for its uses alone, its ops numbered
     /// after `offset`, going on past each miss when `recover`s (#662).
     /// Its text is built here, for a source the check lowers again, and
-    /// never for its key (#1850).
+    /// never for its key (#1850). Each instance its calls looked up goes
+    /// into `looked`, whether it lowers or not (D1167.2).
     fn lower(
         &self,
         (engine, program): (&Engine, &Program),
         models: &Models,
-        offset: usize,
-        recover: bool,
+        (offset, recover): (usize, bool),
         mut context: ImportedContext<'_>,
+        looked: &mut super::demand::BoundInstances,
     ) -> (Result<super::entry::Lowered, Error>, Vec<Error>) {
         let models = models.for_source(self.source);
         let text = self.body.text(program);
@@ -453,6 +459,7 @@ impl CheckedBody<'_> {
             Body::Script(_) => parser.parse(),
             Body::MethodInstance(..) => unreachable!("the check reads no instance"),
         };
+        looked.append(&mut parser.bound_instances);
         (lowered, std::mem::take(&mut parser.recovered))
     }
 }

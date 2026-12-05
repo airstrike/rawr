@@ -271,6 +271,12 @@ pub(super) struct Kept {
     /// another, which the next runner admits in its place.
     applications: Box<[[u8; 32]]>,
     pub(super) outside: Outside,
+    /// Each instance its bodies' calls looked up, with its digest as they
+    /// read it (`Instances::looked`): it is reused only while each is the
+    /// same, whatever instances their templates gain at other types,
+    /// which its key leaves out (D1167.2).
+    #[serde(default)]
+    looked: Box<[Looked]>,
     /// What the compile parsed of the part's text (#1877). A runner's
     /// file holds none: its first compile parses the text again.
     #[serde(skip)]
@@ -431,7 +437,11 @@ pub(crate) struct Lowerings {
     /// Each body's lowering, by its key (`Session::body_key`), which a
     /// part lowered again reuses for each body whose own text and reads
     /// are as they were (D1152.2).
-    bodies: BTreeMap<[u8; 32], Kept>,
+    bodies: Bodies,
+    /// Under `RAWR_VERBOSE`, the inputs of each body's key the compiles
+    /// before made, by the body's identity (`BodyKey`), which a body that
+    /// misses is told apart from (D1167.1).
+    body_parts: BTreeMap<Box<str>, Parts>,
     /// How many bodies this compiler's compiles lowered rather than
     /// reusing what an earlier compile lowered.
     bodies_lowered: usize,
@@ -487,6 +497,7 @@ impl Lowerings {
             native: None,
             lowered: 0,
             bodies: BTreeMap::new(),
+            body_parts: BTreeMap::new(),
             bodies_lowered: 0,
             revealed: 0,
             checks: BTreeMap::new(),
@@ -1028,9 +1039,13 @@ fn index(source: source::Id) -> [u8; 32] {
 pub(super) struct Session<'e> {
     engine: &'e Engine,
     lowerings: &'e mut Lowerings,
-    /// What each source's lowering reads of the program; `None` when
-    /// nothing is kept.
-    interface: Option<Interface>,
+    /// What each source's lowering reads of the program, and each
+    /// template's instances, which a lowering reads of each instance its
+    /// calls look up; `None` when nothing is kept.
+    interface: Option<(Interface, Instances)>,
+    /// The instance each body's calls take, which a body lowered again in
+    /// its part reads of its own calls alone (`body_key`).
+    calls: Option<Calls>,
     /// The level the compile optimizes the text it lowers at.
     level: crate::OptimizationLevel,
     earlier: BTreeMap<(source::Id, Part), Kept>,
@@ -1039,13 +1054,37 @@ pub(super) struct Session<'e> {
     /// Whether this is the compiler's first compile, which reads what an
     /// earlier runner kept on disk (#1638).
     first: bool,
-    earlier_bodies: BTreeMap<[u8; 32], Kept>,
-    bodies: BTreeMap<[u8; 32], Kept>,
+    earlier_bodies: Bodies,
+    bodies: Bodies,
+    /// The identity of each source a part of which this compile reused
+    /// whole, whose bodies' kept lowerings it keeps for a later compile
+    /// that lowers the part again (`succeeded`).
+    reused: BTreeSet<Box<str>>,
     bodies_lowered: usize,
+    /// The inputs of each body's key this compile made, by the body's
+    /// identity, under `RAWR_VERBOSE` (`Lowerings::body_parts`).
+    body_parts: BTreeMap<Box<str>, Parts>,
+    /// What this compile's bodies reused and missed.
+    body_misses: Misses,
     /// The named inputs of each part's key this compile made (D1167.1).
     parts: std::cell::RefCell<BTreeMap<(source::Id, Part), Parts>>,
     /// What this compile's parts reused and missed.
     misses: Misses,
+}
+
+/// Each kept body's lowering, by its key (`Session::body_key`), with the
+/// identity of its source.
+type Bodies = BTreeMap<[u8; 32], (Box<str>, Kept)>;
+
+/// The key a body of a part lowered again is kept under
+/// (`Session::body_key`), with its named inputs and the body's identity,
+/// its item or instance in its source, which a miss is told by.
+pub(super) struct BodyKey {
+    digest: [u8; 32],
+    parts: Parts,
+    identity: Box<str>,
+    /// The identity of the body's source.
+    source: Box<str>,
 }
 
 /// The key `part` of `source` is kept under (`Session::key`).
@@ -1083,12 +1122,23 @@ impl<'e> Session<'e> {
         let earlier_bodies = std::mem::take(&mut lowerings.bodies);
         let interface = scope
             .is_none_or(Scope::is_empty)
-            .then(|| interface(engine, lowerings, program, models))
+            .then(|| {
+                let interface = interface(engine, lowerings, program, models)?;
+                let instances = Instances::new(
+                    engine,
+                    program,
+                    &mut lowerings.remembered,
+                    lowerings.disk.as_mut(),
+                )?;
+                Some((interface, instances))
+            })
             .flatten();
+        let calls = interface.as_ref().and_then(|_| Calls::new(program));
         Self {
             engine,
             lowerings,
             interface,
+            calls,
             level: optimization_level,
             first: earlier.is_empty(),
             earlier,
@@ -1096,7 +1146,10 @@ impl<'e> Session<'e> {
             lowered: BTreeSet::new(),
             earlier_bodies,
             bodies: BTreeMap::new(),
+            reused: BTreeSet::new(),
             bodies_lowered: 0,
+            body_parts: BTreeMap::new(),
+            body_misses: Misses::new(Family::Body),
             parts: std::cell::RefCell::new(BTreeMap::new()),
             misses: Misses::new(Family::Lowering),
         }
@@ -1112,7 +1165,7 @@ impl<'e> Session<'e> {
         program: &'p Program,
         bodies: &[Body<'_>],
     ) -> Option<Key<'p>> {
-        let interface = self.interface.as_ref()?;
+        let (interface, _) = self.interface.as_ref()?;
         let parts = own(program, source, bodies)
             .written(Input::Level, |digest| {
                 // A level's `Debug` can't fail to write.
@@ -1123,7 +1176,7 @@ impl<'e> Session<'e> {
             })
             .with(Input::Index, index(source))
             .and(interface.of(source));
-        let digest = parts.key(b"rawr.lowering.source/v7");
+        let digest = parts.key(b"rawr.lowering.source/v8");
         self.parts.borrow_mut().insert((source, part), parts);
         Some(Key {
             part,
@@ -1157,6 +1210,9 @@ impl<'e> Session<'e> {
                     .and_then(|now| kept.parts.first_difference(now))
                     .map_or_else(|| "its key".to_owned(), |input| input.to_string()),
             ),
+            Some(kept) if !self.holds(&kept.looked) => {
+                Some("an instance its bodies' calls look up".to_owned())
+            }
             Some(kept) if !kept.outside.holds(models) => {
                 Some(kept.outside.changed(models).to_owned())
             }
@@ -1173,7 +1229,27 @@ impl<'e> Session<'e> {
         self.misses.reused();
         let kept = earlier?;
         kept.outside.name(&mut self.lowerings.named);
+        self.reused.insert(key.identity.into());
         Some(self.kept.entry(place).or_insert(kept))
+    }
+
+    /// Whether each instance of `looked` is as a kept lowering read it.
+    fn holds(&self, looked: &[Looked]) -> bool {
+        self.interface
+            .as_ref()
+            .is_some_and(|(_, instances)| instances.holds(looked))
+    }
+
+    /// Each instance `lowered`'s calls looked up, with its digest now.
+    fn looked(&self, lowered: &[Lowered]) -> Box<[Looked]> {
+        let Some((_, instances)) = &self.interface else {
+            return Box::default();
+        };
+        let bound = lowered
+            .iter()
+            .flat_map(|lowered| lowered.instances.looked.iter().cloned())
+            .collect();
+        instances.looked(&bound)
     }
 
     /// Keep what a part of `source` lowered to under `key`, when there is
@@ -1206,6 +1282,7 @@ impl<'e> Session<'e> {
             adapters: adapters(lowered),
             applications: applications(lowered),
             outside,
+            looked: self.looked(lowered),
             parsed: None,
         };
         if let Some(disk) = self.lowerings.disk.as_mut() {
@@ -1229,39 +1306,61 @@ impl<'e> Session<'e> {
     }
 
     /// The key of `body`, one of the bodies of `part` of `source` whose
-    /// key is `part_key` (`Session::key`), lowered with its ops and
-    /// patterns numbered from `numbered`, at the instance `instance` when
+    /// key is `part_key` (`Session::key`), at the instance `instance` when
     /// it is one: what the part's key writes, but for the other bodies'
-    /// texts. So a body whose own text, place and
-    /// numbering are as they were, in a part whose text outside its
-    /// bodies is as it was, keeps its lowering when another body of the
-    /// part changes (D1152.2). `None` when nothing is kept.
+    /// texts. So a body whose own text and place are as they were, in a
+    /// part whose text outside its bodies is as it was, keeps its lowering
+    /// when another body of the part changes (D1152.2). Its ops and
+    /// patterns are numbered by its identity, which its item writes, not
+    /// by the bodies before it (D1167.4). A function's or method's body
+    /// reads the instances its own calls take, not its source's other
+    /// bodies' calls, so a save that adds an instance to a crate-source
+    /// module keeps each other body's lowering (D1167.2). `None` when
+    /// nothing is kept.
     pub(super) fn body_key(
         &self,
         part_key: Option<Key<'_>>,
         outline: &[u8; 32],
         body: super::entry::Body<'_>,
         text: &str,
-        numbered: (usize, usize),
         instance: Option<&crate::item::Key>,
-    ) -> Option<[u8; 32]> {
+    ) -> Option<BodyKey> {
         let part_key = part_key?;
-        let interface = self.interface.as_ref()?;
-        let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.body/v2");
-        interface.of(part_key.source).write(&mut written.0);
-        // A level's `Debug` can't fail to write.
-        let _ = write!(written, "{:?}", self.level);
-        written.0.update([u8::from(part_key.part == Part::Script)]);
-        written.0.update(part_key.source.index().to_le_bytes());
-        written.0.update(outline);
-        written.0.update(numbered.0.to_le_bytes());
-        written.0.update(numbered.1.to_le_bytes());
-        body.write_key(&mut written);
-        // A key's `Debug` can't fail to write.
-        let _ = write!(written, "{instance:?}");
-        framed(&mut written.0, text);
-        Some(written.0.finalize().into())
+        let (interface, _) = self.interface.as_ref()?;
+        let item = instance.or_else(|| body.key());
+        let parts = Parts::new()
+            .written(Input::Item, |digest| {
+                // A key's `Debug` can't fail to write.
+                framed(digest, &format!("{item:?}"));
+            })
+            .written(Input::Body, |digest| {
+                let mut written = Written(Sha256::new());
+                body.write_key(&mut written);
+                digest.update(written.0.finalize());
+                framed(digest, text);
+            })
+            .with(Input::Outline, *outline)
+            .written(Input::Level, |digest| {
+                // A level's `Debug` can't fail to write.
+                framed(digest, &format!("{:?}", self.level));
+            })
+            .written(Input::Part, |digest| {
+                digest.update([u8::from(part_key.part == Part::Script)]);
+            })
+            .with(Input::Index, index(part_key.source));
+        let read = interface.of(part_key.source);
+        let parts = match (item, &self.calls) {
+            (Some(item), Some(calls)) => parts
+                .and(&read.without(Input::Calls))
+                .with(Input::BodyCalls, calls.of(item)),
+            _ => parts.and(read),
+        };
+        Some(BodyKey {
+            digest: parts.key(b"rawr.lowering.body/v5"),
+            identity: format!("{item:?} in {}", part_key.identity).into(),
+            source: part_key.identity.into(),
+            parts,
+        })
     }
 
     /// Each crate operation an earlier successful compile registered that
@@ -1290,19 +1389,49 @@ impl<'e> Session<'e> {
     /// What the earlier compile kept of a body under `key`, when each of
     /// its reads outside the program reads the same and the runner
     /// admitted each adapter it calls (`Session::reuse`).
-    pub(super) fn reuse_body(&mut self, key: [u8; 32], models: &Models) -> Option<&Kept> {
-        let kept = self
+    pub(super) fn reuse_body(&mut self, key: &BodyKey, models: &Models) -> Option<&Kept> {
+        let earlier = self
             .earlier_bodies
-            .remove(&key)
-            .filter(|kept| kept.outside.holds(models) && kept.admitted(&models.host))?;
+            .remove(&key.digest)
+            .map(|(_, kept)| kept);
+        let input = match &earlier {
+            None => self
+                .lowerings
+                .body_parts
+                .get(&key.identity)
+                .and_then(|kept| kept.first_difference(&key.parts))
+                .map_or_else(
+                    || "nothing kept of it".to_owned(),
+                    |input| input.to_string(),
+                ),
+            Some(kept) if !self.holds(&kept.looked) => "an instance its calls look up".to_owned(),
+            Some(kept) if !kept.outside.holds(models) => kept.outside.changed(models).to_owned(),
+            Some(kept) if !kept.admitted(&models.host) => {
+                "an adapter or application the runner lacks".to_owned()
+            }
+            Some(_) => String::new(),
+        };
+        if crate::resolve::miss::verbose() {
+            self.body_parts
+                .insert(key.identity.clone(), key.parts.clone());
+        }
+        let Some(kept) = earlier.filter(|_| input.is_empty()) else {
+            self.body_misses.missed(&input, &key.identity);
+            return None;
+        };
+        self.body_misses.reused();
         kept.outside.name(&mut self.lowerings.named);
-        Some(self.bodies.entry(key).or_insert(kept))
+        let (_, kept) = self
+            .bodies
+            .entry(key.digest)
+            .or_insert((key.source.clone(), kept));
+        Some(kept)
     }
 
     /// Keep what a body lowered to under `key`.
     pub(super) fn keep_body(
         &mut self,
-        key: Option<[u8; 32]>,
+        key: Option<BodyKey>,
         lowered: &Lowered,
         uses: &[ImportedUse],
         dependencies: &BTreeSet<host::facade::Dependency>,
@@ -1313,27 +1442,31 @@ impl<'e> Session<'e> {
             return;
         };
         let lowered = std::slice::from_ref(lowered);
-        self.bodies.insert(
-            key,
-            Kept {
-                key,
-                parts: Parts::new(),
-                lowered: lowered.to_vec().into_boxed_slice(),
-                uses: uses.to_vec().into_boxed_slice(),
-                dependencies: dependencies.clone(),
-                adapters: adapters(lowered),
-                applications: applications(lowered),
-                outside,
-                parsed: None,
-            },
-        );
+        let looked = self.looked(lowered);
+        let kept = Kept {
+            key: key.digest,
+            parts: Parts::new(),
+            lowered: lowered.to_vec().into_boxed_slice(),
+            uses: uses.to_vec().into_boxed_slice(),
+            dependencies: dependencies.clone(),
+            adapters: adapters(lowered),
+            applications: applications(lowered),
+            outside,
+            looked,
+            parsed: None,
+        };
+        self.bodies.insert(key.digest, (key.source, kept));
     }
 
     /// The compile succeeded: what the earlier one kept and this one
-    /// didn't reuse is gone, and what its interfaces made is on disk.
+    /// didn't reuse is gone, but for the bodies of each part it reused
+    /// whole, which a later compile that lowers the part again reuses
+    /// body by body, and what its interfaces made is on disk.
     pub(super) fn succeeded(&mut self) {
         self.earlier.clear();
-        self.earlier_bodies.clear();
+        let reused = &self.reused;
+        self.earlier_bodies
+            .retain(|_, (source, _)| reused.contains(source));
         store_interfaces(self.engine, self.lowerings);
     }
 }
@@ -1348,6 +1481,7 @@ impl Drop for Session<'_> {
         bodies.append(&mut self.bodies);
         self.lowerings.bodies = bodies;
         self.lowerings.bodies_lowered += self.bodies_lowered;
+        self.lowerings.body_parts.append(&mut self.body_parts);
     }
 }
 
@@ -1363,6 +1497,10 @@ pub(super) struct Checked {
     pub(super) uses: Box<[ImportedUse]>,
     pub(super) dependencies: BTreeSet<host::facade::Dependency>,
     pub(super) outside: Outside,
+    /// Each instance its bodies' calls looked up, with its digest as they
+    /// read it: it is reused only while each is the same (D1167.2).
+    #[serde(default)]
+    looked: Box<[Looked]>,
 }
 
 /// One check's use of its compiler's kept checks: a source is lowered
@@ -1375,6 +1513,9 @@ pub(super) struct Checks<'e> {
     lowerings: &'e mut Lowerings,
     /// What each source's check reads of the program.
     interface: Interface,
+    /// Each template's instances, which a check reads of each instance
+    /// its calls look up.
+    instances: Instances,
     earlier: BTreeMap<Box<str>, Checked>,
     kept: BTreeMap<Box<str>, Checked>,
     /// The named inputs of each source's key this check made, by the
@@ -1394,11 +1535,18 @@ impl<'e> Checks<'e> {
         models: &Models,
     ) -> Option<Self> {
         let interface = interface(engine, lowerings, program, models)?;
+        let instances = Instances::new(
+            engine,
+            program,
+            &mut lowerings.remembered,
+            lowerings.disk.as_mut(),
+        )?;
         let earlier = std::mem::take(&mut lowerings.checks);
         Some(Self {
             engine,
             lowerings,
             interface,
+            instances,
             earlier,
             kept: BTreeMap::new(),
             parts: std::cell::RefCell::new(BTreeMap::new()),
@@ -1430,7 +1578,7 @@ impl<'e> Checks<'e> {
             })
             .with(Input::Bodies, written.0.finalize().into())
             .and(self.interface.of(source));
-        let key = parts.key(b"rawr.check.source/v4");
+        let key = parts.key(b"rawr.check.source/v5");
         self.parts.borrow_mut().insert(identity.into(), parts);
         key
     }
@@ -1450,6 +1598,9 @@ impl<'e> Checks<'e> {
             match now.and_then(|now| earlier.parts.first_difference(now)) {
                 Some(input) => input.to_string(),
                 None if earlier.key != key => "its key".to_owned(),
+                None if !self.instances.holds(&earlier.looked) => {
+                    "an instance its bodies' calls look up".to_owned()
+                }
                 None => earlier.outside.changed(models).to_owned(),
             }
         });
@@ -1467,7 +1618,11 @@ impl<'e> Checks<'e> {
                     .as_mut()?
                     .read::<Checked>(self.engine, entry)
             })
-            .filter(|earlier| earlier.key == key && earlier.outside.holds(models));
+            .filter(|earlier| {
+                earlier.key == key
+                    && self.instances.holds(&earlier.looked)
+                    && earlier.outside.holds(models)
+            });
         let Some(earlier) = earlier else {
             let input = input.unwrap_or_else(|| "nothing kept of it".to_owned());
             self.misses.missed(&input, &identity);
@@ -1478,7 +1633,8 @@ impl<'e> Checks<'e> {
         Some(self.kept.entry(identity.into()).or_insert(earlier))
     }
 
-    /// Keep what the check of the source `identity` found under `key`.
+    /// Keep what the check of the source `identity` found under `key`,
+    /// whose bodies' calls looked up the instances `looked`.
     pub(super) fn keep(
         &mut self,
         identity: &str,
@@ -1486,6 +1642,7 @@ impl<'e> Checks<'e> {
         uses: Vec<ImportedUse>,
         dependencies: BTreeSet<host::facade::Dependency>,
         outside: Outside,
+        looked: Option<&super::demand::BoundInstances>,
     ) {
         let checked = Checked {
             key,
@@ -1498,6 +1655,7 @@ impl<'e> Checks<'e> {
             uses: uses.into_boxed_slice(),
             dependencies,
             outside,
+            looked: looked.map_or_else(Box::default, |looked| self.instances.looked(looked)),
         };
         if let Some(disk) = self.lowerings.checks_disk.as_mut() {
             let entry = disk::Entry {
@@ -1906,6 +2064,7 @@ mod tests {
             uses: Box::default(),
             dependencies: BTreeSet::new(),
             outside: Outside::new(Vec::new(), Vec::new()),
+            looked: Box::default(),
             parsed: None,
         }
     }
@@ -2047,6 +2206,7 @@ mod tests {
                 uses: Box::default(),
                 dependencies: BTreeSet::new(),
                 outside: Outside::new(Vec::new(), vec![super::Read::expansion(read.clone(), text)]),
+                looked: Box::default(),
             },
         );
         assert!(checks.reuse(identity, key, &models).is_some());
@@ -2082,6 +2242,7 @@ mod tests {
             Vec::new(),
             BTreeSet::new(),
             Outside::new(Vec::new(), Vec::new()),
+            None,
         );
         drop(checks);
         let mut second = super::Lowerings::new();

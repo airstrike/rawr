@@ -62,6 +62,15 @@ pub(super) fn function_name(key: &crate::item::Key) -> String {
     stable(FUNCTION_SENTINEL, &private_function_name(key))
 }
 
+/// What the names of the ops and patterns of the body of `key`, a
+/// function, method or instance, say before their numbers in a part
+/// numbered `part` (`Parser::numbering`): the part's numbering, then the
+/// digest of the body's identity, so a body's names never depend on the
+/// bodies before it (D1167.4).
+pub(super) fn body_numbering(part: &str, key: &crate::item::Key) -> ImmutableString {
+    format!("{}_", stable(part, &format!("{key:?}"))).into()
+}
+
 /// How many base-62 digits of its symbol's digest a generated name ends
 /// with (`stable`).
 const DIGITS: usize = 12;
@@ -298,4 +307,25 @@ pub(super) fn conversion_placeholder(index: usize) -> String {
 /// `index`, which the integer `try_from`'s operands are written over.
 pub(super) fn try_operands_placeholder(index: usize) -> String {
     format!("__rawr_nominal_try_operands_{index:010}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::body_numbering;
+    use crate::item::{Key, Kind};
+
+    /// A body's ops and patterns are numbered by its identity in its part,
+    /// never by how many the bodies before it lowered to, so a body a save
+    /// doesn't change keeps its names, and its kept lowering, when one
+    /// before it gains an op or a new instance sorts before it (D1167.4,
+    /// #2698).
+    #[test]
+    fn a_body_is_numbered_by_its_identity() {
+        let key = |name: &str| Key::new("app".into(), Box::default(), name.into(), Kind::Function);
+        let view = body_numbering("3_", &key("view"));
+        assert_eq!(view, body_numbering("3_", &key("view")));
+        assert_ne!(view, body_numbering("3_", &key("update")));
+        assert_ne!(view, body_numbering("4_", &key("view")));
+        assert!(view.starts_with("3_") && view.ends_with('_'));
+    }
 }

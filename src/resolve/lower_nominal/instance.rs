@@ -297,6 +297,13 @@ pub(super) struct Uses {
     /// method of the same trait and name, with the call.
     #[cfg_attr(feature = "rust-import", serde(default))]
     pub(super) method_calls: Vec<(crate::item::Key, Span)>,
+    /// Each instance its calls looked up, by its template and its types'
+    /// names, found or not (`Parser::bound_instances`): what its lowering
+    /// and its check read of the program's instances, which a kept one is
+    /// valid by (D1167.2).
+    #[cfg(feature = "rust-import")]
+    #[serde(default)]
+    pub(super) looked: super::demand::BoundInstances,
 }
 
 /// A method call the generic read of a template resolves through a bound

@@ -14,6 +14,11 @@ pub(super) enum Input {
     Text,
     /// The source's bodies the result lowers, each by its key and place.
     Bodies,
+    /// A body's own text, with what of it is elided and where it is.
+    Body,
+    /// The text of a body's part outside its bodies.
+    Outline,
+
     /// The level the compile optimizes at.
     Level,
     /// Which part of its source the result is.
@@ -82,6 +87,8 @@ impl fmt::Display for Input {
             Self::Identity => "the source at its place",
             Self::Text => "its source's text",
             Self::Bodies => "its bodies",
+            Self::Body => "its own text",
+            Self::Outline => "its part's text outside its bodies",
             Self::Level => "the optimization level",
             Self::Part => "which part it is",
             Self::Index => "its source's place in the program",
@@ -147,6 +154,17 @@ impl Parts {
             self.0
                 .iter()
                 .filter(|(at, _)| *at == input)
+                .copied()
+                .collect(),
+        )
+    }
+
+    /// These but those of `input`.
+    pub(super) fn without(&self, input: Input) -> Self {
+        Self(
+            self.0
+                .iter()
+                .filter(|(at, _)| *at != input)
                 .copied()
                 .collect(),
         )

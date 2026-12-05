@@ -211,10 +211,10 @@ impl Interface {
             [own.get(&None), calls.get(&None)],
             native,
         )?;
-        let every = compiler
-            .clone()
-            .with(Input::UnnamedDeclarations, declarations.everywhere);
-        let every_revealed = compiler.with(Input::UnnamedDeclarations, declarations.revealed);
+        let every = compiler.with(Input::UnnamedDeclarations, declarations.everywhere);
+        // Reveal reads what the program holds of no item as a lowering
+        // does, its instances aside (`write_held`).
+        let every_revealed = every.clone();
         // A program with an `impl Drop` writes each drop's glue by its
         // value's fields, private ones too: each source's lowering reads
         // every struct whole (#1885).
@@ -764,26 +764,24 @@ enum Reader {
     Reveal,
 }
 
-/// Write each of `held` into `written`; for reveal, a
-/// template's key alone, its instances aside, an impl's instances aside,
-/// whose functions' instances are templates', and no instance method or
-/// instance's types, which a reading of a body checks against the
-/// templates its own calls bind (`Instances`). A save that adds an
-/// instance of `impl From<Row> for Element` keeps what each reading of a
-/// body that names `Element` reads (D1166.3, #2698).
+/// Write each of `held` into `written`: a template's key alone, its
+/// instances aside, an impl's instances aside, whose functions' instances
+/// are templates', and no instance method or instance's types. A lowering,
+/// a check and a reading of a body each read those as the instances their
+/// calls look up, each by its digest (`Instances::looked`), so a save that
+/// adds an instance of `Element::from` at a new widget, or of `impl
+/// From<Row> for Element`, keeps each lowering and each reading that looks
+/// none of them up (D1166.3, D1167.2, #2698).
 fn write_held(
     held: &[Held<'_>],
-    reader: Reader,
     instances: &crate::resolve::Instances,
     written: &mut Written,
 ) -> std::fmt::Result {
     for held in held {
         match held {
-            Held::Template(key, _) if reader == Reader::Reveal => {
-                write!(written, "Template({key:?})|")?;
-            }
-            Held::Impl(_) if reader == Reader::Reveal => write!(written, "Impl|")?,
-            held if reader == Reader::Reveal && held.instanced(instances) => {}
+            Held::Template(key, _) => write!(written, "Template({key:?})|")?,
+            Held::Impl(_) => write!(written, "Impl|")?,
+            held if held.instanced(instances) => {}
             held => write!(written, "{held:?}|")?,
         }
     }
@@ -805,21 +803,15 @@ struct Declarations<'p> {
     /// What every source reads of them: the impls of a type parameter, and
     /// what the program holds of no item.
     everywhere: [u8; 32],
-    /// What reveal's reading of every body reads of them (`Digest::
-    /// revealed`).
-    revealed: [u8; 32],
 }
 
-/// A declaration's digests: as a source's lowering reads it, and as
-/// reveal's reading of a body reads it (#1755).
+/// A declaration's digests: as a source's lowering and reveal's reading of
+/// a body read it, its instances aside (`write_held`), and as each reads a
+/// struct with a private field in another module (#1755).
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
 struct Digest {
     lowering: [u8; 32],
-    /// As reveal reads it, when that differs: the instances a template
-    /// has aside, and its impl's instance methods, which a reading checks
-    /// against the templates its own calls bind (`Instances`).
-    revealed: Option<[u8; 32]>,
     /// As reveal reads a struct with a private field in another module,
     /// whose bodies can't name the field: without it.
     outside: Option<[u8; 32]>,
@@ -834,7 +826,6 @@ impl Digest {
     const fn plain(lowering: [u8; 32]) -> Self {
         Self {
             lowering,
-            revealed: None,
             outside: None,
             lowered: None,
         }
@@ -1027,7 +1018,6 @@ impl<'p> Declarations<'p> {
         let mut names = HashMap::<&str, usize>::new();
         let mut declaring = Vec::<Vec<(usize, Declared)>>::new();
         let mut everywhere = Written(Sha256::new());
-        let mut revealed = Written(Sha256::new());
         let mut unnamed = Vec::with_capacity(items.len());
         for (index, shell) in items.iter().enumerate() {
             let named = declared_names(&shell.kind, shell.source, scopes.namespace(shell.source));
@@ -1090,22 +1080,15 @@ impl<'p> Declarations<'p> {
             let make = || {
                 let places = outline
                     .map(|outline| outline.places.between(shell.span.start(), shell.span.end()));
-                let item_digest = |reader: Reader| {
-                    digest(places.as_ref(), |written| {
-                        let kind = outlined(&shell.kind);
-                        write!(
-                            written,
-                            "{identity}|{:?}|{:?}|{:?}|{kind:?}|",
-                            shell.key, shell.span, shell.facades,
-                        )?;
-                        write_held(held, reader, &program.instances, written)
-                    })
-                };
-                let lowering = item_digest(Reader::Lowering)?;
-                let revealed = match held.iter().any(|held| held.instanced(&program.instances)) {
-                    true => Some(item_digest(Reader::Reveal)?),
-                    false => None,
-                };
+                let lowering = digest(places.as_ref(), |written| {
+                    let kind = outlined(&shell.kind);
+                    write!(
+                        written,
+                        "{identity}|{:?}|{:?}|{:?}|{kind:?}|",
+                        shell.key, shell.span, shell.facades,
+                    )?;
+                    write_held(held, &program.instances, written)
+                })?;
                 let (outside, lowered) = match outline {
                     Some(outline) => (
                         outside(item, outline, places.as_ref(), &program.instances)?,
@@ -1115,7 +1098,6 @@ impl<'p> Declarations<'p> {
                 };
                 Some(Digest {
                     lowering,
-                    revealed,
                     outside,
                     lowered,
                 })
@@ -1133,7 +1115,6 @@ impl<'p> Declarations<'p> {
             );
             if unnamed[index] {
                 everywhere.0.update(found.lowering);
-                revealed.0.update(found.revealed.unwrap_or(found.lowering));
             }
             declarations.push(Declaration {
                 digest: found,
@@ -1190,10 +1171,7 @@ impl<'p> Declarations<'p> {
             });
         }
         everywhere.0.update(digest(None, |written| {
-            write_held(&unheld, Reader::Lowering, &program.instances, written)
-        })?);
-        revealed.0.update(digest(None, |written| {
-            write_held(&unheld, Reader::Reveal, &program.instances, written)
+            write_held(&unheld, &program.instances, written)
         })?);
         Some(Self {
             names,
@@ -1201,7 +1179,6 @@ impl<'p> Declarations<'p> {
             declares,
             declarations,
             everywhere: everywhere.0.finalize().into(),
-            revealed: revealed.0.finalize().into(),
         })
     }
 
@@ -1370,8 +1347,7 @@ impl<'p> Declarations<'p> {
     /// now, by the kind of input `kind` says each declaration's source is
     /// (`None` for a facade's entry or a mirror): for each, how many, and
     /// their digests summed lane by lane, which no order of the walk
-    /// changes. Reveal's reading of a body reads each as
-    /// `Digest::revealed`. A struct the walk's source doesn't see the
+    /// changes. A struct the walk's source doesn't see the
     /// private items of reads as `Digest::outside` or, for
     /// `Reader::Lowering`, `Digest::lowered`.
     fn read(
@@ -1398,11 +1374,7 @@ impl<'p> Declarations<'p> {
             let found = declaration.digest;
             let read = match reader {
                 Reader::Lowering => found.lowered.filter(|_| unseen).unwrap_or(found.lowering),
-                Reader::Reveal => found
-                    .outside
-                    .filter(|_| unseen)
-                    .or(found.revealed)
-                    .unwrap_or(found.lowering),
+                Reader::Reveal => found.outside.filter(|_| unseen).unwrap_or(found.lowering),
             };
             let (lanes, _) = read.as_chunks::<8>();
             for (lane, bytes) in sums[at].iter_mut().zip(lanes) {
@@ -1446,7 +1418,7 @@ impl<'p> Declarations<'p> {
             let mut digest = Sha256::new();
             for (index, _) in &self.declaring[*number] {
                 let found = self.declarations[*index].digest;
-                digest.update(found.revealed.unwrap_or(found.lowering));
+                digest.update(found.lowering);
             }
             types.insert(Box::from(name.as_str()), digest.finalize().into());
         }
@@ -1591,11 +1563,11 @@ enum Held<'p> {
 
 impl Held<'_> {
     /// Whether reveal reads it otherwise than a lowering does
-    /// (`write_held`): a template's or an impl's instances, an instance
-    /// method, or an instance's types.
+    /// (`write_held`): an impl's instances, an instance method, or an
+    /// instance's types.
     fn instanced(self, instances: &crate::resolve::Instances) -> bool {
         match self {
-            Self::Template(..) | Self::Instance(..) | Self::Impl(..) => true,
+            Self::Instance(..) | Self::Impl(..) => true,
             Self::Method(definition) => instances.types.contains_key(definition.key()),
             _ => false,
         }
@@ -1652,12 +1624,7 @@ fn outside(
                     definition.write_without_schema(written)?;
                     write!(written, "|")?;
                 }
-                held => write_held(
-                    std::slice::from_ref(held),
-                    Reader::Reveal,
-                    instances,
-                    written,
-                )?,
+                held => write_held(std::slice::from_ref(held), instances, written)?,
             }
         }
         Ok(())
@@ -1735,12 +1702,7 @@ fn lowered(
                     definition.write_without_schema(written)?;
                     write!(written, "|")?;
                 }
-                held => write_held(
-                    std::slice::from_ref(held),
-                    Reader::Lowering,
-                    instances,
-                    written,
-                )?,
+                held => write_held(std::slice::from_ref(held), instances, written)?,
             }
         }
         Ok(())
@@ -1784,7 +1746,7 @@ impl Item<'_> {
     fn key(self, instances: &crate::resolve::Instances) -> Option<[u8; 32]> {
         let outline = self.outline?;
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.item/v1");
+        written.0.update(b"rawr.lowering.item/v3");
         framed(&mut written.0, self.identity);
         written.0.update(outline);
         let shell = self.shell;
@@ -2804,7 +2766,7 @@ struct Outlines {
 #[cfg(test)]
 mod tests {
     use super::{disk, outlines, Disk, Interface, Models, Native, Outline, Outlined};
-    use super::{write_held, Held, Instances, Reader, Remembered, Text, Written};
+    use super::{write_held, Held, Instances, Remembered, Text, Written};
     use crate::program::source;
     use crate::resolve::Program;
     use crate::Engine;
@@ -3049,17 +3011,66 @@ mod tests {
         assert!(!appeared.holds(&looked), "one it found missing misses");
     }
 
-    /// Reveal reads an impl's instances through its functions' instances,
-    /// which a reading checks against the templates its calls bind, so an
-    /// instance a save adds to an impl, as `impl From<Row> for Element`
-    /// gains one at a new row, keeps what each body that names the impl's
-    /// types reads; a lowering still reads them (D1166.3, #2698).
+    /// A lowering reads a template's instances as those its calls bind,
+    /// not the template's whole list, so a crate-source lowering that
+    /// reaches `Element::from` stays kept when a save adds an instance of
+    /// it at a widget the lowering doesn't bind, and misses when an
+    /// instance it binds changes (D1167.2, #2698).
     #[test]
-    fn an_impl_s_new_instance_keeps_what_reveal_reads_of_it() {
-        let written = |reader: Reader, impls: &[crate::resolve::ImplInstance]| {
+    fn a_lowering_stays_kept_while_the_instances_it_binds_do() {
+        let template = crate::item::Key::new(
+            "app".into(),
+            Box::default(),
+            "from".into(),
+            crate::item::Kind::Function,
+        );
+        let names = |name: &str| Box::<[ImmutableString]>::from([ImmutableString::from(name)]);
+        let instance = |name: &str| (names(name), template.renamed(format!("from#{name}").into()));
+        let declared = |each: &[crate::resolve::Instance]| {
             let mut written = Written(Sha256::new());
             let instances = crate::resolve::Instances::default();
-            write_held(&[Held::Impl(impls)], reader, &instances, &mut written).unwrap();
+            let held = [Held::Template(&template, each)];
+            write_held(&held, &instances, &mut written).unwrap();
+            <[u8; 32]>::from(written.0.finalize())
+        };
+        let text = [instance("Text")];
+        let gained = [instance("Text"), instance("Row")];
+        assert_eq!(
+            declared(&gained),
+            declared(&text),
+            "an instance it doesn't bind keeps what it reaches"
+        );
+        let instances = |each: &[(&str, u8)]| {
+            let each = each
+                .iter()
+                .map(|(name, digest)| (names(name), [*digest; 32]))
+                .collect();
+            Instances::digested(BTreeMap::from([(template.clone(), each)]))
+        };
+        let bound = BTreeSet::from([(template.clone(), names("Text"))]);
+        let looked = instances(&[("Text", 1)]).looked(&bound);
+        assert!(
+            instances(&[("Text", 1), ("Row", 2)]).holds(&looked),
+            "an instance it doesn't bind keeps it"
+        );
+        assert!(
+            !instances(&[("Text", 3), ("Row", 2)]).holds(&looked),
+            "a change to an instance it binds misses"
+        );
+    }
+
+    /// A lowering and reveal read an impl's instances through its
+    /// functions' instances, which each checks against those its calls
+    /// look up, so an instance a save adds to an impl, as `impl From<Row>
+    /// for Element` gains one at a new row, keeps what each body that
+    /// names the impl's types reads and lowers to (D1166.3, D1167.2,
+    /// #2698).
+    #[test]
+    fn an_impl_s_new_instance_keeps_what_a_body_reads_of_it() {
+        let written = |impls: &[crate::resolve::ImplInstance]| {
+            let mut written = Written(Sha256::new());
+            let instances = crate::resolve::Instances::default();
+            write_held(&[Held::Impl(impls)], &instances, &mut written).unwrap();
             <[u8; 32]>::from(written.0.finalize())
         };
         let instance = crate::resolve::ImplInstance {
@@ -3067,14 +3078,6 @@ mod tests {
             types: Box::default(),
             arguments: Box::default(),
         };
-        let gained = [instance];
-        assert_eq!(
-            written(Reader::Reveal, &gained),
-            written(Reader::Reveal, &[])
-        );
-        assert_ne!(
-            written(Reader::Lowering, &gained),
-            written(Reader::Lowering, &[])
-        );
+        assert_eq!(written(&[instance]), written(&[]));
     }
 }

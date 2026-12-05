@@ -26,6 +26,8 @@ pub(crate) enum Family {
     Check,
     /// A part of a source's lowering (`kept::Session`).
     Lowering,
+    /// One body's lowering in a part lowered again (`Session::body_key`).
+    Body,
     /// Reveal's reading of a body (`kept::Readings`).
     Reading,
     /// A demand read of a template at fixed types (`demand::read`).
@@ -38,6 +40,7 @@ impl fmt::Display for Family {
             Self::Resolution => "unit resolutions",
             Self::Check => "checks",
             Self::Lowering => "lowerings",
+            Self::Body => "body lowerings",
             Self::Reading => "readings",
             Self::Demand => "demand reads",
         })

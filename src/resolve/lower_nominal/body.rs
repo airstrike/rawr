@@ -4,6 +4,20 @@
 use super::*;
 
 impl<'a> Parser<'a> {
+    /// What the body found of instances, with each instance its calls
+    /// looked up so far, which a demand read takes on its own as well
+    /// (`demand::read_one`).
+    fn take_instance_uses(&mut self) -> instance::Uses {
+        #[cfg_attr(
+            not(feature = "rust-import"),
+            allow(unused_mut, reason = "only rust-import looks instances up")
+        )]
+        let mut uses = std::mem::take(&mut self.instance_uses);
+        #[cfg(feature = "rust-import")]
+        uses.looked.clone_from(&self.bound_instances);
+        uses
+    }
+
     pub(super) fn parse(&mut self) -> Result<Lowered, Error> {
         if self.peek_identifier().is_some_and(|name| {
             name.starts_with(SENTINEL)
@@ -60,7 +74,7 @@ impl<'a> Parser<'a> {
             closures: self.take_lifted(),
             declared: self.declared_locals(),
             hidden: self.hidden(),
-            instances: std::mem::take(&mut self.instance_uses),
+            instances: self.take_instance_uses(),
         })
     }
 
@@ -102,7 +116,7 @@ impl<'a> Parser<'a> {
                 closures: self.take_lifted(),
                 declared: self.declared_locals(),
                 hidden: self.hidden(),
-                instances: std::mem::take(&mut self.instance_uses),
+                instances: self.take_instance_uses(),
             });
         }
         if definition.asynchronous() {
@@ -153,7 +167,7 @@ impl<'a> Parser<'a> {
                 closures: self.take_lifted(),
                 declared: self.declared_locals(),
                 hidden: self.hidden(),
-                instances: std::mem::take(&mut self.instance_uses),
+                instances: self.take_instance_uses(),
             });
         }
         self.expect(Token::LeftBrace, "'{' to start a method body")?;
@@ -238,7 +252,7 @@ impl<'a> Parser<'a> {
             closures: self.take_lifted(),
             declared: self.declared_locals(),
             hidden: self.hidden(),
-            instances: std::mem::take(&mut self.instance_uses),
+            instances: self.take_instance_uses(),
         })
     }
 
@@ -860,7 +874,7 @@ impl<'a> Parser<'a> {
             closures: self.take_lifted(),
             declared: self.declared_locals(),
             hidden: self.hidden(),
-            instances: std::mem::take(&mut self.instance_uses),
+            instances: self.take_instance_uses(),
         })
     }
 

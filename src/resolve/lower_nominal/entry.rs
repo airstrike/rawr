@@ -12,9 +12,9 @@ use super::instance::{Bound, Demand, Uses};
 use super::location::{resolve_locations, retain_locations, Location};
 use super::models::Models;
 use super::naming::{
-    function_name, method_name, pattern_name, private_function_name, private_method_name,
-    trait_dispatcher_name, DEBUG_DISPATCHER, DEBUG_GENERIC, HIDDEN_DISPATCHER, NATIVE_ONLY,
-    SENTINEL,
+    body_numbering, function_name, method_name, pattern_name, private_function_name,
+    private_method_name, trait_dispatcher_name, DEBUG_DISPATCHER, DEBUG_GENERIC, HIDDEN_DISPATCHER,
+    NATIVE_ONLY, SENTINEL,
 };
 use super::op::{register, witness_code, ExecutableOp, PreludeOp};
 use super::ty::Ty;
@@ -162,6 +162,35 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// What its ops' and patterns' names say before their numbers in
+    /// `unit`'s part: the part's numbering, then its own function's,
+    /// method's or instance's identity, never how many ops and patterns
+    /// the part's bodies before it lowered to, so a body a save doesn't
+    /// change keeps its names, and its kept lowering, when one before it
+    /// gains an op or a new instance sorts before it (D1167.4, #2698).
+    fn numbering(&self, unit: &Unit<'_>) -> ImmutableString {
+        let item = match self {
+            Self::Instance(_, _, demand, _) | Self::MethodInstance(_, demand, _) => {
+                Some(demand.key(unit.models))
+            }
+            _ => self.key().cloned(),
+        };
+        item.map_or_else(
+            || unit.numbering.clone(),
+            |item| body_numbering(&unit.numbering, &item),
+        )
+    }
+
+    /// The key of the function or method whose body it is; `None` for an
+    /// instance's, which its demand names, and a script's.
+    pub(super) fn key(&self) -> Option<&crate::item::Key> {
+        match self {
+            Self::Function(shell, _) => shell.key.as_ref(),
+            Self::Method(definition) => Some(definition.key()),
+            Self::Script(_) | Self::Instance(..) | Self::MethodInstance(..) => None,
+        }
+    }
+
     /// The source the body is in.
     fn source(&self) -> crate::program::source::Id {
         match self {
@@ -298,25 +327,6 @@ struct Unit<'a> {
     numbering: ImmutableString,
 }
 
-/// How many ops, patterns and closures a part's bodies lowered so far,
-/// which number the next body's.
-struct Counts<'a> {
-    ops: usize,
-    patterns: usize,
-    closures: Naming<'a>,
-}
-
-impl<'a> Counts<'a> {
-    /// Nothing lowered yet of `unit`'s part.
-    fn new(unit: &'a Unit<'_>) -> Self {
-        Self {
-            ops: 0,
-            patterns: 0,
-            closures: Naming::new(&unit.numbering),
-        }
-    }
-}
-
 impl Assembly {
     /// Keep the locals of the generated function `name` a debugger prints
     /// by their type.
@@ -330,7 +340,7 @@ impl Assembly {
     fn place(
         &mut self,
         unit: &Unit<'_>,
-        counts: &mut Counts<'_>,
+        closures: &mut Naming<'_>,
         body: Body<'_>,
         mut lowered: Lowered,
     ) {
@@ -403,12 +413,12 @@ impl Assembly {
                     shell.source,
                     lowered.locations,
                 );
-                self.number(unit, counts, lowered.ops, lowered.patterns);
+                self.number(&body.numbering(unit), lowered.ops, lowered.patterns);
                 write_closures(
                     &mut self.generated,
                     &mut self.locations,
                     shell.source,
-                    &mut counts.closures,
+                    closures,
                     lowered.closures,
                     &mut self.closures,
                     &mut self.symbol_rewrites,
@@ -446,12 +456,12 @@ impl Assembly {
                     definition.source(),
                     lowered.locations,
                 );
-                self.number(unit, counts, lowered.ops, lowered.patterns);
+                self.number(&body.numbering(unit), lowered.ops, lowered.patterns);
                 write_closures(
                     &mut self.generated,
                     &mut self.locations,
                     definition.source(),
-                    &mut counts.closures,
+                    closures,
                     lowered.closures,
                     &mut self.closures,
                     &mut self.symbol_rewrites,
@@ -474,28 +484,22 @@ impl Assembly {
                     script.source,
                     lowered.locations,
                 );
-                self.number(unit, counts, lowered.ops, lowered.patterns);
+                self.number(&body.numbering(unit), lowered.ops, lowered.patterns);
             }
         }
     }
 
     /// Name a body's ops and patterns as its text calls them.
-    fn number(
-        &mut self,
-        unit: &Unit<'_>,
-        counts: &mut Counts<'_>,
-        ops: Vec<ExecutableOp>,
-        patterns: Vec<NominalPattern>,
-    ) {
-        for op in ops {
-            let name = format!("{SENTINEL}{}{}", unit.numbering, counts.ops);
+    /// Each is numbered after `numbering`, its body's (`Body::numbering`),
+    /// from nothing.
+    fn number(&mut self, numbering: &str, ops: Vec<ExecutableOp>, patterns: Vec<NominalPattern>) {
+        for (index, op) in ops.into_iter().enumerate() {
+            let name = format!("{SENTINEL}{numbering}{index}");
             self.ops.push((name.into(), op));
-            counts.ops += 1;
         }
-        for pattern in patterns {
-            let name = pattern_name(&unit.numbering, counts.patterns);
+        for (index, pattern) in patterns.into_iter().enumerate() {
+            let name = pattern_name(numbering, index);
             self.patterns.push((name.into(), pattern));
-            counts.patterns += 1;
         }
     }
 }
@@ -510,7 +514,7 @@ fn lower_part(
     #[cfg(feature = "rust-import")] imported: Option<&mut ImportedContext<'_>>,
     #[cfg(feature = "rust-import")] session: Option<(&mut kept::Session<'_>, kept::Part)>,
 ) -> Result<(), LoweringFailure> {
-    let mut counts = Counts::new(unit);
+    let mut closures = Naming::new(&unit.numbering);
     #[cfg(feature = "rust-import")]
     if let Some(imported) = imported {
         let mut session = session;
@@ -535,7 +539,7 @@ fn lower_part(
                 .dependencies
                 .extend(reused.dependencies.iter().cloned());
             for (body, lowered) in bodies.iter().zip(renewed) {
-                assembly.place(unit, &mut counts, *body, lowered);
+                assembly.place(unit, &mut closures, *body, lowered);
             }
             return Ok(());
         }
@@ -566,18 +570,11 @@ fn lower_part(
                     .as_ref()
                     .zip(outline.as_ref())
                     .and_then(|((session, _), outline)| {
-                        session.body_key(
-                            key,
-                            outline,
-                            *body,
-                            &text,
-                            (counts.ops, counts.patterns),
-                            instance.as_ref(),
-                        )
+                        session.body_key(key, outline, *body, &text, instance.as_ref())
                     });
             // A body whose own text and reads are as they were keeps its
             // lowering, charged again and its reads named again.
-            let reused = match (session.as_mut(), body_key) {
+            let reused = match (session.as_mut(), &body_key) {
                 (Some((session, _)), Some(body_key)) => session
                     .reuse_body(body_key, unit.models)
                     .and_then(|reused| {
@@ -607,7 +604,7 @@ fn lower_part(
                 if key.is_some() {
                     lowerings.push(lowered.clone());
                 }
-                assembly.place(unit, &mut counts, *body, lowered);
+                assembly.place(unit, &mut closures, *body, lowered);
                 continue;
             }
             let mut recording = kept::Recording {
@@ -619,7 +616,6 @@ fn lower_part(
             let mut own_reads = Vec::new();
             let lowered = lower_body(
                 unit,
-                &counts,
                 *body,
                 &text,
                 Some(ImportedContext {
@@ -649,7 +645,7 @@ fn lower_part(
             if key.is_some() {
                 lowerings.push(lowered.clone());
             }
-            assembly.place(unit, &mut counts, *body, lowered);
+            assembly.place(unit, &mut closures, *body, lowered);
         }
         if let Some((session, _)) = session {
             session.keep(
@@ -669,13 +665,12 @@ fn lower_part(
         let text = body.text(unit.program);
         let lowered = lower_body(
             unit,
-            &counts,
             *body,
             &text,
             #[cfg(feature = "rust-import")]
             None,
         )?;
-        assembly.place(unit, &mut counts, *body, lowered);
+        assembly.place(unit, &mut closures, *body, lowered);
     }
     Ok(())
 }
@@ -717,18 +712,18 @@ fn outline(source: &str, bodies: &[Body<'_>]) -> [u8; 32] {
     digest.finalize().into()
 }
 
-/// Lower one body from `text`, its ops and patterns numbered after
-/// `counts`.
+/// Lower one body from `text`, its ops and patterns numbered after its
+/// own numbering (`Body::numbering`).
 // The parser reads `text` as long as it holds `imported`, which only a
 // rust-import build has.
 #[cfg_attr(not(feature = "rust-import"), allow(clippy::needless_lifetimes))]
 fn lower_body<'a>(
     unit: &Unit<'_>,
-    counts: &Counts<'_>,
     body: Body<'_>,
     text: &'a str,
     #[cfg(feature = "rust-import")] imported: Option<ImportedContext<'a>>,
 ) -> Result<Lowered, LoweringFailure> {
+    let numbering = body.numbering(unit);
     let models = unit.models.for_source(unit.source);
     match body {
         Body::Instance(shell, definition, demand, bound) => {
@@ -753,12 +748,12 @@ fn lower_body<'a>(
                 models,
                 &instance,
                 key,
-                counts.ops,
-                counts.patterns,
+                0,
+                0,
                 #[cfg(feature = "rust-import")]
                 imported,
             );
-            parser.numbering = unit.numbering.clone();
+            parser.numbering = numbering.clone();
             parser.enter_instance(
                 (&definition.parameters, &definition.generics),
                 &parameters,
@@ -795,13 +790,13 @@ fn lower_body<'a>(
                 text,
                 models,
                 &instance,
-                counts.ops,
-                counts.patterns,
+                0,
+                0,
                 #[cfg(feature = "rust-import")]
                 imported,
             )
             .map_err(|error| LoweringFailure::original(unit.source, error.into()))?;
-            parser.numbering = unit.numbering.clone();
+            parser.numbering = numbering.clone();
             parser.enter_instance(
                 (definition.parameters(), definition.generics()),
                 &parameters,
@@ -825,12 +820,12 @@ fn lower_body<'a>(
                     .key
                     .clone()
                     .expect("resolved functions retain stable item keys"),
-                counts.ops,
-                counts.patterns,
+                0,
+                0,
                 #[cfg(feature = "rust-import")]
                 imported,
             );
-            parser.numbering = unit.numbering.clone();
+            parser.numbering = numbering.clone();
             parser.template_read = template;
             parser
                 .parse_function_body(definition)
@@ -842,13 +837,13 @@ fn lower_body<'a>(
                 text,
                 models,
                 definition,
-                counts.ops,
-                counts.patterns,
+                0,
+                0,
                 #[cfg(feature = "rust-import")]
                 imported,
             )
             .map_err(|error| LoweringFailure::original(unit.source, error.into()))?;
-            parser.numbering = unit.numbering.clone();
+            parser.numbering = numbering.clone();
             parser.template_read = body.template(unit.models).is_some();
             parser
                 .parse_method_body(definition)
@@ -859,12 +854,12 @@ fn lower_body<'a>(
                 unit.engine,
                 text,
                 models,
-                counts.ops,
-                counts.patterns,
+                0,
+                0,
                 #[cfg(feature = "rust-import")]
                 imported,
             );
-            parser.numbering = unit.numbering.clone();
+            parser.numbering = numbering.clone();
             if let Some(scope) = unit.scope {
                 parser.bind_scope(scope);
             }
