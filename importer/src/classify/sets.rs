@@ -14,7 +14,7 @@
 //! associated type's own outcome does. A path whose ledgers don't move
 //! back to themselves keeps them in its outcome.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -51,14 +51,21 @@ impl<'de> Deserialize<'de> for Shared {
     }
 }
 
-/// The sets a classification's records share, each held once.
+/// The sets a classification's records share, each held once, and the
+/// set each target's paths share, by the target's identity at no path:
+/// the first path to a target moves, checks and digests its ledgers, and
+/// every other path to it that holds the same ledgers takes that set, with
+/// no copy and no encoding of its own (#2698).
 #[derive(Default)]
-pub(super) struct Sets(Mutex<HashMap<Digest, Set>>);
+pub(super) struct Sets {
+    sets: Mutex<HashMap<Digest, Set>>,
+    targets: Mutex<BTreeMap<crate::surface::identity::Identity, Shared>>,
+}
 
 impl Sets {
     /// The set of `digest`, `set` unless one is held already.
     pub(super) fn intern(&self, digest: Digest, set: impl FnOnce() -> Set) -> Set {
-        let mut sets = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut sets = self.sets.lock().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(sets.entry(digest).or_insert_with(set))
     }
 
@@ -69,6 +76,22 @@ impl Sets {
             return Ok(None);
         }
         let here = Place::of(outcome);
+        let target = outcome.identity.at_export(Export::NOWHERE);
+        let known = self
+            .targets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&target)
+            .cloned();
+        // Another path to the target took a set: these ledgers are it,
+        // placed here, when each item moved here from no path is this
+        // path's own, compared one at a time.
+        if let Some(shared) = known
+            && let Some(set) = &shared.set
+            && placed_here(set, &here, &outcome.implementations)
+        {
+            return Ok(Some(shared));
+        }
         let set = moved(&outcome.implementations, &here, &Place::nowhere());
         if *moved(&set, &Place::nowhere(), &here) != *outcome.implementations {
             return Ok(None);
@@ -76,11 +99,37 @@ impl Sets {
         let bytes = serde_json::to_vec(&set).map_err(|_| Error::Encoding)?;
         let digest: Digest = Sha256::digest(&bytes).into();
         let set = self.intern(digest, || set.into());
-        Ok(Some(Shared {
+        let shared = Shared {
             digest,
             set: Some(set),
-        }))
+        };
+        self.targets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(target)
+            .or_insert_with(|| shared.clone());
+        Ok(Some(shared))
     }
+}
+
+/// Whether `set`, ledgers at no path, placed at `here` is `implementations`,
+/// read item by item, so no placed copy of the whole set is made.
+fn placed_here(
+    set: &[ImplementationRecord],
+    here: &Place,
+    implementations: &[ImplementationRecord],
+) -> bool {
+    set.len() == implementations.len()
+        && set.iter().zip(implementations).all(|(shared, own)| {
+            shared.identity == own.identity
+                && shared.span == own.span
+                && shared.associated.len() == own.associated.len()
+                && shared
+                    .associated
+                    .iter()
+                    .zip(own.associated.iter())
+                    .all(|(item, own)| moved_item(item, &Place::nowhere(), here) == *own)
+        })
 }
 
 /// `set`'s ledgers at the path of `outcome`.
