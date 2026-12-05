@@ -225,3 +225,144 @@ fn a_compile_that_reuses_another_state_s_module_lowers_what_a_fresh_one_does() {
         lowered(&compiler(), None, &snapshot(SCREEN))
     );
 }
+
+/// The fixture with `extra` at the end of `main`'s body.
+fn snapshot_calling(extra: &str) -> package::snapshot::Snapshot {
+    let main = format!(
+        "// rawr\nmod reader;\nmod screen;\nmod widget;\n\
+        pub fn main() {{ let mut state = screen::State::new(); state.tick(); \
+        reader::read(&state); widget::count(&widget::State {{ count: 1 }}); {extra} }}\n"
+    );
+    snapshot(SCREEN)
+        .with_file("/reveal-fixture/src/main.rs".into(), main.into())
+        .unwrap()
+}
+
+/// The instances `engine`'s reveal of `snapshot`'s program has, lent
+/// `kept`, each instance's name by its template's and its types' names.
+fn instances(
+    engine: &Engine,
+    kept: Option<&mut super::Lowerings>,
+    snapshot: &package::snapshot::Snapshot,
+) -> std::collections::BTreeMap<(String, Vec<String>), String> {
+    let mut allocation = host::TestImportAllocation::default();
+    let graph =
+        package::Graph::load_snapshot(engine, snapshot, &mut crate::project::cargo::Answers::new())
+            .unwrap();
+    let native = resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
+    let mut program =
+        resolve::package::resolve_captured(graph, &engine.host_registry, native).unwrap();
+    let host = engine.host_registry.share();
+    super::reveal(engine, &mut program, &host, &mut allocation, kept)
+        .unwrap_or_else(|_| panic!("the fixture reveals"));
+    program
+        .instances
+        .templates
+        .iter()
+        .flat_map(|(template, listed)| {
+            listed.iter().map(move |(names, key)| {
+                (
+                    (
+                        template.name().to_string(),
+                        names.iter().map(ToString::to_string).collect(),
+                    ),
+                    key.name().to_string(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// An instance is named by its template and its types, never by the order
+/// a generation adds it in (D1141.3, D1165.1): `shown` at `i64` has one
+/// name whether or not the generation also makes `shown` at `bool` first.
+#[test]
+fn an_instance_has_one_name_in_every_generation() {
+    let both = instances(&compiler(), None, &snapshot_calling("widget::shown(true);"));
+    let one = instances(&compiler(), None, &snapshot_calling(""));
+    let shown = |instances: &std::collections::BTreeMap<(String, Vec<String>), String>,
+                 ty: &str| {
+        instances
+            .iter()
+            .find(|((template, names), _)| template == "shown" && names == &[ty.to_owned()])
+            .map(|(_, name)| name.clone())
+    };
+    assert!(shown(&both, "bool").is_some(), "{both:?}");
+    assert!(shown(&one, "bool").is_none(), "{one:?}");
+    assert_eq!(shown(&both, "i64"), shown(&one, "i64"), "{both:?}\n{one:?}");
+    assert!(shown(&one, "i64").is_some(), "{one:?}");
+}
+
+/// A runner carries the instances its earlier successful compiles added
+/// (D1165.1): after a save stops calling `shown` at `bool`, the keeping
+/// compiler's generation still has that instance, by the name the earlier
+/// generation gave it, while a fresh compiler's has none.
+#[test]
+fn a_runner_carries_the_instances_its_earlier_compiles_added() {
+    let engine = compiler();
+    let mut kept = super::Lowerings::new();
+    let before = instances(
+        &engine,
+        Some(&mut kept),
+        &snapshot_calling("widget::shown(true);"),
+    );
+    kept.carry();
+    let saved = snapshot_calling("");
+    let after = instances(&engine, Some(&mut kept), &saved);
+    let bool_instance = |instances: &std::collections::BTreeMap<(String, Vec<String>), String>| {
+        instances
+            .get(&("shown".to_owned(), vec!["bool".to_owned()]))
+            .cloned()
+    };
+    assert!(bool_instance(&before).is_some(), "{before:?}");
+    assert_eq!(bool_instance(&after), bool_instance(&before), "{after:?}");
+    assert_eq!(bool_instance(&instances(&compiler(), None, &saved)), None);
+}
+
+/// The crate operations `snapshot`'s program registers, compiled by
+/// `engine` lent `cache`: the names of its native calls' ops.
+fn crate_ops(
+    engine: &Engine,
+    cache: &mut package::import::resident::Cache,
+    snapshot: &package::snapshot::Snapshot,
+) -> std::collections::BTreeSet<String> {
+    let output = package::compile::captured::Output::transform_plain(
+        engine,
+        snapshot,
+        &mut host::TestImportAllocation::default(),
+        Some(cache),
+    )
+    .unwrap_or_else(|_| panic!("the fixture compiles"));
+    let (_, ast) = output.candidate.with_top_level();
+    ast.shared_support()
+        .iter_fn()
+        .map(|(_, metadata)| metadata.name.to_string())
+        .filter(|name| name.starts_with("\0rawr.intrinsic."))
+        .collect()
+}
+
+/// A crate operation one generation registered stays callable in the next
+/// one, which no longer uses it, in a runner that carries it (D1165.1): a
+/// value a native holder keeps may still call it, as a held container's
+/// class calls `container::rounded_box`.
+#[test]
+fn an_op_one_generation_registered_stays_callable_in_the_next() {
+    let engine = compiler();
+    let mut cache = package::import::resident::Cache::new();
+    let before = crate_ops(
+        &engine,
+        &mut cache,
+        &snapshot_calling("native::echo(true);"),
+    );
+    cache.carry();
+    let saved = snapshot_calling("");
+    let fresh = crate_ops(
+        &compiler(),
+        &mut package::import::resident::Cache::new(),
+        &saved,
+    );
+    let gone = before.difference(&fresh).collect::<Vec<_>>();
+    assert!(!gone.is_empty(), "{before:?}\n{fresh:?}");
+    let after = crate_ops(&engine, &mut cache, &saved);
+    assert!(before.is_subset(&after), "{before:?}\n{after:?}");
+}

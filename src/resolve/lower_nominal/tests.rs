@@ -150,14 +150,11 @@ fn two_functions_crate_opaque_outputs_are_two_types() {
     );
 }
 
+/// `fn(()) -> iced::Theme`, the same type through
+/// `__rawr_source_iced_widget`, and `fn(()) -> iced::Color`, with the
+/// models that name them.
 #[cfg(feature = "rust-import")]
-#[test]
-fn a_type_spelled_through_two_paths_is_written_alike_by_identity() {
-    // `iced::Theme` and `__rawr_source_iced_widget::Theme` are one type,
-    // which a save reaches through the second once iced_widget's modules
-    // run from source. A held closure's signature writes it alike either
-    // way, so the closure stays held, and a message shows it by the
-    // program's own path (#2698). Another type is another.
+fn spelled_two_ways(test: impl FnOnce(&Models, [Ty; 3])) {
     let theme = host::type_def::import::Identity::new([0x51; 32]);
     let color = host::type_def::import::Identity::new([0x52; 32]);
     let mut registry = host::Registry::new();
@@ -206,12 +203,46 @@ fn a_type_spelled_through_two_paths_is_written_alike_by_identity() {
     let runtime =
         crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
     let models = Models::new(&program, runtime, Shared::new(registry), &engine);
-    let written = |ty: &Ty| ty.spelled(&models, super::Spelling::Identity);
-    // It is shown by the program's own path either way.
-    assert_eq!(public.name(&models), source.name(&models));
-    assert_eq!(&*public.name(&models), "fn(()) -> iced::Theme");
-    assert_eq!(written(&public), written(&source));
-    assert_ne!(written(&public), written(&other));
+    test(&models, [public, source, other]);
+}
+
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_type_spelled_through_two_paths_is_written_alike_by_identity() {
+    // `iced::Theme` and `__rawr_source_iced_widget::Theme` are one type,
+    // which a save reaches through the second once iced_widget's modules
+    // run from source. A held closure's signature writes it alike either
+    // way, so the closure stays held, and a message shows it by the
+    // program's own path (#2698). Another type is another.
+    spelled_two_ways(|models, [public, source, other]| {
+        let written = |ty: &Ty| ty.spelled(models, super::Spelling::Identity);
+        // It is shown by the program's own path either way.
+        assert_eq!(public.name(models), source.name(models));
+        assert_eq!(&*public.name(models), "fn(()) -> iced::Theme");
+        assert_eq!(written(&public), written(&source));
+        assert_ne!(written(&public), written(&other));
+    });
+}
+
+/// A generic item at one type spelled two ways is one instance, under one
+/// name, as rustc compiles one instance per type (D1141.3): its key's
+/// names and its name's digest are the type's identity, never its path.
+/// Another type is another instance.
+#[cfg(feature = "rust-import")]
+#[test]
+fn one_type_spelled_two_ways_is_one_instance_under_one_name() {
+    spelled_two_ways(|models, [public, source, other]| {
+        let names = |ty: &Ty| super::imported::instance_names(std::slice::from_ref(ty), models);
+        let (public, source, other) = (names(&public), names(&source), names(&other));
+        assert!(public.is_some());
+        assert_eq!(public, source);
+        assert_ne!(public, other);
+        let suffix = |names: Option<Vec<crate::ImmutableString>>| {
+            super::imported::identity_suffix(&names.unwrap())
+        };
+        assert_eq!(suffix(public.clone()), suffix(source));
+        assert_ne!(suffix(public), suffix(other));
+    });
 }
 
 #[test]

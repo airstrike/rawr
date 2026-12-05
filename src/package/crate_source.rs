@@ -918,6 +918,49 @@ pub(crate) fn seeds_of(
     text: &str,
     items: &std::collections::BTreeSet<String>,
 ) -> Vec<(String, Box<[ImmutableString]>)> {
+    seeds_carrying(text, items, &Carried::default())
+}
+
+/// What a runner's earlier compiles ran from source (D1165.1): every seed
+/// a successful compile in the runner used, each with the program's path
+/// to its module. A from-source crate item belongs to the runner, not to
+/// a generation, so a save that stops naming a crate type a live value,
+/// frame or held callable still needs keeps it, in its unchanged form.
+/// The set lives in the runner's memory alone, never in the records file
+/// (D1165.2, D1140.3): a cold start begins from the program's own reach,
+/// and the set only grows (D1165.5).
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Carried(Vec<(String, Box<[ImmutableString]>)>);
+
+#[cfg(feature = "rust-import")]
+impl Carried {
+    /// The set with each seed of `used`, what a successful compile ran
+    /// from source, joined in, sorted and each once.
+    #[must_use]
+    pub(crate) fn joined(mut self, used: &[(String, Box<[ImmutableString]>)]) -> Self {
+        self.0.extend(used.iter().cloned());
+        self.0.sort();
+        self.0.dedup();
+        self
+    }
+
+    /// The set with each seed of `other` joined in.
+    #[must_use]
+    pub(crate) fn union(self, other: &Self) -> Self {
+        self.joined(&other.0)
+    }
+}
+
+/// [`seeds_of`] joined with what the runner carries (D1165.1): the
+/// records of the program's items and every seed in `carried`, closed
+/// over the records of the crate modules any of them reach (D1129.2).
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn seeds_carrying(
+    text: &str,
+    items: &std::collections::BTreeSet<String>,
+    carried: &Carried,
+) -> Vec<(String, Box<[ImmutableString]>)> {
     let records = text
         .lines()
         .filter_map(|line| {
@@ -939,6 +982,12 @@ pub(crate) fn seeds_of(
             false
         }
     };
+    for (seed, module) in &carried.0 {
+        let found = (seed.clone(), module.clone());
+        if !seeds.contains(&found) {
+            seeds.push(found);
+        }
+    }
     for (cause, seed, module) in &records {
         if cause
             .strip_prefix("item ")
@@ -1153,8 +1202,8 @@ mod name_tests {
 #[cfg(all(test, feature = "rust-import", not(target_arch = "wasm32")))]
 mod records_tests {
     use super::{
-        keep_by, keep_in, modules_in, program_item, program_items, records_read_by, seeds_in,
-        seeds_of, Cause,
+        keep_by, keep_in, modules_in, program_item, program_items, records_read, records_read_by,
+        seeds_carrying, seeds_in, seeds_of, Carried, Cause,
     };
     use crate::ImmutableString;
     use std::path::Path;
@@ -1243,6 +1292,64 @@ mod records_tests {
                 "events|pen|Pen"
             ]
         );
+        let _ = std::fs::remove_dir_all(&rawr);
+    }
+
+    /// A save whose program stops naming a crate item an earlier compile
+    /// ran from source still runs it from source in a runner that carries
+    /// what that compile used, with what the item's crate module's records
+    /// reach, while the records file holds only the program's own reach
+    /// (D1165.1, D1165.2).
+    #[test]
+    fn a_runner_carries_what_its_earlier_compiles_ran_from_source() {
+        let rawr =
+            std::env::temp_dir().join(format!("rawr-records-carried-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&rawr);
+        let main = Path::new("/p/src/main.rs");
+        let before = "fn view() { column![container(text(\"framed\"))] }\n";
+        let after = "fn view() { row![text(\"plain\")] }\n";
+        let items = program_items([(main, before)].into_iter());
+        let view = program_item(main, before, before.find("container").unwrap()).unwrap();
+        let container = (
+            path("widget::container"),
+            "widget|container|Container".to_owned(),
+        );
+        let tree = (path("core::tree"), "core|tree|Tree::new".to_owned());
+        assert!(keep_in(
+            &rawr,
+            &items,
+            &Cause::Item(view),
+            std::slice::from_ref(&container)
+        ));
+        let first = seeds_of(&records_read(&rawr), &items);
+        let carried = Carried::default().joined(&first);
+        // A body run from source in `container` needed `Tree::new`, which a
+        // later round keeps by the crate module.
+        let saved = program_items([(main, after)].into_iter());
+        assert!(keep_in(
+            &rawr,
+            &saved,
+            &Cause::Module(path("widget::container")),
+            std::slice::from_ref(&tree)
+        ));
+        let names = |seeds: Vec<(String, Box<[ImmutableString]>)>| {
+            seeds.into_iter().map(|(seed, _)| seed).collect::<Vec<_>>()
+        };
+        let records = records_read(&rawr);
+        // The program's own reach no longer names the container.
+        assert!(names(seeds_of(&records, &saved)).is_empty());
+        assert_eq!(
+            names(seeds_carrying(&records, &saved, &carried)),
+            ["core|tree|Tree::new", "widget|container|Container"]
+        );
+        // The file keeps no record of the carried item.
+        assert!(
+            !std::fs::read_to_string(rawr.join(super::KEPT).join(super::RECORDS))
+                .unwrap()
+                .contains("item ")
+        );
+        // A cold start carries nothing.
+        assert!(names(seeds_carrying(&records, &saved, &Carried::default())).is_empty());
         let _ = std::fs::remove_dir_all(&rawr);
     }
 

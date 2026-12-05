@@ -27,6 +27,13 @@ pub struct Cache {
     /// What Cargo answered its compiles' loads, for as long as the runner
     /// holds the cache.
     answers: crate::project::cargo::Answers,
+    /// What the runner's successful compiles ran from source, which each
+    /// later compile runs from source too (D1165.1): in memory alone, so a
+    /// new runner starts from its program's own reach (D1165.2).
+    carried: package::crate_source::Carried,
+    /// What the last compile's load ran from source, carried once that
+    /// compile succeeds.
+    loaded: Option<package::crate_source::Carried>,
 }
 
 /// The same compiled candidate and its child-derived native evidence.
@@ -210,6 +217,9 @@ impl Engine {
             captured::Coverage::Uncovered(unbound) => return Ok(Err(*unbound)),
             captured::Coverage::Matched(covered) => *covered,
         };
+        if let Some(cache) = cache {
+            cache.carry();
+        }
         let (output, carrier, coverage) = covered.into_parts();
         // Complete the one contribution retained by this exact executable and
         // every copy of its closure-captured compiler support before publication.
@@ -236,6 +246,8 @@ impl Cache {
             parses: package::Cells::in_memory(),
             lowerings: crate::resolve::lower_nominal::Lowerings::new(),
             answers: crate::project::cargo::Answers::new(),
+            carried: package::crate_source::Carried::default(),
+            loaded: None,
         }
     }
 
@@ -254,6 +266,8 @@ impl Cache {
             parses: package::Cells::new(directory.join("parse")).remember(),
             lowerings,
             answers: crate::project::cargo::Answers::new(),
+            carried: package::crate_source::Carried::default(),
+            loaded: None,
         }
     }
 
@@ -303,13 +317,32 @@ impl Cache {
 
     /// The package graph of `snapshot`, each source whose text an earlier
     /// compile parsed read from that parse: only the sources whose text
-    /// changed are parsed (#1604).
+    /// changed are parsed (#1604). It runs from source what the program's
+    /// records reach joined with what the runner carries (D1165.1).
     pub(crate) fn load_snapshot(
         &mut self,
         engine: &Engine,
         snapshot: &package::snapshot::Snapshot,
     ) -> Result<package::Graph, package::Error> {
-        package::Graph::load_snapshot_with_cells(engine, snapshot, &self.parses, &mut self.answers)
+        let graph = package::Graph::load_snapshot_with_cells(
+            engine,
+            snapshot,
+            &self.parses,
+            &mut self.answers,
+            &self.carried,
+        )?;
+        self.loaded = Some(graph.crate_source_used());
+        Ok(graph)
+    }
+
+    /// Carry what the last compile's load ran from source to the
+    /// runner's next compiles, now that the compile succeeded (D1165.1).
+    pub(crate) fn carry(&mut self) {
+        self.lowerings.carry();
+        if let Some(loaded) = self.loaded.take() {
+            let carried = std::mem::take(&mut self.carried);
+            self.carried = carried.union(&loaded);
+        }
     }
 
     /// The parses its compiles read and made, shared: what the generation

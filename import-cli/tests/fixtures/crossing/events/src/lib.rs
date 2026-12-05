@@ -1967,6 +1967,53 @@ pub mod widgets {
         println!("last view {}", labels.join(" "));
     }
 
+    /// [`run`], keeping each view's element until the next view replaces
+    /// it, as iced's retained widget tree keeps what the last view built:
+    /// each frame shows the new view, then what the kept element shows
+    /// through its own methods, before it presses `Increment`.
+    pub fn run_held<State, Message>(
+        update: impl Fn(&mut State, Message) + 'static,
+        view: impl Fn(&State) -> Element<'static, Message> + 'static,
+    ) where
+        State: Default + 'static,
+        Message: Send + Debug + Clone + 'static,
+    {
+        let stop = std::env::var_os("EVENTS_STOP");
+        let events = std::env::var("EVENTS_COUNT")
+            .ok()
+            .and_then(|count| count.parse::<i64>().ok())
+            .unwrap_or(3);
+        println!("pid {}", std::process::id());
+        let mut state = State::default();
+        let mut held: Option<Element<'static, Message>> = None;
+        for event in 1..=events {
+            if stop
+                .as_ref()
+                .is_some_and(|path| std::path::Path::new(path).exists())
+            {
+                break;
+            }
+            let widget = view(&state);
+            let mut labels = Vec::new();
+            widget.labels(&mut labels);
+            println!("{event} view {}", labels.join(" "));
+            if let Some(held) = &held {
+                let mut labels = Vec::new();
+                held.labels(&mut labels);
+                println!("{event} held {}", labels.join(" "));
+            }
+            let pressed = widget.press("Increment");
+            held = Some(widget);
+            if let Some(message) = pressed {
+                println!("{event} message {message:?}");
+                update(&mut state, message);
+            }
+            if events > 3 {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }
+    }
+
     /// The container's styles, in a module of the container function's
     /// name, as iced's `container::rounded_box` beside `container(..)`.
     pub mod container {

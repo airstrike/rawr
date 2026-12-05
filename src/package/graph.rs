@@ -386,6 +386,8 @@ impl Id {
 struct CrateSourceSeeds {
     rawr: PathBuf,
     items: std::collections::BTreeSet<String>,
+    /// What the runner carried into the load (D1165.1).
+    carried: super::crate_source::Carried,
     seeds: Vec<(String, Box<[ImmutableString]>)>,
 }
 
@@ -1204,16 +1206,25 @@ impl Graph {
     }
 
     /// [`Graph::load_snapshot`], reading each source's parse from its cell
-    /// in `cells` when one holds exactly its text, and parsing the rest.
+    /// in `cells` when one holds exactly its text, and parsing the rest. A
+    /// runner's load runs from source what its program's records reach
+    /// joined with what `carried` holds (D1165.1).
     #[cfg(feature = "rust-import")]
     pub(crate) fn load_snapshot_with_cells(
         engine: &Engine,
         snapshot: &super::snapshot::Snapshot,
         cells: &super::Cells,
         answers: &mut project::cargo::Answers,
+        carried: &super::crate_source::Carried,
     ) -> Result<Self, Error> {
         let mut builder = Builder::from_snapshot(engine, snapshot, answers);
         builder.cells = Some(cells);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            builder.carried = Some(carried);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = carried;
         builder.load_snapshot()
     }
 
@@ -1263,9 +1274,26 @@ impl Graph {
     pub fn crate_source_records_current(&self) -> bool {
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
         if let Some(read) = &self.entry_package().crate_source_seeds {
-            return super::crate_source::seeds_in(&read.rawr, &read.items) == read.seeds;
+            return super::crate_source::seeds_carrying(
+                &super::crate_source::records_read(&read.rawr),
+                &read.items,
+                &read.carried,
+            ) == read.seeds;
         }
         true
+    }
+
+    /// What the load ran from source (D1165.1): its seeds, the program's
+    /// records' joined with those it carried, which a runner whose compile
+    /// of it succeeds carries on to its next save.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub(crate) fn crate_source_used(&self) -> super::crate_source::Carried {
+        #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+        if let Some(read) = &self.entry_package().crate_source_seeds {
+            return super::crate_source::Carried::default().joined(&read.seeds);
+        }
+        super::crate_source::Carried::default()
     }
 
     /// Return the application package.
@@ -1624,6 +1652,10 @@ struct Builder<'a> {
     /// The kept expansion sources the load read (`load_expansion`).
     #[cfg(feature = "rust-import")]
     named: rawr_import::expand::kept::Named,
+    /// What a runner's earlier compiles ran from source, which its load
+    /// runs from source too (D1165.1).
+    #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+    carried: Option<&'a super::crate_source::Carried>,
 }
 
 struct Request {
@@ -1656,6 +1688,8 @@ impl<'a> Builder<'a> {
             stale: Vec::new(),
             #[cfg(feature = "rust-import")]
             named: rawr_import::expand::kept::Named::default(),
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            carried: None,
         }
     }
 
@@ -2101,7 +2135,11 @@ impl<'a> Builder<'a> {
                     Some(snapshot) => snapshot.read(&records_file).unwrap_or_default().to_owned(),
                     None => super::crate_source::records_read(&rawr),
                 };
-                let seeds = super::crate_source::seeds_of(&records, &items);
+                // With what the runner's earlier compiles ran from source,
+                // so a crate type a live value holds stays in the
+                // generation when the program stops naming it (D1165.1).
+                let carried = self.carried.cloned().unwrap_or_default();
+                let seeds = super::crate_source::seeds_carrying(&records, &items, &carried);
                 let modules = super::crate_source::modules_of(&seeds);
                 self.packages[package.0].crate_source_records =
                     (!records.is_empty()).then_some((records_file, records));
@@ -2133,6 +2171,7 @@ impl<'a> Builder<'a> {
                 self.packages[package.0].crate_source_seeds = Some(CrateSourceSeeds {
                     rawr: rawr.clone(),
                     items,
+                    carried,
                     seeds,
                 });
                 (modules, prepared, included, copies)

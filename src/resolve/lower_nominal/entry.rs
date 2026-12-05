@@ -1513,29 +1513,51 @@ pub(super) fn lower_with_context(
     let mut module = Module::new();
     let mut rewrites = symbol_rewrites;
     let models = Shared::new(models);
+    // Each op by its name, with each crate operation the runner's earlier
+    // compiles registered, which a value a native holder keeps may still
+    // call (D1165.1).
+    let ops = ops
+        .into_iter()
+        .map(|(sentinel, op)| (sentinel, op.private_name(&models).into(), op))
+        .collect::<Vec<(ImmutableString, ImmutableString, ExecutableOp)>>();
+    #[cfg(feature = "rust-import")]
+    let ops = match &mut session {
+        Some(session) => {
+            let carried = session.carried_ops(ops.iter().map(|(_, name, op)| (name, op)));
+            let mut ops = ops;
+            // A carried op is named by its own name: no text of this
+            // compile's calls it.
+            ops.extend(
+                carried
+                    .into_iter()
+                    .map(|(name, op)| (name.clone(), name, op)),
+            );
+            ops
+        }
+        None => ops,
+    };
     let dependencies = ops
         .iter()
-        .flat_map(|(_, op)| op.dependencies())
+        .flat_map(|(_, _, op)| op.dependencies())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
     let runtime_requirements = ops
         .iter()
-        .filter_map(|(_, op)| op.runtime_requirement())
+        .filter_map(|(_, _, op)| op.runtime_requirement())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
     let projection_requirements = ops
         .iter()
-        .filter_map(|(_, op)| op.projection_requirement())
+        .filter_map(|(_, _, op)| op.projection_requirement())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
     let nominal_patterns: BTreeMap<ImmutableString, NominalPattern> =
         patterns.into_iter().collect();
 
-    for (sentinel, op) in ops {
-        let private: ImmutableString = op.private_name(&models).into();
+    for (sentinel, private, op) in ops {
         rewrites.insert(sentinel, private.clone());
         register(&mut module, private, op, &models);
     }

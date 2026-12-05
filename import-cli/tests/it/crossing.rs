@@ -4438,6 +4438,94 @@ fn a_save_whose_widget_diffs_through_a_resident_generic_method_takes_effect() {
     assert!(rebuilt.is_empty(), "{}", run.seen.join("\n"));
 }
 
+/// M1's `row` save in the fixture: a native loop keeps each view's element
+/// until the next view replaces it, as iced's retained widget tree does. A
+/// save adds a container of text the base already shows at its type, so
+/// the container, a crate type the program uses first, runs from source
+/// and the loop holds one. A later save stops naming the
+/// container. The runner carries what its earlier compiles ran from source
+/// (D1165.1), so the held container's type stays in the generation: the
+/// save swaps in place, the count goes on, and the frame after it shows
+/// the held container through its own methods.
+#[test]
+fn a_save_that_stops_naming_a_crate_type_a_native_loop_holds_keeps_state() {
+    let text = CROSSING.read("variants/held_boxed.rs");
+    let imports = "use events::widgets::{button, column, container, text, Element, Widget};";
+    let named = "text(format!(\"tinted {}\", self.count)),";
+    let pressed = "button(\"Increment\").on_press(Message::Increment),";
+    assert!(
+        text.contains(imports) && text.contains(named) && text.contains(pressed),
+        "{text}"
+    );
+    let root = CROSSING.lease(&[("src/main.rs", &text)]);
+    let main = root.join("src/main.rs");
+    let mut run = start(
+        &root,
+        &[
+            ("EVENTS_COUNT", PathBuf::from("3000")),
+            ("EVENTS_STOP", root.join("stop")),
+            ("RAWR_MCP_EVENTS", root.join("events.jsonl")),
+            ("RAWR_VERBOSE", PathBuf::from("1")),
+        ],
+    );
+    run.until(|line| line.starts_with("2 view "));
+    let refused = |line: &str| {
+        line.contains("keeps running")
+            || line.contains("restarting")
+            || line.starts_with("2000 view ")
+    };
+    let framed = text.replace(
+        pressed,
+        &format!(
+            "{pressed}\n            container(text(format!(\"framed {{}}\", self.count))).padding(20),"
+        ),
+    );
+    fs::write(&main, framed).unwrap();
+    run.until_unless(
+        |line| line.contains(" held ") && line.contains("container 20"),
+        refused,
+    );
+    let count = |line: &str, label: &str| {
+        line.split_once(&format!(" {label} "))
+            .and_then(|(_, rest)| rest.split(['@', ' ']).next())
+            .and_then(|count| count.parse::<u32>().ok())
+    };
+    let before = run
+        .seen
+        .iter()
+        .rev()
+        .find_map(|line| count(line, "tinted"))
+        .unwrap();
+    let plain = text
+        .replace(
+            imports,
+            "use events::widgets::{button, column, text, Element, Widget};",
+        )
+        .replace(named, "text(format!(\"plain {}\", self.count)),");
+    fs::write(&main, plain).unwrap();
+    let shown = run.until_unless(|line| line.contains(" view pad 0 plain "), refused);
+    let after = count(&shown, "plain").unwrap();
+    assert!(after > before, "{}", run.seen.join("\n"));
+    // The same frame shows the element the loop held from before the
+    // save, through the from-source container's own methods.
+    let event = shown.split(' ').next().unwrap().to_owned();
+    let held = run.until_unless(|line| line.starts_with(&format!("{event} held ")), refused);
+    assert!(
+        held.contains("tinted") && held.contains("container 20"),
+        "{}",
+        run.seen.join("\n")
+    );
+    fs::write(root.join("stop"), "").unwrap();
+    let status = run.child.wait().unwrap();
+    assert!(status.success(), "{}", run.seen.join("\n"));
+    let restarted = run
+        .seen
+        .iter()
+        .filter(|line| line.contains("restarting") || line.contains("was removed"))
+        .collect::<Vec<_>>();
+    assert!(restarted.is_empty(), "{}", run.seen.join("\n"));
+}
+
 /// M1's edit2 in the fixture: a save that changes the text `view` shows,
 /// where a crate entry point run from source hands `update` and `view` to
 /// a native builder whose loop calls them, as iced's `run` hands them to
