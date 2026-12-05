@@ -1257,8 +1257,12 @@ impl<'a> Parser<'a> {
         // A generic of this body's own reaching one compiled per
         // instantiation makes this body one too.
         self.reaches_host |= resolved.iter().any(names_param);
-        let instance = self
-            .called_instance(&resolved, call)
+        let names = self.called_instance(&resolved, call);
+        if let Some(names) = &names {
+            self.bound_instances
+                .insert((function.key.clone(), names.clone()));
+        }
+        let instance = names
             .and_then(|names| {
                 instances
                     .iter()
@@ -1505,8 +1509,12 @@ impl<'a> Parser<'a> {
             return Ok(definition);
         };
         self.reaches_host |= resolved.iter().any(names_param);
-        let instance = self
-            .called_instance(&resolved, call)
+        let names = self.called_instance(&resolved, call);
+        if let Some(names) = &names {
+            self.bound_instances
+                .insert((definition.key().clone(), names.clone()));
+        }
+        let instance = names
             .and_then(|names| {
                 instances
                     .iter()

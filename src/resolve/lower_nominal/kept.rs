@@ -36,7 +36,9 @@
 //! template's instances aren't in the key: a reading keeps those of each
 //! template its calls bind and is reused while each is as it was, so an
 //! instance round reads again only the bodies whose calls bind a template
-//! that gained one.
+//! that gained one. A demand read keeps only the instances it looked up,
+//! so a save that adds instances of a template it calls at other types,
+//! as a new widget's `Element::from`, keeps it (D1166.3).
 //!
 //! An owner's check of the program, which checks it again on each save,
 //! keeps the same way what each source's check found: the crates' items
@@ -60,7 +62,7 @@ use super::constant::{included, Place};
 use super::disk::{self, Disk};
 use super::entry::{Body, Lowered};
 use super::imported::ImplUse;
-use super::interface::{framed, Calls, Instances, Interface, Native, Remembered, Written};
+use super::interface::{framed, Calls, Instances, Interface, Looked, Native, Remembered, Written};
 use super::models::{Models, Nominal};
 use super::op::ExecutableOp;
 use super::splice::Parsed;
@@ -345,6 +347,11 @@ pub(super) struct Found {
     /// Each template whose instances the reading read: each its calls
     /// bind, the calls it keeps no record of among them (`called_templates`).
     pub(super) templates: BTreeSet<crate::item::Key>,
+    /// Each instance a demand read looked up, by its template and its
+    /// types' names: it reads these of its templates' instances, not each
+    /// template's whole list (D1166.3).
+    #[serde(default)]
+    pub(super) bound: super::demand::BoundInstances,
     /// Each opened impl of a crate trait a settled use of the trait fits,
     /// with the parameters it fixes: a demand read's seed (decision 3).
     #[serde(default)]
@@ -364,6 +371,11 @@ struct Scanned {
     /// reading read them (`Instances`): it is reused only while each is
     /// the same.
     instances: Box<[(crate::item::Key, Option<[u8; 32]>)]>,
+    /// Each instance a demand read looked up, with its digest as the read
+    /// read it (`Instances::looked`): it is reused only while each is the
+    /// same (D1166.3).
+    #[serde(default)]
+    looked: Box<[Looked]>,
     /// What else it read of the program, beyond what its key names
     /// (`Pass::stamp`): it is reused only while that is the same.
     #[serde(default)]
@@ -709,6 +721,7 @@ impl<'e> Readings<'e> {
                         .instances
                         .iter()
                         .all(|(template, instances)| pass.instances.of(template) == *instances)
+                    && pass.instances.holds(&scanned.looked)
             });
         if let Some(scanned) = found.filter(|scanned| scanned.outside.holds(models)) {
             scanned.outside.charge(allocation)?;
@@ -734,13 +747,14 @@ impl<'e> Readings<'e> {
             found: found.clone(),
             outside: Outside::new(recording.charges, reads),
             instances,
+            looked: pass.instances.looked(&found.bound),
             stamp,
             used: true,
         };
         let kept = self.kept.entry(key).or_default();
         match kept
             .iter_mut()
-            .find(|kept| kept.instances == scanned.instances)
+            .find(|kept| kept.instances == scanned.instances && kept.looked == scanned.looked)
         {
             Some(kept) => *kept = scanned,
             None => kept.push(scanned),
@@ -822,7 +836,7 @@ impl Pass {
         // A demand read is named by what it reads, never by where its
         // template is in the program (D1166.3).
         if let Purpose::Demand(node) = purpose {
-            written.0.update(b"rawr.reveal.demand/v1");
+            written.0.update(b"rawr.reveal.demand/v2");
             written.0.update(node.types());
             let _ = write!(written, "{key:?}");
             return written.0.finalize().into();

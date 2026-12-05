@@ -296,8 +296,23 @@ fn opened(namespace: &crate::resolve::Namespace) -> bool {
 /// What each template's instances are, by the template's key: each
 /// instance's types and its signature, the output a reveal gives it among
 /// it. A reading of a body is reused only while each template its calls
-/// bind is as it was then (#1755).
-pub(super) struct Instances(BTreeMap<crate::item::Key, [u8; 32]>);
+/// bind is as it was then (#1755); a demand read, only while each instance
+/// it looked up is (D1166.3).
+pub(super) struct Instances(BTreeMap<crate::item::Key, Template>);
+
+/// One template's instances (`Instances`): their digest together, and each
+/// one's by the names of its types.
+struct Template {
+    all: [u8; 32],
+    each: BTreeMap<Box<[ImmutableString]>, [u8; 32]>,
+}
+
+/// An instance's digest, by the names of its types.
+type Digested = (Box<[ImmutableString]>, [u8; 32]);
+
+/// An instance a kept reading looked up, by its template and its types'
+/// names, and its digest then; `None` when there was none.
+pub(super) type Looked = (crate::item::Key, Box<[ImmutableString]>, Option<[u8; 32]>);
 
 impl Instances {
     /// Each template's instances in `program`. An instance `remembered`
@@ -327,7 +342,7 @@ impl Instances {
             .collect::<BTreeMap<_, _>>();
         let mut templates = BTreeMap::new();
         for (template, instances) in &program.instances.templates {
-            let mut written = Sha256::new();
+            let mut each = Vec::with_capacity(instances.len());
             for (names, key) in instances {
                 let function = functions.get(key).copied();
                 let method = methods.get(key).copied();
@@ -360,17 +375,61 @@ impl Instances {
                                 })
                             })
                         })?;
-                written.update(digest);
+                each.push((names.clone(), digest));
             }
-            templates.insert(template.clone(), written.finalize().into());
+            templates.insert(template.clone(), each);
         }
-        Some(Self(templates))
+        Some(Self::digested(templates))
+    }
+
+    /// The instances whose digests are `templates`', each template's in
+    /// its instances' order.
+    fn digested(templates: BTreeMap<crate::item::Key, Vec<Digested>>) -> Self {
+        let templates = templates
+            .into_iter()
+            .map(|(template, instances)| {
+                let mut written = Sha256::new();
+                let mut each = BTreeMap::new();
+                for (names, digest) in instances {
+                    written.update(digest);
+                    // A call binds the first instance at its names.
+                    each.entry(names).or_insert(digest);
+                }
+                let all = written.finalize().into();
+                (template, Template { all, each })
+            })
+            .collect();
+        Self(templates)
     }
 
     /// The digest of the instances of the template `key`; `None` when it
     /// is none.
     pub(super) fn of(&self, key: &crate::item::Key) -> Option<[u8; 32]> {
-        self.0.get(key).copied()
+        self.0.get(key).map(|template| template.all)
+    }
+
+    /// Each instance of `bound` with its digest now.
+    pub(super) fn looked(&self, bound: &super::demand::BoundInstances) -> Box<[Looked]> {
+        bound
+            .iter()
+            .map(|(template, names)| {
+                let digest = self.instance(template, names);
+                (template.clone(), names.clone(), digest)
+            })
+            .collect()
+    }
+
+    /// Whether each instance of `looked` is as it was when it was looked
+    /// up, whatever instances its template gained at other types.
+    pub(super) fn holds(&self, looked: &[Looked]) -> bool {
+        looked
+            .iter()
+            .all(|(template, names, digest)| self.instance(template, names) == *digest)
+    }
+
+    /// The digest of the instance of `template` at `names`.
+    fn instance(&self, template: &crate::item::Key, names: &[ImmutableString]) -> Option<[u8; 32]> {
+        self.0.get(template)?.each.get(names).copied()
     }
 }
 
@@ -2581,10 +2640,12 @@ struct Outlines {
 #[cfg(test)]
 mod tests {
     use super::{disk, outlines, Disk, Interface, Models, Native, Outline, Outlined};
-    use super::{Remembered, Text};
+    use super::{Instances, Remembered, Text};
     use crate::program::source;
     use crate::resolve::Program;
     use crate::Engine;
+    use crate::ImmutableString;
+    use std::collections::{BTreeMap, BTreeSet};
 
     const SOURCE: &str = "struct State { title: String }\n\
         impl State { fn title(&self) -> &str { &self.title } }\n\
@@ -2758,5 +2819,44 @@ mod tests {
             written
         );
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A kept demand read looked up its templates' instances by name, so it
+    /// stays valid when a template it calls gains an instance at other
+    /// types, as `Element::from` does at a save's new widget, and misses
+    /// when an instance it looked up changes or one it found missing
+    /// appears (D1166.3, #2698).
+    #[test]
+    fn a_kept_demand_read_holds_while_the_instances_it_looked_up_do() {
+        let template = crate::item::Key::new(
+            "app".into(),
+            Box::default(),
+            "from".into(),
+            crate::item::Kind::Function,
+        );
+        let names = |name: &str| Box::<[ImmutableString]>::from([ImmutableString::from(name)]);
+        let instances = |each: &[(&str, u8)]| {
+            let each = each
+                .iter()
+                .map(|(name, digest)| (names(name), [*digest; 32]))
+                .collect();
+            Instances::digested(BTreeMap::from([(template.clone(), each)]))
+        };
+        let bound = BTreeSet::from([
+            (template.clone(), names("Text")),
+            (template.clone(), names("Row")),
+        ]);
+        let read = instances(&[("Text", 1)]);
+        let looked = read.looked(&bound);
+        let gained = instances(&[("Text", 1), ("Column", 2)]);
+        assert_ne!(gained.of(&template), read.of(&template));
+        assert!(
+            gained.holds(&looked),
+            "an instance it didn't look up keeps it"
+        );
+        let changed = instances(&[("Text", 3), ("Column", 2)]);
+        assert!(!changed.holds(&looked), "a change to one it found misses");
+        let appeared = instances(&[("Text", 1), ("Row", 2)]);
+        assert!(!appeared.holds(&looked), "one it found missing misses");
     }
 }

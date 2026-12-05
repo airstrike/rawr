@@ -17,8 +17,8 @@
 //! as the program's check binds them.
 
 use super::imported::{
-    called_templates, instance_bounds, into_conversions, named_type, substitute_parameters,
-    take_impl_uses, take_instance_calls,
+    instance_bounds, into_conversions, named_type, substitute_parameters, take_impl_uses,
+    take_instance_calls,
 };
 use super::kept;
 use super::models::Models;
@@ -67,6 +67,12 @@ pub(super) enum Asked {
 
 /// The bindings one demand read asked for: each is bound once in the read.
 pub(super) type Bound = BTreeSet<Asked>;
+
+/// The instances one read looked up, each by its template and its types'
+/// names (`Parser::bound_instances`): a kept demand read is valid while
+/// each is as it was, found or not, whatever instances its templates gain
+/// at other types (D1166.3).
+pub(super) type BoundInstances = BTreeSet<(crate::item::Key, Box<[ImmutableString]>)>;
 
 /// The templates read for demand, each once.
 pub(super) type Done = crate::resolve::Demanded;
@@ -737,7 +743,7 @@ fn read_one(
         let calls = take_instance_calls(parser);
         let impl_uses = take_impl_uses(parser);
         kept::Found {
-            templates: called_templates(parser),
+            bound: std::mem::take(&mut parser.bound_instances),
             demand: Some(Read {
                 uses: parser.demanded_uses(),
                 cells: std::mem::take(&mut parser.demand_cells),

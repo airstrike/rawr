@@ -2200,6 +2200,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
                     impl_uses: take_impl_uses(&mut parser),
                     reaches: false,
                     seeds: std::mem::take(&mut parser.demand_seeds),
+                    bound: super::demand::BoundInstances::new(),
                     demand: None,
                 };
                 drop(parser);
