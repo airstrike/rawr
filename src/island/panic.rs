@@ -34,6 +34,7 @@ impl Caught {
     }
 
     fn located(&self, failure: &crate::EvalAltResult) {
+        crate::future::failed();
         if let Some(report) = diagnostic::located(failure) {
             self.0.borrow_mut().get_or_insert(report);
         }

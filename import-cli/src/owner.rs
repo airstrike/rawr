@@ -1390,13 +1390,15 @@ fn reaped(
     match lane.reap_if_exited() {
         Ok(true) => Ok(Some(Ended::Exit(0))),
         Ok(false) => Ok(None),
-        // A panic after a swap, such as a framework's own check that its
-        // hooks keep their order, restarts the program with the new code
-        // instead of ending the run (D553.6): the framework may be
-        // half-changed, so going back is not safe.
-        Err(crate::native::Error::Process(rawr_import::process::RunnerError::Exit(Some(101))))
-            if swapped_marked && lifecycle == rawr_import::process::Lifecycle::Run =>
-        {
+        // A panic in the first call after a swap, such as a framework's
+        // own check that its hooks keep their order, restarts the program
+        // with the new code instead of ending the run (D553.6): the
+        // framework may be half-changed, so going back is not safe. The
+        // runner says so by its status; a later panic is the program's
+        // own, and ends it with 101.
+        Err(crate::native::Error::Process(rawr_import::process::RunnerError::Exit(Some(
+            rawr::future::PANICKED_AFTER_SAVE,
+        )))) if swapped_marked && lifecycle == rawr_import::process::Lifecycle::Run => {
             let reason = "the program panicked after a save";
             rawr_import::process::say(format_args!("rawr: {reason}; restarting the program"));
             rawr_cli::events::restarting(reason);

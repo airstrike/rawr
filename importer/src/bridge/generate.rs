@@ -6642,7 +6642,7 @@ mod __rawr_profile {
             },
             Some(Err(error)) => {
                 stderr(&__rawr_internal::island::main_failure(&error));
-                101
+                __rawr_internal::future::panicked()
             }
         })
     }
@@ -7388,7 +7388,8 @@ fn run_protocol(
                 // (D501, #1119) starts it. A save is offered to this thread,
                 // which admits it at its next call from native code
                 // (D553.3), or restarts the program when it can't take it.
-                // A panic ends the program with Rust's status, 101.
+                // A panic ends the program with Rust's status, 101, unless
+                // it came in the first call after a swap (D553.6).
                 let Some(running) = program.as_mut() else {
                     exit(0);
                 };
@@ -7419,8 +7420,10 @@ fn run_protocol(
                     Ok(Started::Exit(status)) => exit(status),
                     // A native `main`, or an async `main`'s runtime entry
                     // (D527).
-                    Ok(Started::Entry(entry)) => exit(std::panic::catch_unwind(entry).unwrap_or(101)),
-                    Err(_) => exit(101),
+                    Ok(Started::Entry(entry)) => exit(
+                        std::panic::catch_unwind(entry).unwrap_or_else(|_| __rawr_internal::future::panicked()),
+                    ),
+                    Err(_) => exit(__rawr_internal::future::panicked()),
                 }
             }
             17 if admitted => match invoke_adapter(&key, &payload) {

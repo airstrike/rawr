@@ -157,3 +157,41 @@ mod checked_places {
         assert_eq!(other_invoked.load(Ordering::SeqCst), 0);
     }
 }
+
+/// D553.6: a panic in the first call from native code after a swap ends
+/// the runner with the status that restarts the program, and so does one
+/// before that call returns; a panic after it returned is the program's
+/// own, with Rust's 101. An inner call's end is not the first call's.
+#[cfg(feature = "rust-import")]
+#[test]
+fn only_a_panic_in_the_first_call_after_a_swap_restarts_the_program() {
+    std::thread::spawn(|| {
+        assert_eq!(panicked(), 101);
+        swapped();
+        assert_eq!(panicked(), PANICKED_AFTER_SAVE);
+        {
+            let _call = trampoline();
+            drop(trampoline());
+            drop(entry());
+            assert_eq!(panicked(), PANICKED_AFTER_SAVE);
+        }
+        assert_eq!(panicked(), 101);
+
+        swapped();
+        let unwound = std::panic::catch_unwind(|| {
+            let _call = trampoline();
+            panic!("the framework's hooks moved");
+        });
+        assert!(unwound.is_err());
+        assert_eq!(panicked(), PANICKED_AFTER_SAVE);
+
+        swapped();
+        {
+            let _entry = entry();
+            failed();
+        }
+        assert_eq!(panicked(), PANICKED_AFTER_SAVE);
+    })
+    .join()
+    .unwrap();
+}

@@ -308,6 +308,44 @@ impl Screen {
     }
 }
 
+/// The events that end what the program drew: a save that failed, a
+/// program that restarts, and one that ended.
+const STOPS: [&str; 3] = ["failed", "restarting", "ended"];
+
+/// How the events file writes `event`.
+fn told(event: &str) -> String {
+    format!("\"event\":\"{event}\"")
+}
+
+/// The lines of the events `text` that are stops.
+fn stops(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|line| STOPS.iter().any(|stop| line.contains(&told(stop))))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A restart and an end stop a wait for the screen, as a failed save
+/// does: the program that drew it is gone.
+#[test]
+fn a_restart_and_an_end_stop_a_wait_as_a_failure_does() {
+    let text = [
+        r#"{"event":"running"}"#,
+        r#"{"event":"swapped"}"#,
+        r#"{"event":"failed","rendered":"error"}"#,
+        r#"{"event":"queued"}"#,
+        r#"{"event":"restarting","reason":"the program panicked after a save"}"#,
+        r#"{"event":"ended","status":101}"#,
+    ]
+    .join("\n");
+    let stops = stops(&text);
+    let events = stops
+        .iter()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["event"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(events, ["failed", "restarting", "ended"]);
+}
+
 /// `rawr-import run` at a pseudo-terminal, as a shell runs it.
 struct Terminal {
     child: Child,
@@ -316,9 +354,9 @@ struct Terminal {
     screen: Arc<Mutex<Screen>>,
     /// The `RAWR_MCP_EVENTS` file the run writes.
     events: PathBuf,
-    /// How many `failed` events the test waited for ([`Terminal::told`]):
-    /// any other fails it at once.
-    failures: std::cell::Cell<usize>,
+    /// How many of the run's stops the test waited for
+    /// ([`Terminal::told`]): any other fails a wait at once.
+    heard: usize,
 }
 
 impl Terminal {
@@ -380,18 +418,15 @@ impl Terminal {
             slave,
             screen,
             events,
-            failures: std::cell::Cell::new(0),
+            heard: 0,
         }
     }
 
-    /// The `failed` events the run wrote, each its line.
-    fn failures(&self) -> Vec<String> {
-        fs::read_to_string(&self.events)
-            .unwrap_or_default()
-            .lines()
-            .filter(|line| line.contains("\"event\":\"failed\""))
-            .map(str::to_owned)
-            .collect()
+    /// The run's stops, each its event's line: a save that failed, a
+    /// program that restarts, and one that ended. Each ends what the
+    /// program drew, so a wait for anything else fails at one.
+    fn stops(&self) -> Vec<String> {
+        stops(&fs::read_to_string(&self.events).unwrap_or_default())
     }
 
     fn keys(&self, keys: &[u8]) {
@@ -424,13 +459,15 @@ impl Terminal {
     }
 
     /// Wait until `accept` holds for the screen. A terminal that closes
-    /// first fails the test, and so does a `failed` event the test didn't
-    /// wait for, with its failure.
+    /// first fails the test, and so does a stop the test didn't wait for
+    /// ([`Terminal::stops`]), with its event.
     fn until(&self, what: &str, accept: impl Fn(&Screen) -> bool) {
         loop {
-            let failures = self.failures();
-            if let Some(failure) = failures.get(self.failures.get()) {
-                panic!("the run failed before {what}:\n{failure}");
+            if let Some(stop) = self.stops().get(self.heard) {
+                panic!(
+                    "the run stopped before {what}:\n{stop}\nthe main screen's text:\n{}",
+                    self.main_text()
+                );
             }
             {
                 let screen = self.screen.lock().unwrap();
@@ -454,16 +491,22 @@ impl Terminal {
         })
     }
 
-    /// Wait for the run to tell `event` in its events. A run that exits
-    /// first fails the test.
+    /// Wait for the run to tell `event` in its events. A stop is the next
+    /// one the test hasn't waited for, and any other stop there fails the
+    /// test, as does a run that exits first.
     fn told(&mut self, event: &str) {
-        let told = format!("\"event\":\"{event}\"");
+        let told = told(event);
         loop {
             let text = fs::read_to_string(&self.events).unwrap_or_default();
-            if text.contains(&told) {
-                if event == "failed" {
-                    self.failures.set(self.failures().len());
-                }
+            if !STOPS.contains(&event) && text.contains(&told) {
+                return;
+            }
+            if let Some(stop) = self.stops().get(self.heard) {
+                assert!(
+                    stop.contains(&told),
+                    "the run stopped before `{event}`:\n{stop}"
+                );
+                self.heard += 1;
                 return;
             }
             assert!(
@@ -501,7 +544,8 @@ impl Terminal {
         nix::sys::signal::killpg(nix::unistd::Pid::from_raw(group), signal).unwrap();
     }
 
-    fn ended(&self, times: usize) {
+    fn ended(&mut self, times: usize) {
+        self.told("ended");
         self.until("the program's end", |screen| {
             screen.main.matches("a save runs it again").count() >= times
         });
@@ -594,6 +638,7 @@ fn a_terminal_program_repaints_on_a_save_and_leaves_the_terminal_as_it_found_it(
     // A save runs it again. `q` returns from its `main`, which ends the run
     // with status 0 (#1800), and the terminal is as it was.
     edit(&app, "\"tui-three\"", "\"tui-four\"");
+    terminal.told("restarting");
     terminal.shows("tui-four");
     terminal.keys(b"q");
     let status = terminal.child.wait().unwrap();
