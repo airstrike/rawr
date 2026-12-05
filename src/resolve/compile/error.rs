@@ -1,5 +1,6 @@
 use std::fmt;
 
+use super::message;
 use crate::diagnostic::{self, Report, Source};
 use crate::resolve;
 use crate::{ImmutableString, ParseError, Position, Span};
@@ -56,7 +57,7 @@ impl fmt::Display for Kind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Parse(error) => fmt::Display::fmt(error.err_type(), f),
-            Self::Resolution(error) => crate::types::parse_error::resolution(error, f),
+            Self::Resolution(error) => message::resolution(error, f),
         }
     }
 }
