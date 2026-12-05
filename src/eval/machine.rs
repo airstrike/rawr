@@ -164,6 +164,42 @@ pub(crate) fn body_hash(function: &ScriptFuncDef) -> u64 {
     hashed(&function.params, &body)
 }
 
+/// The first statement in which two generations' lowerings of one
+/// function differ as [`body_hash`] compares them, each as its debug text,
+/// for a verbose report of why a live crate frame's function changed
+/// (#2698). The parameters, when they differ, come first. `None` when the
+/// two hash alike.
+#[cfg(feature = "rust-import")]
+pub(crate) fn body_difference(
+    was: &ScriptFuncDef,
+    now: &ScriptFuncDef,
+) -> Option<(String, String)> {
+    let statements = |function: &ScriptFuncDef| {
+        let mut body = function.body.statements().to_vec();
+        body.iter_mut().for_each(forget_indices);
+        body
+    };
+    let (before, after) = (statements(was), statements(now));
+    if was.params != now.params {
+        return Some((format!("{:?}", was.params), format!("{:?}", now.params)));
+    }
+    let length = before.len().max(after.len());
+    (0..length).find_map(|index| {
+        let (left, right) = (before.get(index), after.get(index));
+        let one = |statement: Option<&Stmt>| {
+            statement.map_or(0, |statement| hashed(&[], std::slice::from_ref(statement)))
+        };
+        (one(left) != one(right)).then(|| {
+            crate::types::position::unplaced(|| {
+                (
+                    format!("statement {index}: {left:?}"),
+                    format!("statement {index}: {right:?}"),
+                )
+            })
+        })
+    })
+}
+
 /// Lower `function` when its body awaits. Its last parameter is the resume
 /// value: `()` to start, or a [`Frame`].
 pub(crate) fn lower(function: &mut ScriptFuncDef, frames: Frames) -> Result<(), Unsupported> {
