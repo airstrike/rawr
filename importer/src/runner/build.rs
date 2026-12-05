@@ -44,7 +44,7 @@ impl<B> super::Manifest<super::Generated, B> {
     ) -> Result<super::Manifest<super::Built, B>, Error> {
         // A launch with its runner built, or found built, is starting it.
         self.build_on(lane, cache)
-            .inspect(|_| crate::progress::stage(4))
+            .inspect(|_| crate::progress::stage(4, "starting your program"))
     }
 
     fn build_on(

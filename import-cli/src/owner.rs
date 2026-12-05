@@ -658,7 +658,7 @@ fn session(
     if rawr_cli::events::supervised() {
         rawr_import::progress::listen(rawr_cli::events::building);
     }
-    rawr_import::progress::begin(&root);
+    rawr_import::progress::begin(&root, "loading your program");
     // rawr's runtime compiles alongside the start, as nothing before the
     // runner's build reads it.
     rawr_import::runner::runtime::warm_ahead(&root);
@@ -1889,7 +1889,7 @@ fn prepare_again(changed: &Path) {
     let reason = format!("`{}` changed as the program started", changed.display());
     rawr_import::process::say(format_args!("rawr: {reason}; preparing it again"));
     rawr_cli::events::preparing(&reason);
-    rawr_import::progress::again();
+    rawr_import::progress::again("loading your program");
 }
 
 /// The program as it is on disk now.

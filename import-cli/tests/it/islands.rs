@@ -3779,7 +3779,7 @@ fn a_workspace_whose_member_build_script_watches_its_whole_package_runs_and_repl
     let (replayed, reported) = rawr();
     assert_eq!(replayed, printed);
     assert!(
-        !reported.contains("reading the dependencies' API"),
+        !reported.contains("checking the dependencies with the nightly"),
         "{reported}"
     );
 

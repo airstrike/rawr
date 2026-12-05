@@ -577,6 +577,7 @@ pub(in crate::cargo) fn prepare_cached_in(
     lane: &mut cargo::Lane,
     memos: &mut Memos,
 ) -> Result<Resolved, node::Error> {
+    crate::progress::phase("capturing the resolution's context");
     let context = scoped_context(&request, limits, scope)?;
     let preflight = preflight(request, context)?;
     let attestation = cargo::toolchain::cached(&preflight.context, sink)?;
@@ -674,6 +675,7 @@ fn evaluate(
         context,
         attestation,
     };
+    crate::progress::phase("opening the resolution's store");
     let store = cached.context.open_store()?;
     // A build that stops for the rows of crates whose cells are missing
     // is never answered by a kept product: its check writes them
@@ -698,6 +700,7 @@ fn evaluate(
     )?;
     // One capture of the request's authority answers every shared replay
     // of this evaluation: it runs the compiler for its identity.
+    crate::progress::phase("capturing the request's authority");
     let current = input::bindings::Current::capture(
         lane.compilers(),
         &request.project_root,
@@ -727,6 +730,7 @@ fn evaluate(
     // A shared resolution whose request, toolchain, files and entries are
     // as they were: no Cargo and no tables (`memo`).
     let attestation = state.cached.attestation.content().digest().as_bytes();
+    crate::progress::phase("recalling the remembered resolution");
     if let Some(remembered) = state
         .current
         .as_ref()
@@ -747,6 +751,7 @@ fn evaluate(
             parts: Parts::Remembered(Box::new(remembered)),
         })));
     }
+    crate::progress::phase("looking up the stored resolution");
     let validator = Rc::clone(&state);
     let mut left = Left::default();
     let node = match node::Evaluator::new(&store, sink).discover_bundled_budgeted(
@@ -1092,6 +1097,7 @@ impl Evaluation {
                 .filter(|built| *built.root == *paths.root() && built.decoded.context() == context)
                 .map(|built| built.decoded)
         });
+        crate::progress::phase("replaying the stored resolution");
         let replaying = std::time::Instant::now();
         let replay = self
             .request
@@ -1223,6 +1229,7 @@ impl Evaluation {
         memos: &mut Memos,
     ) -> Result<node::Bundled<Product>, node::Error> {
         let graph = self.store.graph_budget();
+        crate::progress::phase("preparing the resolution's harness");
         let preparing = std::time::Instant::now();
         let mut harness = self.request.prepare_harness_in(
             &layout,
@@ -1250,6 +1257,7 @@ impl Evaluation {
         };
         let mut narrowed = None;
         if !self.request.stops_for_calls() {
+            crate::progress::phase("replaying the crates' shared bindings");
             match self.shared_parts(&basis, &mut tables) {
                 Ok(parts) => {
                     left.shared = Some(parts);
@@ -1274,6 +1282,7 @@ impl Evaluation {
         if let Some(missing) = &narrowed {
             harness.extraction_plan.narrow(missing);
         }
+        crate::progress::phase("preparing the dependencies' nightly check");
         let built = self.request.build_harness_in(
             &self.cached,
             &layout,
@@ -1391,6 +1400,7 @@ impl Evaluation {
             ))?
             .complete()
             .as_bytes();
+        crate::progress::phase("sealing the resolution's bundle");
         let sealing = std::time::Instant::now();
         let root = Box::<Path>::from(layout.root());
         let (sealed, decoded) = self.seal_completed(completed, layout, accounts, graph)?;
