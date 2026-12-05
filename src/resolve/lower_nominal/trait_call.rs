@@ -1111,7 +1111,23 @@ impl<'a> Parser<'a> {
                 let (path, items) = std::iter::once(spelled.clone())
                     .chain(others.iter().map(|other| format!("{other}::{member}")))
                     .find_map(|path| {
-                        let items = of_trait(self.models.host_items(&path)?);
+                        // Several impls' members of the name with the same
+                        // inputs wait in a family for a call's evidence: the
+                        // written trait is that evidence, as it picks one
+                        // impl for rustc, as each widget's `Catalog`
+                        // picks its own `default` of iced's `Theme`.
+                        let items = match self.models.host_items(&path) {
+                            Some(items) => of_trait(items),
+                            None if trait_identity.is_some() => {
+                                let items =
+                                    of_trait(self.models.host.pending_family(&path)?.methods());
+                                if items.len() != 1 {
+                                    return None;
+                                }
+                                items
+                            }
+                            None => return None,
+                        };
                         (!items.is_empty()).then_some((path, items))
                     })
                     .or_else(|| {
