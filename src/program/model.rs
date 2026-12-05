@@ -137,6 +137,10 @@ struct Names {
     /// An enum's variants in declaration order, which a derived
     /// `PartialOrd` orders them by.
     order: Box<[nominal::variant::Id]>,
+    /// A struct's fields' attributes, each field's as written, one per
+    /// line, without the inert ones, which a save's migration compares to
+    /// keep a renamed field's value (D1164).
+    attributes: Box<[ImmutableString]>,
 }
 
 #[derive(Clone)]
@@ -184,6 +188,29 @@ impl Model {
                     }),
                     variants: BTreeMap::new(),
                     order: Box::default(),
+                    attributes: item
+                        .fields
+                        .iter()
+                        .map(|field| {
+                            field
+                                .attributes
+                                .iter()
+                                .filter(|attribute| {
+                                    attribute.path.global
+                                        || !crate::item::inert(
+                                            attribute
+                                                .path
+                                                .segments
+                                                .iter()
+                                                .map(|segment| segment.name.text.as_str()),
+                                        )
+                                })
+                                .map(|attribute| attribute.text.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                                .into()
+                        })
+                        .collect(),
                 },
                 item::Kind::Enum(item) => Names {
                     name: item.name.text.clone(),
@@ -204,6 +231,7 @@ impl Model {
                         .iter()
                         .map(|variant| nominal::variant::Id::from_name(&variant.name))
                         .collect(),
+                    attributes: Box::default(),
                 },
                 _ => continue,
             };
@@ -626,6 +654,15 @@ impl Model {
         self.by_schema
             .get(&schema.address())
             .map(|definition| definition.id)
+    }
+
+    /// The attributes of each field of the struct `identity`, as its
+    /// definition's names keep them, without the inert ones.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn field_attributes(&self, identity: &type_def::Identity) -> &[ImmutableString] {
+        self.definitions
+            .get(identity)
+            .map_or(&[], |definition| &definition.names.attributes)
     }
 
     pub(crate) fn schema(&self, identity: &type_def::Identity) -> Option<&schema::Fingerprint> {

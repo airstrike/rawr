@@ -2371,6 +2371,7 @@ fn migrate(
     let old = running.bootstrap.generation().schemas();
     let model = next.shared.authority.model();
     let migration = model.migration(
+        running.shared.authority.model(),
         changed
             .iter()
             .filter_map(|identity| Some((identity, old.get(identity)?))),
