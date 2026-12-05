@@ -720,6 +720,124 @@ fn a_crate_traits_supertrait_gives_a_parameters_associated_type() {
     }
 }
 
+/// iced's `Theme` implements a `Catalog` trait of each widget module,
+/// each with a `fn default() -> Class` of its own, as text's in iced_core
+/// and container's in iced_widget. `<Theme as Catalog>::default()` names
+/// the member of the impl of the trait its path resolves to, at whichever
+/// path of the type the impl's crate holds it, as rustc resolves the
+/// path, never another trait's member of the name at the type the call
+/// spells: the floor's binding of container's `default` called text's.
+/// A trait no impl member is held for yet is asked for by the trait's
+/// path (#2698).
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_qualified_trait_call_takes_the_written_traits_member() {
+    use rawr_import::surface::identity;
+    let theme = host::type_def::import::Identity::new([0x61; 32]);
+    let mut engine = Engine::new();
+    for (root, owner, traits) in [
+        (
+            "shapes",
+            "Theme",
+            &[("text", [0x62; 32], Some((type_ref::Builtin::U32, 3_u8)))][..],
+        ),
+        (
+            "widgets",
+            "core::Theme",
+            &[
+                (
+                    "container",
+                    [0x63; 32],
+                    Some((type_ref::Builtin::I64, 4_u8)),
+                ),
+                ("rule", [0x64; 32], None),
+            ][..],
+        ),
+    ] {
+        let mut builder = facade::Builder::new(root, facade::Abi::new(1).unwrap()).unwrap();
+        if let Some((module, _)) = owner.rsplit_once("::") {
+            builder.module(module).unwrap();
+        }
+        builder
+            .imported_type(
+                owner,
+                theme,
+                &[],
+                Box::default(),
+                Box::default(),
+                Shared::new(host::type_def::Shape::Opaque),
+                &mut host::TestImportAllocation::default(),
+            )
+            .unwrap();
+        for (module, trait_identity, member) in traits {
+            // A trait the program names is a module, as the facades
+            // write it.
+            builder.module(*module).unwrap();
+            builder.module(format!("{module}::Catalog")).unwrap();
+            builder
+                .trait_header(
+                    &format!("{module}::Catalog"),
+                    *trait_identity,
+                    Box::default(),
+                    Box::default(),
+                    None,
+                    None,
+                    Box::default(),
+                    Box::default(),
+                )
+                .unwrap();
+            let Some((output, id)) = member else {
+                continue;
+            };
+            let mut default = signature::Builder::new();
+            default.output(type_ref::Type::builtin(*output));
+            builder
+                .item(
+                    item::Definition::associated_function(
+                        format!("{owner}::default"),
+                        default.finish(),
+                    )
+                    .unwrap()
+                    .imported(identity::Selector::AssociatedFunction {
+                        item: identity::Definition::authenticated([*id; 32]),
+                    })
+                    .implementing(Some(*trait_identity)),
+                )
+                .unwrap();
+        }
+        let (facade, _) = builder
+            .finish_imported(Box::default(), &mut host::TestImportAllocation::default())
+            .unwrap();
+        engine
+            .register_host_facade(facade)
+            .expect("the facade installs");
+    }
+    let program = imported_program(
+        &engine,
+        "use widgets::container::Catalog; use shapes::Theme; \
+         pub fn class() -> i64 { <Theme as Catalog>::default() }",
+    );
+    let uses = symbolic_imported(&engine, &program)
+        .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
+    let selectors = uses.iter().map(|used| &used.selector).collect::<Vec<_>>();
+    assert!(
+        selectors.contains(&&identity::Selector::AssociatedFunction {
+            item: identity::Definition::authenticated([4; 32]),
+        }),
+        "{selectors:?}"
+    );
+    let program = imported_program(
+        &engine,
+        "use widgets::rule::Catalog; use shapes::Theme; \
+         pub fn class() -> i64 { <Theme as Catalog>::default() }",
+    );
+    let error = symbolic_imported(&engine, &program)
+        .expect_err("no impl member of rule's Catalog is held")
+        .into_error()
+        .to_string();
+    assert!(error.contains("widgets::rule::Catalog"), "{error}");
+}
+
 #[cfg(feature = "rust-import")]
 #[test]
 fn imported_structure_and_receiver_failures_keep_rawr_positions() {

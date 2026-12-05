@@ -1073,8 +1073,54 @@ impl<'a> Parser<'a> {
         };
         match &self_ty {
             Ty::Host { proof, .. } => {
-                let path = format!("{}::{member}", proof.definition.path());
-                let items: Box<[_]> = self.models.host_items(&path)?.into();
+                // The trait's member at `Self`, as rustc resolves a path that
+                // names the trait: among the type's members, only those of
+                // the impl of that trait, never another trait's member of
+                // the same name, as `<Theme as container::Catalog>::default`
+                // is never text's `Catalog::default` (#2698). The impl's
+                // member is held below the type at the path of the crate
+                // that defines the impl, whichever path of the type the
+                // call spells. A type whose impl of the trait no facade
+                // holds yet asks for the trait's member.
+                let trait_identity = crate::host::path::Path::parse(trait_path)
+                    .ok()
+                    .and_then(|path| self.models.host.trait_header(&path))
+                    .map(|header| header.identity);
+                let of_trait = |items: &[crate::host::item::Definition]| {
+                    items
+                        .iter()
+                        .filter(|item| match trait_identity {
+                            Some(identity) => item.trait_of() == Some(&identity),
+                            None => true,
+                        })
+                        .cloned()
+                        .collect::<Box<[_]>>()
+                };
+                let spelled = format!("{}::{member}", proof.definition.path());
+                let others = proof
+                    .definition
+                    .identity()
+                    .imported()
+                    .map(|identity| {
+                        self.models
+                            .host
+                            .imported_type_paths_anywhere(identity)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let (path, items) = std::iter::once(spelled.clone())
+                    .chain(others.iter().map(|other| format!("{other}::{member}")))
+                    .find_map(|path| {
+                        let items = of_trait(self.models.host_items(&path)?);
+                        (!items.is_empty()).then_some((path, items))
+                    })
+                    .or_else(|| {
+                        // No trait known: the type's own path, as before.
+                        trait_identity.is_none().then(|| {
+                            let items = self.models.host_items(&spelled)?;
+                            Some((spelled.clone(), items.into()))
+                        })?
+                    })?;
                 items
                     .iter()
                     .all(|item| matches!(item.kind(), crate::host::item::Kind::AssociatedFunction))
@@ -1189,10 +1235,21 @@ impl<'a> Parser<'a> {
                 .is_none()
         {
             let owner = proof.definition.path().to_string();
-            let held = self
+            // Only the impl of the written trait holds its member at the
+            // type: another trait's member of the name is none (#2698).
+            let trait_identity = crate::host::path::Path::parse(&binding.qualified)
+                .ok()
+                .and_then(|path| self.models.host.trait_header(&path))
+                .map(|header| header.identity);
+            let at_type = self
                 .models
                 .host_items(&format!("{owner}::{member}"))
-                .is_some()
+                .is_some_and(|items| {
+                    items.iter().any(|item| {
+                        trait_identity.is_none_or(|identity| item.trait_of() == Some(&identity))
+                    })
+                });
+            let held = at_type
                 || self
                     .models
                     .host_items(&rawr_import::surface::member::path(
@@ -1201,6 +1258,14 @@ impl<'a> Parser<'a> {
                     ))
                     .is_some();
             if !held {
+                // The trait's member at `Self` is asked for by the trait's
+                // path, which names it whatever other trait's member the
+                // type holds by the name, as rustc resolves the call.
+                let owner = if trait_identity.is_some() && !at_type {
+                    binding.qualified.to_string()
+                } else {
+                    owner
+                };
                 let error = Error::UnknownMember {
                     owner: owner.into(),
                     member,
