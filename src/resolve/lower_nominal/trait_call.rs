@@ -1137,13 +1137,26 @@ impl<'a> Parser<'a> {
                             Some((spelled.clone(), items.into()))
                         })?
                     })?;
-                items
+                if items
                     .iter()
                     .all(|item| matches!(item.kind(), crate::host::item::Kind::AssociatedFunction))
-                    .then(|| CrateTraitFunction::Host {
+                {
+                    return Some(CrateTraitFunction::Host {
                         dependency: self.models.item_owner(&path).cloned(),
                         items,
-                    })
+                    });
+                }
+                // A method of the trait's impl, as `<fallback::Renderer<A,
+                // B> as core::Renderer>::fill_quad(renderer, ..)`: the
+                // method on its first argument, through the trait the path
+                // names, however the path spells it.
+                (trait_identity.is_some()
+                    && items
+                        .iter()
+                        .all(|item| matches!(item.kind(), crate::host::item::Kind::Method)))
+                .then(|| CrateTraitFunction::Method {
+                    trait_path: trait_path.into(),
+                })
             }
             Ty::Script(id, _) => {
                 // The program's impl of this trait for the type, whose
@@ -1196,6 +1209,19 @@ impl<'a> Parser<'a> {
                 self_ty,
                 definition,
             } => self.parse_owner_function(self_ty, *definition, owner_span, member, member_span),
+            CrateTraitFunction::Method { trait_path } => {
+                let tokens = self
+                    .path_method_call(&member, member_span, Some(trait_path))
+                    .ok_or(Error::UnsupportedNominalSyntax {
+                        construct: format!(
+                            "a call of the trait method `{member}` with no receiver"
+                        )
+                        .into(),
+                        source: member_span,
+                    })?;
+                self.splice_tokens(tokens);
+                self.parse_primary()
+            }
         }
     }
 
@@ -2779,4 +2805,7 @@ pub(super) enum CrateTraitFunction {
         self_ty: Ty,
         definition: Box<method::Definition>,
     },
+    /// A crate type's method of its impl of the trait at `trait_path`,
+    /// called on the first argument through that trait.
+    Method { trait_path: ImmutableString },
 }
