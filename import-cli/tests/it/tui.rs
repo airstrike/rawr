@@ -308,6 +308,9 @@ struct Terminal {
     screen: Arc<Mutex<Screen>>,
     /// The `RAWR_MCP_EVENTS` file the run writes.
     events: PathBuf,
+    /// How many `failed` events the test waited for ([`Terminal::told`]):
+    /// any other fails it at once.
+    failures: std::cell::Cell<usize>,
 }
 
 impl Terminal {
@@ -369,7 +372,18 @@ impl Terminal {
             slave,
             screen,
             events,
+            failures: std::cell::Cell::new(0),
         }
+    }
+
+    /// The `failed` events the run wrote, each its line.
+    fn failures(&self) -> Vec<String> {
+        fs::read_to_string(&self.events)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.contains("\"event\":\"failed\""))
+            .map(str::to_owned)
+            .collect()
     }
 
     fn keys(&self, keys: &[u8]) {
@@ -402,9 +416,14 @@ impl Terminal {
     }
 
     /// Wait until `accept` holds for the screen. A terminal that closes
-    /// first fails the test.
+    /// first fails the test, and so does a `failed` event the test didn't
+    /// wait for, with its failure.
     fn until(&self, what: &str, accept: impl Fn(&Screen) -> bool) {
         loop {
+            let failures = self.failures();
+            if let Some(failure) = failures.get(self.failures.get()) {
+                panic!("the run failed before {what}:\n{failure}");
+            }
             {
                 let screen = self.screen.lock().unwrap();
                 if accept(&screen) {
@@ -434,6 +453,9 @@ impl Terminal {
         loop {
             let text = fs::read_to_string(&self.events).unwrap_or_default();
             if text.contains(&told) {
+                if event == "failed" {
+                    self.failures.set(self.failures().len());
+                }
                 return;
             }
             assert!(
