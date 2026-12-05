@@ -1,6 +1,7 @@
 //! Deterministic nominal schema fingerprints.
 
-use crate::resolve::{item, type_ref};
+use crate::resolve::item;
+use crate::resolved;
 use crate::{capability, type_def, ImmutableString};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -297,7 +298,7 @@ struct Edges {
     opaque: bool,
 }
 
-fn edges<'a>(types: impl IntoIterator<Item = &'a type_ref::Type>) -> Edges {
+fn edges<'a>(types: impl IntoIterator<Item = &'a resolved::Type>) -> Edges {
     let mut references = BTreeSet::new();
     let mut opaque = false;
     for ty in types {
@@ -310,37 +311,37 @@ fn edges<'a>(types: impl IntoIterator<Item = &'a type_ref::Type>) -> Edges {
 }
 
 fn collect_edges(
-    ty: &type_ref::Type,
+    ty: &resolved::Type,
     references: &mut BTreeSet<type_def::Identity>,
     opaque: &mut bool,
 ) {
     match ty {
-        type_ref::Type::Unit(_) => {}
-        type_ref::Type::Tuple { members, .. } => {
+        resolved::Type::Unit(_) => {}
+        resolved::Type::Tuple { members, .. } => {
             for member in members {
                 collect_edges(member, references, opaque);
             }
         }
-        type_ref::Type::Path(path) => {
+        resolved::Type::Path(path) => {
             match &path.target {
-                type_ref::Target::Builtin
-                | type_ref::Target::Parameter
-                | type_ref::Target::Opaque(_)
-                | type_ref::Target::Projection(..)
-                | type_ref::Target::Alias(_)
-                | type_ref::Target::Std(_) => {}
-                type_ref::Target::Host { .. } => *opaque = true,
-                type_ref::Target::Script { identity, .. } => {
+                resolved::Target::Builtin
+                | resolved::Target::Parameter
+                | resolved::Target::Opaque(_)
+                | resolved::Target::Projection(..)
+                | resolved::Target::Alias(_)
+                | resolved::Target::Std(_) => {}
+                resolved::Target::Host { .. } => *opaque = true,
+                resolved::Target::Script { identity, .. } => {
                     references.insert(identity.clone());
                 }
             }
             for argument in &path.arguments {
-                if let type_ref::Argument::Type(ty) = argument {
+                if let resolved::Argument::Type(ty) = argument {
                     collect_edges(ty, references, opaque);
                 }
             }
         }
-        type_ref::Type::Reference { target, .. } => {
+        resolved::Type::Reference { target, .. } => {
             collect_edges(target, references, opaque);
         }
     }
@@ -569,40 +570,40 @@ fn declares_capability(header: &crate::item::Header, capability: &str) -> bool {
     })
 }
 
-fn write_type(encoder: &mut Encoder, ty: &type_ref::Type) {
+fn write_type(encoder: &mut Encoder, ty: &resolved::Type) {
     match ty {
-        type_ref::Type::Unit(_) => encoder.marker(Marker::Unit),
-        type_ref::Type::Tuple { members, .. } => {
+        resolved::Type::Unit(_) => encoder.marker(Marker::Unit),
+        resolved::Type::Tuple { members, .. } => {
             encoder.marker(Marker::Tuple);
             encoder.count(members.len());
             for member in members {
                 write_type(encoder, member);
             }
         }
-        type_ref::Type::Path(path) => {
+        resolved::Type::Path(path) => {
             encoder.marker(Marker::Path);
 
             match &path.target {
-                type_ref::Target::Builtin => {
+                resolved::Target::Builtin => {
                     encoder.marker(Marker::Builtin);
                     encoder.text(&path.name);
                 }
-                type_ref::Target::Parameter
-                | type_ref::Target::Opaque(_)
-                | type_ref::Target::Projection(..)
-                | type_ref::Target::Alias(_)
-                | type_ref::Target::Std(_) => {
+                resolved::Target::Parameter
+                | resolved::Target::Opaque(_)
+                | resolved::Target::Projection(..)
+                | resolved::Target::Alias(_)
+                | resolved::Target::Std(_) => {
                     encoder.marker(Marker::Builtin);
                     encoder.text(format!("<{}>", path.name));
                 }
-                type_ref::Target::Host { definition, .. } => {
+                resolved::Target::Host { definition, .. } => {
                     encoder.marker(Marker::Host);
                     encoder.host(
                         type_def::Identity::Host(definition.identity().clone()),
                         definition.path(),
                     );
                 }
-                type_ref::Target::Script { identity, .. } => {
+                resolved::Target::Script { identity, .. } => {
                     encoder.marker(Marker::Script);
                     encoder.script(identity.clone());
                 }
@@ -613,17 +614,17 @@ fn write_type(encoder: &mut Encoder, ty: &type_ref::Type) {
 
             for argument in &path.arguments {
                 match argument {
-                    type_ref::Argument::Type(ty) => {
+                    resolved::Argument::Type(ty) => {
                         encoder.marker(Marker::TypeArgument);
                         write_type(encoder, ty);
                     }
-                    type_ref::Argument::Lifetime(_) => {
+                    resolved::Argument::Lifetime(_) => {
                         encoder.marker(Marker::ErasedLifetime);
                     }
                 }
             }
         }
-        type_ref::Type::Reference {
+        resolved::Type::Reference {
             mutable, target, ..
         } => {
             encoder.marker(if *mutable {

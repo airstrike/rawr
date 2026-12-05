@@ -173,7 +173,7 @@ pub(crate) fn host_equal(lhs: &Dynamic, rhs: &Dynamic) -> Option<bool> {
 /// `lhs == rhs` as a derived `PartialEq` compares them: field by field,
 /// host values by their own `PartialEq`.
 pub fn structural_equal(lhs: &Dynamic, rhs: &Dynamic) -> bool {
-    crate::resolve::lower_nominal::equal_value(lhs, rhs)
+    crate::std_value::compare::equal_value(lhs, rhs)
 }
 
 #[cfg(test)]

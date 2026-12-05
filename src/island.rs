@@ -2030,7 +2030,7 @@ fn crate_frame_changed(
             to.get_script_fn(name, *arity)
                 .is_none_or(|function| function.crate_frame),
             "`{}` switched from interpreted to native within a runner",
-            crate::resolve::lower_nominal::function_display_name(name)
+            crate::naming::function_display_name(name)
         );
         let body = |library: &crate::SharedModule| {
             library
@@ -2058,7 +2058,7 @@ fn crate_frame_changed(
         (!same).then(|| {
             format!(
                 "`{}`, which a live frame of a crate runs from source, changed its lowering",
-                crate::resolve::lower_nominal::function_display_name(name)
+                crate::naming::function_display_name(name)
             )
         })
     })
@@ -2110,7 +2110,7 @@ fn departure(
         let from_crate = key
             .modules()
             .first()
-            .is_some_and(|module| crate::package::crate_source::is_name(module));
+            .is_some_and(|module| crate::naming::is_name(module));
         match (schema, held) {
             (Some(_), held) => {
                 changed.get_or_insert((key, held));
@@ -2281,7 +2281,7 @@ fn admission(running: &Current, next: &Current) -> Result<Option<String>, Blocke
     if let Some(name) = crate::future::outliving_other() {
         return Err(Blocked::Refuses(format!(
             "`{}`, which a crate runs from source on another thread, outlived a save",
-            crate::resolve::lower_nominal::function_display_name(&name)
+            crate::naming::function_display_name(&name)
         )));
     }
     if changed.is_empty() {
@@ -2412,7 +2412,7 @@ fn migrate(
         .catalog()
         .authority()
         .items()
-        .any(|item| item.key().name() == crate::resolve::lower_nominal::GLUE);
+        .any(|item| item.key().name() == crate::naming::GLUE);
     // The values native code holds by their handle, taken from the table
     // while the walk runs, so a `Default` the program makes, or a value
     // that drops, finds it free. One a call has now is busy.
@@ -3188,11 +3188,11 @@ impl Calls {
     }
 
     /// The next item of `value`, the program's iterator: a runtime iterator
-    /// (`lower_nominal::lazy`) runs its chain on to its next item, an array
+    /// (`std_value::lazy`) runs its chain on to its next item, an array
     /// a native operation made gives its first, and a marked type that
     /// implements `Iterator` runs its own `next`.
     fn pull(&self, value: &mut Dynamic, pull: &Pull<'_>) -> Result<Option<Dynamic>, String> {
-        if crate::resolve::lower_nominal::lazy::is(value) {
+        if crate::std_value::lazy::is(value) {
             return (pull.step)(value);
         }
         if let Ok(mut items) = value.as_array_mut() {

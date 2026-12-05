@@ -100,7 +100,7 @@ fn text(value: &str) -> Dynamic {
 /// std's `Cow<str>` of a `to_string_lossy`, as a program's `Cow<str>` is
 /// at runtime: borrowed of valid text, owned of a replaced one.
 fn lossy(value: std::borrow::Cow<'_, str>) -> Dynamic {
-    use crate::resolve::lower_nominal::cow::Value;
+    use crate::std_value::cow::Value;
     Dynamic::from(match value {
         std::borrow::Cow::Borrowed(borrowed) => Value::Borrowed(text(borrowed)),
         std::borrow::Cow::Owned(owned) => Value::Owned(text(&owned)),

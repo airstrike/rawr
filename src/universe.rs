@@ -149,7 +149,7 @@ impl Universe {
         entry: PathBuf,
         text: impl Into<Box<str>>,
         files: Vec<(PathBuf, Box<str>)>,
-        features: crate::project::cargo::features::Enabled,
+        features: crate::features::Enabled,
     ) -> Result<Program, Error> {
         let sources = program::Sources::given(entry, text.into(), files).with_features(features);
         Program::load(self, sources)

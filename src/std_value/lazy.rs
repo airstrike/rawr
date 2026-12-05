@@ -11,14 +11,16 @@
 //! iterator struct is stepped by its own `next`, through the dispatcher of
 //! `Iterator::next`, whose fallback is this module's.
 
-use super::*;
+use super::invariant;
+use crate::func::{FnCallArgs, NativeCallContext};
+use crate::{Dynamic, RawrResult, INT};
 
 /// What `invoke` does, by its code.
-pub(super) const NEW: INT = 0;
-pub(super) const NEXT: INT = 1;
-pub(super) const PEEK: INT = 2;
-pub(super) const LEN: INT = 3;
-pub(super) const DRAIN: INT = 4;
+pub(crate) const NEW: INT = 0;
+pub(crate) const NEXT: INT = 1;
+pub(crate) const PEEK: INT = 2;
+pub(crate) const LEN: INT = 3;
+pub(crate) const DRAIN: INT = 4;
 
 /// An iterator's chain as a runtime value.
 pub(crate) struct Items {
@@ -143,7 +145,7 @@ impl Items {
 /// reference. `NEXT` and `PEEK` give an `Option` of its next item, `LEN`
 /// the number left and `DRAIN` the array of them. An array, as a native
 /// operation makes an iterator, gives its elements from the first.
-pub(super) fn invoke(context: Option<&NativeCallContext<'_>>, args: &mut FnCallArgs) -> RawrResult {
+pub(crate) fn invoke(context: Option<&NativeCallContext<'_>>, args: &mut FnCallArgs) -> RawrResult {
     let code = args[1].as_int().unwrap_or(-1);
     if code == NEW {
         let step = args[0]
@@ -165,7 +167,7 @@ pub(super) fn invoke(context: Option<&NativeCallContext<'_>>, args: &mut FnCallA
         });
     }
     // A range is std's iterator of its own, which steps where it is.
-    if let Some((item, after)) = super::range::next(args[0]) {
+    if let Some((item, after)) = crate::std_value::range::next(args[0]) {
         let option =
             |item: Option<Dynamic>| item.map_or_else(crate::option::none, crate::option::some);
         return Ok(match code {
@@ -177,7 +179,7 @@ pub(super) fn invoke(context: Option<&NativeCallContext<'_>>, args: &mut FnCallA
             _ => {
                 let mut left = Vec::new();
                 let mut range = args[0].clone();
-                while let Some((Some(item), after)) = super::range::next(&range) {
+                while let Some((Some(item), after)) = crate::std_value::range::next(&range) {
                     left.push(item);
                     range = after;
                 }

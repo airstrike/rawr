@@ -658,7 +658,7 @@ fn collect_callables(program: &resolve::Program) -> BTreeMap<item::Key, Callable
                         arity: function.parameters.len(),
                         this: crate::resolve::lower_nominal::this_parameter(function),
                         dispatch: Dispatch::Function(if program.source().is_aggregate() {
-                            crate::resolve::lower_nominal::private_function_name(&key)
+                            crate::naming::private_function_name(&key)
                         } else {
                             function.name.text.clone()
                         }),

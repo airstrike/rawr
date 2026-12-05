@@ -2076,8 +2076,8 @@ impl Arena {
 
     /// Why the value at `handle` has no `Debug` text here: its type has
     /// none, or it isn't in this arena. `None` when it has one.
-    pub fn unreadable(&self, handle: &NativeHandle) -> Option<__rawr_internal::inspect::Unreadable> {
-        use __rawr_internal::inspect::Unreadable;
+    pub fn unreadable(&self, handle: &NativeHandle) -> Option<__rawr_internal::debugger::Unreadable> {
+        use __rawr_internal::debugger::Unreadable;
         match self.slots.get(handle.slot as usize) {
             Some(entry) if handle.epoch == self.epoch && handle.generation == entry.generation => {
                 entry.debug.is_none().then_some(Unreadable::NoDebug(entry.name))
@@ -5774,7 +5774,7 @@ fn decode_snapshot(mut input: &[u8]) -> std::io::Result<__rawr_internal::package
     }
     if files.is_empty() { return Err(std::io::Error::other("snapshot files")); }
     __rawr_internal::package::snapshot::Snapshot::new(std::path::PathBuf::from(entry), files)
-        .map(|snapshot| snapshot.with_features(__rawr_internal::project::cargo::features::Enabled::of_lines(features)))
+        .map(|snapshot| snapshot.with_features(__rawr_internal::features::Enabled::of_lines(features)))
         .map_err(|error| std::io::Error::other(error.to_string()))
 }
 
@@ -5798,10 +5798,10 @@ fn inspector() -> Option<&'static __rawr_internal::inspect::Inspector> {
             // A crate value lives in the arena behind a handle: its type
             // names a value without `Debug`, and an arena a native call up
             // this thread's stack holds can't be read (#533).
-            __rawr_internal::inspect::name_undebuggable_with(|value| {
+            __rawr_internal::debugger::name_undebuggable_with(|value| {
                 let handle = value.read_lock::<NativeHandle>()?.clone();
                 arena_read(|arena| arena.unreadable(&handle))
-                    .unwrap_or(Some(__rawr_internal::inspect::Unreadable::Held))
+                    .unwrap_or(Some(__rawr_internal::debugger::Unreadable::Held))
             });
             let inspector = __rawr_internal::inspect::Inspector::bind(std::path::Path::new(&socket))
                 .map_err(|error| eprintln!("rawr: values can't be read from this run: {error}"))
@@ -7658,10 +7658,10 @@ const SHELL_SERVE: &[u8] = br#"    __rawr_internal::universe::browser::serve(&__
 /// a value without `Debug`, and an arena a native call up this thread's
 /// stack holds can't be read (#533). A runner without it says none of
 /// this.
-const SHELL_DEBUGGER: &[u8] = br#"    __rawr_internal::inspect::name_undebuggable_with(|value| {
+const SHELL_DEBUGGER: &[u8] = br#"    __rawr_internal::debugger::name_undebuggable_with(|value| {
         let handle = value.read_lock::<NativeHandle>()?.clone();
         arena_read(|arena| arena.unreadable(&handle))
-            .unwrap_or(Some(__rawr_internal::inspect::Unreadable::Held))
+            .unwrap_or(Some(__rawr_internal::debugger::Unreadable::Held))
     });
 "#;
 const PROFILE_RUNNER_MAIN: &[u8] = br#"

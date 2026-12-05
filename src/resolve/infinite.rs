@@ -1,6 +1,7 @@
 //! Types that hold themselves by value, which have no size: rustc's E0072.
 
-use super::{item, type_ref, Error, LocatedError, Program};
+use super::{item, Error, LocatedError, Program};
+use crate::resolved;
 use crate::{program, type_def, ImmutableString, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,7 +19,7 @@ struct Layout<'a> {
     header: Span,
     source: program::source::Id,
     parameters: Vec<&'a ImmutableString>,
-    fields: Vec<&'a type_ref::Type>,
+    fields: Vec<&'a resolved::Type>,
 }
 
 impl<'a> Layouts<'a> {
@@ -153,7 +154,7 @@ impl<'a> Layouts<'a> {
     /// tuple or an array, the payload of an `Option`, a `Result` or a cell,
     /// and a generic type's arguments for the parameters it holds by value.
     /// A pointer, a reference or a collection holds its items elsewhere.
-    fn held(&self, ty: &type_ref::Type, held: &mut Vec<type_def::Id>) {
+    fn held(&self, ty: &resolved::Type, held: &mut Vec<type_def::Id>) {
         if let Some(element) = ty
             .option_element()
             .or_else(|| ty.array_element().map(|(element, _)| element))
@@ -166,13 +167,13 @@ impl<'a> Layouts<'a> {
             return self.held(err, held);
         }
         match ty {
-            type_ref::Type::Tuple { members, .. } => {
+            resolved::Type::Tuple { members, .. } => {
                 for member in members {
                     self.held(member, held);
                 }
             }
-            type_ref::Type::Path(path) => {
-                let type_ref::Target::Script { definition, .. } = &path.target else {
+            resolved::Type::Path(path) => {
+                let resolved::Target::Script { definition, .. } = &path.target else {
                     return;
                 };
                 let Some(layout) = self.types.get(definition) else {
@@ -180,8 +181,8 @@ impl<'a> Layouts<'a> {
                 };
                 held.push(*definition);
                 let arguments = path.arguments.iter().filter_map(|argument| match argument {
-                    type_ref::Argument::Type(ty) => Some(ty),
-                    type_ref::Argument::Lifetime(_) => None,
+                    resolved::Argument::Type(ty) => Some(ty),
+                    resolved::Argument::Lifetime(_) => None,
                 });
                 for (parameter, argument) in layout.parameters.iter().zip(arguments) {
                     if self.holds_parameter(*definition, parameter, &mut BTreeSet::new()) {
@@ -189,7 +190,7 @@ impl<'a> Layouts<'a> {
                     }
                 }
             }
-            type_ref::Type::Unit(_) | type_ref::Type::Reference { .. } => {}
+            resolved::Type::Unit(_) | resolved::Type::Reference { .. } => {}
         }
     }
 
@@ -212,7 +213,7 @@ impl<'a> Layouts<'a> {
 
     fn holds_named(
         &self,
-        ty: &type_ref::Type,
+        ty: &resolved::Type,
         parameter: &ImmutableString,
         seen: &mut BTreeSet<(type_def::Id, ImmutableString)>,
     ) -> bool {
@@ -227,18 +228,18 @@ impl<'a> Layouts<'a> {
             return self.holds_named(ok, parameter, seen) || self.holds_named(err, parameter, seen);
         }
         match ty {
-            type_ref::Type::Tuple { members, .. } => members
+            resolved::Type::Tuple { members, .. } => members
                 .iter()
                 .any(|member| self.holds_named(member, parameter, seen)),
-            type_ref::Type::Path(path) => match &path.target {
-                type_ref::Target::Parameter => path.name == *parameter,
-                type_ref::Target::Script { definition, .. } => {
+            resolved::Type::Path(path) => match &path.target {
+                resolved::Target::Parameter => path.name == *parameter,
+                resolved::Target::Script { definition, .. } => {
                     let Some(layout) = self.types.get(definition) else {
                         return false;
                     };
                     let arguments = path.arguments.iter().filter_map(|argument| match argument {
-                        type_ref::Argument::Type(ty) => Some(ty),
-                        type_ref::Argument::Lifetime(_) => None,
+                        resolved::Argument::Type(ty) => Some(ty),
+                        resolved::Argument::Lifetime(_) => None,
                     });
                     layout
                         .parameters
@@ -251,7 +252,7 @@ impl<'a> Layouts<'a> {
                 }
                 _ => false,
             },
-            type_ref::Type::Unit(_) | type_ref::Type::Reference { .. } => false,
+            resolved::Type::Unit(_) | resolved::Type::Reference { .. } => false,
         }
     }
 }

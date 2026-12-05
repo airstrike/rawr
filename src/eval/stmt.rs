@@ -215,7 +215,7 @@ fn collect_nominal(
             }
         }
         NominalPattern::Cow { owned, payload } => {
-            use crate::resolve::lower_nominal::cow;
+            use crate::std_value::cow;
             let shape = || "cow payload no longer matches its proven shape".to_string();
             let Some(value) = value.read_lock::<cow::Value>() else {
                 return if root { Ok(false) } else { Err(shape()) };
@@ -573,9 +573,8 @@ impl Engine {
                     -1 => None,
                     high => Some(usize::try_from(high).unwrap_or(usize::MAX)),
                 };
-                let (low, high) =
-                    crate::resolve::lower_nominal::slice_window(low, high, inclusive, len)
-                        .map_err(|message| ERR::ErrorRuntime(message.into(), expr.position()))?;
+                let (low, high) = crate::std_value::slice::slice_window(low, high, inclusive, len)
+                    .map_err(|message| ERR::ErrorRuntime(message.into(), expr.position()))?;
                 collect_window(&array[low..high], low, pattern, &mut collected)
             }
         };

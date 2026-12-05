@@ -5,7 +5,7 @@
 //! Self`, which no type has and no call reaches (#191).
 
 use super::item;
-use super::type_ref;
+use crate::resolved;
 use crate::{program, ImmutableString, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -168,10 +168,10 @@ fn check(
 }
 
 /// The type parameter `name`.
-fn parameter(name: &crate::item::Name) -> type_ref::Type {
-    type_ref::Type::Path(type_ref::Path {
+fn parameter(name: &crate::item::Name) -> resolved::Type {
+    resolved::Type::Path(resolved::Path {
         name: name.text.clone(),
-        target: type_ref::Target::Parameter,
+        target: resolved::Target::Parameter,
         arguments: Box::default(),
         span: name.span,
     })

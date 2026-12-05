@@ -31,11 +31,11 @@ impl Parser<'_> {
     /// whose output is written `written` gives, is known by the trait
     /// `written` bounds, when it is an `impl Trait` whose hidden type
     /// doesn't say so itself.
-    pub(super) fn note_opaque_bound(&self, written: Option<&type_ref::Type>, at: Span, value: &Ty) {
+    pub(super) fn note_opaque_bound(&self, written: Option<&resolved::Type>, at: Span, value: &Ty) {
         if self.inference.resolve(value).opaque_tag().is_some() {
             return;
         }
-        if let Some(bound) = written.and_then(type_ref::Type::opaque_trait) {
+        if let Some(bound) = written.and_then(resolved::Type::opaque_trait) {
             self.opaque_bounds
                 .borrow_mut()
                 .values

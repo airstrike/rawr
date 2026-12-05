@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-pub mod cfg;
-pub mod features;
+use crate::features;
+use crate::features::cfg;
 
 /// The workspace `cargo metadata` describes from one manifest: its
 /// members, each with its library and binary targets.

@@ -9,7 +9,7 @@ use super::format::{
 };
 use super::inference::Inference;
 use super::ty::{numeric_type, Float, Int, Ty};
-use super::wide::{integer_text, wide_value, Wide};
+use super::wide::integer_text;
 #[cfg(feature = "rust-import")]
 use super::without_references;
 use super::{
@@ -20,7 +20,10 @@ use super::{
     SLICE_CHUNKS,
 };
 use crate::func::{FnCallArgs, NativeCallContext, RawrFunc};
-use crate::resolve::{intrinsic, item, type_ref};
+use crate::resolve::{intrinsic, item};
+use crate::resolved;
+use crate::std_value::invariant;
+use crate::std_value::wide::{wide_value, Wide};
 use crate::types::dynamic::Union;
 use crate::types::nominal;
 use crate::{
@@ -229,16 +232,16 @@ pub(super) enum PreludeOp {
     /// `{:e}`, `{:E}` of a number: `format_exp(x, precision, mode)`, `mode`
     /// `1` for upper case, `2` an `f32`, `4` an integer, `8` an unsigned one.
     FormatExp,
-    /// A range's fields and methods (`range::read`):
+    /// A range's fields and methods (`crate::std_value::range::read`):
     /// `range_method(range, code, value)`, `code` `0` for `start`, `1`
     /// `end`, `2` `contains`, `3` `is_empty`, `5` `into_inner`, `6` `len`.
     RangeMethod,
     /// A range value std's `..` syntax makes that the runtime's `..` and
-    /// `..=` don't: `range_new(code, low, high)` (`range::new`).
+    /// `..=` don't: `range_new(code, low, high)` (`crate::std_value::range::new`).
     RangeNew,
     /// `Iterator::next` of a range a place holds: `range_next(range)`, the
     /// pair of its next item's `Option` and the range after it
-    /// (`range::next`).
+    /// (`crate::std_value::range::next`).
     RangeNext,
     /// `{:#?}`: Rust's pretty `Debug` of a one-line `Debug` text.
     PrettyDebug,
@@ -769,7 +772,7 @@ impl PreludeOp {
                 TypeId::of::<crate::FnPtr>(),
             ],
             Self::ReverseInner => vec![TypeId::of::<std::cmp::Reverse<Dynamic>>()],
-            Self::CowValue => vec![TypeId::of::<cow::Value>()],
+            Self::CowValue => vec![TypeId::of::<crate::std_value::cow::Value>()],
             Self::IntFromBool | Self::FloatFromBool => vec![TypeId::of::<bool>()],
             Self::FloatTotalCmp => vec![TypeId::of::<Dynamic>(); 2],
             Self::FloatFromInt => vec![TypeId::of::<crate::INT>()],
@@ -1072,14 +1075,14 @@ impl PreludeOp {
                 let owner = args[1].clone_cast::<ImmutableString>();
                 let trait_name = args[2].clone_cast::<ImmutableString>();
                 let value = args[0].take();
-                let value = counted::value(&value).unwrap_or(value);
+                let value = crate::std_value::counted::value(&value).unwrap_or(value);
                 return crate::island::object(value, &owner, &trait_name).or_else(&panic);
             }
             #[cfg(feature = "rust-import")]
             Self::NativeCoerce => {
                 let tag = args[1].clone_cast::<ImmutableString>();
                 let value = args[0].take();
-                let value = counted::value(&value).unwrap_or(value);
+                let value = crate::std_value::counted::value(&value).unwrap_or(value);
                 return Ok(Dynamic::from(crate::object::Coerced::new(value, tag)));
             }
             #[cfg(feature = "rust-import")]
@@ -1093,7 +1096,7 @@ impl PreludeOp {
                 let owner = args[2].clone_cast::<ImmutableString>();
                 let trait_name = args[3].clone_cast::<ImmutableString>();
                 let value = args[0].take();
-                let value = counted::value(&value).unwrap_or(value);
+                let value = crate::std_value::counted::value(&value).unwrap_or(value);
                 if crate::island::declares_object(&owner) {
                     return crate::island::object(value, &owner, &trait_name).or_else(&panic);
                 }
@@ -1254,7 +1257,7 @@ impl PreludeOp {
             }
             Self::RangeMethod => {
                 let code = args[1].as_int().unwrap_or_default();
-                let Some(bounds) = super::range::read(args[0]) else {
+                let Some(bounds) = crate::std_value::range::read(args[0]) else {
                     return Err(invariant("a range method read a value that is not a range"));
                 };
                 let order = |lhs: &Dynamic, rhs: &Dynamic| compare_value(lhs, rhs, models);
@@ -1277,7 +1280,7 @@ impl PreludeOp {
                 };
             }
             Self::RangeNext => {
-                let Some((item, after)) = super::range::next(args[0]) else {
+                let Some((item, after)) = crate::std_value::range::next(args[0]) else {
                     return Err(invariant(
                         "a range's `next` read a range std doesn't iterate",
                     ));
@@ -1287,7 +1290,7 @@ impl PreludeOp {
             }
             Self::RangeNew => {
                 let code = args[0].as_int().unwrap_or_default();
-                return super::range::new(code, args[1], args[2])
+                return crate::std_value::range::new(code, args[1], args[2])
                     .ok_or_else(|| invariant("a range's bounds are not its element's values"));
             }
             Self::PrettyDebug => {
@@ -1401,7 +1404,7 @@ impl PreludeOp {
             }
             Self::Time => return time_method(args),
             Self::Thread => return thread::invoke(context, args),
-            Self::Lazy => return super::lazy::invoke(context, args),
+            Self::Lazy => return crate::std_value::lazy::invoke(context, args),
             Self::StrChange => return str_change(context, args),
             Self::StrPieces => return str_pieces(args),
             Self::SliceChunks => {
@@ -2194,7 +2197,7 @@ pub(super) fn builtin_type_key(value: &Dynamic) -> Option<crate::INT> {
         Union::FnPtr(..) => crate::resolve::FN_OWNER,
         Union::Variant(..) if crate::option::is(value) => -7,
         Union::Variant(..) if crate::result::is(value) => -10,
-        Union::Variant(..) if value.is::<counted::Counted>() => COUNTED_KEY,
+        Union::Variant(..) if value.is::<crate::std_value::counted::Counted>() => COUNTED_KEY,
         _ => return None,
     })
 }
@@ -3144,10 +3147,6 @@ pub(super) fn register(
         .set_into_module_raw(module, arg_types, func);
 }
 
-pub(super) fn invariant(message: &str) -> Box<EvalAltResult> {
-    EvalAltResult::ErrorRuntime(message.into(), Position::NONE).into()
-}
-
 pub(super) fn construction_invariant(
     error: crate::program::construction::Error,
 ) -> Box<EvalAltResult> {
@@ -3170,9 +3169,6 @@ pub(crate) fn narrow(value: &mut Dynamic, code: INT, message: &str) -> RawrResul
     cast_value(value, code)
 }
 
-/// The name a lowering calls [`narrow`] by.
-pub(crate) const NARROW: &str = "\0rawr.number.narrow";
-
 pub(super) fn validate_dynamic(
     value: &Dynamic,
     definition: &type_def::Definition,
@@ -3185,11 +3181,11 @@ pub(super) fn validate_dynamic(
         .map_err(construction_invariant)
 }
 
-pub(super) fn matches_runtime_type(value: &Dynamic, ty: &type_ref::Type, models: &Models) -> bool {
-    let type_ref::Type::Path(path) = ty else {
+pub(super) fn matches_runtime_type(value: &Dynamic, ty: &resolved::Type, models: &Models) -> bool {
+    let resolved::Type::Path(path) = ty else {
         return nominal::matches_type(value, ty);
     };
-    let type_ref::Target::Script { definition, .. } = &path.target else {
+    let resolved::Target::Script { definition, .. } = &path.target else {
         return nominal::matches_type(value, ty);
     };
     let definition = models.definition(*definition).definition();

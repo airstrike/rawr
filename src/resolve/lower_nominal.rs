@@ -56,7 +56,6 @@ mod iterator;
 pub(crate) mod kept;
 mod keyed;
 mod known_panic;
-pub(crate) mod lazy;
 mod lending;
 mod literal;
 mod local_type;
@@ -177,6 +176,11 @@ use super::{
 };
 use crate::ast::{NominalPattern, NominalPayloadType, NOMINAL_MATCH_SENTINEL};
 use crate::func::{FnCallArgs, NativeCallContext};
+use crate::resolved;
+use crate::std_value::compare::equal_value;
+use crate::std_value::invariant;
+use crate::std_value::slice::slice_window;
+use crate::tokenizer::rust::{lex_rust, token_text};
 use crate::tokenizer::{is_valid_identifier, Token};
 use crate::types::dynamic::Union;
 use crate::{
@@ -186,17 +190,14 @@ use crate::{
 use builtin_method::default_value;
 #[cfg(feature = "rust-import")]
 use builtin_method::is_string_method;
-pub(crate) use builtin_method::slice_window;
 use builtin_method::{
     char_method, int_method, primitive_size, slice_value, str_change, str_method, str_pieces,
     vec_method, vec_method_code, CHAR_METHODS, DEQUE_METHODS, INT_METHODS, SLICE_CHUNKS,
     STR_CHANGES, STR_PIECES,
 };
-pub(crate) use cell::{cell_held, cell_lock, cell_new, is_cell};
 use closure::SELF_CAPTURE;
 #[cfg(feature = "rust-import")]
 pub(crate) use collect::asks_beyond_class;
-pub(crate) use compare::equal_value;
 use compare::Shape;
 use compare::{allowed_type, comparison_method, COMPARISON};
 use conversion::{HostInto, PendingConversion, TextInto};
@@ -212,7 +213,6 @@ use dispatch::{function_copied, function_kept, method_kept};
 use dispatch::{lent_parameters, method_lent};
 /// The generated function that runs a value's `Drop` and its parts'.
 #[cfg(feature = "rust-import")]
-pub(crate) use drops::GLUE;
 #[cfg(feature = "rust-import")]
 use entry::body_source;
 pub(super) use entry::lower;
@@ -286,13 +286,12 @@ use naming::{
     witness_variable, CLOSURE_SENTINEL, DEFAULT_DISPATCHER, FALLBACK_INSTANCE, HIDDEN_DISPATCHER,
     METHOD_SENTINEL, PRIVATE_PREFIX, SENTINEL,
 };
-pub(crate) use naming::{function_display_name, private_function_name, PRIVATE_METHOD};
 use obligation::Obligation;
 #[cfg(test)]
 use op::builtin_type_key;
-use op::invariant;
 #[cfg(test)]
 use op::matches_runtime_model;
+pub(crate) use op::narrow;
 #[cfg(feature = "rust-import")]
 use op::ImportedOperation;
 use op::{
@@ -303,7 +302,6 @@ use op::{
     FLOAT_BINARY_METHODS, FLOAT_UNARY_METHODS, SHAPED_HASHED, SHAPED_OPTION, SHAPED_RESULT,
     SHAPED_TOTAL, SHAPED_TUPLES,
 };
-pub(crate) use op::{narrow, NARROW};
 use operator::{cast_value, compound_operator, kind_code, unsigned_negation, unsigned_order};
 use pattern::{PatternBinding, Prelude};
 pub(crate) use relocate::relocate;
@@ -334,15 +332,13 @@ use surface::{
     method_without_call, range_inclusive_element, range_type_id, unnamed_signature_type, unpassable,
 };
 use time::{time_code, time_method};
-#[cfg(feature = "rust-import")]
-pub(crate) use tokens::location_origins;
 use tokens::{
     argument_count, assignment_token, point_span, source_full_span, source_span, span,
     split_arguments, split_first_argument, standard_function, stringify_tokens, template_tokens,
     text_end, without_borrow, without_reference, without_references, Continuation,
 };
-pub(crate) use tokens::{lex_rust, location_calls, token_text, token_text_in};
 // A hover reads where each token of a line ends.
+use crate::std_value::wide::{wide_i128, wide_order, wide_u128, wide_value, Wide};
 #[cfg(feature = "debugging")]
 pub(crate) use tokens::token_length;
 #[cfg(feature = "rust-import")]
@@ -361,11 +357,7 @@ use ty::{
     Pointer, Spelling, Time, Ty, Unassignable, Unplaced, UNSIGNED_SOURCE, WIDE_I128, WIDE_U128,
 };
 use unmovable::Unmovable;
-use wide::{
-    kind_value, wide_i128, wide_method, wide_order, wide_u128, wide_value, PendingFloat,
-    PendingFloatKind, PendingWide, Wide,
-};
-pub(crate) use wide::{wide_operator, wide_range};
+use wide::{kind_value, wide_method, PendingFloat, PendingFloatKind, PendingWide};
 
 /// A trait a generic use requires of an inferred type: the type, the
 /// trait and its arguments, the use, and the bound's place when the
@@ -444,7 +436,7 @@ struct Parser<'a> {
     /// The hidden type the body gives each opaque output of its own
     /// (D1109): the fresh type `return_ty` has in its place, with the
     /// output's type arguments as the body's signature names them.
-    hidden_outputs: BTreeMap<type_ref::Opaque, (Ty, Box<[Ty]>)>,
+    hidden_outputs: BTreeMap<resolved::Opaque, (Ty, Box<[Ty]>)>,
     loops: Vec<LoopFrame>,
     closures: Vec<closure::Scope>,
     /// Where each moved local (by its declaration) was moved, for E0382.
@@ -568,7 +560,7 @@ struct Parser<'a> {
     std_macro_ahead: bool,
     /// The `macro_rules!` macros the blocks being parsed define so far,
     /// the innermost last.
-    local_macros: Vec<(ImmutableString, Shared<crate::resolve::macro_rules::Rules>)>,
+    local_macros: Vec<(ImmutableString, Shared<crate::macro_rules::Rules>)>,
     /// The statics the blocks being parsed declare, the innermost last.
     block_statics: Vec<block_static::Declared>,
     /// Where those statics are read: a borrow of one is `'static`.
@@ -835,7 +827,7 @@ struct Parser<'a> {
     /// there is what rustc knows the closure's value by
     /// (`take_opaque_arguments`).
     #[cfg(feature = "rust-import")]
-    path_outputs: BTreeMap<crate::item::Key, type_ref::Type>,
+    path_outputs: BTreeMap<crate::item::Key, resolved::Type>,
     /// What each call of a program's function or method whose output is
     /// written `impl Trait` gives, with that written output: rustc knows
     /// the value by its bound alone (`take_opaque_arguments`), as iced_test's
@@ -965,7 +957,7 @@ struct Parser<'a> {
     /// alone, whose instance no program item holds. `Some` makes the read
     /// bind exact native instances as the program's check does.
     #[cfg(feature = "rust-import")]
-    demand: Option<Box<[(type_ref::Type, type_ref::Type)]>>,
+    demand: Option<Box<[(resolved::Type, resolved::Type)]>>,
     /// Each script impl of a crate trait a settled use of the trait's
     /// member over `Self` fits, with its parameters the use fixes
     /// (`exact.rs::seed_demand`): a demand read's seed.
@@ -1006,7 +998,7 @@ struct Parser<'a> {
     /// The crate-trait bounds of each of the body's generic parameters
     /// (`Generic::crate_bounds`).
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    generic_crate_bounds: BTreeMap<ImmutableString, Box<[type_ref::Type]>>,
+    generic_crate_bounds: BTreeMap<ImmutableString, Box<[resolved::Type]>>,
     /// Whether this body is read only for those calls (`monomorphize`).
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     collecting_instances: bool,
@@ -1616,8 +1608,8 @@ impl<'a> Parser<'a> {
         }
 
         parser.self_ty = Some(impl_self_ty(definition, &BTreeMap::new()));
-        if let Some(type_ref::Type::Path(owner)) = definition.builtin_owner()
-            && matches!(owner.target, type_ref::Target::Host { .. })
+        if let Some(resolved::Type::Path(owner)) = definition.builtin_owner()
+            && matches!(owner.target, resolved::Target::Host { .. })
         {
             parser.self_path = Some(owner.name.clone());
         }
@@ -1689,7 +1681,7 @@ impl<'a> Parser<'a> {
                 .as_ref()
                 .map_or(Ty::Unit, Ty::from_resolved),
         );
-        parser.return_written = definition.output.as_ref().map(type_ref::Type::span);
+        parser.return_written = definition.output.as_ref().map(resolved::Type::span);
         parser.place_output = !definition.body.constant
             && this_parameter(definition).is_some()
             && definition

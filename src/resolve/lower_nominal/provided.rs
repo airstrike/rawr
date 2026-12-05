@@ -3,7 +3,7 @@
 //! trait (D1118, #2698), as iced's `Widget::overlay` is for a native
 //! `Text`. The opened trait module holds each provided method the program
 //! reaches as a generic function over the trait's `Self`
-//! (`crate_source::provided`), and the call is that function's, given the
+//! (`crate::naming::provided`), and the call is that function's, given the
 //! receiver as its method's receiver takes it.
 
 use super::*;
@@ -76,7 +76,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Each opened trait's provided method `member` as its function
-    /// (`crate_source::provided`), with the trait's path, which bounds the
+    /// (`crate::naming::provided`), with the trait's path, which bounds the
     /// function's `Self`.
     fn provided_templates(&self, member: &str) -> Vec<(ImmutableString, ScriptFunction)> {
         self.models
@@ -88,14 +88,11 @@ impl<'a> Parser<'a> {
                     .definition
                     .generics
                     .iter()
-                    .find(|parameter| {
-                        parameter.name.text.as_str()
-                            == crate::package::crate_source::provided::SELF_TYPE
-                    })?
+                    .find(|parameter| parameter.name.text.as_str() == crate::naming::SELF_TYPE)?
                     .native_traits
                     .first()?;
                 let trait_name = bound.rsplit("::").next()?;
-                let written = crate::package::crate_source::provided(trait_name, member);
+                let written = crate::naming::provided(trait_name, member);
                 (function.definition.name.text.as_str() == written)
                     .then(|| (bound.clone(), function.clone()))
             })
@@ -144,9 +141,9 @@ impl<'a> Parser<'a> {
                 };
                 let known = self.trait_known_as(trait_path);
                 self.models.script_impls.iter().any(|candidate| {
-                    matches!(&candidate.owner, crate::resolve::type_ref::Type::Path(
-                        crate::resolve::type_ref::Path {
-                            target: crate::resolve::type_ref::Target::Script { definition, .. },
+                    matches!(&candidate.owner, crate::resolved::Type::Path(
+                        crate::resolved::Path {
+                            target: crate::resolved::Target::Script { definition, .. },
                             ..
                         }
                     ) if *definition == owner)
@@ -204,7 +201,7 @@ impl<'a> Parser<'a> {
             .first()
             .map(|input| &input.ty)
         {
-            Some(crate::resolve::type_ref::Type::Reference { mutable, .. }) => Some(*mutable),
+            Some(crate::resolved::Type::Reference { mutable, .. }) => Some(*mutable),
             _ => None,
         };
         let resolved = self.inference.resolve(&value.ty);
@@ -249,24 +246,24 @@ impl<'a> Parser<'a> {
 }
 
 /// Whether `ty` names a projection of the provided method's `Self`
-/// (`crate_source::provided::SELF_TYPE`), as `&mut Self::State` does.
-fn projects_self(ty: &type_ref::Type) -> bool {
+/// (`crate::naming::SELF_TYPE`), as `&mut Self::State` does.
+fn projects_self(ty: &resolved::Type) -> bool {
     match ty {
-        type_ref::Type::Unit(_) => false,
-        type_ref::Type::Tuple { members, .. } => members.iter().any(projects_self),
-        type_ref::Type::Reference { target, .. } => projects_self(target),
-        type_ref::Type::Path(path) => {
+        resolved::Type::Unit(_) => false,
+        resolved::Type::Tuple { members, .. } => members.iter().any(projects_self),
+        resolved::Type::Reference { target, .. } => projects_self(target),
+        resolved::Type::Path(path) => {
             let own = match &path.target {
-                type_ref::Target::Projection(base, _) => {
-                    matches!(&**base, type_ref::Type::Path(base)
-                        if base.name.as_str() == crate::package::crate_source::provided::SELF_TYPE)
+                resolved::Target::Projection(base, _) => {
+                    matches!(&**base, resolved::Type::Path(base)
+                        if base.name.as_str() == crate::naming::SELF_TYPE)
                         || projects_self(base)
                 }
                 _ => false,
             };
             own || path.arguments.iter().any(|argument| match argument {
-                type_ref::Argument::Type(ty) => projects_self(ty),
-                type_ref::Argument::Lifetime(_) => false,
+                resolved::Argument::Type(ty) => projects_self(ty),
+                resolved::Argument::Lifetime(_) => false,
             })
         }
     }
@@ -276,8 +273,8 @@ fn projects_self(ty: &type_ref::Type) -> bool {
 mod tests {
     use super::*;
 
-    fn path(name: &str, target: type_ref::Target) -> type_ref::Type {
-        type_ref::Type::Path(type_ref::Path {
+    fn path(name: &str, target: resolved::Target) -> resolved::Type {
+        resolved::Type::Path(resolved::Path {
             name: name.into(),
             target,
             arguments: Box::default(),
@@ -285,8 +282,8 @@ mod tests {
         })
     }
 
-    fn mutable(target: type_ref::Type) -> type_ref::Type {
-        type_ref::Type::Reference {
+    fn mutable(target: resolved::Type) -> resolved::Type {
+        resolved::Type::Reference {
             mutable: true,
             lifetime: None,
             target: Box::new(target),
@@ -296,24 +293,21 @@ mod tests {
 
     #[test]
     fn a_provided_signature_projects_self_only_through_its_self_type() {
-        let own = path(
-            crate::package::crate_source::provided::SELF_TYPE,
-            type_ref::Target::Parameter,
-        );
+        let own = path(crate::naming::SELF_TYPE, resolved::Target::Parameter);
         let state = path(
             "State",
-            type_ref::Target::Projection(Box::new(own), Some("Program".into())),
+            resolved::Target::Projection(Box::new(own), Some("Program".into())),
         );
         assert!(projects_self(&mutable(state)));
         let other = path(
             "State",
-            type_ref::Target::Projection(
-                Box::new(path("T", type_ref::Target::Parameter)),
+            resolved::Target::Projection(
+                Box::new(path("T", resolved::Target::Parameter)),
                 Some("Program".into()),
             ),
         );
         assert!(!projects_self(&mutable(other)));
-        assert!(!projects_self(&path("Event", type_ref::Target::Builtin)));
+        assert!(!projects_self(&path("Event", resolved::Target::Builtin)));
     }
 
     /// A lowering finds the functions that hold crate traits' provided
@@ -325,7 +319,7 @@ mod tests {
     fn a_lowering_keeps_the_provided_methods_apart_from_every_other_function() {
         let text = format!(
             "fn {}() {{}}\nfn __rawr_bind_1() {{}}\nfn other() {{}}\n",
-            crate::package::crate_source::provided("Widget", "overlay"),
+            crate::naming::provided("Widget", "overlay"),
         );
         let engine = crate::Engine::new();
         let program =

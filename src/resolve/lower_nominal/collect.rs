@@ -1016,8 +1016,8 @@ impl<'a> Parser<'a> {
             .filter_map(|relation| relation.trait_identity())
             .any(|identity| {
                 self.models.script_impls.iter().any(|implementation| {
-                    matches!(&implementation.owner, type_ref::Type::Path(type_ref::Path {
-                        target: type_ref::Target::Script { definition: owner, .. },
+                    matches!(&implementation.owner, resolved::Type::Path(resolved::Path {
+                        target: resolved::Target::Script { definition: owner, .. },
                         ..
                     }) if *owner == definition)
                         && crate::resolve::crate_trait_identity(host, &implementation.path)

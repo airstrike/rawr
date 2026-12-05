@@ -338,14 +338,14 @@ impl<'a> Parser<'a> {
     pub(super) fn move_generic_reference(
         &mut self,
         argument: &ParsedExpr,
-        written: &type_ref::Type,
+        written: &resolved::Type,
     ) {
-        let type_ref::Type::Path(path) = written else {
+        let resolved::Type::Path(path) = written else {
             return;
         };
         let generic = matches!(
             path.target,
-            type_ref::Target::Parameter | type_ref::Target::Opaque(_)
+            resolved::Target::Parameter | resolved::Target::Opaque(_)
         ) && path.name != "Self";
         if generic
             && self.move_whole_reference(argument)
@@ -395,10 +395,10 @@ impl<'a> Parser<'a> {
     pub(super) fn note_owning_parameter(
         &mut self,
         argument: &ParsedExpr,
-        written: &type_ref::Type,
+        written: &resolved::Type,
         parameter: OwningParameter,
     ) {
-        if matches!(written, type_ref::Type::Reference { .. }) || mentions_parameter(written) {
+        if matches!(written, resolved::Type::Reference { .. }) || mentions_parameter(written) {
             return;
         }
         if let Some(site) = self.move_sites.get_mut(&argument.span.start()) {

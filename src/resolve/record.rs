@@ -15,7 +15,7 @@ use crate::{ImmutableString, Span};
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub(crate) struct Native {
     pub(crate) path: ImmutableString,
-    pub(crate) types: Box<[super::type_ref::Type]>,
+    pub(crate) types: Box<[crate::resolved::Type]>,
     pub(crate) key: ImmutableString,
 }
 

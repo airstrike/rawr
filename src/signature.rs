@@ -1,6 +1,7 @@
 //! Canonical fingerprints for resolved callable signatures.
 
-use crate::resolve::{item, type_ref};
+use crate::resolve::item;
+use crate::resolved;
 use crate::{receiver, type_def, ImmutableString};
 use std::cmp::Ordering;
 use std::fmt;
@@ -180,7 +181,7 @@ impl Fingerprint {
         associated: bool,
         receiver: Option<receiver::Mode>,
         parameters: &[item::Parameter],
-        output: Option<&type_ref::Type>,
+        output: Option<&resolved::Type>,
     ) -> Self {
         let mut encoder = Encoder::new();
         encoder.marker(match receiver {
@@ -224,7 +225,7 @@ impl Fingerprint {
         encoder.finish()
     }
 
-    pub(crate) fn variant(payload: &[type_ref::Type], owner: type_def::Identity) -> Self {
+    pub(crate) fn variant(payload: &[resolved::Type], owner: type_def::Identity) -> Self {
         let mut encoder = Encoder::new();
         encoder.marker(Marker::Associated);
         encoder.marker(Marker::Parameters);
@@ -239,39 +240,39 @@ impl Fingerprint {
     }
 }
 
-fn write_type(encoder: &mut Encoder, ty: &type_ref::Type) {
+fn write_type(encoder: &mut Encoder, ty: &resolved::Type) {
     match ty {
-        type_ref::Type::Unit(_) => encoder.marker(Marker::Unit),
-        type_ref::Type::Tuple { members, .. } => {
+        resolved::Type::Unit(_) => encoder.marker(Marker::Unit),
+        resolved::Type::Tuple { members, .. } => {
             encoder.marker(Marker::Tuple);
             encoder.count(members.len());
             for member in members {
                 write_type(encoder, member);
             }
         }
-        type_ref::Type::Path(path) => {
+        resolved::Type::Path(path) => {
             encoder.marker(Marker::Path);
             match &path.target {
-                type_ref::Target::Builtin => {
+                resolved::Target::Builtin => {
                     encoder.marker(Marker::Builtin);
                     encoder.text(path.name.clone());
                 }
-                type_ref::Target::Parameter
-                | type_ref::Target::Opaque(_)
-                | type_ref::Target::Projection(..)
-                | type_ref::Target::Alias(_)
-                | type_ref::Target::Std(_) => {
+                resolved::Target::Parameter
+                | resolved::Target::Opaque(_)
+                | resolved::Target::Projection(..)
+                | resolved::Target::Alias(_)
+                | resolved::Target::Std(_) => {
                     encoder.marker(Marker::Builtin);
                     encoder.text(ImmutableString::from(format!("<{}>", path.name)));
                 }
-                type_ref::Target::Host { definition, .. } => {
+                resolved::Target::Host { definition, .. } => {
                     encoder.marker(Marker::Host);
                     encoder.host(
                         type_def::Identity::Host(definition.identity().clone()),
                         definition.path(),
                     );
                 }
-                type_ref::Target::Script { identity, .. } => {
+                resolved::Target::Script { identity, .. } => {
                     encoder.marker(Marker::Script);
                     encoder.script(identity.clone());
                 }
@@ -280,17 +281,17 @@ fn write_type(encoder: &mut Encoder, ty: &type_ref::Type) {
             encoder.count(path.arguments.len());
             for argument in &path.arguments {
                 match argument {
-                    type_ref::Argument::Type(ty) => {
+                    resolved::Argument::Type(ty) => {
                         encoder.marker(Marker::TypeArgument);
                         write_type(encoder, ty);
                     }
-                    type_ref::Argument::Lifetime(_) => {
+                    resolved::Argument::Lifetime(_) => {
                         encoder.marker(Marker::ErasedLifetime);
                     }
                 }
             }
         }
-        type_ref::Type::Reference {
+        resolved::Type::Reference {
             mutable, target, ..
         } => {
             encoder.marker(if *mutable {
@@ -361,7 +362,7 @@ fn signature_tag(marker: Marker) -> u16 {
 mod tests {
     use super::Fingerprint;
     use crate::receiver;
-    use crate::resolve::type_ref::Type;
+    use crate::resolved::Type;
     use crate::Span;
 
     #[test]

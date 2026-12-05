@@ -125,15 +125,19 @@ pub mod diagnostic;
 mod edition;
 mod engine;
 mod eval;
+pub mod features;
+mod fragment;
 /// Window frames carried across the restarts of a program `rawr run` runs
 /// (#1811): a generated runner's start calls it.
 #[doc(hidden)]
 pub mod frames;
+pub mod frontmatter;
 mod func;
+mod harness;
 /// std's `Cow` at runtime, as a generated binding reads one.
 #[doc(hidden)]
 pub mod cow {
-    pub use crate::resolve::lower_nominal::cow::text;
+    pub use crate::std_value::cow::text;
 }
 /// Async code: what async bodies return, how they resume, and how a
 /// runtime polls them.
@@ -155,9 +159,13 @@ pub mod inspect;
 pub mod island;
 pub mod item;
 pub mod layer;
+mod live;
+mod macro_rules;
+mod macros;
 /// Resolved inherent method metadata.
 pub mod method;
 mod module;
+mod naming;
 /// A program's value coerced to a crate's trait object (D872).
 #[cfg(feature = "rust-import")]
 #[doc(hidden)]
@@ -199,6 +207,7 @@ pub mod reload;
 pub mod repl;
 /// Rawr item-name and header-type resolution.
 pub mod resolve;
+mod resolved;
 /// Rawr's `Result<T, E>` at runtime, and its round trip to Rust's `Result<T, E>`.
 pub mod result;
 /// Scoped loans: a borrow native code lends script code for one call.
@@ -226,6 +235,7 @@ pub mod source;
 /// Code compiled into a program at one place and run on its own.
 mod splice;
 mod std_facade;
+mod std_value;
 #[cfg(feature = "rust-import")]
 mod stored;
 // D711: std's paths, kinds, stability and generics, from the sysroot.
@@ -305,6 +315,7 @@ pub use value::Value;
 #[cfg(feature = "debugging")]
 pub mod debugger {
     pub use super::eval::CallStackFrame;
+    pub use super::eval::{name_undebuggable_with, Undebuggable, Unreadable};
     pub use super::eval::{BreakPoint, BreakPositions, Debugger, DebuggerCommand, DebuggerEvent};
 }
 

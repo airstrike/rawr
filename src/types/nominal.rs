@@ -4,7 +4,7 @@ pub(crate) mod census;
 pub(crate) mod roots;
 pub(crate) mod variant;
 
-use crate::resolve::type_ref;
+use crate::resolved;
 use crate::types::dynamic::Union;
 use crate::{program, type_def, Dynamic};
 use std::fmt;
@@ -227,7 +227,7 @@ impl Enum {
     }
 }
 
-pub(crate) fn matches_type(value: &Dynamic, ty: &type_ref::Type) -> bool {
+pub(crate) fn matches_type(value: &Dynamic, ty: &resolved::Type) -> bool {
     if let Some(element) = ty.option_element() {
         return match crate::option::read(value) {
             Some(Some(inner)) => matches_type(&inner, element),
@@ -248,7 +248,7 @@ pub(crate) fn matches_type(value: &Dynamic, ty: &type_ref::Type) -> bool {
     // An iterator crossing a function boundary is a runtime iterator, whose
     // items are made as it is stepped, or the array of its items.
     if let Some((item, _)) = ty.iterator_item() {
-        return crate::resolve::lower_nominal::lazy::is(value)
+        return crate::std_value::lazy::is(value)
             || value
                 .as_array_ref()
                 .is_ok_and(|array| array.iter().all(|value| matches_type(value, item)));
@@ -277,16 +277,16 @@ pub(crate) fn matches_type(value: &Dynamic, ty: &type_ref::Type) -> bool {
     // An `Rc` or `Arc` points to a value of its type; a `Weak` may point
     // to none.
     if let Some(element) = ty.counted_element() {
-        return crate::resolve::lower_nominal::counted::value(value)
+        return crate::std_value::counted::value(value)
             .is_some_and(|inner| matches_type(&inner, element));
     }
     if ty.weak_element().is_some() {
-        return crate::resolve::lower_nominal::counted::is_weak(value);
+        return crate::std_value::counted::is_weak(value);
     }
     // A `Cow` is its variant and payload, whose type was checked where it
     // was made.
     if ty.cow_element().is_some() {
-        return value.is::<crate::resolve::lower_nominal::cow::Value>();
+        return value.is::<crate::std_value::cow::Value>();
     }
 
     // A trait object is any value of a type implementing the trait, which
@@ -306,9 +306,9 @@ pub(crate) fn matches_type(value: &Dynamic, ty: &type_ref::Type) -> bool {
         };
     }
     match ty {
-        type_ref::Type::Unit(_) => value.is_unit(),
+        resolved::Type::Unit(_) => value.is_unit(),
         // A tuple is an array at runtime.
-        type_ref::Type::Tuple { members, .. } => value.as_array_ref().is_ok_and(|array| {
+        resolved::Type::Tuple { members, .. } => value.as_array_ref().is_ok_and(|array| {
             array.len() == members.len()
                 && array
                     .iter()
@@ -316,14 +316,14 @@ pub(crate) fn matches_type(value: &Dynamic, ty: &type_ref::Type) -> bool {
                     .all(|(value, member)| matches_type(value, member))
         }),
         // A shared reference is its referent's value at runtime.
-        type_ref::Type::Reference {
+        resolved::Type::Reference {
             mutable: false,
             target,
             ..
         } => matches_type(value, target),
-        type_ref::Type::Reference { .. } => false,
-        type_ref::Type::Path(path) => match &path.target {
-            type_ref::Target::Builtin => match crate::host::runtime_builtin(&path.name) {
+        resolved::Type::Reference { .. } => false,
+        resolved::Type::Path(path) => match &path.target {
+            resolved::Target::Builtin => match crate::host::runtime_builtin(&path.name) {
                 "bool" => value.is_bool(),
                 "char" => value.is_char(),
                 // `std::cmp::Ordering` is its discriminant at runtime.
@@ -335,7 +335,7 @@ pub(crate) fn matches_type(value: &Dynamic, ty: &type_ref::Type) -> bool {
                 "Instant" => value.is::<crate::Instant>(),
                 // A `Box<str>`'s `str` is its text at runtime, as a
                 // `String` is.
-                "String" | crate::resolve::type_ref::UNSIZED_STR => value.is_string(),
+                "String" | crate::resolved::UNSIZED_STR => value.is_string(),
                 // `ParseIntError` and its kin are their messages at runtime.
                 "ParseIntError" | "ParseFloatError" | "ParseBoolError" | "ParseCharError"
                 | "TryFromIntError" => value.is_string(),
@@ -366,19 +366,19 @@ pub(crate) fn matches_type(value: &Dynamic, ty: &type_ref::Type) -> bool {
             },
             // An imported Rust value is a handle the generated runner
             // names, whose type its bridge checks where the value is used.
-            type_ref::Target::Host { definition, .. } => definition
+            resolved::Target::Host { definition, .. } => definition
                 .native_identity()
                 .map_or(definition.identity().imported().is_some(), |native| {
                     native == value.type_id()
                 }),
             // A generic parameter and its associated types are erased:
             // any value.
-            type_ref::Target::Parameter
-            | type_ref::Target::Opaque(_)
-            | type_ref::Target::Projection(..)
-            | type_ref::Target::Alias(_)
-            | type_ref::Target::Std(_) => true,
-            type_ref::Target::Script { identity, .. } => match &value.0 {
+            resolved::Target::Parameter
+            | resolved::Target::Opaque(_)
+            | resolved::Target::Projection(..)
+            | resolved::Target::Alias(_)
+            | resolved::Target::Std(_) => true,
+            resolved::Target::Script { identity, .. } => match &value.0 {
                 Union::Struct(value, ..) => value.identity() == identity,
                 Union::Enum(value, ..) => value.identity() == identity,
                 _ => false,

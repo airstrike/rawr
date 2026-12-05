@@ -33,7 +33,7 @@ impl<'a> Parser<'a> {
     /// range) as the iterator over it.
     pub(super) fn coerce_argument(
         &mut self,
-        parameter: &type_ref::Type,
+        parameter: &resolved::Type,
         expected: &Ty,
         argument: &mut ParsedExpr,
     ) -> Result<(), Error> {
@@ -60,7 +60,7 @@ impl<'a> Parser<'a> {
         // orders without its type: tagged, so it stays the unsigned number
         // (`compare_value`, `Dynamic`'s `Display`). A tuple likewise stays
         // a tuple to the body's `{:?}` (#2473).
-        let mutable = matches!(parameter, type_ref::Type::Reference { mutable: true, .. });
+        let mutable = matches!(parameter, resolved::Type::Reference { mutable: true, .. });
         if !mutable && mentions_parameter(parameter) {
             self.tag_shape(argument);
         }

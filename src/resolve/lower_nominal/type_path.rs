@@ -6,7 +6,7 @@
 use super::tokens::text_end;
 use super::ty::{Parameter, Ty};
 use super::{Error, ParsedExpr, Parser};
-use crate::resolve::type_ref;
+use crate::resolved;
 use crate::tokenizer::Token;
 use crate::{ImmutableString, Position, Span};
 
@@ -55,8 +55,8 @@ impl Parser<'_> {
             && let Some(alias) = self.models.alias(name).cloned()
             && matches!(
                 alias.target.as_deref(),
-                Some(type_ref::Type::Path(type_ref::Path {
-                    target: type_ref::Target::Projection(..),
+                Some(resolved::Type::Path(resolved::Path {
+                    target: resolved::Target::Projection(..),
                     ..
                 }))
             )

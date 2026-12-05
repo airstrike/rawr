@@ -109,7 +109,7 @@ impl Engine {
                     && key.modules().is_empty()
                     && key.name() == "main"
             })
-            .map(|item| crate::resolve::lower_nominal::private_function_name(item.key()));
+            .map(|item| crate::naming::private_function_name(item.key()));
         let (ast, positions) = executable.into_ast_with_positions();
         Ok((ast, main, positions))
     }

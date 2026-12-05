@@ -47,7 +47,7 @@ pub struct Package {
     /// The profile's panic strategy, as Cargo builds the target.
     panic: project::cargo::Panic,
     /// The features Cargo enables for the target: its `cfg(feature)`s.
-    features: project::cargo::features::Enabled,
+    features: crate::features::Enabled,
     /// The crate is the package's library, not a binary.
     library: bool,
     /// The package's target the crate is, as Cargo lists it.
@@ -181,7 +181,7 @@ type ChildRoutes = Vec<(ImmutableString, Box<[ImmutableString]>)>;
 /// (`crate_source`) reads its `crate::` and `super::` paths from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CrateSourceRoot {
-    /// The program module ([`super::crate_source::name`]).
+    /// The program module ([`crate::naming::name`]).
     module: ImmutableString,
     /// The program's path to the root module of the crate that defines it.
     root: Box<[ImmutableString]>,
@@ -475,9 +475,8 @@ impl Package {
                         file == source.path() && source.modules().contains(&root.module)
                     })?;
                 let root = self.crate_source_roots.get(at)?;
-                let frame = super::crate_source::name(
-                    &root.root.iter().chain(&root.path).collect::<Vec<_>>(),
-                );
+                let frame =
+                    crate::naming::name(&root.root.iter().chain(&root.path).collect::<Vec<_>>());
                 let natives = self
                     .crate_source_natives
                     .iter()
@@ -529,7 +528,7 @@ impl Package {
                     return super::crate_source::Origin::Other;
                 }
                 match source.modules().first() {
-                    Some(module) if super::crate_source::is_name(module) => self
+                    Some(module) if crate::naming::is_name(module) => self
                         .crate_source_roots
                         .iter()
                         .find(|root| source.modules().contains(&root.module))
@@ -949,7 +948,7 @@ impl Package {
     /// and for a runner's snapshot, which does not ask Cargo, the ones its
     /// parent's Cargo enabled for the entry package.
     #[must_use]
-    pub const fn features(&self) -> &project::cargo::features::Enabled {
+    pub const fn features(&self) -> &crate::features::Enabled {
         &self.features
     }
 
@@ -1169,9 +1168,7 @@ impl Graph {
     #[must_use]
     pub fn root_of(target: &project::Target) -> PathBuf {
         match target {
-            project::Target::File(source)
-                if crate::project::frontmatter::is_script(source.text()) =>
-            {
+            project::Target::File(source) if crate::frontmatter::is_script(source.text()) => {
                 manifest::script::directory(source.path())
             }
             project::Target::File(source) => {
@@ -1328,7 +1325,7 @@ impl Graph {
         &self,
         platform: &str,
         answers: &mut project::cargo::Answers,
-    ) -> Result<project::cargo::features::Enabled, project::cargo::Error> {
+    ) -> Result<crate::features::Enabled, project::cargo::Error> {
         let entry = self.entry_source().path();
         let described = self.entry_package().cargo().and_then(|cargo| {
             project::cargo::Workspace::of(&cargo.path, answers)
@@ -1338,9 +1335,7 @@ impl Graph {
         });
         let Some(package) = described else {
             let directory = entry.parent().unwrap_or(entry);
-            return Ok(project::cargo::features::Enabled::of_platform(
-                directory, platform,
-            ));
+            return Ok(crate::features::Enabled::of_platform(directory, platform));
         };
         let target = package
             .target_at(entry)
@@ -1355,7 +1350,7 @@ impl Graph {
                 answers,
             )
             .map(|unit| unit.features().clone()),
-            None => Ok(project::cargo::features::Enabled::of_platform(
+            None => Ok(crate::features::Enabled::of_platform(
                 package.directory(),
                 platform,
             )),
@@ -1590,7 +1585,7 @@ fn file_root(source: &Path, text: &str, exists: impl Fn(&Path) -> bool) -> PathB
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
-    if crate::project::frontmatter::is_script(text) {
+    if crate::frontmatter::is_script(text) {
         return parent;
     }
     parent
@@ -1607,7 +1602,7 @@ fn file_root(source: &Path, text: &str, exists: impl Fn(&Path) -> bool) -> PathB
 /// read that package, else [`file_root`]'s.
 fn snapshot_root(entry: &Path, snapshot: &super::snapshot::Snapshot) -> PathBuf {
     let text = snapshot.read(entry).unwrap_or_default();
-    if !crate::project::frontmatter::is_script(text)
+    if !crate::frontmatter::is_script(text)
         && let Some(root) = entry
             .ancestors()
             .skip(1)
@@ -1642,7 +1637,7 @@ struct Builder<'a> {
     /// The program's own macros of the modules around the one being
     /// loaded that are in its textual scope: those defined before its
     /// `mod` item, which a call where an item goes may name.
-    inherited: Vec<crate::Shared<crate::resolve::macro_rules::Rules>>,
+    inherited: Vec<crate::Shared<crate::macro_rules::Rules>>,
     /// Those macros' definitions as written, which a native module's
     /// copy is built with.
     inherited_text: Vec<ImmutableString>,
@@ -1785,7 +1780,7 @@ impl<'a> Builder<'a> {
         })?;
         // A script's manifest is its frontmatter, wherever it sits, and its
         // package lives in rawr's area for scripts (D608 point 6).
-        let script = crate::project::frontmatter::is_script(&text);
+        let script = crate::frontmatter::is_script(&text);
         let cargo = if script {
             self.script_cargo(&canonical, &text)?
         } else {
@@ -1864,7 +1859,7 @@ impl<'a> Builder<'a> {
         let features = match (unit, self.snapshot) {
             (Some(unit), _) => unit.features().clone(),
             (None, Some(snapshot)) if self.packages.is_empty() => snapshot.features().clone(),
-            (None, _) => project::cargo::features::Enabled::default(),
+            (None, _) => crate::features::Enabled::default(),
         };
         // An engine set to build tests builds the entry crate as `rustc
         // --test` builds the crate `cargo test` tests; its dependencies
@@ -2325,7 +2320,7 @@ impl<'a> Builder<'a> {
             // parent's path, so it holds the program module of a prepared
             // parent, whose items stay native through its glob. Kept
             // modules come first.
-            let name = super::crate_source::name(
+            let name = crate::naming::name(
                 found
                     .mount
                     .as_deref()
@@ -2521,7 +2516,7 @@ impl<'a> Builder<'a> {
                 .root
                 .iter()
                 .cloned()
-                .chain([ImmutableString::from(super::crate_source::REGISTRY)])
+                .chain([ImmutableString::from(crate::naming::REGISTRY)])
                 .chain(found.module.iter().cloned())
                 .collect::<Vec<_>>();
             #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -2570,7 +2565,7 @@ impl<'a> Builder<'a> {
             self.packages[package.0]
                 .crate_source_roots
                 .push(CrateSourceRoot {
-                    module: super::crate_source::name(&path),
+                    module: crate::naming::name(&path),
                     root: found.root,
                     path: found.module,
                     mounted,
@@ -2591,7 +2586,7 @@ impl<'a> Builder<'a> {
                 &name,
                 &root,
                 &module_root,
-                Box::new([super::crate_source::name(&path)]),
+                Box::new([crate::naming::name(&path)]),
                 file.clone(),
                 file,
                 made.generic.clone(),
@@ -3082,7 +3077,7 @@ impl<'a> Builder<'a> {
         let entry = self
             .entry
             .take()
-            .filter(|_| *features == crate::project::cargo::features::Enabled::default());
+            .filter(|_| *features == crate::features::Enabled::default());
         // A module that may call the macros of the modules around it is
         // parsed with them, and its cell is kept by their texts with its
         // own (D1152.2).
@@ -3147,8 +3142,7 @@ impl<'a> Builder<'a> {
             .iter()
             .filter_map(|definition| {
                 let rules =
-                    crate::resolve::macro_rules::Rules::parse(definition.span.text(&file_text))
-                        .ok()?;
+                    crate::macro_rules::Rules::parse(definition.span.text(&file_text)).ok()?;
                 let written = ImmutableString::from(definition.span.text(&file_text));
                 Some((definition.span.end(), crate::Shared::new(rules), written))
             })
@@ -4359,7 +4353,7 @@ fn program_sources<'s>(
             && !source
                 .modules()
                 .first()
-                .is_some_and(|module| super::crate_source::is_name(module))
+                .is_some_and(|module| crate::naming::is_name(module))
     })
 }
 

@@ -15,7 +15,7 @@ use std::fs;
 use std::io::{self, Read as _};
 use std::path::Path;
 
-use super::frontmatter;
+use crate::frontmatter;
 
 /// The first line that makes a `.rs` file a Rawr file.
 pub const MARKER: &str = "// rawr";

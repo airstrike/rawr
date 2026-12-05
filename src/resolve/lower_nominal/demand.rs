@@ -24,7 +24,8 @@ use super::kept;
 use super::models::Models;
 use super::ty::{Spelling, Ty};
 use super::{body_source, source_span, ImportedContext, ImportedUse, Parser};
-use crate::resolve::{item, type_ref, Program};
+use crate::resolve::{item, Program};
+use crate::resolved;
 use crate::{method, Engine, ImmutableString, Span};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -405,16 +406,14 @@ fn defaulted(program: &Program) -> Vec<Seed> {
         // concrete type's generic inherent methods in.
         let inherent = match &implementation.trait_ {
             None => true,
-            Some(item::TraitImpl::User { name, .. }) => {
-                crate::package::crate_source::is_inherent(&name.text)
-            }
+            Some(item::TraitImpl::User { name, .. }) => crate::naming::is_inherent(&name.text),
             Some(item::TraitImpl::Native { .. }) => false,
         };
         if !inherent {
             continue;
         }
-        let type_ref::Type::Path(type_ref::Path {
-            target: type_ref::Target::Script { definition, .. },
+        let resolved::Type::Path(resolved::Path {
+            target: resolved::Target::Script { definition, .. },
             arguments,
             ..
         }) = &implementation.owner
@@ -425,17 +424,17 @@ fn defaulted(program: &Program) -> Vec<Seed> {
             continue;
         };
         let written = arguments.iter().filter_map(|argument| match argument {
-            type_ref::Argument::Type(ty) => Some(ty),
-            type_ref::Argument::Lifetime(_) => None,
+            resolved::Argument::Type(ty) => Some(ty),
+            resolved::Argument::Lifetime(_) => None,
         });
         let fixed = declared
             .iter()
             .zip(written)
             .filter_map(|(generic, written)| {
                 let default = generic.default.as_ref()?;
-                let type_ref::Type::Path(type_ref::Path {
+                let resolved::Type::Path(resolved::Path {
                     name,
-                    target: type_ref::Target::Parameter,
+                    target: resolved::Target::Parameter,
                     arguments,
                     ..
                 }) = written
@@ -534,35 +533,35 @@ fn defaulted_templates(program: &Program) -> Vec<(crate::item::Key, Vec<(Immutab
 /// of `-> Button<'a, Message, Theme>` takes `Button`'s `Theme =
 /// crate::Theme`.
 fn struct_position_defaults(
-    ty: &type_ref::Type,
+    ty: &resolved::Type,
     declared: &BTreeMap<crate::type_def::Id, &[item::Generic]>,
-    candidates: &mut BTreeMap<ImmutableString, Vec<type_ref::Type>>,
+    candidates: &mut BTreeMap<ImmutableString, Vec<resolved::Type>>,
 ) {
     let path = match ty {
-        type_ref::Type::Unit(_) => return,
-        type_ref::Type::Tuple { members, .. } => {
+        resolved::Type::Unit(_) => return,
+        resolved::Type::Tuple { members, .. } => {
             for member in members.iter() {
                 struct_position_defaults(member, declared, candidates);
             }
             return;
         }
-        type_ref::Type::Reference { target, .. } => {
+        resolved::Type::Reference { target, .. } => {
             return struct_position_defaults(target, declared, candidates);
         }
-        type_ref::Type::Path(path) => path,
+        resolved::Type::Path(path) => path,
     };
     let written = path
         .arguments
         .iter()
         .filter_map(|argument| match argument {
-            type_ref::Argument::Type(ty) => Some(ty),
-            type_ref::Argument::Lifetime(_) => None,
+            resolved::Argument::Type(ty) => Some(ty),
+            resolved::Argument::Lifetime(_) => None,
         })
         .collect::<Vec<_>>();
     for argument in &written {
         struct_position_defaults(argument, declared, candidates);
     }
-    let type_ref::Target::Script { definition, .. } = &path.target else {
+    let resolved::Target::Script { definition, .. } = &path.target else {
         return;
     };
     let Some(generics) = declared.get(definition) else {
@@ -574,10 +573,10 @@ fn struct_position_defaults(
         .map(|(generic, ty)| (generic.name.text.clone(), (*ty).clone()))
         .collect::<Vec<_>>();
     for (generic, argument) in generics.iter().zip(&written) {
-        let (Some(default), type_ref::Type::Path(argument)) = (&generic.default, argument) else {
+        let (Some(default), resolved::Type::Path(argument)) = (&generic.default, argument) else {
             continue;
         };
-        if argument.target != type_ref::Target::Parameter || !argument.arguments.is_empty() {
+        if argument.target != resolved::Target::Parameter || !argument.arguments.is_empty() {
             continue;
         }
         if let Some(found) = candidates.get_mut(&argument.name) {
@@ -590,9 +589,9 @@ fn struct_position_defaults(
 /// once the parameters they name are fixed, in turn, as long as one more
 /// is.
 fn fixed_defaults(
-    candidates: &BTreeMap<ImmutableString, Vec<type_ref::Type>>,
+    candidates: &BTreeMap<ImmutableString, Vec<resolved::Type>>,
 ) -> Vec<(ImmutableString, Ty)> {
-    let mut fixed = Vec::<(ImmutableString, type_ref::Type)>::new();
+    let mut fixed = Vec::<(ImmutableString, resolved::Type)>::new();
     loop {
         let mut grew = false;
         for (name, defaults) in candidates {
@@ -629,7 +628,7 @@ fn fixed_defaults(
 fn opened(key: &crate::item::Key) -> bool {
     key.modules()
         .first()
-        .is_some_and(|module| crate::package::crate_source::is_name(module))
+        .is_some_and(|module| crate::naming::is_name(module))
 }
 
 /// Whether `ty` is settled and a signature can name it.
@@ -646,14 +645,14 @@ fn settled(ty: &Ty, models: &Models) -> bool {
 /// a call on its content to the runner's.
 fn param_env(
     generics: &[item::Generic],
-    substituted: &[(ImmutableString, type_ref::Type)],
-) -> Box<[(type_ref::Type, type_ref::Type)]> {
+    substituted: &[(ImmutableString, resolved::Type)],
+) -> Box<[(resolved::Type, resolved::Type)]> {
     let fixed = instance_bounds(generics, substituted);
     let kept = kept_generics(generics, substituted);
     let open = kept.iter().flat_map(|generic| {
-        let parameter = type_ref::Type::Path(type_ref::Path {
+        let parameter = resolved::Type::Path(resolved::Path {
             name: generic.name.text.clone(),
-            target: type_ref::Target::Parameter,
+            target: resolved::Target::Parameter,
             arguments: Box::default(),
             span: Span::NONE,
         });
@@ -668,9 +667,9 @@ fn param_env(
 /// `generics` past those `substituted` fixes, their bounds at its types.
 fn kept_generics(
     generics: &[item::Generic],
-    substituted: &[(ImmutableString, type_ref::Type)],
+    substituted: &[(ImmutableString, resolved::Type)],
 ) -> Box<[item::Generic]> {
-    let at = |ty: &type_ref::Type| substitute_parameters(ty, substituted);
+    let at = |ty: &resolved::Type| substitute_parameters(ty, substituted);
     generics
         .iter()
         .filter(|generic| {
@@ -852,7 +851,7 @@ fn read_one(
 #[cfg(test)]
 mod tests {
     use super::{fixed_defaults, Ty};
-    use crate::resolve::type_ref::{Argument, Path, Target, Type};
+    use crate::resolved::{Argument, Path, Target, Type};
     use crate::{ImmutableString, Span};
     use std::collections::BTreeMap;
 

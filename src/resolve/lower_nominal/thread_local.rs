@@ -32,7 +32,10 @@ impl Parser<'_> {
     ) -> Result<origin::Fragment, Error> {
         let glue = if self.needs_drop(ty, at)? {
             let shape = self.drop_shape(ty);
-            format!("(|__rawr_value| {}(__rawr_value, {shape}))", drops::GLUE)
+            format!(
+                "(|__rawr_value| {}(__rawr_value, {shape}))",
+                crate::naming::GLUE
+            )
         } else {
             "()".into()
         };

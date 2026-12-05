@@ -55,6 +55,31 @@ pub fn calc_array_sizes(array: &crate::Array) -> (usize, usize, usize) {
 
     (ax, mx, sx)
 }
+
+/// Files a host ships with the programs it runs, by the exact path a
+/// program's `include_bytes!` or `include_str!` names. `?play` ships its
+/// examples' assets this way.
+pub(crate) static BUNDLED: std::sync::OnceLock<&'static [(&'static str, &'static [u8])]> =
+    std::sync::OnceLock::new();
+
+/// The tag of the array a shipped file's bytes are: this base plus the
+/// file's index in [`bundle_files`].
+pub(crate) const BUNDLE_TAG: crate::types::dynamic::Tag = 0x6200;
+
+/// The length of the shipped file whose bytes an array tagged `tag` holds,
+/// or 0 for any other tag. A data size check leaves that many items out,
+/// so a shipped file loads where the Engine's array limit is smaller, and
+/// what a program adds to it still counts.
+pub(crate) fn bundled_len(tag: crate::types::dynamic::Tag) -> usize {
+    let Some(index) = tag.checked_sub(BUNDLE_TAG) else {
+        return 0;
+    };
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| BUNDLED.get()?.get(index))
+        .map_or(0, |(_, bytes)| bytes.len())
+}
+
 /// [`calc_array_sizes`], less the bytes of a file the host shipped
 /// (`resolve::bundle_files`): a shipped file is the program's, as its text
 /// is, so only what is added to it counts against the limits.
@@ -63,7 +88,7 @@ fn tagged_array_sizes(
     tag: crate::types::dynamic::Tag,
 ) -> (usize, usize, usize) {
     let (a, m, s) = calc_array_sizes(array);
-    (a.saturating_sub(crate::resolve::bundled_len(tag)), m, s)
+    (a.saturating_sub(bundled_len(tag)), m, s)
 }
 
 /// Recursively calculate the sizes of a map.

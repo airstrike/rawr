@@ -11,8 +11,9 @@
 //! type's own, which `resolve_methods` keys apart from the referent's.
 
 use super::item::{self, ReferenceForward};
-use super::{type_ref, Error, LocatedError};
+use super::{Error, LocatedError};
 use crate::item::{BodyTokenKind as Kind, Receiver};
+use crate::resolved;
 use crate::{capability, Span};
 
 /// Folds each forwarding impl for references of a crate's trait into the
@@ -26,7 +27,7 @@ pub(super) fn fold_reference_impls(items: &mut Vec<item::Shell>) -> Result<(), L
         };
         let (
             Some(item::TraitImpl::User { name, arguments }),
-            type_ref::Type::Reference {
+            resolved::Type::Reference {
                 mutable, target, ..
             },
         ) = (&implementation.trait_, &implementation.owner)
@@ -59,12 +60,12 @@ pub(super) fn fold_reference_impls(items: &mut Vec<item::Shell>) -> Result<(), L
                 },
             )
         };
-        let type_ref::Type::Path(referent) = &**target else {
+        let resolved::Type::Path(referent) = &**target else {
             return Err(refuse("to a reference"));
         };
         // `impl Describe for &Point` is an impl of its own Self type, which
         // `resolve_methods` keys apart from `Point`'s.
-        if referent.target != type_ref::Target::Parameter {
+        if referent.target != resolved::Target::Parameter {
             continue;
         }
         if !arguments.is_empty() || !declared.generics.is_empty() {
@@ -107,7 +108,7 @@ pub(super) fn fold_reference_impls(items: &mut Vec<item::Shell>) -> Result<(), L
         // rustc checks it of any impl (E0046, E0050, E0053, E0407).
         super::trait_impl_functions(
             declared,
-            &super::full_type_name(&implementation.owner),
+            &crate::resolved::full_type_name(&implementation.owner),
             &implementation.owner,
             &implementation.functions,
             &implementation.associated,
@@ -170,18 +171,18 @@ pub(super) fn fold_reference_impls(items: &mut Vec<item::Shell>) -> Result<(), L
 }
 
 /// Whether `ty` is `<T as Trait>::name` (or `T::name`) of the parameter `T`.
-fn forwards_type(ty: &type_ref::Type, parameter: &str, trait_name: &str, name: &str) -> bool {
-    let type_ref::Type::Path(path) = ty else {
+fn forwards_type(ty: &resolved::Type, parameter: &str, trait_name: &str, name: &str) -> bool {
+    let resolved::Type::Path(path) = ty else {
         return false;
     };
-    let type_ref::Target::Projection(base, written) = &path.target else {
+    let resolved::Target::Projection(base, written) = &path.target else {
         return false;
     };
     path.name == name
         && path.arguments.is_empty()
         && written.as_ref().is_none_or(|written| written == trait_name)
-        && matches!(&**base, type_ref::Type::Path(base)
-            if base.target == type_ref::Target::Parameter && base.name == parameter)
+        && matches!(&**base, resolved::Type::Path(base)
+            if base.target == resolved::Target::Parameter && base.name == parameter)
 }
 
 /// Whether `function`'s body is one call of `T`'s own `function`, given
@@ -422,6 +423,6 @@ fn strip<'a>(tokens: &'a [&'a Kind], prefix: &[Kind]) -> Option<&'a [&'a Kind]> 
 }
 
 /// The span of a resolved type.
-fn type_span(ty: &type_ref::Type) -> Span {
+fn type_span(ty: &resolved::Type) -> Span {
     super::type_span(ty)
 }

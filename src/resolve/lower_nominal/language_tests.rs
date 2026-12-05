@@ -13279,7 +13279,7 @@ main();
         .unwrap_or_else(|error| panic!("{error}"));
     assert!(ast
         .iter_functions()
-        .all(|function| function.name != super::drops::GLUE));
+        .all(|function| function.name != crate::naming::GLUE));
 }
 
 /// A byte-string literal pattern, `b"tag1"`, matches a `&[u8]` with exactly

@@ -12,11 +12,12 @@ use tables::Tables;
 
 use super::{item, type_ref, Error, LocatedError, Namespace, Private, Program, Script, Unresolved};
 use crate::package::{graph, source, Graph};
+use crate::resolved;
 use crate::{host, parse, program, type_def, ImmutableString, Span};
 
 type UnitBindings = (
     Vec<Option<item::Use>>,
-    BTreeMap<ImmutableString, type_ref::Target>,
+    BTreeMap<ImmutableString, resolved::Target>,
     BTreeMap<ImmutableString, (source::Id, Span)>,
 );
 
@@ -85,7 +86,7 @@ enum Target {
         definitions: Box<[host::item::Definition]>,
         owner: Option<host::facade::Dependency>,
     },
-    Type(type_ref::Target),
+    Type(resolved::Target),
     Item(crate::item::Key),
     HostItem {
         definitions: Box<[host::item::Definition]>,
@@ -118,7 +119,7 @@ impl Target {
 struct ResolvedQualifiedCalls {
     functions: BTreeMap<(program::source::Id, Span), crate::item::Key>,
     owners: BTreeMap<(program::source::Id, Span), type_def::Identity>,
-    aliases: BTreeMap<(program::source::Id, Span), type_ref::Alias>,
+    aliases: BTreeMap<(program::source::Id, Span), resolved::Alias>,
     rust: BTreeMap<(program::source::Id, Span), Box<[ImmutableString]>>,
     traits: BTreeMap<(program::source::Id, Span), ImmutableString>,
 }
@@ -177,7 +178,7 @@ fn binding_of<'a>(
     let key = slot.key.as_ref()?;
     match parsed {
         crate::item::Parsed::Function(function)
-            if crate::package::crate_source::is_binding(key.modules(), key.name()) =>
+            if crate::naming::is_binding(key.modules(), key.name()) =>
         {
             Some(function)
         }
@@ -305,7 +306,7 @@ impl Resolver<'_> {
                 let noun = match &declaration.target {
                     Target::Trait(_) => "trait",
                     _ if wanted == Wanted::Trait => return None,
-                    Target::Type(type_ref::Target::Script { definition, .. }) => {
+                    Target::Type(resolved::Target::Script { definition, .. }) => {
                         match self
                             .type_declarations
                             .iter()
@@ -316,7 +317,7 @@ impl Resolver<'_> {
                             type_def::Kind::Enum => "enum",
                         }
                     }
-                    Target::Type(type_ref::Target::Alias(_)) => "type alias",
+                    Target::Type(resolved::Target::Alias(_)) => "type alias",
                     _ => return None,
                 };
                 let path = std::iter::once("crate")
@@ -605,7 +606,7 @@ impl<'a> Resolver<'a> {
             // module of its root that no `mod` item declares
             // (`crate_source`): every module of the crate reaches it.
             if let [module] = context.namespace.modules.as_ref()
-                && crate::package::crate_source::is_name(module)
+                && crate::naming::is_name(module)
             {
                 let root = Namespace {
                     package: context.namespace.package.clone(),
@@ -746,7 +747,7 @@ impl<'a> Resolver<'a> {
                                 name.span,
                                 kind,
                             ));
-                            Target::Type(type_ref::Target::Script {
+                            Target::Type(resolved::Target::Script {
                                 definition,
                                 identity: type_def::Identity::Script(type_key),
                             })
@@ -1196,7 +1197,7 @@ impl<'a> Resolver<'a> {
                         })
                         .map_err(|failure| self.through_private(&unit.context, &call, failure))?
                     {
-                        Target::Type(type_ref::Target::Script { identity, .. }) => {
+                        Target::Type(resolved::Target::Script { identity, .. }) => {
                             resolved.owners.insert((source, call.owner_span), identity);
                             continue;
                         }
@@ -1209,13 +1210,13 @@ impl<'a> Resolver<'a> {
                         Target::Module | Target::HostModuleItem { .. } | Target::Item(_) => {}
                         Target::HostItem { .. }
                         | Target::Type(
-                            type_ref::Target::Builtin
-                            | type_ref::Target::Host { .. }
-                            | type_ref::Target::Parameter
-                            | type_ref::Target::Opaque(_)
-                            | type_ref::Target::Projection(..)
-                            | type_ref::Target::Alias(_)
-                            | type_ref::Target::Std(_),
+                            resolved::Target::Builtin
+                            | resolved::Target::Host { .. }
+                            | resolved::Target::Parameter
+                            | resolved::Target::Opaque(_)
+                            | resolved::Target::Projection(..)
+                            | resolved::Target::Alias(_)
+                            | resolved::Target::Std(_),
                         ) => continue,
                     }
                 }
@@ -1245,12 +1246,12 @@ impl<'a> Resolver<'a> {
                         resolved.functions.insert((source, call.path_span), key);
                     }
                     // A qualified type, as in a `let` annotation.
-                    Target::Type(type_ref::Target::Script { identity, .. }) => {
+                    Target::Type(resolved::Target::Script { identity, .. }) => {
                         resolved.owners.insert((source, call.path_span), identity);
                     }
                     // A qualified type alias, as `m::Mask` in a `let`
                     // annotation: the alias its module declares.
-                    Target::Type(type_ref::Target::Alias(alias)) => {
+                    Target::Type(resolved::Target::Alias(alias)) => {
                         resolved.aliases.insert((source, call.path_span), alias);
                     }
                     // `<T as home::Shape>::size(..)`'s trait.
@@ -1297,7 +1298,7 @@ impl<'a> Resolver<'a> {
                 }
                 let mut active = BTreeSet::new();
                 match self.resolve_path(&unit.context, path, owner, &mut active)? {
-                    Target::Type(type_ref::Target::Script { identity, .. }) => {
+                    Target::Type(resolved::Target::Script { identity, .. }) => {
                         resolved.insert(
                             (
                                 program::source::Id::from_index(unit.context.source.index()),
@@ -1312,13 +1313,13 @@ impl<'a> Resolver<'a> {
                     | Target::Item(_)
                     | Target::HostItem { .. }
                     | Target::Type(
-                        type_ref::Target::Builtin
-                        | type_ref::Target::Host { .. }
-                        | type_ref::Target::Parameter
-                        | type_ref::Target::Opaque(_)
-                        | type_ref::Target::Projection(..)
-                        | type_ref::Target::Alias(_)
-                        | type_ref::Target::Std(_),
+                        resolved::Target::Builtin
+                        | resolved::Target::Host { .. }
+                        | resolved::Target::Parameter
+                        | resolved::Target::Opaque(_)
+                        | resolved::Target::Projection(..)
+                        | resolved::Target::Alias(_)
+                        | resolved::Target::Std(_),
                     ) => {}
                 }
             }
@@ -1336,7 +1337,7 @@ impl<'a> Resolver<'a> {
         let mut shells = Vec::new();
         let mut scripts = Vec::new();
         let entry = self.entry_source;
-        let macros = super::macros::Table::new(
+        let macros = crate::macros::Table::new(
             self.units
                 .iter()
                 .filter(|unit| unit.context.source == entry)
@@ -1345,7 +1346,7 @@ impl<'a> Resolver<'a> {
                         .iter()
                         .filter(|unit| unit.context.source != entry),
                 )
-                .map(|unit| super::macros::Module {
+                .map(|unit| crate::macros::Module {
                     source: program::source::Id::from_index(unit.context.source.index()),
                     package: &unit.context.namespace.package,
                     path: &unit.context.namespace.modules,
@@ -1373,7 +1374,7 @@ impl<'a> Resolver<'a> {
         // sees as its item does (#1631).
         let derives = self.derive_sites();
         crate::package::compile::steps::next("resolve › units");
-        let mut around = BTreeMap::<source::Id, BTreeMap<ImmutableString, type_ref::Target>>::new();
+        let mut around = BTreeMap::<source::Id, BTreeMap<ImmutableString, resolved::Target>>::new();
         // The crate root's names, which a recorded instance's types are
         // written in (D869).
         #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -1659,7 +1660,7 @@ impl<'a> Resolver<'a> {
         context: &Context,
         parsed_items: Box<[crate::item::Parsed]>,
         (slots, blocks): (&[Option<Slot>], &BlockItems),
-        entering: BTreeMap<ImmutableString, type_ref::Target>,
+        entering: BTreeMap<ImmutableString, resolved::Target>,
         sites: &[(source::Id, Span)],
     ) -> Result<kept::Resolved, Failure> {
         let (mut uses, mut types, _occupied) =
@@ -1849,7 +1850,7 @@ impl<'a> Resolver<'a> {
     #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
     fn resolve_natives(
         &self,
-        root: Option<&BTreeMap<ImmutableString, type_ref::Target>>,
+        root: Option<&BTreeMap<ImmutableString, resolved::Target>>,
     ) -> Result<Vec<super::record::Native>, Failure> {
         let Some(root) = root else {
             return Ok(Vec::new());
@@ -1929,7 +1930,7 @@ impl<'a> Resolver<'a> {
                     .filter(|parsed| {
                         matches!(parsed, crate::item::Parsed::TypeAlias(alias)
                             if matches!(types.get(&alias.name.text),
-                                Some(type_ref::Target::Alias(type_ref::Alias { target: None, .. }))))
+                                Some(resolved::Target::Alias(resolved::Alias { target: None, .. }))))
                     })
                     .count();
                 let error = super::resolve_aliases(items, &mut types, self.host);
@@ -1937,7 +1938,7 @@ impl<'a> Resolver<'a> {
                     let crate::item::Parsed::TypeAlias(alias) = parsed else {
                         continue;
                     };
-                    let Some(type_ref::Target::Alias(done)) = types.get(&alias.name.text) else {
+                    let Some(resolved::Target::Alias(done)) = types.get(&alias.name.text) else {
                         continue;
                     };
                     if done.target.is_none() {
@@ -1948,13 +1949,13 @@ impl<'a> Resolver<'a> {
                         .declaration_mut(&context.address(&alias.name.text))
                         && matches!(
                             declaration.target,
-                            Target::Type(type_ref::Target::Alias(type_ref::Alias {
+                            Target::Type(resolved::Target::Alias(resolved::Alias {
                                 target: None,
                                 ..
                             }))
                         )
                     {
-                        declaration.target = Target::Type(type_ref::Target::Alias(done.clone()));
+                        declaration.target = Target::Type(resolved::Target::Alias(done.clone()));
                         resolved = true;
                     }
                 }
@@ -2008,7 +2009,7 @@ impl<'a> Resolver<'a> {
         // rustc checked there: its program module stands for one of them.
         if module
             .first()
-            .is_some_and(|first| crate::package::crate_source::is_name(first))
+            .is_some_and(|first| crate::naming::is_name(first))
         {
             return Ok(());
         }
@@ -2486,7 +2487,7 @@ impl<'a> Resolver<'a> {
             }
         };
         match target {
-            Target::Type(type_ref::Target::Script {
+            Target::Type(resolved::Target::Script {
                 definition,
                 identity,
             }) if self.tables.variants(&definition).is_some() => Some((definition, identity)),
@@ -2513,8 +2514,8 @@ impl<'a> Resolver<'a> {
         let program_path = first == "crate"
             && segments
                 .get(1)
-                .is_some_and(|next| crate::package::crate_source::is_name(next));
-        if !crate::package::crate_source::is_name(module) || program_path {
+                .is_some_and(|next| crate::naming::is_name(next));
+        if !crate::naming::is_name(module) || program_path {
             return None;
         }
         match first.as_str() {
@@ -2656,7 +2657,7 @@ impl<'a> Resolver<'a> {
         parsed_items: &[crate::item::Parsed],
         members: &[usize],
         scope: Option<Span>,
-        types: &mut BTreeMap<ImmutableString, type_ref::Target>,
+        types: &mut BTreeMap<ImmutableString, resolved::Target>,
         bound: &mut Bound,
         occupied: &mut BTreeMap<ImmutableString, (source::Id, Span)>,
         uses: &mut [Option<item::Use>],
@@ -2879,7 +2880,7 @@ impl<'a> Resolver<'a> {
                 // preset::Preset;`), keeps the type's own spelling, so its
                 // members are the ones the root's name reaches.
                 let reexported = match &target {
-                    Target::Type(type_ref::Target::Host { definition, .. })
+                    Target::Type(resolved::Target::Host { definition, .. })
                         if definition.identity().imported().is_some()
                             && matches!(
                                 path.first().map(ImmutableString::as_str),
@@ -2935,13 +2936,13 @@ impl<'a> Resolver<'a> {
                     Target::HostModuleItem { definitions, owner } => {
                         item::Import::ModuleItem { definitions, owner }
                     }
-                    Target::Type(type_ref::Target::Script {
+                    Target::Type(resolved::Target::Script {
                         definition,
                         identity,
                     }) => {
                         types.insert(
                             name.text.clone(),
-                            type_ref::Target::Script {
+                            resolved::Target::Script {
                                 definition,
                                 identity: identity.clone(),
                             },
@@ -2951,10 +2952,10 @@ impl<'a> Resolver<'a> {
                             identity,
                         }
                     }
-                    Target::Type(type_ref::Target::Host { definition, owner }) => {
+                    Target::Type(resolved::Target::Host { definition, owner }) => {
                         types.insert(
                             name.text.clone(),
-                            type_ref::Target::Host {
+                            resolved::Target::Host {
                                 definition: definition.clone(),
                                 owner: owner.clone(),
                             },
@@ -2963,19 +2964,19 @@ impl<'a> Resolver<'a> {
                     }
                     // A std type Rawr doesn't represent, through a module of
                     // this crate that re-exports it.
-                    Target::Type(type_ref::Target::Std(path)) => {
-                        types.insert(name.text.clone(), type_ref::Target::Std(path));
+                    Target::Type(resolved::Target::Std(path)) => {
+                        types.insert(name.text.clone(), resolved::Target::Std(path));
                         item::Import::Module
                     }
-                    Target::Type(type_ref::Target::Alias(alias)) => {
-                        types.insert(name.text.clone(), type_ref::Target::Alias(alias));
+                    Target::Type(resolved::Target::Alias(alias)) => {
+                        types.insert(name.text.clone(), resolved::Target::Alias(alias));
                         item::Import::Alias
                     }
                     Target::Type(
-                        type_ref::Target::Builtin
-                        | type_ref::Target::Parameter
-                        | type_ref::Target::Opaque(_)
-                        | type_ref::Target::Projection(..),
+                        resolved::Target::Builtin
+                        | resolved::Target::Parameter
+                        | resolved::Target::Opaque(_)
+                        | resolved::Target::Projection(..),
                     ) => {
                         return Err(Failure {
                             primary: context.source,
@@ -3026,7 +3027,7 @@ impl<'a> Resolver<'a> {
                 {
                     types.insert(
                         name.text.clone(),
-                        type_ref::Target::Alias(type_ref::Alias::builtin(builtin, name.span)),
+                        resolved::Target::Alias(resolved::Alias::builtin(builtin, name.span)),
                     );
                 }
                 // A std type names its std path, which a path through it
@@ -3035,7 +3036,7 @@ impl<'a> Resolver<'a> {
                     && !types.contains_key(&name.text)
                     && let Some(path) = super::std_path::bound_type(&qualified)
                 {
-                    types.insert(name.text.clone(), type_ref::Target::Std(path));
+                    types.insert(name.text.clone(), resolved::Target::Std(path));
                 }
                 if let Some((key, beside)) = beside {
                     let written = super::Import {
@@ -3081,9 +3082,9 @@ impl<'a> Resolver<'a> {
         context: &Context,
         parsed_items: &[crate::item::Parsed],
         blocks: &BlockItems,
-        types: &BTreeMap<ImmutableString, type_ref::Target>,
+        types: &BTreeMap<ImmutableString, resolved::Target>,
         uses: &mut [Option<item::Use>],
-    ) -> Result<BTreeMap<Span, BTreeMap<ImmutableString, type_ref::Target>>, Failure> {
+    ) -> Result<BTreeMap<Span, BTreeMap<ImmutableString, resolved::Target>>, Failure> {
         let mut block_types = BTreeMap::new();
         for block in super::block::scopes(parsed_items) {
             let members = (0..parsed_items.len())
@@ -3177,7 +3178,7 @@ impl<'a> Resolver<'a> {
         context: &Context,
         members: &[&crate::item::Parsed],
         uses: &[Option<item::Use>],
-        types: &mut BTreeMap<ImmutableString, type_ref::Target>,
+        types: &mut BTreeMap<ImmutableString, resolved::Target>,
     ) {
         let mut paths = Vec::new();
         for member in members {
@@ -3227,7 +3228,7 @@ impl<'a> Resolver<'a> {
         context: &Context,
         parsed_items: impl IntoIterator<Item = &'p crate::item::Parsed>,
         paths: HeaderPaths,
-        types: &mut BTreeMap<ImmutableString, type_ref::Target>,
+        types: &mut BTreeMap<ImmutableString, resolved::Target>,
     ) -> Result<(), Failure> {
         let mut written_paths = Vec::new();
         // Where each impl's trait is written, which names a trait.
@@ -3364,7 +3365,7 @@ impl<'a> Resolver<'a> {
         // facade holds its exported macros at its root.
         let crate_path = match (path.split_first(), context.namespace.modules.first()) {
             (Some((first, rest)), Some(module)) if first == "crate" => {
-                crate::package::crate_source::crate_of(module).map(|krate| {
+                crate::naming::crate_of(module).map(|krate| {
                     std::iter::once(ImmutableString::from(krate))
                         .chain(rest.iter().cloned())
                         .collect::<Vec<_>>()
@@ -3390,7 +3391,7 @@ impl<'a> Resolver<'a> {
         path: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
         let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !crate::package::crate_source::is_name(module) {
+        if context.namespace.modules.len() != 1 || !crate::naming::is_name(module) {
             return None;
         }
         if let Some(spelled) = self.crate_source_extern(context, path) {
@@ -3414,11 +3415,7 @@ impl<'a> Resolver<'a> {
             .count();
         let (supers, rest) = match path.first()?.as_str() {
             // A program module's own path (`crate_source_sibling`).
-            "crate"
-                if path
-                    .get(1)
-                    .is_some_and(|next| crate::package::crate_source::is_name(next)) =>
-            {
+            "crate" if path.get(1).is_some_and(|next| crate::naming::is_name(next)) => {
                 return None;
             }
             "crate" => (0, &path[1..]),
@@ -3522,7 +3519,7 @@ impl<'a> Resolver<'a> {
         // A trait the crate module declares itself, which the program
         // module's glob of the native module binds.
         let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !crate::package::crate_source::is_name(module) {
+        if context.namespace.modules.len() != 1 || !crate::naming::is_name(module) {
             return None;
         }
         let spelled = self.tables.crate_source_path(
@@ -3554,7 +3551,7 @@ impl<'a> Resolver<'a> {
         path: &[ImmutableString],
     ) -> Option<(Vec<ImmutableString>, Vec<ImmutableString>)> {
         let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !crate::package::crate_source::is_name(module) {
+        if context.namespace.modules.len() != 1 || !crate::naming::is_name(module) {
             return None;
         }
         let path = match path.split_first()? {
@@ -3631,7 +3628,7 @@ impl<'a> Resolver<'a> {
         path: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
         let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !crate::package::crate_source::is_name(module) {
+        if context.namespace.modules.len() != 1 || !crate::naming::is_name(module) {
             return None;
         }
         let (first, rest) = path.split_first()?;
@@ -3657,7 +3654,7 @@ impl<'a> Resolver<'a> {
         path: &[ImmutableString],
     ) -> Option<Vec<ImmutableString>> {
         let module = context.namespace.modules.first()?;
-        if context.namespace.modules.len() != 1 || !crate::package::crate_source::is_name(module) {
+        if context.namespace.modules.len() != 1 || !crate::naming::is_name(module) {
             return None;
         }
         if path.len() > 1
@@ -3670,11 +3667,7 @@ impl<'a> Resolver<'a> {
             .take_while(|segment| *segment == "super")
             .count();
         let (supers, rest) = match path.first()?.as_str() {
-            "crate"
-                if !path
-                    .get(1)
-                    .is_some_and(|next| crate::package::crate_source::is_name(next)) =>
-            {
+            "crate" if !path.get(1).is_some_and(|next| crate::naming::is_name(next)) => {
                 (0, &path[1..])
             }
             "super" => (supers, &path[supers..]),
@@ -3725,7 +3718,7 @@ impl<'a> Resolver<'a> {
         if self.crate_source_path(context, path)?.len() != 2 {
             return None;
         }
-        let module = crate::package::crate_source::name(parent);
+        let module = crate::naming::name(parent);
         if !self.tables.crate_source_mounted(context.package, &module) {
             return None;
         }
@@ -3792,7 +3785,7 @@ impl<'a> Resolver<'a> {
     /// prepared bindings alone (`Package::crate_source_prepared`).
     fn prepared_module(&self, context: &Context) -> bool {
         matches!(context.namespace.modules.as_ref(), [module]
-            if crate::package::crate_source::is_name(module)
+            if crate::naming::is_name(module)
                 && self.tables.crate_source_prepared(context.package, module))
     }
 
@@ -3814,7 +3807,7 @@ impl<'a> Resolver<'a> {
             .namespace
             .modules
             .first()
-            .is_some_and(|module| crate::package::crate_source::is_name(module));
+            .is_some_and(|module| crate::naming::is_name(module));
         if in_crate_source {
             return self.crate_source_sibling(context, path);
         }
@@ -3828,7 +3821,7 @@ impl<'a> Resolver<'a> {
         // A crate module globbed into its crate's root stands for that root
         // (`crate_source::located::Located::mount`).
         (1..=path.len()).rev().find_map(|split| {
-            let module = crate::package::crate_source::name(&path[..split]);
+            let module = crate::naming::name(&path[..split]);
             let address = Address {
                 package: package.clone(),
                 modules: Box::default(),
@@ -4054,7 +4047,7 @@ impl<'a> Resolver<'a> {
             .expansions
             .get(&context.source)
             .map_or(&[][..], AsRef::as_ref);
-        let segment = super::macros::sites(expansions, at)
+        let segment = crate::macros::sites(expansions, at)
             .find_map(|at| {
                 blocks
                     .range(..=at)
@@ -5252,12 +5245,12 @@ impl<'a> Resolver<'a> {
         match target {
             Target::Module => Private::Module,
             Target::Trait(_) => Private::Trait,
-            Target::Type(type_ref::Target::Script { definition, .. })
+            Target::Type(resolved::Target::Script { definition, .. })
                 if self.tables.variants(definition).is_some() =>
             {
                 Private::Enum
             }
-            Target::Type(type_ref::Target::Alias(_)) => Private::TypeAlias,
+            Target::Type(resolved::Target::Alias(_)) => Private::TypeAlias,
             Target::Type(_) => Private::Struct,
             Target::Item(_) | Target::HostItem { .. } | Target::HostModuleItem { .. } => {
                 Private::Function
@@ -5534,7 +5527,7 @@ impl<'a> Resolver<'a> {
             .namespace
             .modules
             .first()
-            .is_some_and(|module| crate::package::crate_source::is_name(module))
+            .is_some_and(|module| crate::naming::is_name(module))
             && let Some(spelled) = self.rust_spelling(context, path)
         {
             return Failure {
@@ -6233,16 +6226,16 @@ fn host_target(
             definitions: definitions.into(),
             owner: host.item_owner(&qualified).cloned(),
         }),
-        Some(host::Entry::Type(definition)) => Ok(Target::Type(type_ref::Target::Host {
+        Some(host::Entry::Type(definition)) => Ok(Target::Type(resolved::Target::Host {
             definition: definition.clone(),
             owner: host.type_owner(&qualified).cloned(),
         })),
-        Some(host::Entry::Builtin(builtin)) => Ok(Target::Type(type_ref::Target::Alias(
-            type_ref::Alias::builtin(builtin, reference),
+        Some(host::Entry::Builtin(builtin)) => Ok(Target::Type(resolved::Target::Alias(
+            resolved::Alias::builtin(builtin, reference),
         ))),
         // A crate's type alias, as `use iced::Result;`.
         Some(host::Entry::TypeAlias(alias)) => type_ref::host_alias(alias, host, reference)
-            .map(|alias| Target::Type(type_ref::Target::Alias(alias)))
+            .map(|alias| Target::Type(resolved::Target::Alias(alias)))
             .ok_or_else(|| Error::UnknownType {
                 name: qualified.clone(),
                 reference,
@@ -6283,7 +6276,7 @@ fn host_target(
 /// binds (`impl IntoElement` after `use freya::prelude::IntoElement;`) is
 /// written out from the crate's root, `impl freya::prelude::IntoElement`,
 /// so the resolver finds the imported trait by its path
-/// (`type_ref::OPAQUE_PREFIX`).
+/// (`resolved::OPAQUE_PREFIX`).
 fn qualify_opaque_bounds(
     item: &mut crate::item::Parsed,
     modules: &BTreeMap<ImmutableString, ImmutableString>,

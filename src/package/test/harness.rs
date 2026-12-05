@@ -8,19 +8,14 @@
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::Path;
-use std::sync::Mutex;
 use std::time::Instant;
 
-use super::panic::Output;
 use super::{Expected, Test};
+use crate::harness::{capture_text, captured, Output};
 use crate::{diagnostic, Dynamic, Engine, EvalAltResult};
 
 /// libtest's exit status when a test failed.
 pub const FAILED: u8 = 101;
-
-/// What the tests that run printed since the last test ended, when the
-/// engines they run on [capture](capture) it.
-static CAPTURED: Mutex<String> = Mutex::new(String::new());
 
 /// What libtest's arguments ask: which tests run, and whether their output
 /// is captured.
@@ -168,23 +163,6 @@ fn threads_from(threads: &str) -> Result<usize, String> {
         .ok_or_else(|| "argument for --test-threads must be a number > 0".to_owned())
 }
 
-/// Add `text` to what the running test printed.
-pub(super) fn capture_text(text: &str) {
-    CAPTURED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push_str(text);
-}
-
-/// What the tests printed since this was last asked.
-fn captured() -> String {
-    std::mem::take(
-        &mut *CAPTURED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    )
-}
-
 /// Run those of `tests` that `options` selects in `place`, reporting as
 /// libtest does. The status is libtest's: [`FAILED`] when a test failed.
 pub fn run(tests: &[Test], options: &Options, place: &mut impl Tests) -> u8 {
@@ -230,10 +208,10 @@ pub fn run(tests: &[Test], options: &Options, place: &mut impl Tests) -> u8 {
         // test still runs on this thread; a panic that unwinds out of the
         // call, from native code the test called, was printed as it
         // happened.
-        let returned = super::panic::catch(test.name(), options.output(), || {
+        let returned = crate::harness::catch(test.name(), options.output(), || {
             place.call(test).map_err(|error| {
                 let report = place.located(&error);
-                super::panic::print(|thread| diagnostic::hooked(&report, thread));
+                crate::harness::print(|thread| diagnostic::hooked(&report, thread));
                 diagnostic::panic_message(&report)
             })
         });

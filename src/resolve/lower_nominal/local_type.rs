@@ -76,12 +76,15 @@ impl<'a> Parser<'a> {
     /// `RangeTo<T>`, `RangeToInclusive<T>`, `RangeFull`), after its name.
     pub(super) fn parse_range_type(&mut self, range: &str) -> Result<Ty, Error> {
         if range == "RangeFull" {
-            return Ok(Ty::OpenRange(range::Open::Full, Box::new(Ty::Unit)));
+            return Ok(Ty::OpenRange(
+                crate::std_value::range::Open::Full,
+                Box::new(Ty::Unit),
+            ));
         }
         self.expect(Token::LessThan, "'<' after a range type")?;
         let element = self.parse_local_type()?;
         self.expect_close_angle("'>' after a range type's element")?;
-        if let Some(open) = range::Open::named(range) {
+        if let Some(open) = crate::std_value::range::Open::named(range) {
             return Ok(Ty::OpenRange(open, Box::new(element)));
         }
         if range != "RangeInclusive" {
@@ -503,7 +506,7 @@ impl<'a> Parser<'a> {
             // `std::rc::Weak<T>`, or `sync::Weak<T>` after `use std::sync;`.
             if let Some(weak) = self
                 .std_scoped(&name)
-                .and_then(|path| counted::std_weak(&path))
+                .and_then(|path| crate::std_value::counted::std_weak(&path))
                 && matches!(self.peek(), Token::LessThan)
             {
                 self.next();
@@ -1117,9 +1120,9 @@ impl<'a> Parser<'a> {
                 path: false,
                 imports: Box::default(),
             })?;
-        Ok(Ty::from_resolved(&type_ref::Type::Path(type_ref::Path {
+        Ok(Ty::from_resolved(&resolved::Type::Path(resolved::Path {
             name: path.as_str().into(),
-            target: type_ref::Target::Host {
+            target: resolved::Target::Host {
                 definition,
                 owner: self.models.host.type_owner(&path).cloned(),
             },
@@ -1276,7 +1279,7 @@ impl<'a> Parser<'a> {
                 }
                 (None, _) => written.to_owned(),
             };
-            if !type_ref::is_native_trait(&path) {
+            if !resolved::is_native_trait(&path) {
                 return None;
             }
             self.trait_known_as(&path)
@@ -1391,8 +1394,8 @@ impl<'a> Parser<'a> {
         let implemented = self.models.script_impls.iter().find(|candidate| {
             candidate.generics.is_empty()
                 && candidate.arguments.is_empty()
-                && matches!(&candidate.owner, type_ref::Type::Path(type_ref::Path {
-                    target: type_ref::Target::Script { definition: owner, .. },
+                && matches!(&candidate.owner, resolved::Type::Path(resolved::Path {
+                    target: resolved::Target::Script { definition: owner, .. },
                     ..
                 }) if *owner == definition)
                 && names(candidate.path.as_str())
@@ -1451,7 +1454,7 @@ impl<'a> Parser<'a> {
 
     /// `dyn Trait` of a crate trait that can be made into an object.
     /// `dyn Shape<Output = i64>` gives each associated type (E0191). A
-    /// native trait's object (`type_ref::is_native_trait`) is the crate's,
+    /// native trait's object (`resolved::is_native_trait`) is the crate's,
     /// which checked the trait.
     pub(super) fn dyn_type(&mut self, trait_name: &str, span: Span) -> Result<Ty, Error> {
         let mut bindings = Vec::new();
@@ -1856,7 +1859,7 @@ impl<'a> Parser<'a> {
         &mut self,
         name: ImmutableString,
         name_span: Span,
-        alias: &type_ref::Alias,
+        alias: &resolved::Alias,
     ) -> Result<Ty, Error> {
         let mut arguments = Vec::new();
         if matches!(self.peek(), Token::LessThan) {

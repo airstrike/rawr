@@ -11,7 +11,7 @@ pub struct Snapshot {
     /// The features Cargo enabled for the entry package and the options
     /// rustc sets for its target, which its `cfg(..)`s read. The host's
     /// unless the parent hands them on.
-    features: crate::project::cargo::features::Enabled,
+    features: crate::features::Enabled,
 }
 
 impl Snapshot {
@@ -37,7 +37,7 @@ impl Snapshot {
         Ok(Self {
             entry,
             files: files.into_boxed_slice(),
-            features: crate::project::cargo::features::Enabled::default(),
+            features: crate::features::Enabled::default(),
         })
     }
 
@@ -112,13 +112,13 @@ impl Snapshot {
     /// The snapshot with `features` enabled for its entry package: the
     /// ones Cargo enabled for the parent's compile of the same package.
     #[must_use]
-    pub fn with_features(self, features: crate::project::cargo::features::Enabled) -> Self {
+    pub fn with_features(self, features: crate::features::Enabled) -> Self {
         Self { features, ..self }
     }
 
     /// The features enabled for the entry package.
     #[must_use]
-    pub const fn features(&self) -> &crate::project::cargo::features::Enabled {
+    pub const fn features(&self) -> &crate::features::Enabled {
         &self.features
     }
 

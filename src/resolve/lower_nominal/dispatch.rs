@@ -2,7 +2,6 @@
 //! `Into` and static calls, and the text of each lowered function and method.
 
 use super::models::{Models, Nominal};
-use super::naming::PRIVATE_CLOSURE;
 use super::op::{
     builtin_code, owner_id, owner_key, witness_code, witness_key_statement, ExecutableOp,
     PreludeOp, COUNTED_KEY,
@@ -15,7 +14,9 @@ use super::{
     trait_object, witness_generics, witness_variable, Lowered, ParsedExpr, Parser,
     CLOSURE_SENTINEL, DEFAULT_DISPATCHER, FALLBACK_INSTANCE, SENTINEL, UNKNOWN_WITNESS,
 };
-use crate::resolve::{item, type_ref, Error, Program};
+use crate::naming::PRIVATE_CLOSURE;
+use crate::resolve::{item, Error, Program};
+use crate::resolved;
 use crate::type_def;
 use crate::{capability, method, ImmutableString, Span};
 use std::collections::{BTreeMap, BTreeSet};
@@ -245,7 +246,7 @@ pub(super) fn write_trait_dispatchers(
                 (true, "Iterator") if function.name.text == "next" => {
                     let lazy = format!("{SENTINEL}{}", ops.len());
                     ops.push(ExecutableOp::Prelude(PreludeOp::Lazy));
-                    format!("return self.{lazy}({}, ());", super::lazy::NEXT)
+                    format!("return self.{lazy}({}, ());", crate::std_value::lazy::NEXT)
                 }
                 _ if let Some(borrowed) = native_borrow(declared, function) => borrowed.to_string(),
                 _ => format!(
@@ -269,10 +270,10 @@ fn passed_parameters(function: &item::Function) -> String {
         .iter()
         .enumerate()
         .map(|(index, parameter)| match &parameter.ty {
-            type_ref::Type::Reference { mutable: false, .. } => {
+            resolved::Type::Reference { mutable: false, .. } => {
                 format!("{}(__rawr_parameter_{index})", crate::engine::KEYWORD_PASS)
             }
-            ty @ type_ref::Type::Reference { mutable: true, .. }
+            ty @ resolved::Type::Reference { mutable: true, .. }
                 if !crate::resolve::direct_mutable_invocation(ty)
                     && function.formatter.as_ref() != Some(&parameter.name.text) =>
             {
@@ -393,7 +394,7 @@ pub(super) fn native_borrow(
     if declared.name.span != Span::NONE || !function.parameters.is_empty() {
         return None;
     }
-    let Some(crate::resolve::type_ref::Type::Reference { mutable, .. }) = &function.output else {
+    let Some(crate::resolved::Type::Reference { mutable, .. }) = &function.output else {
         return None;
     };
     match (&function.receiver, mutable) {
@@ -756,8 +757,8 @@ pub(super) fn write_static_dispatcher(
         .iter()
         .map(|generic| {
             function.parameters.iter().position(|parameter| {
-                matches!(&parameter.ty, type_ref::Type::Path(path)
-                    if path.target == type_ref::Target::Parameter
+                matches!(&parameter.ty, resolved::Type::Path(path)
+                    if path.target == resolved::Target::Parameter
                         && path.name == generic.name.text
                         && path.arguments.is_empty())
             })
@@ -770,7 +771,7 @@ pub(super) fn write_static_dispatcher(
     let separator = if parameters.is_empty() { "" } else { ", " };
     // A generic trait has one per instance of its arguments among its
     // impls, and a fallback by the witness alone.
-    let instances: Vec<Option<&[type_ref::Type]>> = if declared.generics.is_empty() {
+    let instances: Vec<Option<&[resolved::Type]>> = if declared.generics.is_empty() {
         vec![None]
     } else {
         models
@@ -1304,7 +1305,7 @@ pub(crate) fn this_parameter(definition: &item::Function) -> Option<usize> {
     definition.parameters.iter().position(|parameter| {
         matches!(
             parameter.ty,
-            type_ref::Type::Reference { mutable: true, .. }
+            resolved::Type::Reference { mutable: true, .. }
         ) && !crate::resolve::direct_mutable_invocation(&parameter.ty)
             && definition.formatter.as_ref() != Some(&parameter.name.text)
     })
@@ -1363,12 +1364,10 @@ pub(super) fn function_copied(definition: &item::Function) -> Vec<usize> {
 /// The `&mut` parameters a function's signature lets it keep past its
 /// call (`kept_parameters`), which the call lends as references to the
 /// caller's places (D1113). A crate trait's provided method run from its
-/// source (`crate_source::provided`) keeps none, as the trait's own
+/// source (`crate::naming::provided`) keeps none, as the trait's own
 /// methods don't (`method_kept`).
 pub(super) fn function_kept(definition: &item::Function) -> Vec<usize> {
-    if definition.body.asynchronous
-        || crate::package::crate_source::is_provided(&definition.name.text)
-    {
+    if definition.body.asynchronous || crate::naming::is_provided(&definition.name.text) {
         return Vec::new();
     }
     let receiver = this_parameter(definition);
@@ -1414,7 +1413,7 @@ pub(super) fn method_kept(definition: &method::Definition) -> Vec<usize> {
 fn kept_parameters(
     parameters: &[item::Parameter],
     lifetimes: &item::Lifetimes,
-    output: Option<&type_ref::Type>,
+    output: Option<&resolved::Type>,
     mutable: &[usize],
 ) -> Vec<usize> {
     let name = |span: &Span| lifetimes.names.get(span).map(ImmutableString::as_str);
@@ -1422,7 +1421,7 @@ fn kept_parameters(
         .iter()
         .copied()
         .filter(|&index| {
-            let type_ref::Type::Reference { lifetime, .. } = &parameters[index].ty else {
+            let resolved::Type::Reference { lifetime, .. } = &parameters[index].ty else {
                 return false;
             };
             let mut below = Vec::new();
@@ -1448,7 +1447,7 @@ fn kept_parameters(
                         .filter(|parameter| {
                             let mut spans = Vec::new();
                             lifetime_spans(&parameter.ty, &mut spans);
-                            matches!(parameter.ty, type_ref::Type::Reference { .. })
+                            matches!(parameter.ty, resolved::Type::Reference { .. })
                                 || !spans.is_empty()
                         })
                         .count();
@@ -1466,12 +1465,12 @@ fn kept_parameters(
 /// The lifetimes `ty` names below its own reference, if it is one (a
 /// `&str` too, a `String` that keeps its lifetime): each lifetime of a
 /// reference or a path's argument inside it.
-fn below_lifetimes(ty: &type_ref::Type, spans: &mut Vec<Span>) {
+fn below_lifetimes(ty: &resolved::Type, spans: &mut Vec<Span>) {
     match ty {
-        type_ref::Type::Reference { target, .. } => lifetime_spans(target, spans),
-        type_ref::Type::Path(path) if ty.is_str() => {
+        resolved::Type::Reference { target, .. } => lifetime_spans(target, spans),
+        resolved::Type::Path(path) if ty.is_str() => {
             for argument in &path.arguments {
-                if let type_ref::Argument::Type(ty) = argument {
+                if let resolved::Argument::Type(ty) = argument {
                     lifetime_spans(ty, spans);
                 }
             }
@@ -1482,15 +1481,15 @@ fn below_lifetimes(ty: &type_ref::Type, spans: &mut Vec<Span>) {
 
 /// Each lifetime `ty` names, by where it is written: a reference's (`None`
 /// written is its own span, which no name has) and a path's arguments'.
-fn lifetime_spans(ty: &type_ref::Type, spans: &mut Vec<Span>) {
+fn lifetime_spans(ty: &resolved::Type, spans: &mut Vec<Span>) {
     match ty {
-        type_ref::Type::Unit(_) => {}
-        type_ref::Type::Tuple { members, .. } => {
+        resolved::Type::Unit(_) => {}
+        resolved::Type::Tuple { members, .. } => {
             members
                 .iter()
                 .for_each(|member| lifetime_spans(member, spans));
         }
-        type_ref::Type::Reference {
+        resolved::Type::Reference {
             lifetime,
             target,
             span,
@@ -1499,11 +1498,11 @@ fn lifetime_spans(ty: &type_ref::Type, spans: &mut Vec<Span>) {
             spans.push(lifetime.unwrap_or(*span));
             lifetime_spans(target, spans);
         }
-        type_ref::Type::Path(path) => {
+        resolved::Type::Path(path) => {
             for argument in &path.arguments {
                 match argument {
-                    type_ref::Argument::Type(ty) => lifetime_spans(ty, spans),
-                    type_ref::Argument::Lifetime(span) => spans.push(*span),
+                    resolved::Argument::Type(ty) => lifetime_spans(ty, spans),
+                    resolved::Argument::Lifetime(span) => spans.push(*span),
                 }
             }
         }
@@ -1523,7 +1522,7 @@ fn further_mutable(
             Some(*index) != receiver
                 && matches!(
                     parameter.ty,
-                    type_ref::Type::Reference { mutable: true, .. }
+                    resolved::Type::Reference { mutable: true, .. }
                 )
                 && !crate::resolve::direct_mutable_invocation(&parameter.ty)
                 && formatter != Some(&parameter.name.text)

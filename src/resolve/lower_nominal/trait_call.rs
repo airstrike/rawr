@@ -2139,9 +2139,9 @@ impl<'a> Parser<'a> {
             };
             let known = self.trait_known_as(trait_path);
             self.models.script_impls.iter().any(|candidate| {
-                matches!(&candidate.owner, crate::resolve::type_ref::Type::Path(
-                    crate::resolve::type_ref::Path {
-                        target: crate::resolve::type_ref::Target::Script { definition, .. },
+                matches!(&candidate.owner, crate::resolved::Type::Path(
+                    crate::resolved::Path {
+                        target: crate::resolved::Target::Script { definition, .. },
                         ..
                     }
                 ) if *definition == owner)
@@ -2292,7 +2292,7 @@ impl<'a> Parser<'a> {
             .generic_crate_bounds
             .get(name)?
             .iter()
-            .filter_map(type_ref::Type::opaque_trait)
+            .filter_map(resolved::Type::opaque_trait)
             .filter(|trait_path| {
                 self.models
                     .host_items(&rawr_import::surface::member::path(trait_path, member))
@@ -2314,7 +2314,7 @@ impl<'a> Parser<'a> {
             .get(name)
             .into_iter()
             .flatten()
-            .filter_map(type_ref::Type::opaque_trait)
+            .filter_map(resolved::Type::opaque_trait)
             .map(ImmutableString::from)
             .collect()
     }

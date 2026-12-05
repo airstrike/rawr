@@ -10,7 +10,7 @@ impl<'a> Parser<'a> {
         &self,
         name: &str,
         at: Position,
-    ) -> Option<Result<Shared<crate::resolve::macro_rules::Rules>, Error>> {
+    ) -> Option<Result<Shared<crate::macro_rules::Rules>, Error>> {
         if let Some((_, rules)) = self
             .local_macros
             .iter()
@@ -19,7 +19,7 @@ impl<'a> Parser<'a> {
         {
             return Some(Ok(rules.clone()));
         }
-        let crate::resolve::macros::Lookup::Found(definition) =
+        let crate::macros::Lookup::Found(definition) =
             self.models.macros.lookup(name, self.models.context, at)
         else {
             return None;
@@ -32,15 +32,15 @@ impl<'a> Parser<'a> {
     pub(super) fn exported_macro(
         &self,
         name: &str,
-    ) -> Option<Result<Shared<crate::resolve::macro_rules::Rules>, Error>> {
+    ) -> Option<Result<Shared<crate::macro_rules::Rules>, Error>> {
         let definition = self.models.macros.exported(name, self.models.context)?;
         Some(self.definition_rules(definition))
     }
 
     fn definition_rules(
         &self,
-        definition: &crate::resolve::macros::Definition,
-    ) -> Result<Shared<crate::resolve::macro_rules::Rules>, Error> {
+        definition: &crate::macros::Definition,
+    ) -> Result<Shared<crate::macro_rules::Rules>, Error> {
         let rules = self
             .models
             .macro_rules

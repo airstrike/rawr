@@ -1,5 +1,7 @@
 //! Main module defining the lexer and parser.
 
+pub(crate) mod rust;
+
 use rawr_codegen::expose_under_internals;
 
 use crate::engine::Precedence;
@@ -2740,7 +2742,7 @@ impl Engine {
         // shebang line and frontmatter block. The tokenizer steps over them
         // so positions stay the file's.
         if let (Some(text), Some(stream)) = (inputs.first(), streams.first_mut()) {
-            let skip = match crate::project::frontmatter::read(text) {
+            let skip = match crate::frontmatter::read(text) {
                 Ok(lead) => lead.source,
                 Err(malformed) if !malformed.opens() => malformed.after_shebang(),
                 Err(malformed) => {

@@ -822,7 +822,7 @@ impl Lower {
         }
         let name = call.name.as_str();
         if call.op_token.is_none()
-            && name == crate::resolve::lower_nominal::NARROW
+            && name == crate::naming::NARROW
             && let [value, code, message] = args
             && let Some(code) = code.get_literal_value(None)
             && let Ok(code) = code.as_int()

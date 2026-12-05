@@ -377,7 +377,10 @@ impl<'a> Parser<'a> {
         let drained = self.mutation_call(
             &operand,
             &drain,
-            vec![super::lazy::DRAIN.to_string().into(), "()".into()],
+            vec![
+                crate::std_value::lazy::DRAIN.to_string().into(),
+                "()".into(),
+            ],
         )?;
         Ok(self.operator_expr(
             drained,
@@ -1846,12 +1849,16 @@ impl<'a> Parser<'a> {
         // `std::sync::Arc`.
         if !self.bindings.contains_key(name.as_str())
             && let Some((path, consumed, Token::DoubleColon)) = self.std_path_ahead(&name, |path| {
-                crate::resolve::std_pointer(path).is_some() || counted::std_weak(path).is_some()
+                crate::resolve::std_pointer(path).is_some()
+                    || crate::std_value::counted::std_weak(path).is_some()
             })
             && let Some((counter, weak)) = crate::resolve::std_pointer(&path)
                 .and_then(|pointer| Pointer::named(pointer).counter())
                 .map(|counter| (counter, false))
-                .or_else(|| counted::std_weak(&path).map(|weak| (Counter::weak_named(weak), true)))
+                .or_else(|| {
+                    crate::std_value::counted::std_weak(&path)
+                        .map(|weak| (Counter::weak_named(weak), true))
+                })
         {
             for _ in 0..=consumed {
                 self.next();
@@ -1951,14 +1958,11 @@ impl<'a> Parser<'a> {
                         .macros
                         .lookup(&name, self.models.context, name_span.start())
                     {
-                        crate::resolve::macros::Lookup::Later(definition) => {
+                        crate::macros::Lookup::Later(definition) => {
                             crate::resolve::MacroScope::Later(definition)
                         }
-                        crate::resolve::macros::Lookup::Elsewhere => {
-                            crate::resolve::MacroScope::Elsewhere
-                        }
-                        crate::resolve::macros::Lookup::Found(_)
-                        | crate::resolve::macros::Lookup::Missing => {
+                        crate::macros::Lookup::Elsewhere => crate::resolve::MacroScope::Elsewhere,
+                        crate::macros::Lookup::Found(_) | crate::macros::Lookup::Missing => {
                             crate::resolve::MacroScope::Undefined
                         }
                     };

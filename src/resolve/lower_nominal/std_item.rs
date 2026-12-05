@@ -497,15 +497,14 @@ impl<'a> Parser<'a> {
             #[cfg(feature = "rust-import")]
             Ty::Host { proof, arguments } => {
                 // A private item's facade path is its module's under the
-                // registry (`crate_source::REGISTRY`), which re-exports it
-                // from `crate_source::ITEMS`: its definition's path is the
+                // registry (`crate::naming::REGISTRY`), which re-exports it
+                // from `crate::naming::ITEMS`: its definition's path is the
                 // module's.
                 let path = proof.definition.path();
                 let path = path
                     .split("::")
                     .filter(|segment| {
-                        *segment != crate::package::crate_source::REGISTRY
-                            && *segment != crate::package::crate_source::ITEMS
+                        *segment != crate::naming::REGISTRY && *segment != crate::naming::ITEMS
                     })
                     .collect::<Vec<_>>();
                 if path.iter().any(|segment| segment.starts_with("__rawr")) {

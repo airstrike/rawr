@@ -11,6 +11,7 @@
 //! scoped thread may borrow what outlives its scope, which joins it.
 
 use super::*;
+use crate::std_value::thread::Receiver;
 
 /// Which of std's thread and channel types a `Ty::Thread` is, with the
 /// errors their methods give.
@@ -49,9 +50,9 @@ impl Kind {
             "ScopedJoinHandle" => Self::ScopedJoinHandle,
             "PoisonError" => Self::PoisonError,
             "LocalKey" => Self::LocalKey,
-            crate::resolve::MPSC_SENDER => Self::Sender,
+            crate::resolved::MPSC_SENDER => Self::Sender,
             crate::resolve::MPSC_SYNC_SENDER => Self::SyncSender,
-            crate::resolve::MPSC_RECEIVER => Self::Receiver,
+            crate::resolved::MPSC_RECEIVER => Self::Receiver,
             _ => return None,
         })
     }
@@ -190,28 +191,6 @@ pub(crate) struct SyncSender(std::sync::mpsc::SyncSender<Dynamic>);
 /// A `thread::scope`'s threads, which it joins before it returns.
 #[derive(Clone)]
 pub(crate) struct Scope(crate::Shared<std::sync::Mutex<Vec<crate::eval::threads::Handle>>>);
-
-/// A channel's receiving half, std's own, which one thread at a time
-/// receives from.
-#[derive(Clone)]
-pub(crate) struct Receiver(crate::Shared<std::sync::Mutex<std::sync::mpsc::Receiver<Dynamic>>>);
-
-impl Receiver {
-    /// Each value the channel receives, waiting for the next, while a
-    /// sender is left: what `Receiver::iter` gives, as a `for` walks it.
-    pub(crate) fn values(value: Dynamic) -> Box<dyn Iterator<Item = Dynamic>> {
-        let Some(receiver) = value.read_lock::<Self>().map(|receiver| receiver.0.clone()) else {
-            return Box::new(std::iter::empty());
-        };
-        Box::new(std::iter::from_fn(move || {
-            receiver
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .recv()
-                .ok()
-        }))
-    }
-}
 
 /// The payload `join` gives of a thread that panicked, whose `Debug` is
 /// `Any { .. }`: rawr's panic is its message, which the thread printed.

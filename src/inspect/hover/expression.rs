@@ -110,7 +110,7 @@ impl<'t> Tokens<'t> {
     /// The tokens of `text` as rawr's lexer reads Rust. A comment is none.
     #[cfg(test)]
     pub(in crate::inspect) fn of(engine: &Engine, text: &'t str) -> Self {
-        let lexed = crate::resolve::lower_nominal::lex_rust(engine, text);
+        let lexed = crate::tokenizer::rust::lex_rust(engine, text);
         Self::on(text, &lexed, None)
     }
 

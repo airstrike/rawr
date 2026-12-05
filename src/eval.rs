@@ -20,11 +20,13 @@ pub use cache::FnResolutionCache;
 pub use cache::{Caches, FnResolutionCacheEntry};
 pub use data_check::calc_array_sizes;
 pub use data_check::calc_data_sizes;
+pub(crate) use data_check::{BUNDLED, BUNDLE_TAG};
 #[cfg(feature = "debugging")]
 pub use debugger::CallStackFrame;
 #[cfg(feature = "debugging")]
 pub use debugger::{
-    BreakPoint, BreakPositions, Debugger, DebuggerCommand, DebuggerEvent, DebuggerStatus,
+    name_undebuggable_with, BreakPoint, BreakPositions, Debugger, DebuggerCommand, DebuggerEvent,
+    DebuggerStatus, Undebuggable, Unreadable,
 };
 #[cfg(feature = "debugging")]
 pub(crate) use debugger::{Chained, FrameBindings, Held};

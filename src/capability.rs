@@ -1,6 +1,7 @@
 //! Compile-time capabilities promised by resolved nominal types.
 
-use crate::resolve::{item, std_path, type_ref, Error, Expansion, LocatedError};
+use crate::resolve::{item, std_path, Error, Expansion, LocatedError};
+use crate::resolved;
 use crate::{program, std_table, type_def, ImmutableString, Span};
 use std::collections::BTreeMap;
 
@@ -299,7 +300,7 @@ struct Request {
     owner: ImmutableString,
     owner_span: Span,
     kind: type_def::Kind,
-    members: Box<[type_ref::Type]>,
+    members: Box<[resolved::Type]>,
     requested: Set,
     spans: BTreeMap<Kind, Span>,
     /// An enum's derived `Default`: `Ok` with one `#[default]` unit
@@ -459,7 +460,7 @@ pub(crate) fn resolve(
                     .map(|field| {
                         // A `&str` field is a shared reference: `Copy`.
                         if field.shared_str {
-                            type_ref::Type::Reference {
+                            resolved::Type::Reference {
                                 mutable: false,
                                 lifetime: None,
                                 target: Box::new(field.ty.clone()),
@@ -618,8 +619,8 @@ pub(crate) fn resolve(
         if !compares_with_self(arguments, &implementation.owner) {
             continue;
         }
-        let type_ref::Type::Path(type_ref::Path {
-            target: type_ref::Target::Script { definition, .. },
+        let resolved::Type::Path(resolved::Path {
+            target: resolved::Target::Script { definition, .. },
             ..
         }) = &implementation.owner
         else {
@@ -805,7 +806,7 @@ fn objects(items: &[item::Shell]) -> BTreeMap<ImmutableString, Set> {
 /// HasWindowHandle + HasDisplayHandle + Debug` is `Debug`, whether a `use`
 /// or a path names it.
 fn native_objects<'a>(
-    members: impl IntoIterator<Item = &'a type_ref::Type>,
+    members: impl IntoIterator<Item = &'a resolved::Type>,
     host: &crate::host::Registry,
     objects: &mut BTreeMap<ImmutableString, Set>,
 ) {
@@ -814,18 +815,18 @@ fn native_objects<'a>(
         let mut pending = members.into_iter().collect::<Vec<_>>();
         while let Some(ty) = pending.pop() {
             match ty {
-                type_ref::Type::Unit(_) => {}
-                type_ref::Type::Tuple { members, .. } => pending.extend(members.iter()),
-                type_ref::Type::Reference { target, .. } => pending.push(target),
-                type_ref::Type::Path(path) => {
+                resolved::Type::Unit(_) => {}
+                resolved::Type::Tuple { members, .. } => pending.extend(members.iter()),
+                resolved::Type::Reference { target, .. } => pending.push(target),
+                resolved::Type::Path(path) => {
                     pending.extend(path.arguments.iter().filter_map(|argument| match argument {
-                        type_ref::Argument::Type(ty) => Some(ty),
-                        type_ref::Argument::Lifetime(_) => None,
+                        resolved::Argument::Type(ty) => Some(ty),
+                        resolved::Argument::Lifetime(_) => None,
                     }));
                     let Some(name) = ty.dyn_trait() else {
                         continue;
                     };
-                    if !type_ref::is_native_trait(name) || objects.contains_key(name) {
+                    if !resolved::is_native_trait(name) || objects.contains_key(name) {
                         continue;
                     }
                     let Some(header) = crate::host::path::Path::parse(name)
@@ -886,7 +887,7 @@ impl Request {
         owner: &str,
         owner_span: Span,
         kind: type_def::Kind,
-        members: Box<[type_ref::Type]>,
+        members: Box<[resolved::Type]>,
     ) -> Result<Self, Error> {
         let mut requested = Set::default();
         let mut spans = BTreeMap::new();
@@ -1021,7 +1022,7 @@ impl Request {
         {
             Some(ty) => format!(
                 "the field or variant payload `{}` doesn't implement `{}`",
-                crate::resolve::full_type_name(ty),
+                crate::resolved::full_type_name(ty),
                 capability.name()
             )
             .into(),
@@ -1030,15 +1031,15 @@ impl Request {
     }
 }
 
-fn type_supports(ty: &type_ref::Type, capability: Kind, known: Known<'_>) -> bool {
+fn type_supports(ty: &resolved::Type, capability: Kind, known: Known<'_>) -> bool {
     match ty {
-        type_ref::Type::Unit(_) => true,
-        type_ref::Type::Tuple { members, .. } => members
+        resolved::Type::Unit(_) => true,
+        resolved::Type::Tuple { members, .. } => members
             .iter()
             .all(|member| type_supports(member, capability, known)),
         // A shared `&T` is `Copy` and `Clone`, and derives the comparison
         // and `Debug` traits from `T`.
-        type_ref::Type::Reference {
+        resolved::Type::Reference {
             mutable: false,
             target,
             ..
@@ -1054,7 +1055,7 @@ fn type_supports(ty: &type_ref::Type, capability: Kind, known: Known<'_>) -> boo
         },
         // A `&mut T` derives the comparison and `Debug` traits from `T`,
         // read through the reference (D1113).
-        type_ref::Type::Reference { target, .. } => match capability {
+        resolved::Type::Reference { target, .. } => match capability {
             Kind::Debug
             | Kind::PartialEq
             | Kind::Eq
@@ -1064,18 +1065,18 @@ fn type_supports(ty: &type_ref::Type, capability: Kind, known: Known<'_>) -> boo
             _ => false,
         },
         // `Option<T>` is `Default`, and otherwise derives from `T`.
-        type_ref::Type::Path(_) if let Some(element) = ty.option_element() => {
+        resolved::Type::Path(_) if let Some(element) = ty.option_element() => {
             capability == Kind::Default || type_supports(element, capability, known)
         }
         // `Vec<T>` and `VecDeque<T>` are `Default`, and otherwise derive
         // from `T`.
-        type_ref::Type::Path(_) if let Some(element) = ty.sequence_element() => {
+        resolved::Type::Path(_) if let Some(element) = ty.sequence_element() => {
             capability == Kind::Default || type_supports(element, capability, known)
         }
         // `[T; N]` derives from `T`; Rust's `Default` stops at 32 elements
         // (and holds for `[T; 0]` whatever `T`), so an array of a const
         // parameter's length has none.
-        type_ref::Type::Path(_) if let Some((element, length)) = ty.array_element() => {
+        resolved::Type::Path(_) if let Some((element, length)) = ty.array_element() => {
             match (capability, length.fixed()) {
                 (Kind::Default, Some(0)) => true,
                 (Kind::Default, None) => false,
@@ -1085,7 +1086,7 @@ fn type_supports(ty: &type_ref::Type, capability: Kind, known: Known<'_>) -> boo
         }
         // Maps and sets are `Default`, never `Copy`, and otherwise derive
         // from their arguments; only the B-tree kinds are ordered or `Hash`.
-        type_ref::Type::Path(_) if let Some((name, arguments)) = ty.keyed_arguments() => {
+        resolved::Type::Path(_) if let Some((name, arguments)) = ty.keyed_arguments() => {
             match capability {
                 Kind::Default => true,
                 Kind::Copy => false,
@@ -1099,7 +1100,7 @@ fn type_supports(ty: &type_ref::Type, capability: Kind, known: Known<'_>) -> boo
         // otherwise derive from `T`. A `Cell`'s value is copied out, so its
         // traits other than `Default`, `Send` and `Static` also need
         // `T: Copy`.
-        type_ref::Type::Path(_) if let Some((cell, element)) = ty.cell_element() => {
+        resolved::Type::Path(_) if let Some((cell, element)) = ty.cell_element() => {
             !matches!(capability, Kind::Copy | Kind::Hash)
                 && (cell == "RefCell"
                     || matches!(capability, Kind::Default | Kind::Send | Kind::Static)
@@ -1107,21 +1108,21 @@ fn type_supports(ty: &type_ref::Type, capability: Kind, known: Known<'_>) -> boo
                 && type_supports(element, capability, known)
         }
         // std's `dyn Error` is `Debug`, its supertrait.
-        type_ref::Type::Path(_) if ty.dyn_trait() == Some("Error") => capability == Kind::Debug,
+        resolved::Type::Path(_) if ty.dyn_trait() == Some("Error") => capability == Kind::Debug,
         // A program's `dyn Trait` has what its supertraits give, as
         // `dyn Window` of `trait Window: Debug` is `Debug`.
-        type_ref::Type::Path(_)
+        resolved::Type::Path(_)
             if let Some(supertraits) = ty.dyn_trait().and_then(|name| known.objects.get(name)) =>
         {
             supertraits.contains(capability)
         }
         // `Reverse<T>` derives everything from `T`.
-        type_ref::Type::Path(_) if let Some(element) = ty.reverse_element() => {
+        resolved::Type::Path(_) if let Some(element) = ty.reverse_element() => {
             type_supports(element, capability, known)
         }
         // `Box<T>` derives from `T`, and is never `Copy`. `Rc<T>` and
         // `Arc<T>` are `Clone` for any `T`, and an `Rc` is not `Send`.
-        type_ref::Type::Path(_) if let Some((pointer, element)) = ty.pointer_element() => {
+        resolved::Type::Path(_) if let Some((pointer, element)) = ty.pointer_element() => {
             match (pointer, capability) {
                 (_, Kind::Copy) | ("Rc", Kind::Send) => false,
                 ("Rc" | "Arc", Kind::Clone) => true,
@@ -1131,7 +1132,7 @@ fn type_supports(ty: &type_ref::Type, capability: Kind, known: Known<'_>) -> boo
         // A `Weak` is `Clone`, `Debug` and `Default` for any `T`, and
         // compares, orders or hashes nothing; std's `sync::Weak` crosses
         // threads as its `T` does, and `rc::Weak` never.
-        type_ref::Type::Path(_) if let Some((weak, element)) = ty.weak_element() => {
+        resolved::Type::Path(_) if let Some((weak, element)) = ty.weak_element() => {
             match (weak, capability) {
                 (_, Kind::Clone | Kind::Debug | Kind::Default) => true,
                 ("Weak", Kind::Send) => false,
@@ -1142,31 +1143,31 @@ fn type_supports(ty: &type_ref::Type, capability: Kind, known: Known<'_>) -> boo
         // A function type is `Copy`, `Clone`, `Debug` and the marker `Eq`;
 
         // Rawr does not compare, hash or default function values.
-        type_ref::Type::Path(_) if ty.fn_signature().is_some() => {
+        resolved::Type::Path(_) if ty.fn_signature().is_some() => {
             matches!(
                 capability,
                 Kind::Clone | Kind::Copy | Kind::Debug | Kind::Eq
             )
         }
         // `Result<T, E>` is never `Default`, and otherwise derives from both.
-        type_ref::Type::Path(_) if let Some((ok, err)) = ty.result_elements() => {
+        resolved::Type::Path(_) if let Some((ok, err)) = ty.result_elements() => {
             capability != Kind::Default
                 && type_supports(ok, capability, known)
                 && type_supports(err, capability, known)
         }
-        type_ref::Type::Path(path) => match &path.target {
-            type_ref::Target::Builtin => builtin_supports(&path.name, capability),
+        resolved::Type::Path(path) => match &path.target {
+            resolved::Target::Builtin => builtin_supports(&path.name, capability),
             // A generic parameter's capabilities are checked where it is
             // instantiated, as a derive's bounds are.
-            type_ref::Target::Parameter
-            | type_ref::Target::Opaque(_)
-            | type_ref::Target::Projection(..)
-            | type_ref::Target::Alias(_)
-            | type_ref::Target::Std(_) => true,
-            type_ref::Target::Host { definition, .. } => {
+            resolved::Target::Parameter
+            | resolved::Target::Opaque(_)
+            | resolved::Target::Projection(..)
+            | resolved::Target::Alias(_)
+            | resolved::Target::Std(_) => true,
+            resolved::Target::Host { definition, .. } => {
                 definition.capabilities().contains(capability)
             }
-            type_ref::Target::Script { definition, .. } => known
+            resolved::Target::Script { definition, .. } => known
                 .types
                 .get(definition)
                 .is_some_and(|set| set.contains(capability)),
@@ -1177,15 +1178,15 @@ fn type_supports(ty: &type_ref::Type, capability: Kind, known: Known<'_>) -> boo
 /// Whether a trait impl for `owner` whose header writes `arguments` is the
 /// impl at `Self`: no argument, so its default `Rhs = Self`, or `Self` or
 /// the owner itself.
-pub(crate) fn compares_with_self(arguments: &[type_ref::Type], owner: &type_ref::Type) -> bool {
+pub(crate) fn compares_with_self(arguments: &[resolved::Type], owner: &resolved::Type) -> bool {
     match arguments {
         [] => true,
         [argument] => {
             matches!(
                 argument,
-                type_ref::Type::Path(type_ref::Path { name, target: type_ref::Target::Parameter, .. })
+                resolved::Type::Path(resolved::Path { name, target: resolved::Target::Parameter, .. })
                     if name.as_str() == "Self"
-            ) || crate::resolve::full_type_name(argument) == crate::resolve::full_type_name(owner)
+            ) || crate::resolved::full_type_name(argument) == crate::resolved::full_type_name(owner)
         }
         _ => false,
     }

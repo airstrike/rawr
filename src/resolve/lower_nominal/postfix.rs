@@ -3033,8 +3033,8 @@ impl<'a> Parser<'a> {
         let Some((kind, element)) = range::parts(&self.inference.resolve(&value.ty)) else {
             return Ok(value);
         };
-        let indexes =
-            kind == range::Kind::Full || matches!(self.inference.resolve(&element), Ty::Int(_));
+        let indexes = kind == crate::std_value::range::Kind::Full
+            || matches!(self.inference.resolve(&element), Ty::Int(_));
         if value.lvalue.is_none() || !indexes {
             return Ok(value);
         }
@@ -3047,18 +3047,23 @@ impl<'a> Parser<'a> {
         };
         let start = matches!(
             kind,
-            range::Kind::Range | range::Kind::Inclusive | range::Kind::From
+            crate::std_value::range::Kind::Range
+                | crate::std_value::range::Kind::Inclusive
+                | crate::std_value::range::Kind::From
         )
         .then(|| bound(self, "0"));
         let end = matches!(
             kind,
-            range::Kind::Range
-                | range::Kind::Inclusive
-                | range::Kind::To
-                | range::Kind::ToInclusive
+            crate::std_value::range::Kind::Range
+                | crate::std_value::range::Kind::Inclusive
+                | crate::std_value::range::Kind::To
+                | crate::std_value::range::Kind::ToInclusive
         )
         .then(|| bound(self, "1"));
-        let inclusive = matches!(kind, range::Kind::Inclusive | range::Kind::ToInclusive);
+        let inclusive = matches!(
+            kind,
+            crate::std_value::range::Kind::Inclusive | crate::std_value::range::Kind::ToInclusive
+        );
         Err((start, end, inclusive))
     }
 

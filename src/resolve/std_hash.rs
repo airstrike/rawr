@@ -147,7 +147,7 @@ pub(super) fn sources() -> impl Iterator<Item = String> {
 pub(super) struct Derived {
     pub(super) source: String,
     pub(super) name: crate::ImmutableString,
-    pub(super) target: super::type_ref::Target,
+    pub(super) target: crate::resolved::Target,
 }
 
 /// The impl `#[derive(Hash)]` writes for each of `items`' structs and
@@ -227,8 +227,8 @@ pub(super) fn derived(items: &[super::item::Shell]) -> Vec<Derived> {
 fn script_target(
     definition: crate::type_def::Id,
     key: &crate::type_def::Key,
-) -> super::type_ref::Target {
-    super::type_ref::Target::Script {
+) -> crate::resolved::Target {
+    crate::resolved::Target::Script {
         definition,
         identity: crate::type_def::Identity::Script(key.clone()),
     }

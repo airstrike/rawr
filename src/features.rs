@@ -2,8 +2,10 @@
 //! command gives Cargo (`--features`, `--no-default-features` and
 //! `--all-features`), and the features Cargo's unit graph enables for a
 //! target from them. Rawr never reads them from `Cargo.toml` itself.
-//! With them are the options rustc sets for the target (`super::cfg`):
+//! With them are the options rustc sets for the target (`cfg`):
 //! together, the configuration a target's `cfg(..)`s read.
+
+pub mod cfg;
 
 use std::ffi::OsString;
 use std::process::Command;
@@ -25,7 +27,7 @@ pub struct Enabled {
     names: Arc<[Box<str>]>,
     /// `None` for a source built outside any Cargo package, which has the
     /// host rustc's own (`Target::host`).
-    target: Option<super::cfg::Target>,
+    target: Option<cfg::Target>,
     /// The crate builds as `rustc --test` builds it: `cfg(test)` holds.
     test: bool,
 }
@@ -165,7 +167,7 @@ impl Enabled {
     /// The set with `target`'s options: the ones rustc sets for the target
     /// and profile Cargo builds the unit with.
     #[must_use]
-    pub(super) fn with_target(self, target: super::cfg::Target) -> Self {
+    pub(super) fn with_target(self, target: cfg::Target) -> Self {
         Self {
             target: Some(target),
             ..self
@@ -183,7 +185,7 @@ impl Enabled {
             "profile": { "debug_assertions": true, "overflow_checks": true },
         });
         let enabled = Self::of_names([]);
-        match super::cfg::Target::of_unit(directory, &unit) {
+        match cfg::Target::of_unit(directory, &unit) {
             Ok(target) => enabled.with_target(target),
             Err(_) => enabled,
         }
@@ -208,7 +210,7 @@ impl Enabled {
                 let name = &line[FEATURE.len()..];
                 name.strip_suffix('"').unwrap_or(name)
             }))
-            .with_target(super::cfg::Target::of_lines(options))
+            .with_target(cfg::Target::of_lines(options))
         }
     }
 
@@ -243,10 +245,8 @@ impl Enabled {
         self.target().holds(name, value)
     }
 
-    fn target(&self) -> &super::cfg::Target {
-        self.target
-            .as_ref()
-            .unwrap_or_else(|| super::cfg::Target::host())
+    fn target(&self) -> &cfg::Target {
+        self.target.as_ref().unwrap_or_else(|| cfg::Target::host())
     }
 
     /// Whether the `cfg` option `name` holds, `name = "<value>"` with
@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn a_set_s_lines_give_the_set_back() {
-        let target = super::super::cfg::Target::of_lines(["unix", "target_os=\"macos\""]);
+        let target = super::cfg::Target::of_lines(["unix", "target_os=\"macos\""]);
         let enabled = Enabled::of_names(["x"]).with_target(target);
         let lines = enabled.lines().collect::<Vec<_>>();
         assert_eq!(lines, ["feature=\"x\"", "target_os=\"macos\"", "unix"]);
@@ -361,7 +361,7 @@ mod tests {
     /// runner's snapshot carries them (#1653).
     #[test]
     fn a_tested_set_s_lines_give_cfg_test_back() {
-        let target = super::super::cfg::Target::of_lines(["unix"]);
+        let target = super::cfg::Target::of_lines(["unix"]);
         let enabled = Enabled::of_names(["x"]).with_target(target).tested();
         let lines = enabled.lines().collect::<Vec<_>>();
         assert_eq!(lines, ["feature=\"x\"", "unix", "test"]);

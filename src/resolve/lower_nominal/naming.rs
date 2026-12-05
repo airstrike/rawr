@@ -2,7 +2,8 @@
 //! lowered text, and how a generated name reads in a diagnostic.
 
 use crate::ast::NOMINAL_MATCH_SENTINEL;
-use crate::resolve::type_ref;
+use crate::naming::private_function_name;
+use crate::resolved;
 use crate::{method, ImmutableString};
 
 pub(super) const SENTINEL: &str = "__rawr_nominal_op_";
@@ -108,47 +109,6 @@ fn stable(sentinel: &str, symbol: &str) -> String {
     name
 }
 
-/// A private function's generated name: its path, and a block item's
-/// place among its module's block items of its name, which no user reads
-/// (`function_display_name`).
-pub(crate) fn private_function_name(key: &crate::item::Key) -> ImmutableString {
-    match key.block() {
-        Some(block) => format!("{PRIVATE_FUNCTION}{key}{BLOCK_ITEM}{block}").into(),
-        None => format!("{PRIVATE_FUNCTION}{key}").into(),
-    }
-}
-
-pub(super) const PRIVATE_FUNCTION: &str = "\0rawr.function.";
-
-/// What separates a block item's place from its path in its generated name.
-const BLOCK_ITEM: char = '\0';
-
-/// What a method's generated name starts with, before its path
-/// (`method::Definition::symbol`).
-pub(crate) const PRIVATE_METHOD: &str = "\0rawr.method.";
-
-/// What the name of a closure passed to native code starts with, before
-/// its path (`dispatch::write_closures`).
-pub(super) const PRIVATE_CLOSURE: &str = "\0rawr.closure.";
-
-/// A function's name as a user reads it: a private function's, a
-/// method's or a closure's path in its crate (`main::geometry::area`,
-/// `main::Counter::bump`, `main::run{closure#0}`), and any other name as
-/// it is.
-pub(crate) fn function_display_name(name: &str) -> &str {
-    if let Some(path) = name.strip_prefix(PRIVATE_FUNCTION) {
-        return path.split(BLOCK_ITEM).next().unwrap_or(path);
-    }
-    if let Some(path) = name.strip_prefix(PRIVATE_CLOSURE) {
-        return path;
-    }
-    // A block's method has its owner's place before its path.
-    match name.strip_prefix(PRIVATE_METHOD) {
-        Some(symbol) => symbol.rsplit(BLOCK_ITEM).next().unwrap_or(symbol),
-        None => name,
-    }
-}
-
 pub(super) fn private_method_name(definition: &method::Definition) -> String {
     definition.symbol().into()
 }
@@ -212,10 +172,10 @@ fn identifier(trait_name: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// The text of a generic trait's argument list: `i64, String`.
-pub(super) fn instance_text(arguments: &[type_ref::Type]) -> String {
+pub(super) fn instance_text(arguments: &[resolved::Type]) -> String {
     arguments
         .iter()
-        .map(crate::resolve::full_type_name)
+        .map(crate::resolved::full_type_name)
         .collect::<Vec<_>>()
         .join(", ")
 }

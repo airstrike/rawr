@@ -497,7 +497,7 @@ fn optimize_combo_chain(expr: &mut Expr) {
 pub(crate) fn parse_trait(source: &str) -> Option<crate::item::Trait> {
     let items = item::parse(
         &Engine::new_raw(),
-        &crate::project::cargo::features::Enabled::default(),
+        &crate::features::Enabled::default(),
         source,
     )
     .ok()?
@@ -513,7 +513,7 @@ pub(crate) fn parse_trait(source: &str) -> Option<crate::item::Trait> {
 pub(crate) fn parse_impl(source: &str) -> Option<crate::item::Impl> {
     let items = item::parse(
         &Engine::new_raw(),
-        &crate::project::cargo::features::Enabled::default(),
+        &crate::features::Enabled::default(),
         source,
     )
     .ok()?
@@ -528,10 +528,7 @@ impl Engine {
     /// Parse Rawr item headers while retaining ordinary script statements outside item bodies.
     /// No `cfg(feature = "..")` holds.
     pub fn parse_unit(&self, source: impl AsRef<str>) -> ParseResult<crate::parse::Unit> {
-        self.parse_unit_with(
-            source.as_ref(),
-            &crate::project::cargo::features::Enabled::default(),
-        )
+        self.parse_unit_with(source.as_ref(), &crate::features::Enabled::default())
     }
 
     /// [`Engine::parse_unit`], with `features` enabled: the package's, as
@@ -539,7 +536,7 @@ impl Engine {
     pub(crate) fn parse_unit_with(
         &self,
         source: &str,
-        features: &crate::project::cargo::features::Enabled,
+        features: &crate::features::Enabled,
     ) -> ParseResult<crate::parse::Unit> {
         let item::ParsedFile {
             items,

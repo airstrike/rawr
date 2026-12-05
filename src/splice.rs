@@ -37,7 +37,7 @@ pub(crate) struct Code<'a> {
 pub(crate) fn split<'a>(engine: &Engine, code: &'a str) -> Code<'a> {
     let mut depth = 0usize;
     let mut end = 0;
-    for (token, position) in crate::resolve::lower_nominal::lex_rust(engine, code) {
+    for (token, position) in crate::tokenizer::rust::lex_rust(engine, code) {
         match token {
             Token::LeftBrace | Token::LeftParen | Token::LeftBracket | Token::MapStart => {
                 depth += 1

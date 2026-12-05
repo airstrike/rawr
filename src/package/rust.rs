@@ -179,7 +179,7 @@ impl Graph {
                 && !source
                     .modules()
                     .first()
-                    .is_some_and(|module| super::crate_source::is_name(module));
+                    .is_some_and(|module| crate::naming::is_name(module));
             if !own {
                 continue;
             }
@@ -238,7 +238,7 @@ impl Graph {
             let opened = source
                 .modules()
                 .first()
-                .filter(|module| super::crate_source::is_name(module));
+                .filter(|module| crate::naming::is_name(module));
             // The types a crate module's program module declares, read
             // once rather than per path.
             let own = match opened {
@@ -294,7 +294,7 @@ impl Graph {
                 // module's to name (D1120.3): a program's path to it is
                 // never demanded, and misses as rustc's does.
                 let registry =
-                    opened.is_none() && segments.get(1) == Some(&super::crate_source::REGISTRY);
+                    opened.is_none() && segments.get(1) == Some(&crate::naming::REGISTRY);
                 if declared(&segments) && !registry {
                     paths.push(Demanded::new(segments.join("::"), level));
                 }
@@ -1419,7 +1419,7 @@ fn bin_crate(
     cargo: &super::manifest::cargo::Cargo,
     library: &Path,
     module_root: &Path,
-    features: &crate::project::cargo::features::Enabled,
+    features: &crate::features::Enabled,
     written: &mut std::collections::HashMap<std::path::PathBuf, Written>,
 ) -> rawr_import::Result<Dependency> {
     let directory = library.with_file_name("bin");
@@ -1510,7 +1510,7 @@ const BUILD_DIRECTORY: &str = "build-script";
 fn build_script(
     cargo: &super::manifest::cargo::Cargo,
     directory: &Path,
-    features: &crate::project::cargo::features::Enabled,
+    features: &crate::features::Enabled,
 ) -> rawr_import::Result<Vec<(std::path::PathBuf, String)>> {
     let (Some(script), Some(copy)) = (
         cargo.build.as_deref(),
@@ -3058,12 +3058,8 @@ preview = ["dep:rawr-macros"]
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\nbuild = \"tools/build.rs\"\n",
         );
         let directory = root.join("generated");
-        let mut files = super::build_script(
-            &cargo,
-            &directory,
-            &crate::project::cargo::features::Enabled::default(),
-        )
-        .unwrap();
+        let mut files =
+            super::build_script(&cargo, &directory, &crate::features::Enabled::default()).unwrap();
         files.sort();
         let copies = files
             .iter()

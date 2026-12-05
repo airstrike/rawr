@@ -752,11 +752,11 @@ fn sources(definition: &str) -> Vec<String> {
 /// `Self::Name` in `ty` as `<Self as trait_name>::Name` for each of the
 /// trait's own associated types `own`.
 fn qualify(
-    ty: &mut super::type_ref::Type,
+    ty: &mut crate::resolved::Type,
     trait_name: &crate::ImmutableString,
     own: &[crate::ImmutableString],
 ) {
-    use super::type_ref::{Argument, Target, Type};
+    use crate::resolved::{Argument, Target, Type};
     match ty {
         Type::Unit(_) => {}
         Type::Tuple { members, .. } => {
@@ -918,10 +918,10 @@ pub(crate) fn declarations(
 /// The trait of each trait object `ty` holds (`Display` of `Vec<Box<dyn
 /// Display>>`), which a std trait is when the program names no own, and
 /// one known by its path (`dyn std::io::Write`).
-fn objects(ty: &super::type_ref::Type, named: &mut Vec<crate::ImmutableString>) {
-    use super::type_ref::{Argument, Type};
+fn objects(ty: &crate::resolved::Type, named: &mut Vec<crate::ImmutableString>) {
+    use crate::resolved::{Argument, Type};
     if let Some(name) = ty.dyn_trait()
-        && (!super::type_ref::is_native_trait(name) || std_table::stable_trait(name).is_some())
+        && (!crate::resolved::is_native_trait(name) || std_table::stable_trait(name).is_some())
     {
         named.push(name.into());
     }
@@ -935,7 +935,7 @@ fn objects(ty: &super::type_ref::Type, named: &mut Vec<crate::ImmutableString>) 
         Type::Reference { target, .. } => objects(target, named),
         Type::Path(path) => {
             // `<S as std::future::Future>::Output`: the trait it writes.
-            if let super::type_ref::Target::Projection(base, written) = &path.target {
+            if let crate::resolved::Target::Projection(base, written) = &path.target {
                 named.extend(written.iter().cloned());
                 objects(base, named);
             }

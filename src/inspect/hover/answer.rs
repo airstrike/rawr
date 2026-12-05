@@ -81,7 +81,7 @@ impl Shared {
         let unread = |why: &str| json!({ "unread": why });
         let (source, lexed, function, at) = match ask {
             Ask::Code(code) => {
-                let lexed = crate::resolve::lower_nominal::lex_rust(context.engine(), code);
+                let lexed = crate::tokenizer::rust::lex_rust(context.engine(), code);
                 (code.as_str(), lexed, None, None)
             }
             Ask::At {
@@ -104,7 +104,7 @@ impl Shared {
                         "the line changed since the program compiled it: save it to read it",
                     );
                 }
-                let lexed = crate::resolve::lower_nominal::lex_rust(context.engine(), source);
+                let lexed = crate::tokenizer::rust::lex_rust(context.engine(), source);
                 let function = within::function(&lexed, *line, *column);
                 let at = crate::diagnostic::offset(source, *line, *column);
                 (source, lexed, function, Some((*line, at)))
@@ -274,7 +274,7 @@ fn written(context: &EvalContext) -> Vec<(String, &'static str)> {
 fn owned(symbol: &str) -> Option<(String, &'static str)> {
     const METHODS: [&str; 4] = ["deref", "deref_mut", "index", "index_mut"];
     const TRAITS: [&str; 4] = ["Deref", "DerefMut", "Index", "IndexMut"];
-    let shown = crate::resolve::lower_nominal::function_display_name(symbol);
+    let shown = crate::naming::function_display_name(symbol);
     // The path's segments, past the `::` inside generic arguments.
     let mut segments = Vec::new();
     let (mut depth, mut start) = (0usize, 0);
@@ -420,7 +420,7 @@ fn main() {
             .iter_fn_def()
             .map(|function| function.name.clone())
             .find(|name| {
-                crate::resolve::lower_nominal::function_display_name(name)
+                crate::naming::function_display_name(name)
                     .rsplit("::")
                     .next()
                     == Some("main")

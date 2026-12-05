@@ -5,9 +5,10 @@
 
 #[cfg(feature = "rust-import")]
 use super::{invariant, origin, FnCallArgs, NativeCallContext, Op};
-use super::{type_ref, Error, Parameter, Parser, Ty};
+use super::{Error, Parameter, Parser, Ty};
 #[cfg(feature = "rust-import")]
 use crate::host::runtime::type_ref::Type;
+use crate::resolved;
 use crate::tokenizer::Token;
 use crate::ImmutableString;
 #[cfg(feature = "rust-import")]
@@ -99,7 +100,7 @@ impl std::fmt::Display for Length {
 impl Kind {
     /// The element and kind of a header's sequence type: `Vec<T>`, `[T]`,
     /// `VecDeque<T>` or `[T; N]`.
-    pub(super) fn of(ty: &type_ref::Type) -> Option<(&type_ref::Type, Self)> {
+    pub(super) fn of(ty: &resolved::Type) -> Option<(&resolved::Type, Self)> {
         if let Some((element, length)) = ty.array_element() {
             let length = match length {
                 crate::item::type_ref::Length::Fixed(length) => Length::Fixed(length),

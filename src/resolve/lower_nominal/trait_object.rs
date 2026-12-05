@@ -472,8 +472,8 @@ impl Parser<'_> {
         // The trait's path, as the impls of the program's that resolve to
         // it write it in their modules: `Shown` in the crate's own source.
         let implemented = self.models.script_impls.iter().any(|candidate| {
-            matches!(&candidate.owner, crate::resolve::type_ref::Type::Path(crate::resolve::type_ref::Path {
-                target: crate::resolve::type_ref::Target::Script { definition, .. },
+            matches!(&candidate.owner, crate::resolved::Type::Path(crate::resolved::Path {
+                target: crate::resolved::Target::Script { definition, .. },
                 ..
             }) if *definition == owner)
                 && names(candidate.path.as_str())

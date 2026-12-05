@@ -651,8 +651,8 @@ impl Parser<'_> {
     }
 
     /// How many lifetime parameters the crate type `target` declares.
-    fn declared_lifetimes(&self, target: &type_ref::Target) -> Option<usize> {
-        let type_ref::Target::Script { definition, .. } = target else {
+    fn declared_lifetimes(&self, target: &resolved::Target) -> Option<usize> {
+        let resolved::Target::Script { definition, .. } = target else {
             return Some(0);
         };
         Some(match self.models.definition(*definition) {
@@ -718,7 +718,7 @@ impl Parser<'_> {
         if function.body.constant {
             return Ok(());
         }
-        let unit = type_ref::Type::Unit(function.body.span);
+        let unit = resolved::Type::Unit(function.body.span);
         let output = function.output.as_ref().unwrap_or(&unit);
         self.check_signature(
             &signature::Signature {
@@ -748,7 +748,7 @@ impl Parser<'_> {
         parameters: &[item::Parameter],
         name: Span,
     ) -> Result<(), Error> {
-        let declared = |target: &type_ref::Target| self.declared_lifetimes(target);
+        let declared = |target: &resolved::Target| self.declared_lifetimes(target);
         if let Some(at) = signature::missing_lifetime(signature, &declared) {
             return Err(Error::BorrowConflict {
                 code: "E0106",
@@ -758,7 +758,7 @@ impl Parser<'_> {
             });
         }
         let visiting = RefCell::new(Vec::new());
-        let variance = |target: &type_ref::Target| self.type_fields(target, &visiting);
+        let variance = |target: &resolved::Target| self.type_fields(target, &visiting);
         let own = signature::own(signature, &declared, &variance);
         // A parameter a pattern destructures is not one local.
         let named = parameters
@@ -837,13 +837,13 @@ impl Parser<'_> {
     /// Why a position of a signature's type is invariant, as rustc's notes
     /// say: `None` for a crate type these facts don't name.
     fn variance(&self, invariance: &signature::Invariance) -> Option<outlives::Variance> {
-        let argument = |ty: &type_ref::Type, at: usize| match ty {
-            type_ref::Type::Path(path) => path
+        let argument = |ty: &resolved::Type, at: usize| match ty {
+            resolved::Type::Path(path) => path
                 .arguments
                 .iter()
                 .filter_map(|argument| match argument {
-                    type_ref::Argument::Type(ty) => Some(ty.erased()),
-                    type_ref::Argument::Lifetime(_) => None,
+                    resolved::Argument::Type(ty) => Some(ty.erased()),
+                    resolved::Argument::Lifetime(_) => None,
                 })
                 .nth(at),
             _ => None,
@@ -853,7 +853,7 @@ impl Parser<'_> {
                 referent: referent.erased().into(),
             },
             signature::Invariance::Cell(cell) => {
-                let type_ref::Type::Path(path) = cell else {
+                let resolved::Type::Path(path) = cell else {
                     return None;
                 };
                 // rustc names a lock by its path, which another type's
@@ -871,8 +871,8 @@ impl Parser<'_> {
                 }
             }
             signature::Invariance::Nominal(nominal, below) => {
-                let type_ref::Type::Path(type_ref::Path {
-                    target: type_ref::Target::Script { definition, .. },
+                let resolved::Type::Path(resolved::Path {
+                    target: resolved::Target::Script { definition, .. },
                     ..
                 }) = nominal
                 else {
@@ -920,17 +920,17 @@ impl Parser<'_> {
     /// rest of its fields say the rest.
     fn type_fields(
         &self,
-        target: &type_ref::Target,
+        target: &resolved::Target,
         visiting: &RefCell<Vec<type_def::Id>>,
     ) -> signature::Fields {
-        let type_ref::Target::Script { definition, .. } = target else {
+        let resolved::Target::Script { definition, .. } = target else {
             return signature::Fields::default();
         };
         if visiting.borrow().contains(definition) {
             return signature::Fields::default();
         }
         visiting.borrow_mut().push(*definition);
-        let (regions, generics, fields): (_, _, Vec<&type_ref::Type>) =
+        let (regions, generics, fields): (_, _, Vec<&resolved::Type>) =
             match self.models.definition(*definition) {
                 Nominal::Struct { item, .. } => (
                     &item.regions,
@@ -950,8 +950,8 @@ impl Parser<'_> {
             .iter()
             .map(|generic| generic.name.text.clone())
             .collect();
-        let declared = |target: &type_ref::Target| self.declared_lifetimes(target);
-        let variance = |target: &type_ref::Target| self.type_fields(target, visiting);
+        let declared = |target: &resolved::Target| self.declared_lifetimes(target);
+        let variance = |target: &resolved::Target| self.type_fields(target, visiting);
         let mut varies: Vec<(Path, signature::Varies)> = Vec::new();
         let mut outlives = Vec::new();
         for ty in fields {
@@ -998,7 +998,7 @@ impl Parser<'_> {
 
     /// What a call of the crate function `function` keeps of its inputs.
     pub(super) fn function_summary(&self, function: &item::Function) -> Summary {
-        let unit = type_ref::Type::Unit(function.body.span);
+        let unit = resolved::Type::Unit(function.body.span);
         let signature = signature::Signature {
             receiver: None,
             parameters: function
@@ -1017,12 +1017,12 @@ impl Parser<'_> {
     /// (`t.get()` of `T: Get`) or a trait object's (`b.get()` of `Box<dyn
     /// Get>`), whichever impl it runs.
     pub(super) fn trait_method_summary(&self, function: &item::Function) -> Summary {
-        let unit = type_ref::Type::Unit(function.body.span);
+        let unit = resolved::Type::Unit(function.body.span);
         // `self` is of the trait's parameter `Self`.
         let lifetimes = item::Lifetimes {
-            owner: Some(Box::new(type_ref::Type::Path(type_ref::Path {
+            owner: Some(Box::new(resolved::Type::Path(resolved::Path {
                 name: "Self".into(),
-                target: type_ref::Target::Parameter,
+                target: resolved::Target::Parameter,
                 arguments: Box::default(),
                 span: function.name.span,
             }))),
@@ -1554,7 +1554,7 @@ impl Parser<'_> {
     ) -> Option<(
         &crate::resolve::item::TypeRegions,
         Vec<ImmutableString>,
-        &type_ref::Type,
+        &resolved::Type,
     )> {
         let (regions, generics, ty) = match self.models.definition(definition) {
             Nominal::Struct { item, .. } => {

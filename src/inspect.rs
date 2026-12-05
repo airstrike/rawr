@@ -156,7 +156,8 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 
 use serde_json::{json, Value};
 
-use crate::debugger::{BreakPositions, DebuggerCommand, DebuggerEvent};
+use crate::debugger::{BreakPositions, DebuggerCommand, DebuggerEvent, Unreadable};
+use crate::eval::debugger::UNDEBUGGABLE;
 use crate::types::dynamic::Union;
 use crate::{Dynamic, Engine, EvalAltResult, EvalContext, Position};
 use host::{Files, Reply, Waits};
@@ -337,7 +338,7 @@ fn entries<'c>(context: &'c EvalContext, frame: usize) -> Option<Result<Vec<Entr
     let bindings = own(frame)?;
     let index = frames[frame];
     let call = stack.get(index + 1)?;
-    let callee = crate::resolve::lower_nominal::function_display_name(&call.fn_name);
+    let callee = crate::naming::function_display_name(&call.fn_name);
     let base = NonNull::from(context.scope()).cast::<crate::Scope<'static>>();
     let (Some(lent), Some((scope, end))) =
         (call.caller.as_ref(), scope_of(base, stack, &frames, frame))
@@ -521,7 +522,7 @@ pub fn function(context: &EvalContext) -> Option<String> {
 fn frame_function(context: &EvalContext, frame: usize) -> Option<String> {
     let index = *script_frames(context).get(frame)?;
     let call = &context.global_runtime_state().debugger.call_stack()[index];
-    Some(crate::resolve::lower_nominal::function_display_name(&call.fn_name).to_owned())
+    Some(crate::naming::function_display_name(&call.fn_name).to_owned())
 }
 
 /// Where frame `frame` is when `context` is at `position`: there for the
@@ -570,31 +571,6 @@ pub fn debug_text(context: &mut EvalContext, value: &Dynamic) -> Result<String, 
         // The program's formatter failed: the value's own text.
         Err(_) => Ok(format!("{value:?}")),
     }
-}
-
-/// Why a crate value has no `Debug` text where a debugger reads it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unreadable {
-    /// Its type, by this name, doesn't implement `Debug`.
-    NoDebug(&'static str),
-    /// A native call up this thread's stack holds the values the host
-    /// keeps behind handles, as a runner's arena (#533).
-    Held,
-    /// The host keeps it where this thread can't reach: another thread's
-    /// values, or another call's.
-    Elsewhere,
-}
-
-/// How a host that keeps crate values behind handles says why one has no
-/// `Debug` text, as a runner's arena does.
-pub type Undebuggable = fn(&Dynamic) -> Option<Unreadable>;
-
-static UNDEBUGGABLE: std::sync::OnceLock<Undebuggable> = std::sync::OnceLock::new();
-
-/// Say why a crate value the host keeps behind a handle has no `Debug`
-/// text with `name`. Set once per process.
-pub fn name_undebuggable_with(name: Undebuggable) {
-    let _ = UNDEBUGGABLE.set(name);
 }
 
 /// Why the first value inside `value` that has no `Debug` text has none: a
@@ -2342,7 +2318,7 @@ impl Shared {
         let symbol = self.frame_symbol(context, frame, position)?;
         let stops = self.state().stops.clone();
         Some(stops.map_or_else(
-            || crate::resolve::lower_nominal::function_display_name(&symbol).to_owned(),
+            || crate::naming::function_display_name(&symbol).to_owned(),
             |stops| stops.function_name(&symbol),
         ))
     }
@@ -2919,7 +2895,7 @@ mod tests {
 
     #[test]
     fn a_crate_value_a_native_call_holds_says_why_it_cant_be_read() {
-        super::name_undebuggable_with(|value| {
+        crate::debugger::name_undebuggable_with(|value| {
             value
                 .read_lock::<HeldHandle>()
                 .map(|_| super::Unreadable::Held)

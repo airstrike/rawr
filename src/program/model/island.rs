@@ -168,7 +168,7 @@ impl Part {
     /// `None` when it holds no crate's type. `depth` counts the generic
     /// script types it is inside of.
     fn of(
-        ty: &crate::resolve::type_ref::Type,
+        ty: &crate::resolved::Type,
         model: &Model,
         witness: &impl Fn(&crate::host::runtime::type_ref::Type) -> crate::host::runtime::Witness,
         depth: usize,
@@ -184,7 +184,7 @@ impl Part {
             return Self::of(inner, model, witness, depth).map(|inner| Self::Each(Box::new(inner)));
         }
         match ty {
-            crate::resolve::type_ref::Type::Tuple { members, .. } => {
+            crate::resolved::Type::Tuple { members, .. } => {
                 let members = members
                     .iter()
                     .map(|member| Self::of(member, model, witness, depth))
@@ -194,15 +194,15 @@ impl Part {
                     .any(Option::is_some)
                     .then_some(Self::Members(members))
             }
-            crate::resolve::type_ref::Type::Path(path)
-                if matches!(path.target, crate::resolve::type_ref::Target::Host { .. }) =>
+            crate::resolved::Type::Path(path)
+                if matches!(path.target, crate::resolved::Target::Host { .. }) =>
             {
                 crate::host::runtime::type_ref::Type::from_resolved_in(ty, model, &[])
                     .ok()
                     .map(|ty| Self::Native(witness(&ty)))
             }
-            crate::resolve::type_ref::Type::Path(crate::resolve::type_ref::Path {
-                target: crate::resolve::type_ref::Target::Script { identity, .. },
+            crate::resolved::Type::Path(crate::resolved::Path {
+                target: crate::resolved::Target::Script { identity, .. },
                 arguments,
                 ..
             }) => Self::script(identity, arguments, model, witness, depth),
@@ -219,7 +219,7 @@ impl Part {
     /// type's own parts.
     fn script(
         identity: &type_def::Identity,
-        arguments: &[crate::resolve::type_ref::Argument],
+        arguments: &[crate::resolved::Argument],
         model: &Model,
         witness: &impl Fn(&crate::host::runtime::type_ref::Type) -> crate::host::runtime::Witness,
         depth: usize,
@@ -233,16 +233,15 @@ impl Part {
             .iter()
             .cloned()
             .zip(arguments.iter().filter_map(|argument| match argument {
-                crate::resolve::type_ref::Argument::Type(ty) => Some(ty.clone()),
-                crate::resolve::type_ref::Argument::Lifetime(_) => None,
+                crate::resolved::Argument::Type(ty) => Some(ty.clone()),
+                crate::resolved::Argument::Lifetime(_) => None,
             }))
             .collect::<Vec<_>>();
-        let members = |members: &[crate::resolve::type_ref::Type]| {
+        let members = |members: &[crate::resolved::Type]| {
             members
                 .iter()
                 .map(|member| {
-                    let member =
-                        crate::resolve::type_ref::substitute_parameters(member, &substituted);
+                    let member = crate::resolved::substitute_parameters(member, &substituted);
                     Self::of(&member, model, witness, depth + 1)
                 })
                 .collect::<Box<[_]>>()
@@ -538,7 +537,7 @@ impl Model {
         &self,
         witness: impl Fn(&crate::host::runtime::type_ref::Type) -> crate::host::runtime::Witness,
     ) -> Types {
-        let members = |members: &[crate::resolve::type_ref::Type]| {
+        let members = |members: &[crate::resolved::Type]| {
             members
                 .iter()
                 .map(|ty| Part::of(ty, self, &witness, 0))
@@ -964,19 +963,19 @@ impl Model {
     fn island_write_member(
         &self,
         value: &Dynamic,
-        ty: Option<&crate::resolve::type_ref::Type>,
+        ty: Option<&crate::resolved::Type>,
         writing: Writing<'_>,
         out: &mut Vec<u8>,
         natives: &mut Natives,
         depth: usize,
     ) -> Result<(), String> {
         let pulled = ty
-            .and_then(crate::resolve::type_ref::Type::box_element)
-            .and_then(crate::resolve::type_ref::Type::iterator_item)
+            .and_then(crate::resolved::Type::box_element)
+            .and_then(crate::resolved::Type::iterator_item)
             .is_some_and(|(_, into)| !into);
-        // A runtime iterator (`lower_nominal::lazy`) is the program's own,
+        // A runtime iterator (`std_value::lazy`) is the program's own,
         // though it is a native type at run time.
-        let own = !crate::island::native(value) || crate::resolve::lower_nominal::lazy::is(value);
+        let own = !crate::island::native(value) || crate::std_value::lazy::is(value);
         if pulled && own {
             out.push(KEPT);
             out.extend_from_slice(&crate::island::kept_handle(value).to_le_bytes());

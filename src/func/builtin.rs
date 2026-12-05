@@ -560,7 +560,7 @@ pub fn get_builtin_binary_op_fn(op: &Token, x: &Dynamic, y: &Dynamic) -> Option<
         && (wide(type1) || type1 == TypeId::of::<INT>())
         && (wide(type2) || type2 == TypeId::of::<INT>())
     {
-        use crate::resolve::lower_nominal::wide_operator;
+        use crate::std_value::wide::wide_operator;
         macro_rules! wide {
             ($symbol:literal) => {
                 Some((|_, args| wide_operator($symbol, args), false))
@@ -582,11 +582,11 @@ pub fn get_builtin_binary_op_fn(op: &Token, x: &Dynamic, y: &Dynamic) -> Option<
             LessThan => wide!("<"),
             LessThanEqualsTo => wide!("<="),
             ExclusiveRange => Some((
-                |_, args| crate::resolve::lower_nominal::wide_range(args, false),
+                |_, args| crate::std_value::wide::wide_range(args, false),
                 false,
             )),
             InclusiveRange => Some((
-                |_, args| crate::resolve::lower_nominal::wide_range(args, true),
+                |_, args| crate::std_value::wide::wide_range(args, true),
                 false,
             )),
             _ => None,

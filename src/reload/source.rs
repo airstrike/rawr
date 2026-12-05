@@ -35,7 +35,7 @@ pub struct Package {
     /// rawr it is.
     records: Option<(PathBuf, String)>,
     /// The features Cargo enables for the package's target.
-    features: crate::project::cargo::features::Enabled,
+    features: crate::features::Enabled,
 }
 
 /// One exact Rawr source snapshot in the resolved graph.
@@ -86,7 +86,7 @@ pub struct Snapshot {
     /// The entry package's features, which a runner's compile of the
     /// snapshot holds its `cfg(feature = "..")`s under.
     #[cfg(feature = "rust-import")]
-    features: crate::project::cargo::features::Enabled,
+    features: crate::features::Enabled,
 }
 
 /// Failure to revalidate one compiled source snapshot.
@@ -1214,7 +1214,7 @@ mod tests {
             }),
             files: files.into(),
             entry,
-            features: crate::project::cargo::features::Enabled::default(),
+            features: crate::features::Enabled::default(),
         };
 
         assert!(matches!(

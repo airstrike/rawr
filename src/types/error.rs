@@ -194,7 +194,7 @@ impl EvalAltResult {
                 write!(
                     f,
                     "\nin call to function '{}'",
-                    crate::resolve::lower_nominal::function_display_name(s)
+                    crate::naming::function_display_name(s)
                 )?;
                 if !src.is_empty() {
                     write!(f, " (from '{src}')")?;

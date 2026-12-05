@@ -527,7 +527,7 @@ impl Rules {
     /// crate's edition, or a definition the program's parse checked.
     pub(crate) fn parse(source: &str) -> Result<Self, ImmutableString> {
         let engine = crate::Engine::new_raw();
-        let tokens = super::lower_nominal::lex_rust(&engine, source);
+        let tokens = crate::tokenizer::rust::lex_rust(&engine, source);
         if let Some((Token::LexError(error), _)) = tokens
             .iter()
             .find(|(token, _)| matches!(token, Token::LexError(_)))
@@ -1775,7 +1775,7 @@ mod tests {
     fn expand(definition: &str, call: &str) -> String {
         let rules = Rules::parse(definition).unwrap_or_else(|error| panic!("{error}"));
         let engine = crate::Engine::new_raw();
-        let tokens = super::super::lower_nominal::lex_rust(&engine, call);
+        let tokens = crate::tokenizer::rust::lex_rust(&engine, call);
         let input = trees(&tokens).unwrap();
         let output = rules
             .expand(
@@ -1881,7 +1881,7 @@ mod tests {
     fn failure(definition: &str, call: &str) -> String {
         let rules = Rules::parse(definition).unwrap();
         let engine = crate::Engine::new_raw();
-        let tokens = super::super::lower_nominal::lex_rust(&engine, call);
+        let tokens = crate::tokenizer::rust::lex_rust(&engine, call);
         let end = tokens
             .last()
             .map_or(Position::NONE, |(_, position)| *position);
@@ -1893,7 +1893,7 @@ mod tests {
 
     fn malformed(definition: &str) -> String {
         let engine = crate::Engine::new_raw();
-        let tokens = super::super::lower_nominal::lex_rust(&engine, definition);
+        let tokens = crate::tokenizer::rust::lex_rust(&engine, definition);
         Rules::from_tokens(&tokens).unwrap_err().to_string()
     }
 

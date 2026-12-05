@@ -11,9 +11,9 @@ use super::{
     body_source, contains_open_literal, holds_value, impl_surface_type, kept, lifetime_text,
     mentions_parameter, names_param, source_span, ImportedContext, ImportedUse, Parser,
 };
-use crate::resolve::type_ref;
 #[cfg(feature = "rust-import")]
 use crate::resolve::{item, Error, LoweringFailure, Program};
+use crate::resolved;
 #[cfg(feature = "rust-import")]
 use crate::{method, Engine, Shared};
 use crate::{type_def, ImmutableString, Span};
@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) type ImplArguments = Vec<(
     Box<[ImmutableString]>,
     Box<[Option<ImmutableString>]>,
-    Box<[type_ref::Type]>,
+    Box<[resolved::Type]>,
 )>;
 
 #[cfg(feature = "rust-import")]
@@ -147,7 +147,7 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
             && LoweringFailure::miss_of(error).is_none_or(refused)
             && let Some(key) = checked
                 .key
-                .filter(|key| crate::package::crate_source::is_binding(key.modules(), key.name()))
+                .filter(|key| crate::naming::is_binding(key.modules(), key.name()))
         {
             // Never silently: the item the binding names is then missing
             // from every runner of the configuration, and a save that
@@ -496,7 +496,7 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
         Function(usize),
         Method(usize),
     }
-    let opaque = |output: Option<&type_ref::Type>| output.is_some_and(type_ref::Type::has_opaque);
+    let opaque = |output: Option<&resolved::Type>| output.is_some_and(resolved::Type::has_opaque);
     let mut pending = program
         .items
         .iter()
@@ -769,24 +769,24 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
 /// body bound in its place (`hidden` is the whole output, resolved).
 #[cfg(feature = "rust-import")]
 pub(super) fn named_output(
-    written: &type_ref::Type,
+    written: &resolved::Type,
     hidden: &Ty,
     models: &Models,
-) -> Result<type_ref::Type, Error> {
+) -> Result<resolved::Type, Error> {
     let span = match written {
-        type_ref::Type::Unit(span)
-        | type_ref::Type::Tuple { span, .. }
-        | type_ref::Type::Reference { span, .. } => *span,
-        type_ref::Type::Path(path) => path.span,
+        resolved::Type::Unit(span)
+        | resolved::Type::Tuple { span, .. }
+        | resolved::Type::Reference { span, .. } => *span,
+        resolved::Type::Path(path) => path.span,
     };
     if let Some(trait_name) = written.opaque_trait() {
         // The item's own type parameter names itself, as `W` does where
         // `impl<T: Fn(&S) -> W, W: Widget> ViewFn<S> for T`'s `fn view(&self,
         // state: &S) -> impl Widget { self(state) }` returns it.
         if let Ty::Param(name, super::ty::Parameter::Declared) = hidden {
-            return Ok(type_ref::Type::Path(type_ref::Path {
+            return Ok(resolved::Type::Path(resolved::Path {
                 name: name.clone(),
-                target: type_ref::Target::Parameter,
+                target: resolved::Target::Parameter,
                 arguments: Box::new([]),
                 span,
             }));
@@ -805,7 +805,7 @@ pub(super) fn named_output(
         return Ok(written.clone());
     }
     Ok(match (written, hidden) {
-        (type_ref::Type::Tuple { members, span }, Ty::Tuple(hidden)) => type_ref::Type::Tuple {
+        (resolved::Type::Tuple { members, span }, Ty::Tuple(hidden)) => resolved::Type::Tuple {
             members: members
                 .iter()
                 .zip(hidden.iter())
@@ -814,20 +814,20 @@ pub(super) fn named_output(
             span: *span,
         },
         (
-            type_ref::Type::Reference {
+            resolved::Type::Reference {
                 mutable,
                 lifetime,
                 target,
                 span,
             },
             Ty::Reference { target: hidden, .. },
-        ) => type_ref::Type::Reference {
+        ) => resolved::Type::Reference {
             mutable: *mutable,
             lifetime: *lifetime,
             target: Box::new(named_output(target, hidden, models)?),
             span: *span,
         },
-        (type_ref::Type::Path(path), _) => {
+        (resolved::Type::Path(path), _) => {
             let mut inner = match hidden {
                 Ty::Option(element)
                 | Ty::Array { element, .. }
@@ -844,14 +844,14 @@ pub(super) fn named_output(
             let mut arguments = Vec::with_capacity(path.arguments.len());
             for argument in &path.arguments {
                 arguments.push(match argument {
-                    type_ref::Argument::Type(ty) => {
+                    resolved::Argument::Type(ty) => {
                         let hidden = inner.next().unwrap_or(&Ty::Unknown);
-                        type_ref::Argument::Type(named_output(ty, hidden, models)?)
+                        resolved::Argument::Type(named_output(ty, hidden, models)?)
                     }
-                    type_ref::Argument::Lifetime(span) => type_ref::Argument::Lifetime(*span),
+                    resolved::Argument::Lifetime(span) => resolved::Argument::Lifetime(*span),
                 });
             }
-            type_ref::Type::Path(type_ref::Path {
+            resolved::Type::Path(resolved::Path {
                 arguments: arguments.into_boxed_slice(),
                 ..path.clone()
             })
@@ -863,14 +863,14 @@ pub(super) fn named_output(
 /// The header type naming `ty`, a body's resolved type, as a signature
 /// writes it: `None` for a type no signature names (a closure, an
 /// iterator chain) or one still unknown.
-pub(super) fn named_type(ty: &Ty, models: &Models, span: Span) -> Option<type_ref::Type> {
-    let builtin = |name: &str, arguments: Vec<type_ref::Type>| {
-        type_ref::Type::Path(type_ref::Path {
+pub(super) fn named_type(ty: &Ty, models: &Models, span: Span) -> Option<resolved::Type> {
+    let builtin = |name: &str, arguments: Vec<resolved::Type>| {
+        resolved::Type::Path(resolved::Path {
             name: name.into(),
-            target: type_ref::Target::Builtin,
+            target: resolved::Target::Builtin,
             arguments: arguments
                 .into_iter()
-                .map(type_ref::Argument::Type)
+                .map(resolved::Argument::Type)
                 .collect(),
             span,
         })
@@ -878,16 +878,16 @@ pub(super) fn named_type(ty: &Ty, models: &Models, span: Span) -> Option<type_re
     let named = |ty: &Ty| named_type(ty, models, span);
     let all = |types: &[Ty]| types.iter().map(named).collect::<Option<Vec<_>>>();
     Some(match ty {
-        Ty::Unit => type_ref::Type::Unit(span),
+        Ty::Unit => resolved::Type::Unit(span),
         Ty::Bool => builtin("bool", Vec::new()),
         Ty::Char => builtin("char", Vec::new()),
         Ty::String => builtin("String", Vec::new()),
-        Ty::UnsizedStr => builtin(crate::resolve::type_ref::UNSIZED_STR, Vec::new()),
+        Ty::UnsizedStr => builtin(crate::resolved::UNSIZED_STR, Vec::new()),
         // A `&str` is the `String` path with the reference's lifetime.
-        Ty::Str => type_ref::Type::Path(type_ref::Path {
+        Ty::Str => resolved::Type::Path(resolved::Path {
             name: "String".into(),
-            target: type_ref::Target::Builtin,
-            arguments: Box::new([type_ref::Argument::Lifetime(span)]),
+            target: resolved::Target::Builtin,
+            arguments: Box::new([resolved::Argument::Lifetime(span)]),
             span,
         }),
         // An unsuffixed literal falls back to `i32` or `f64`, as in rustc.
@@ -920,19 +920,19 @@ pub(super) fn named_type(ty: &Ty, models: &Models, span: Span) -> Option<type_re
         Ty::Boxed(target) => builtin("Box", vec![named(target)?]),
         Ty::Counted(counter, target) => builtin(counter.name(), vec![named(target)?]),
         Ty::Weak(counter, target) => builtin(counter.weak_name(), vec![named(target)?]),
-        Ty::Tuple(members) => type_ref::Type::Tuple {
+        Ty::Tuple(members) => resolved::Type::Tuple {
             members: all(members)?.into_boxed_slice(),
             span,
         },
-        Ty::Reference { mutable, target } => type_ref::Type::Reference {
+        Ty::Reference { mutable, target } => resolved::Type::Reference {
             mutable: *mutable,
             lifetime: None,
             target: Box::new(named(target)?),
             span,
         },
-        Ty::Host { proof, arguments } => type_ref::Type::Path(type_ref::Path {
+        Ty::Host { proof, arguments } => resolved::Type::Path(resolved::Path {
             name: proof.definition.path().into(),
-            target: type_ref::Target::Host {
+            target: resolved::Target::Host {
                 definition: proof.definition.clone(),
                 owner: proof.owner.clone(),
             },
@@ -954,21 +954,21 @@ pub(super) fn named_type(ty: &Ty, models: &Models, span: Span) -> Option<type_re
                 })
                 .collect::<Option<Vec<_>>>()?
                 .into_iter()
-                .map(type_ref::Argument::Type)
+                .map(resolved::Argument::Type)
                 .collect(),
             span,
         }),
         Ty::Script(definition, arguments) => {
             let declared = models.definition(*definition).definition();
-            type_ref::Type::Path(type_ref::Path {
+            resolved::Type::Path(resolved::Path {
                 name: declared.name().into(),
-                target: type_ref::Target::Script {
+                target: resolved::Target::Script {
                     definition: *definition,
                     identity: type_def::Identity::Script(declared.key().clone()),
                 },
                 arguments: all(arguments)?
                     .into_iter()
-                    .map(type_ref::Argument::Type)
+                    .map(resolved::Argument::Type)
                     .collect(),
                 span,
             })
@@ -1008,13 +1008,13 @@ pub(super) fn instanced(function: &item::Function) -> bool {
 /// that reads the parameter at the caller's type reaches it, as rustc's
 /// monomorphised body does.
 #[cfg(feature = "rust-import")]
-fn host_into(generic: &item::Generic) -> Option<&type_ref::Type> {
+fn host_into(generic: &item::Generic) -> Option<&resolved::Type> {
     generic
         .trait_arguments
         .iter()
         .find_map(|(trait_name, arguments)| match &arguments[..] {
-            [target @ type_ref::Type::Path(type_ref::Path {
-                target: type_ref::Target::Host { .. },
+            [target @ resolved::Type::Path(resolved::Path {
+                target: resolved::Target::Host { .. },
                 ..
             })] if trait_name.as_str() == "Into" => Some(target),
             _ => None,
@@ -1029,14 +1029,14 @@ fn host_into(generic: &item::Generic) -> Option<&type_ref::Type> {
 pub(super) fn into_conversions(
     parameters: &[item::Parameter],
     generics: &[item::Generic],
-    substituted: &[(ImmutableString, type_ref::Type)],
-) -> Box<[(ImmutableString, type_ref::Type)]> {
+    substituted: &[(ImmutableString, resolved::Type)],
+) -> Box<[(ImmutableString, resolved::Type)]> {
     parameters
         .iter()
         .filter_map(|parameter| {
-            let type_ref::Type::Path(type_ref::Path {
+            let resolved::Type::Path(resolved::Path {
                 name,
-                target: type_ref::Target::Parameter,
+                target: resolved::Target::Parameter,
                 arguments,
                 ..
             }) = &parameter.ty
@@ -1078,10 +1078,10 @@ pub(super) fn instanced_method(definition: &method::Definition) -> bool {
         .key()
         .modules()
         .first()
-        .is_some_and(|module| crate::package::crate_source::is_name(module))
+        .is_some_and(|module| crate::naming::is_name(module))
         || definition
             .trait_name()
-            .is_some_and(|name| crate::package::crate_source::is_inherent(name));
+            .is_some_and(|name| crate::naming::is_inherent(name));
     if crate_source {
         return definition
             .generics()
@@ -1113,8 +1113,8 @@ pub(super) fn instanced_crate_impl(definition: &method::Definition) -> bool {
         && definition.builtin_owner().is_some_and(|owner| {
             matches!(
                 owner,
-                type_ref::Type::Path(type_ref::Path {
-                    target: type_ref::Target::Host { .. },
+                resolved::Type::Path(resolved::Path {
+                    target: resolved::Target::Host { .. },
                     ..
                 })
             ) && mentions_parameter(owner)
@@ -1231,7 +1231,7 @@ fn callable_stand_in(ty: &Ty) -> std::borrow::Cow<'_, Ty> {
 }
 
 #[cfg(feature = "rust-import")]
-pub(super) use crate::resolve::type_ref::substitute_parameters;
+pub(super) use crate::resolved::substitute_parameters;
 
 /// The calls of generic functions compiled per instantiation that a body
 /// makes, with the types each gives, resolved once the body is read, and
@@ -1837,8 +1837,8 @@ pub(super) fn method_instance(
 #[cfg(feature = "rust-import")]
 pub(super) fn instance_bounds(
     generics: &[item::Generic],
-    substituted: &[(ImmutableString, type_ref::Type)],
-) -> Box<[(type_ref::Type, type_ref::Type)]> {
+    substituted: &[(ImmutableString, resolved::Type)],
+) -> Box<[(resolved::Type, resolved::Type)]> {
     generics
         .iter()
         .filter_map(|generic| {
@@ -1861,7 +1861,7 @@ pub(super) fn instance_bounds(
 #[cfg(feature = "rust-import")]
 pub(super) fn instance_trait_bounds(
     generics: &[item::Generic],
-    substituted: &[(ImmutableString, type_ref::Type)],
+    substituted: &[(ImmutableString, resolved::Type)],
 ) -> Box<[crate::resolve::InstanceTraitBound]> {
     generics
         .iter()
@@ -1970,12 +1970,12 @@ fn stood_types(
 fn given_types(
     program: &Program,
     generic: &item::Generic,
-    substituted: &[(ImmutableString, type_ref::Type)],
+    substituted: &[(ImmutableString, resolved::Type)],
 ) -> Option<Vec<(Ty, String)>> {
     let (trait_name, arguments) = generic.trait_arguments.first()?;
     let arguments = arguments
         .iter()
-        .map(|argument| type_ref::substitute_parameters(argument, substituted))
+        .map(|argument| resolved::substitute_parameters(argument, substituted))
         .collect::<Vec<_>>();
     let mut given = Vec::new();
     for shell in &program.items {
@@ -1997,8 +1997,8 @@ fn given_types(
             .iter()
             .zip(&arguments)
             .filter_map(|(written, argument)| match written {
-                type_ref::Type::Path(path)
-                    if matches!(path.target, type_ref::Target::Parameter) =>
+                resolved::Type::Path(path)
+                    if matches!(path.target, resolved::Target::Parameter) =>
                 {
                     Some((path.name.clone(), argument.clone()))
                 }
@@ -2006,7 +2006,7 @@ fn given_types(
             })
             .collect::<Vec<_>>();
         // An impl for a type no path names gives native code nothing.
-        let type_ref::Type::Path(owner) = &implementation.owner else {
+        let resolved::Type::Path(owner) = &implementation.owner else {
             continue;
         };
         let (ty, name) = match implementation.owner.iterated_element() {
@@ -2014,18 +2014,18 @@ fn given_types(
             // its type read as that bound, gives the `Vec<T>` its items are
             // drained into.
             Some(item) => {
-                let ty = type_ref::Type::Path(type_ref::Path {
+                let ty = resolved::Type::Path(resolved::Path {
                     name: "Vec".into(),
-                    target: type_ref::Target::Builtin,
-                    arguments: Box::new([type_ref::Argument::Type(
-                        type_ref::substitute_parameters(item, &bound),
+                    target: resolved::Target::Builtin,
+                    arguments: Box::new([resolved::Argument::Type(
+                        resolved::substitute_parameters(item, &bound),
                     )]),
                     span: Span::NONE,
                 });
                 (ty, "_")
             }
             None => (
-                type_ref::substitute_parameters(&implementation.owner, &bound),
+                resolved::substitute_parameters(&implementation.owner, &bound),
                 owner.name.rsplit("::").next().unwrap_or_default(),
             ),
         };
@@ -2898,9 +2898,9 @@ pub(super) fn native_impls(
         let item::Kind::Impl(implementation) = &shell.kind else {
             continue;
         };
-        let script = |ty: &type_ref::Type| match ty {
-            type_ref::Type::Path(type_ref::Path {
-                target: type_ref::Target::Script { definition, .. },
+        let script = |ty: &resolved::Type| match ty {
+            resolved::Type::Path(resolved::Path {
+                target: resolved::Target::Script { definition, .. },
                 ..
             }) => Some(*definition),
             _ => None,
@@ -2911,7 +2911,7 @@ pub(super) fn native_impls(
         // crate's `impl Into<Color>` takes. So is `impl From<Language> for
         // String`, into a std type the runner names, which a crate's `impl
         // Into<String>` takes (#1987). Each crosses with its script type.
-        let (path, arguments, definition): (&str, &[type_ref::Type], _) =
+        let (path, arguments, definition): (&str, &[resolved::Type], _) =
             match &implementation.trait_ {
                 Some(item::TraitImpl::Native {
                     path, arguments, ..
@@ -2923,12 +2923,12 @@ pub(super) fn native_impls(
                     if name.text == "From"
                         && script(&implementation.owner).is_none()
                         && match &implementation.owner {
-                            type_ref::Type::Path(type_ref::Path {
-                                target: type_ref::Target::Host { .. },
+                            resolved::Type::Path(resolved::Path {
+                                target: resolved::Target::Host { .. },
                                 ..
                             }) => true,
-                            type_ref::Type::Path(type_ref::Path {
-                                target: type_ref::Target::Builtin,
+                            resolved::Type::Path(resolved::Path {
+                                target: resolved::Target::Builtin,
                                 ..
                             }) => impl_surface_type(
                                 models,
@@ -2996,7 +2996,7 @@ pub(super) fn native_impl(
     shell: &item::Shell,
     implementation: &item::Impl,
     path: &str,
-    arguments: &[type_ref::Type],
+    arguments: &[resolved::Type],
     instance: Option<&crate::resolve::ImplInstance>,
 ) -> Result<rawr_import::surface::instance::ScriptImpl, crate::resolve::ImportedFailure> {
     use rawr_import::surface::instance::{ImplReceiver, ScriptImpl, ScriptImplFunction};
@@ -3009,7 +3009,7 @@ pub(super) fn native_impl(
                 .map(|generic| generic.name.text.clone())
                 .collect::<Vec<_>>(),
         };
-        let at_instance = |ty: &type_ref::Type| match instance {
+        let at_instance = |ty: &resolved::Type| match instance {
             Some(instance) => substitute_parameters(ty, &instance.types),
             None => ty.clone(),
         };
@@ -3020,8 +3020,8 @@ pub(super) fn native_impl(
         // `Default` is the type's (`model::associated_path`), and the
         // impl's signatures name it by that proxy where they name the type.
         let owner_path = match &implementation.owner {
-            type_ref::Type::Path(type_ref::Path {
-                target: type_ref::Target::Script { definition, .. },
+            resolved::Type::Path(resolved::Path {
+                target: resolved::Target::Script { definition, .. },
                 ..
             }) => Some(models.script_path(*definition)),
             _ => None,
@@ -3035,7 +3035,7 @@ pub(super) fn native_impl(
                     impl_surface_type(models, &Ty::from_resolved(&at_instance(ty)), &generics)?;
                 holds_value(&converted).then(|| {
                     (
-                        crate::resolve::full_type_name(ty),
+                        crate::resolved::full_type_name(ty),
                         rawr_import::classify::representability::convert::Type::Script {
                             path: format!(
                                 "{krate}::{}",
@@ -3049,8 +3049,8 @@ pub(super) fn native_impl(
                 })
             })
             .collect::<Vec<_>>();
-        let proxy = |ty: &type_ref::Type| {
-            let text = crate::resolve::full_type_name(ty);
+        let proxy = |ty: &resolved::Type| {
+            let text = crate::resolved::full_type_name(ty);
             proxies
                 .iter()
                 .find(|(written, _)| *written == text)
@@ -3058,11 +3058,11 @@ pub(super) fn native_impl(
         };
         // A type the impl names that has no Rust type in the runner can't
         // cross, and rustc would refuse the runner without the impl.
-        let convert = |ty: &type_ref::Type| {
+        let convert = |ty: &resolved::Type| {
             if let Some(proxy) = proxy(ty) {
                 return Ok(proxy);
             }
-            if let type_ref::Type::Reference {
+            if let resolved::Type::Reference {
                 mutable, target, ..
             } = ty
                 && let Some(proxy) = proxy(target)
@@ -3083,7 +3083,7 @@ pub(super) fn native_impl(
                                 "`{}` in an impl of `{path}` whose functions native code calls \
                                  is not supported in Rawr yet: the type has no Rust type for the \
                                  impl to name",
-                                crate::resolve::full_type_name(ty)
+                                crate::resolved::full_type_name(ty)
                             )),
                             source: crate::resolve::type_span(ty),
                         }

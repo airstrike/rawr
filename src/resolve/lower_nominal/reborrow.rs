@@ -410,12 +410,12 @@ impl Parser<'_> {
     /// move as a value, is passed as before.
     pub(super) fn lend_argument(
         &self,
-        declared: &type_ref::Type,
+        declared: &resolved::Type,
         expected: &Ty,
         argument: &mut ParsedExpr,
     ) {
         let (
-            type_ref::Type::Reference { mutable: false, .. },
+            resolved::Type::Reference { mutable: false, .. },
             Ty::Reference {
                 mutable: false,
                 target,

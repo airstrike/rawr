@@ -12,9 +12,9 @@ use super::instance::{Bound, Demand, Uses};
 use super::location::{resolve_locations, retain_locations, Location};
 use super::models::Models;
 use super::naming::{
-    body_numbering, function_name, method_name, pattern_name, private_function_name,
-    private_method_name, trait_dispatcher_name, DEBUG_DISPATCHER, DEBUG_GENERIC, HIDDEN_DISPATCHER,
-    NATIVE_ONLY, SENTINEL,
+    body_numbering, function_name, method_name, pattern_name, private_method_name,
+    trait_dispatcher_name, DEBUG_DISPATCHER, DEBUG_GENERIC, HIDDEN_DISPATCHER, NATIVE_ONLY,
+    SENTINEL,
 };
 use super::op::{register, witness_code, ExecutableOp, PreludeOp};
 use super::ty::Ty;
@@ -25,7 +25,9 @@ use super::{
 #[cfg(feature = "rust-import")]
 use super::{kept, splice, ImportedContext};
 use crate::ast::NominalPattern;
-use crate::resolve::{item, type_ref, Error, LoweringFailure, Program};
+use crate::naming::private_function_name;
+use crate::resolve::{item, Error, LoweringFailure, Program};
+use crate::resolved;
 use crate::tokenizer::Token;
 use crate::{method, Engine, ImmutableString, Module, Position, Scope, Shared, Span, AST};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -783,7 +785,7 @@ fn lower_body<'a>(
             let key = demand.key(&models);
             let instance =
                 definition.instance(definition.id(), key.clone(), key.name().into(), |ty| {
-                    type_ref::substitute_parameters(ty, &substituted)
+                    resolved::substitute_parameters(ty, &substituted)
                 });
             let mut parser = Parser::for_method(
                 unit.engine,
@@ -1674,7 +1676,7 @@ pub(super) fn lower_with_context(
 /// no program frame (D1141.1).
 fn crate_frame(key: Option<&crate::item::Key>) -> bool {
     key.and_then(|key| key.modules().first())
-        .is_some_and(|module| crate::package::crate_source::is_name(module))
+        .is_some_and(|module| crate::naming::is_name(module))
 }
 
 pub(crate) struct Output {
@@ -1788,7 +1790,7 @@ pub(super) struct Hidden {
 #[derive(Clone)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct Filled {
-    pub(super) opaque: type_ref::Opaque,
+    pub(super) opaque: resolved::Opaque,
     pub(super) hidden: Ty,
     pub(super) arguments: Box<[Ty]>,
 }
@@ -1799,7 +1801,7 @@ pub(super) struct Filled {
 #[derive(Clone)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct Witnessed {
-    pub(super) opaque: type_ref::Opaque,
+    pub(super) opaque: resolved::Opaque,
     pub(super) span: Span,
     pub(super) arguments: Box<[bool]>,
 }
@@ -1851,8 +1853,8 @@ fn write_hidden_dispatcher(
     output: &mut location::Generated,
     hidden: &[(crate::program::source::Id, Hidden)],
     models: &Models,
-) -> BTreeMap<type_ref::Opaque, Option<HiddenWitness>> {
-    let mut fills = BTreeMap::<type_ref::Opaque, Vec<&Filled>>::new();
+) -> BTreeMap<resolved::Opaque, Option<HiddenWitness>> {
+    let mut fills = BTreeMap::<resolved::Opaque, Vec<&Filled>>::new();
     for filled in hidden.iter().flat_map(|(_, hidden)| &hidden.filled) {
         fills.entry(filled.opaque).or_default().push(filled);
     }
@@ -1909,7 +1911,7 @@ fn write_hidden_dispatcher(
 /// have gives, as each impl keeping a trait's provided method fills the
 /// method's opaque output at its own `Self`. `None` when it has none.
 fn hidden_witness(
-    opaque: type_ref::Opaque,
+    opaque: resolved::Opaque,
     fills: &[&Filled],
     models: &Models,
 ) -> Option<HiddenWitness> {
@@ -1957,7 +1959,7 @@ fn hidden_witness(
 /// names (D1115): its erased body then runs only where a call needs it,
 /// which reports this, by the template's key.
 fn witnessed_hidden(
-    witnesses: &BTreeMap<type_ref::Opaque, Option<HiddenWitness>>,
+    witnesses: &BTreeMap<resolved::Opaque, Option<HiddenWitness>>,
     assembly: &mut Assembly,
     models: &Models,
 ) -> Result<BTreeMap<crate::item::Key, LoweringFailure>, LoweringFailure> {
@@ -2012,7 +2014,7 @@ fn sent_hidden(
     hidden: &[(crate::program::source::Id, Hidden)],
     models: &Models,
 ) -> Result<(), LoweringFailure> {
-    let mut fills = BTreeMap::<type_ref::Opaque, Vec<&Filled>>::new();
+    let mut fills = BTreeMap::<resolved::Opaque, Vec<&Filled>>::new();
     for filled in hidden.iter().flat_map(|(_, hidden)| &hidden.filled) {
         fills.entry(filled.opaque).or_default().push(filled);
     }

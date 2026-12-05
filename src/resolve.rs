@@ -8,14 +8,11 @@ mod error;
 pub(crate) mod extern_prelude;
 pub(crate) mod forced_trim;
 mod forward;
-mod fragment;
 pub(crate) mod imports;
 mod infinite;
 mod intrinsic;
 pub(crate) mod item;
 pub(crate) mod lower_nominal;
-pub(crate) mod macro_rules;
-pub(crate) mod macros;
 pub(crate) mod miss;
 #[cfg(feature = "rust-import")]
 pub(crate) mod native;
@@ -30,6 +27,9 @@ pub(crate) mod std_trait;
 pub mod tail;
 pub(crate) mod type_ref;
 
+use crate::eval::{BUNDLED, BUNDLE_TAG};
+use crate::macros;
+use crate::resolved;
 use crate::{host, method, parse, program, type_def, ImmutableString, Span};
 pub(crate) use error::{
     available_fields, derivable, no_field, unscoped_method, ArgumentCount, ArgumentSignature,
@@ -147,7 +147,7 @@ pub struct Program {
     qualified_owners: BTreeMap<(program::source::Id, Span), type_def::Identity>,
     /// The type alias a body's path names through a module, by the path's
     /// span.
-    qualified_aliases: BTreeMap<(program::source::Id, Span), type_ref::Alias>,
+    qualified_aliases: BTreeMap<(program::source::Id, Span), resolved::Alias>,
     qualified_pattern_owners: BTreeMap<(program::source::Id, Span), type_def::Identity>,
     /// Qualified expression paths into a `.rs` module, by path span,
     /// spelled through the app's crate name.
@@ -186,7 +186,7 @@ pub struct Program {
     crates: Option<extern_prelude::Prelude>,
     /// The features Cargo enables for the package: its bodies'
     /// `cfg(feature = "..")`s hold. None for a source compiled alone.
-    features: crate::project::cargo::features::Enabled,
+    features: crate::features::Enabled,
     /// The edition each source's package is written in, by the source's
     /// index. Empty for a source compiled alone, which is rawr's own.
     editions: Box<[crate::edition::Edition]>,
@@ -195,7 +195,7 @@ pub struct Program {
     workspace: Option<std::sync::Arc<crate::project::cargo::Workspace>>,
     /// The type aliases each source names, declared or imported, which a
     /// body reads as the item headers do.
-    aliases: BTreeMap<(program::source::Id, ImmutableString), type_ref::Alias>,
+    aliases: BTreeMap<(program::source::Id, ImmutableString), resolved::Alias>,
     scripts: Box<[Script]>,
     #[cfg(feature = "rust-import")]
     native: Option<std::rc::Rc<native::Capture>>,
@@ -229,7 +229,7 @@ pub(crate) type Selections = Box<[(crate::Position, ImmutableString)]>;
 /// A template's own body is never lowered; each call binds to its instance.
 /// A bound of an instance's param-env (`Instances::trait_bounds`): the
 /// bounded type, the trait and its arguments.
-pub(crate) type InstanceTraitBound = (type_ref::Type, ImmutableString, Box<[type_ref::Type]>);
+pub(crate) type InstanceTraitBound = (resolved::Type, ImmutableString, Box<[resolved::Type]>);
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Instances {
@@ -238,7 +238,7 @@ pub(crate) struct Instances {
     pub(crate) templates: BTreeMap<crate::item::Key, Vec<Instance>>,
     /// Each instance's generic parameters by name, as the types its body
     /// reads them as.
-    pub(crate) types: BTreeMap<crate::item::Key, Box<[(ImmutableString, type_ref::Type)]>>,
+    pub(crate) types: BTreeMap<crate::item::Key, Box<[(ImmutableString, resolved::Type)]>>,
     /// Each instance's param-env: the crate-trait bounds its template's
     /// parameters are declared with, at the instance's types, each the
     /// bounded type and its `impl Trait<..>` bound. A call in the body
@@ -246,7 +246,7 @@ pub(crate) struct Instances {
     /// selects a where-clause before an impl (`Text: Widget<Message, ..>`
     /// fixes `Message` of the impl generic in it).
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) bounds: BTreeMap<crate::item::Key, Box<[(type_ref::Type, type_ref::Type)]>>,
+    pub(crate) bounds: BTreeMap<crate::item::Key, Box<[(resolved::Type, resolved::Type)]>>,
     /// Each instance's trait bounds its template's parameters are declared
     /// with by a trait and its arguments, at the instance's types: `V:
     /// ViewFn<'a, State, Message>` at `V = fn(&Sketch) -> Canvas`. A method
@@ -267,7 +267,7 @@ pub(crate) struct Instances {
     /// parameter bounded by `Into<U>`, each with its `U` at the instance:
     /// rustc reads the generic body's `path.into()` as a `U`.
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) conversions: BTreeMap<crate::item::Key, Box<[(ImmutableString, type_ref::Type)]>>,
+    pub(crate) conversions: BTreeMap<crate::item::Key, Box<[(ImmutableString, resolved::Type)]>>,
     /// Each script impl of a crate's trait whose own parameters touch a
     /// crate's types (`impl<R: renderer::Renderer> Widget<M, T, R> for
     /// Quad`), by its item's index: the instances the crate's uses of the
@@ -324,9 +324,9 @@ pub(crate) struct ImplInstance {
     /// The name of the type each of the impl's parameters takes.
     pub(crate) names: Box<[ImmutableString]>,
     /// Each of the impl's parameters at its type.
-    pub(crate) types: Box<[(ImmutableString, type_ref::Type)]>,
+    pub(crate) types: Box<[(ImmutableString, resolved::Type)]>,
     /// The trait's arguments at this instance, its defaults filled in.
-    pub(crate) arguments: Box<[type_ref::Type]>,
+    pub(crate) arguments: Box<[resolved::Type]>,
 }
 
 pub(crate) struct Script {
@@ -578,7 +578,7 @@ impl Program {
     }
 
     /// The features Cargo enables for the package.
-    pub(crate) const fn features(&self) -> &crate::project::cargo::features::Enabled {
+    pub(crate) const fn features(&self) -> &crate::features::Enabled {
         &self.features
     }
 
@@ -705,12 +705,6 @@ pub(crate) fn lower_imported(
     lower_nominal::imported(engine, program, host, allocation, kept, refused)
 }
 
-/// Files a host ships with the programs it runs, by the exact path a
-/// program's `include_bytes!` or `include_str!` names. `?play` ships its
-/// examples' assets this way.
-static BUNDLED: std::sync::OnceLock<&'static [(&'static str, &'static [u8])]> =
-    std::sync::OnceLock::new();
-
 /// Ship `files` with this process's programs: `include_bytes!` and
 /// `include_str!` of exactly one of their paths give its bytes, read from
 /// no disk, even for an engine that grants no file (`Access`). Every
@@ -726,24 +720,6 @@ pub(crate) fn bundled(path: &str) -> Option<(usize, &'static [u8])> {
         .iter()
         .enumerate()
         .find_map(|(index, (shipped, bytes))| (*shipped == path).then_some((index, *bytes)))
-}
-
-/// The tag of the array a shipped file's bytes are: this base plus the
-/// file's index in [`bundle_files`].
-const BUNDLE_TAG: crate::types::dynamic::Tag = 0x6200;
-
-/// The length of the shipped file whose bytes an array tagged `tag` holds,
-/// or 0 for any other tag. A data size check leaves that many items out,
-/// so a shipped file loads where the Engine's array limit is smaller, and
-/// what a program adds to it still counts.
-pub(crate) fn bundled_len(tag: crate::types::dynamic::Tag) -> usize {
-    let Some(index) = tag.checked_sub(BUNDLE_TAG) else {
-        return 0;
-    };
-    usize::try_from(index)
-        .ok()
-        .and_then(|index| BUNDLED.get()?.get(index))
-        .map_or(0, |(_, bytes)| bytes.len())
 }
 
 /// The static module that holds the [`bundle_files`] bytes, as constants.
@@ -965,7 +941,7 @@ fn resolve_with_evidence_and_namespace(
         #[cfg(feature = "rust-import")]
         own: Box::new([]),
         crates: None,
-        features: crate::project::cargo::features::Enabled::default(),
+        features: crate::features::Enabled::default(),
         editions: Box::default(),
         workspace: None,
         aliases,
@@ -989,7 +965,7 @@ fn resolve_with_evidence_and_namespace(
 
 pub(crate) fn validate_invocation_storage(program: &Program) -> Result<(), LocatedError> {
     for shell in program.items() {
-        let reject = |ty: &type_ref::Type, role: &str| {
+        let reject = |ty: &resolved::Type, role: &str| {
             invocation_path(ty).map(|path| {
                 LocatedError::primary(
                     shell.source,
@@ -1059,8 +1035,8 @@ pub(crate) fn validate_invocation_storage(program: &Program) -> Result<(), Locat
     Ok(())
 }
 
-fn direct_mutable_invocation(ty: &type_ref::Type) -> bool {
-    let type_ref::Type::Reference {
+fn direct_mutable_invocation(ty: &resolved::Type) -> bool {
+    let resolved::Type::Reference {
         mutable: true,
         target,
         ..
@@ -1068,37 +1044,37 @@ fn direct_mutable_invocation(ty: &type_ref::Type) -> bool {
     else {
         return false;
     };
-    matches!(target.as_ref(), type_ref::Type::Path(path) if matches!(
+    matches!(target.as_ref(), resolved::Type::Path(path) if matches!(
         &path.target,
-        type_ref::Target::Host { definition, .. }
+        resolved::Target::Host { definition, .. }
             if definition.storage() == host::type_def::Storage::Invocation
     ))
 }
 
-fn invocation_path(ty: &type_ref::Type) -> Option<String> {
+fn invocation_path(ty: &resolved::Type) -> Option<String> {
     match ty {
-        type_ref::Type::Unit(_) => None,
-        type_ref::Type::Tuple { members, .. } => members.iter().find_map(invocation_path),
-        type_ref::Type::Reference { target, .. } => invocation_path(target),
-        type_ref::Type::Path(path) => {
+        resolved::Type::Unit(_) => None,
+        resolved::Type::Tuple { members, .. } => members.iter().find_map(invocation_path),
+        resolved::Type::Reference { target, .. } => invocation_path(target),
+        resolved::Type::Path(path) => {
             match &path.target {
-                type_ref::Target::Host { definition, .. }
+                resolved::Target::Host { definition, .. }
                     if definition.storage() == host::type_def::Storage::Invocation =>
                 {
                     return Some(definition.path());
                 }
-                type_ref::Target::Builtin
-                | type_ref::Target::Host { .. }
-                | type_ref::Target::Script { .. }
-                | type_ref::Target::Parameter
-                | type_ref::Target::Opaque(_)
-                | type_ref::Target::Projection(..)
-                | type_ref::Target::Alias(_)
-                | type_ref::Target::Std(_) => {}
+                resolved::Target::Builtin
+                | resolved::Target::Host { .. }
+                | resolved::Target::Script { .. }
+                | resolved::Target::Parameter
+                | resolved::Target::Opaque(_)
+                | resolved::Target::Projection(..)
+                | resolved::Target::Alias(_)
+                | resolved::Target::Std(_) => {}
             }
             path.arguments.iter().find_map(|argument| match argument {
-                type_ref::Argument::Type(ty) => invocation_path(ty),
-                type_ref::Argument::Lifetime(_) => None,
+                resolved::Argument::Type(ty) => invocation_path(ty),
+                resolved::Argument::Lifetime(_) => None,
             })
         }
     }
@@ -1197,10 +1173,10 @@ fn missing_lifetime(ty: &crate::item::type_ref::Type) -> Result<(), Error> {
 struct Symbols {
     item_ids: Vec<crate::item::Id>,
     item_keys: Vec<Option<crate::item::Key>>,
-    types: BTreeMap<ImmutableString, type_ref::Target>,
+    types: BTreeMap<ImmutableString, resolved::Target>,
     /// The names each block that binds a type sees: its own over those of
     /// the blocks it is nested in, over the module's `types`.
-    block_types: BTreeMap<Span, BTreeMap<ImmutableString, type_ref::Target>>,
+    block_types: BTreeMap<Span, BTreeMap<ImmutableString, resolved::Target>>,
     declarations: Vec<type_def::Declaration>,
     uses: Vec<Option<item::Use>>,
 }
@@ -1283,7 +1259,7 @@ impl Symbols {
                     .or_default()
                     .insert(
                         name.text.clone(),
-                        type_ref::Target::Script {
+                        resolved::Target::Script {
                             definition: id,
                             identity: type_def::Identity::Script(key.clone()),
                         },
@@ -1369,7 +1345,7 @@ impl Symbols {
     }
 
     /// The names an item declared in `scope` sees.
-    fn types_at(&self, scope: Option<Span>) -> &BTreeMap<ImmutableString, type_ref::Target> {
+    fn types_at(&self, scope: Option<Span>) -> &BTreeMap<ImmutableString, resolved::Target> {
         scope
             .and_then(|block| block::innermost(&self.block_types, block))
             .unwrap_or(&self.types)
@@ -1434,7 +1410,7 @@ fn bind_scope(
     host: &host::Registry,
     declarations: &BTreeMap<ImmutableString, Span>,
     outer: &[item::Use],
-    types: &mut BTreeMap<ImmutableString, type_ref::Target>,
+    types: &mut BTreeMap<ImmutableString, resolved::Target>,
     uses: &mut [Option<item::Use>],
 ) -> Result<(), Error> {
     let parsed = members
@@ -1625,20 +1601,20 @@ fn named_declaration(
 /// The type aliases `types` names, for the bodies of `source`.
 fn source_aliases(
     source: program::source::Id,
-    types: &BTreeMap<ImmutableString, type_ref::Target>,
-) -> BTreeMap<(program::source::Id, ImmutableString), type_ref::Alias> {
+    types: &BTreeMap<ImmutableString, resolved::Target>,
+) -> BTreeMap<(program::source::Id, ImmutableString), resolved::Alias> {
     types
         .iter()
         .filter_map(|(name, target)| match target {
-            type_ref::Target::Alias(alias) => Some(((source, name.clone()), alias.clone())),
+            resolved::Target::Alias(alias) => Some(((source, name.clone()), alias.clone())),
             _ => None,
         })
         .collect()
 }
 
 /// A type alias before its target resolves.
-fn unresolved_alias(alias: &crate::item::TypeAlias) -> type_ref::Target {
-    type_ref::Target::Alias(type_ref::Alias {
+fn unresolved_alias(alias: &crate::item::TypeAlias) -> resolved::Target {
+    resolved::Target::Alias(resolved::Alias {
         params: alias
             .generics
             .iter()
@@ -1655,7 +1631,7 @@ fn unresolved_alias(alias: &crate::item::TypeAlias) -> type_ref::Target {
 /// first error of an alias that does not resolve.
 fn resolve_aliases<P: std::borrow::Borrow<crate::item::Parsed>>(
     items: &[P],
-    types: &mut BTreeMap<ImmutableString, type_ref::Target>,
+    types: &mut BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
 ) -> Option<Error> {
     let mut pending = items
@@ -1667,7 +1643,7 @@ fn resolve_aliases<P: std::borrow::Borrow<crate::item::Parsed>>(
         .filter(|alias| {
             matches!(
                 types.get(&alias.name.text),
-                Some(type_ref::Target::Alias(type_ref::Alias {
+                Some(resolved::Target::Alias(resolved::Alias {
                     target: None,
                     ..
                 }))
@@ -1681,7 +1657,7 @@ fn resolve_aliases<P: std::borrow::Borrow<crate::item::Parsed>>(
         for alias in pending {
             let mut scope = types.clone();
             for generic in alias.generics.iter() {
-                scope.insert(generic.name.text.clone(), type_ref::Target::Parameter);
+                scope.insert(generic.name.text.clone(), resolved::Target::Parameter);
             }
             // `type Text<'a, Theme = crate::Theme>`: each default, which
             // may name the parameters before it.
@@ -1714,7 +1690,7 @@ fn resolve_aliases<P: std::borrow::Borrow<crate::item::Parsed>>(
             .and_then(|target| Ok((target, defaults?)))
             {
                 Ok((target, defaults)) => {
-                    if let Some(type_ref::Target::Alias(declared)) = types.get_mut(&alias.name.text)
+                    if let Some(resolved::Target::Alias(declared)) = types.get_mut(&alias.name.text)
                     {
                         declared.target = Some(Box::new(target));
                         declared.defaults = defaults;
@@ -1741,7 +1717,7 @@ fn resolve_imports(
     host: &host::Registry,
     local_declarations: &BTreeMap<ImmutableString, Span>,
     outer: &[item::Use],
-    types: &mut BTreeMap<ImmutableString, type_ref::Target>,
+    types: &mut BTreeMap<ImmutableString, resolved::Target>,
 ) -> Result<Vec<Option<item::Use>>, Error> {
     let mut occupied = local_declarations.clone();
     // Each name bound in each of Rust's namespaces, which an import of that
@@ -1805,7 +1781,7 @@ fn resolve_imports(
         .iter()
         .filter_map(|parsed| match parsed {
             crate::item::Parsed::Enum(declared) => match types.get(&declared.name.text) {
-                Some(type_ref::Target::Script {
+                Some(resolved::Target::Script {
                     definition,
                     identity,
                 }) => Some((
@@ -2044,7 +2020,7 @@ fn resolve_imports(
             if let item::Import::Type { definition, owner } = &binding.target {
                 types.insert(
                     binding.name.text.clone(),
-                    type_ref::Target::Host {
+                    resolved::Target::Host {
                         definition: definition.clone(),
                         owner: owner.clone(),
                     },
@@ -2057,17 +2033,17 @@ fn resolve_imports(
             {
                 types.insert(
                     binding.name.text.clone(),
-                    type_ref::Target::Alias(type_ref::Alias::builtin(builtin, binding.name.span)),
+                    resolved::Target::Alias(resolved::Alias::builtin(builtin, binding.name.span)),
                 );
             }
             // `use std::rc::Weak` names rawr's `Weak<T>`, and
             // `std::sync::Weak` its `SyncWeak<T>`.
             if matches!(binding.target, item::Import::Module)
-                && let Some(weak) = lower_nominal::counted::std_weak(&binding.qualified)
+                && let Some(weak) = crate::std_value::counted::std_weak(&binding.qualified)
             {
                 types.insert(
                     binding.name.text.clone(),
-                    type_ref::Target::Alias(type_ref::Alias::generic_builtin(
+                    resolved::Target::Alias(resolved::Alias::generic_builtin(
                         weak,
                         binding.name.span,
                     )),
@@ -2079,14 +2055,14 @@ fn resolve_imports(
                 && !types.contains_key(&binding.name.text)
                 && let Some(path) = std_path::bound_type(&binding.qualified)
             {
-                types.insert(binding.name.text.clone(), type_ref::Target::Std(path));
+                types.insert(binding.name.text.clone(), resolved::Target::Std(path));
             }
             if matches!(binding.target, item::Import::Alias) {
                 match host.entry(&binding.qualified) {
                     Some(host::Entry::Builtin(builtin)) => {
                         types.insert(
                             binding.name.text.clone(),
-                            type_ref::Target::Alias(type_ref::Alias::builtin(
+                            resolved::Target::Alias(resolved::Alias::builtin(
                                 builtin,
                                 binding.name.span,
                             )),
@@ -2095,7 +2071,7 @@ fn resolve_imports(
                     // A crate's type alias, as `use iced::Result;`.
                     Some(host::Entry::TypeAlias(alias)) => {
                         if let Some(alias) = type_ref::host_alias(alias, host, binding.name.span) {
-                            types.insert(binding.name.text.clone(), type_ref::Target::Alias(alias));
+                            types.insert(binding.name.text.clone(), resolved::Target::Alias(alias));
                         }
                     }
                     _ => {}
@@ -2120,7 +2096,7 @@ fn module_header_types<P: std::borrow::Borrow<crate::item::Parsed>>(
     parsed_items: &[P],
     uses: &[Option<item::Use>],
     host: &host::Registry,
-    types: &mut BTreeMap<ImmutableString, type_ref::Target>,
+    types: &mut BTreeMap<ImmutableString, resolved::Target>,
 ) {
     let mut paths = Vec::new();
     for parsed in parsed_items {
@@ -2153,7 +2129,7 @@ fn module_header_types<P: std::borrow::Borrow<crate::item::Parsed>>(
             Some(host::Entry::Type(definition)) => {
                 types.insert(
                     name,
-                    type_ref::Target::Host {
+                    resolved::Target::Host {
                         definition: definition.clone(),
                         owner: host.type_owner(&qualified).cloned(),
                     },
@@ -2162,12 +2138,12 @@ fn module_header_types<P: std::borrow::Borrow<crate::item::Parsed>>(
             Some(host::Entry::Builtin(builtin)) => {
                 types.insert(
                     name,
-                    type_ref::Target::Alias(type_ref::Alias::builtin(builtin, path.span)),
+                    resolved::Target::Alias(resolved::Alias::builtin(builtin, path.span)),
                 );
             }
             Some(host::Entry::TypeAlias(alias)) => {
                 if let Some(alias) = type_ref::host_alias(alias, host, path.span) {
-                    types.insert(name, type_ref::Target::Alias(alias));
+                    types.insert(name, resolved::Target::Alias(alias));
                 }
             }
             _ => {}
@@ -2291,20 +2267,20 @@ fn core_future_item(qualified: &str, host: &host::Registry) -> Option<ImmutableS
 
 /// A `RefCell` at runtime, as a host type whose values are cells names it.
 #[doc(hidden)]
-pub use lower_nominal::cell::Cell;
+pub use crate::std_value::cell::Cell;
 
 /// A `RefCell` of `value`, for a host type whose values are cells, as
 /// rawr-iced's tokio `Mutex` is.
 #[doc(hidden)]
 pub fn cell_new(value: crate::Dynamic) -> crate::Dynamic {
-    lower_nominal::cell_new(value)
+    crate::std_value::cell::cell_new(value)
 }
 
 /// Whether the `RefCell` `value` is borrowed; `None` when it is no cell.
 #[doc(hidden)]
 #[must_use]
 pub fn cell_held(value: &crate::Dynamic) -> Option<bool> {
-    lower_nominal::cell_held(value)
+    crate::std_value::cell::cell_held(value)
 }
 
 /// A mutable borrow of the `RefCell` `value`, as `borrow_mut` makes one,
@@ -2312,7 +2288,7 @@ pub fn cell_held(value: &crate::Dynamic) -> Option<bool> {
 #[doc(hidden)]
 #[must_use]
 pub fn cell_lock(value: &crate::Dynamic) -> Option<crate::Dynamic> {
-    lower_nominal::cell_lock(value)
+    crate::std_value::cell::cell_lock(value)
 }
 
 /// The macro `path` names when it is tokio's or the futures crate's
@@ -2571,11 +2547,6 @@ pub(crate) fn std_pointer(path: &str) -> Option<&'static str> {
     }
 }
 
-/// Rawr's builtin name for `std::sync::mpsc::Sender`, which no program's
-/// or crate's type is named.
-pub(crate) const MPSC_SENDER: &str = "MpscSender";
-/// Rawr's builtin name for `std::sync::mpsc::Receiver`.
-pub(crate) const MPSC_RECEIVER: &str = "MpscReceiver";
 /// Rawr's builtin name for `std::sync::mpsc::SyncSender`.
 pub(crate) const MPSC_SYNC_SENDER: &str = "MpscSyncSender";
 
@@ -2586,8 +2557,8 @@ pub(crate) fn std_thread_type(path: &str) -> Option<&'static str> {
     match path {
         "std::sync::Mutex" => Some("Mutex"),
         "std::thread::JoinHandle" => Some("JoinHandle"),
-        "std::sync::mpsc::Sender" => Some(MPSC_SENDER),
-        "std::sync::mpsc::Receiver" => Some(MPSC_RECEIVER),
+        "std::sync::mpsc::Sender" => Some(resolved::MPSC_SENDER),
+        "std::sync::mpsc::Receiver" => Some(resolved::MPSC_RECEIVER),
         "std::sync::mpsc::SyncSender" => Some(MPSC_SYNC_SENDER),
         "std::thread::ScopedJoinHandle" => Some("ScopedJoinHandle"),
         "std::thread::LocalKey" => Some("LocalKey"),
@@ -2745,7 +2716,7 @@ fn resolve_item(
     key: Option<crate::item::Key>,
     resolved_use: Option<item::Use>,
     parsed: crate::item::Parsed,
-    types: &BTreeMap<ImmutableString, type_ref::Target>,
+    types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
     #[cfg(feature = "rust-import")] native: Option<native::Site<'_>>,
 ) -> Result<item::Shell, Error> {
@@ -3080,7 +3051,7 @@ fn resolve_item(
                 native,
             )?;
             let mut scope = trait_scope.unwrap_or_else(|| types.clone());
-            scope.insert("Self".into(), type_ref::Target::Parameter);
+            scope.insert("Self".into(), resolved::Target::Parameter);
             let mut functions = Vec::with_capacity(parsed.functions.len());
             let mut names = BTreeMap::new();
             for function in parsed.functions.into_vec() {
@@ -3227,7 +3198,7 @@ fn resolve_item(
 /// E0405).
 fn facade_traits(
     parsed: &crate::item::Parsed,
-    types: &BTreeMap<ImmutableString, type_ref::Target>,
+    types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
 ) -> Box<[ImmutableString]> {
     let (generics, trait_) = match parsed {
@@ -3259,11 +3230,11 @@ fn position_defaults(
     ),
     generics: &[item::Generic],
     scope: (
-        &BTreeMap<ImmutableString, type_ref::Target>,
+        &BTreeMap<ImmutableString, resolved::Target>,
         &host::Registry,
     ),
     #[cfg(feature = "rust-import")] native: Option<native::Site<'_>>,
-) -> Vec<(ImmutableString, type_ref::Type)> {
+) -> Vec<(ImmutableString, resolved::Type)> {
     let names = generics
         .iter()
         .map(|generic| generic.name.text.clone())
@@ -3289,7 +3260,7 @@ fn position_defaults(
 fn resolve_function(
     mut parsed: crate::item::Function,
     source: program::source::Id,
-    types: &BTreeMap<ImmutableString, type_ref::Target>,
+    types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
     inside_impl: bool,
     #[cfg(feature = "rust-import")] native: Option<native::Site<'_>>,
@@ -3361,9 +3332,9 @@ fn resolve_function(
         // text it writes, as a `fmt` body's formatter is.
         if formatter.is_none()
             && written_formatter
-            && matches!(&ty, type_ref::Type::Reference { mutable: true, target, .. }
-                if matches!(&**target, type_ref::Type::Path(path)
-                    if path.name == "String" && path.target == type_ref::Target::Builtin))
+            && matches!(&ty, resolved::Type::Reference { mutable: true, target, .. }
+                if matches!(&**target, resolved::Type::Path(path)
+                    if path.name == "String" && path.target == resolved::Target::Builtin))
         {
             formatter = Some(parameter.name.text.clone());
         }
@@ -3509,55 +3480,55 @@ fn impl_outputs(ty: &crate::item::type_ref::Type, found: &mut Vec<crate::item::G
 /// do: its type's arguments are theirs, which a call substitutes.
 fn opaque_outputs(
     mut written: Vec<crate::item::GenericParam>,
-    output: &mut type_ref::Type,
+    output: &mut resolved::Type,
     source: program::source::Id,
     function: Span,
-    types: &BTreeMap<ImmutableString, type_ref::Target>,
+    types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
     #[cfg(feature = "rust-import")] native: Option<native::Site<'_>>,
-) -> Result<Box<[(type_ref::Opaque, item::OpaqueOutput)]>, Error> {
+) -> Result<Box<[(resolved::Opaque, item::OpaqueOutput)]>, Error> {
     /// Where an opaque output is named: its function, and the type
     /// parameters it captures.
     struct Naming<'a> {
-        at: &'a dyn Fn(usize) -> type_ref::Opaque,
+        at: &'a dyn Fn(usize) -> resolved::Opaque,
         captured: &'a [ImmutableString],
     }
     fn name_opaque(
-        ty: &mut type_ref::Type,
+        ty: &mut resolved::Type,
         written: &mut Vec<crate::item::GenericParam>,
         naming: &Naming<'_>,
-        named: &mut Vec<(type_ref::Opaque, crate::item::GenericParam)>,
+        named: &mut Vec<(resolved::Opaque, crate::item::GenericParam)>,
     ) {
         match ty {
-            type_ref::Type::Unit(_) => {}
-            type_ref::Type::Tuple { members, .. } => {
+            resolved::Type::Unit(_) => {}
+            resolved::Type::Tuple { members, .. } => {
                 for member in members.iter_mut() {
                     name_opaque(member, written, naming, named);
                 }
             }
-            type_ref::Type::Reference { target, .. } => {
+            resolved::Type::Reference { target, .. } => {
                 name_opaque(target, written, naming, named);
             }
-            type_ref::Type::Path(path) => {
+            resolved::Type::Path(path) => {
                 for argument in path.arguments.iter_mut() {
-                    if let type_ref::Argument::Type(ty) = argument {
+                    if let resolved::Argument::Type(ty) = argument {
                         name_opaque(ty, written, naming, named);
                     }
                 }
-                if path.target == type_ref::Target::Opaque(None)
+                if path.target == resolved::Target::Opaque(None)
                     && let Some(index) = written
                         .iter()
                         .position(|generic| generic.name.span == path.span)
                 {
                     let opaque = (naming.at)(named.len());
-                    path.target = type_ref::Target::Opaque(Some(opaque));
+                    path.target = resolved::Target::Opaque(Some(opaque));
                     path.arguments = naming
                         .captured
                         .iter()
                         .map(|name| {
-                            type_ref::Argument::Type(type_ref::Type::Path(type_ref::Path {
+                            resolved::Argument::Type(resolved::Type::Path(resolved::Path {
                                 name: name.clone(),
-                                target: type_ref::Target::Parameter,
+                                target: resolved::Target::Parameter,
                                 arguments: Box::default(),
                                 span: path.span,
                             }))
@@ -3572,11 +3543,11 @@ fn opaque_outputs(
     }
     let captured = types
         .iter()
-        .filter(|(_, target)| **target == type_ref::Target::Parameter)
+        .filter(|(_, target)| **target == resolved::Target::Parameter)
         .map(|(name, _)| name.clone())
         .collect::<Box<[_]>>();
     let mut named = Vec::new();
-    let at = |index| type_ref::Opaque::new(source, function, index);
+    let at = |index| resolved::Opaque::new(source, function, index);
     let naming = Naming {
         at: &at,
         captured: &captured,
@@ -3615,7 +3586,7 @@ fn writes_formatter(ty: &crate::item::type_ref::Type) -> bool {
 #[cfg(feature = "rust-import")]
 type OpaqueSplit = (
     crate::item::Function,
-    Option<BTreeMap<ImmutableString, type_ref::Target>>,
+    Option<BTreeMap<ImmutableString, resolved::Target>>,
     Box<[item::OpaqueGeneric]>,
 );
 
@@ -3631,11 +3602,11 @@ type OpaqueSplit = (
 fn opaque_generics(
     mut function: crate::item::Function,
     trait_path: &str,
-    types: &BTreeMap<ImmutableString, type_ref::Target>,
+    types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
     native: Option<native::Site<'_>>,
 ) -> Result<OpaqueSplit, Error> {
-    let mut scope = None::<BTreeMap<ImmutableString, type_ref::Target>>;
+    let mut scope = None::<BTreeMap<ImmutableString, resolved::Target>>;
     let mut opaque = Vec::new();
     let mut kept = Vec::new();
     for (index, generic) in std::mem::take(&mut function.generics)
@@ -3653,9 +3624,9 @@ fn opaque_generics(
             kept.push(generic);
             continue;
         };
-        let target = type_ref::Type::Path(type_ref::Path {
+        let target = resolved::Type::Path(resolved::Path {
             name: path.as_str().into(),
-            target: type_ref::Target::Host {
+            target: resolved::Target::Host {
                 definition: definition.clone(),
                 owner: host.type_owner(&path).cloned(),
             },
@@ -3690,7 +3661,7 @@ fn opaque_generics(
         }
         scope.get_or_insert_with(|| types.clone()).insert(
             generic.name.text.clone(),
-            type_ref::Target::Alias(type_ref::Alias {
+            resolved::Target::Alias(resolved::Alias {
                 params: Box::default(),
                 target: Some(Box::new(target)),
                 defaults: Box::default(),
@@ -3710,22 +3681,22 @@ fn opaque_generics(
 /// host type, or of an opaque `impl Trait<..>` of a crate's trait
 /// (`impl Widget<M>`), at any depth.
 fn names_in_host_type(
-    ty: &type_ref::Type,
+    ty: &resolved::Type,
     name: &str,
     inside_host: bool,
     host: &host::Registry,
 ) -> bool {
     match ty {
-        type_ref::Type::Unit(_) => false,
-        type_ref::Type::Tuple { members, .. } => members
+        resolved::Type::Unit(_) => false,
+        resolved::Type::Tuple { members, .. } => members
             .iter()
             .any(|member| names_in_host_type(member, name, inside_host, host)),
-        type_ref::Type::Reference { target, .. } => {
+        resolved::Type::Reference { target, .. } => {
             names_in_host_type(target, name, inside_host, host)
         }
-        type_ref::Type::Path(path) => {
+        resolved::Type::Path(path) => {
             if inside_host
-                && matches!(path.target, type_ref::Target::Parameter)
+                && matches!(path.target, resolved::Target::Parameter)
                 && path.name.as_str() == name
             {
                 return true;
@@ -3740,10 +3711,10 @@ fn names_in_host_type(
                 false
             };
             let inside =
-                inside_host || crate_opaque || matches!(path.target, type_ref::Target::Host { .. });
+                inside_host || crate_opaque || matches!(path.target, resolved::Target::Host { .. });
             path.arguments.iter().any(|argument| match argument {
-                type_ref::Argument::Type(ty) => names_in_host_type(ty, name, inside, host),
-                type_ref::Argument::Lifetime(_) => false,
+                resolved::Argument::Type(ty) => names_in_host_type(ty, name, inside, host),
+                resolved::Argument::Lifetime(_) => false,
             })
         }
     }
@@ -3826,7 +3797,7 @@ fn opaque_bound(bound: &crate::item::type_ref::Path) -> crate::item::type_ref::T
 /// type, which is the type every implementor converts into.
 fn erase_trait_generics(
     function: &mut crate::item::Function,
-    types: &BTreeMap<ImmutableString, type_ref::Target>,
+    types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
 ) {
     use crate::item::type_ref::{Argument, Path, Segment, Type, IMPL_TYPE};
@@ -3964,7 +3935,7 @@ fn resolve_methods(
                 return None;
             };
             Some((
-                (name.text.clone(), full_type_name(&item.owner)),
+                (name.text.clone(), resolved::full_type_name(&item.owner)),
                 item.associated.to_vec(),
             ))
         })
@@ -3998,20 +3969,20 @@ fn resolve_methods(
             // too (`impl From<&Theme> for Settings`, #1466).
             let local_argument = arguments.iter().any(|argument| {
                 let mut argument = argument;
-                while let type_ref::Type::Reference { target, .. } = argument {
+                while let resolved::Type::Reference { target, .. } = argument {
                     argument = target;
                 }
                 matches!(
                     argument,
-                    type_ref::Type::Path(path)
-                        if matches!(path.target, type_ref::Target::Script { .. })
+                    resolved::Type::Path(path)
+                        if matches!(path.target, resolved::Target::Script { .. })
                 )
             });
             // `impl Describe for &Point` is an impl of `Point`'s, for its
             // own Self type `&Point`. A std trait's is one only where rawr
             // calls the trait's impls as a program trait's.
             let referent = referent(&item.owner);
-            if matches!(item.owner, type_ref::Type::Reference { .. })
+            if matches!(item.owner, resolved::Type::Reference { .. })
                 && declared.name.span == Span::NONE
                 && !declared.std.is_some_and(std_trait::runs_impls)
             {
@@ -4094,7 +4065,7 @@ fn resolve_methods(
                 .zip(arguments.iter().cloned())
                 .collect::<Vec<_>>();
             let mut associated = item.associated.to_vec();
-            let owner_spelling = full_type_name(&item.owner);
+            let owner_spelling = resolved::full_type_name(&item.owner);
             let mut supers = declared.supertraits.1.to_vec();
             let mut seen = std::collections::BTreeSet::new();
             while let Some(parent) = supers.pop() {
@@ -4152,7 +4123,7 @@ fn resolve_methods(
                     name.text,
                     arguments
                         .iter()
-                        .map(full_type_name)
+                        .map(resolved::full_type_name)
                         .collect::<Vec<_>>()
                         .join(", ")
                 )
@@ -4216,7 +4187,7 @@ fn resolve_methods(
                     .in_generic_impl(&generics, owner_arguments(referent), item.owner.span())
                     .with_trait(name.text.clone())
                     .with_trait_arguments(arguments.clone());
-                if matches!(item.owner, type_ref::Type::Reference { .. }) {
+                if matches!(item.owner, resolved::Type::Reference { .. }) {
                     definition = definition.for_reference(item.owner.clone());
                 }
                 if from_trait {
@@ -4485,22 +4456,22 @@ const CHECKED_METHOD_IDS: usize = 1 << 29;
 /// A facade type as a trait impl owner: its path.
 /// The trait at its impl's `arguments`, which names the impl's members:
 /// `Convert<i64>` beside `Convert<String>`, and a trait with none itself.
-fn trait_instance(name: &ImmutableString, arguments: &[type_ref::Type]) -> ImmutableString {
+fn trait_instance(name: &ImmutableString, arguments: &[resolved::Type]) -> ImmutableString {
     if arguments.is_empty() {
         return name.clone();
     }
     let arguments = arguments
         .iter()
-        .map(full_type_name)
+        .map(resolved::full_type_name)
         .collect::<Vec<_>>()
         .join(", ");
     format!("{name}<{arguments}>").into()
 }
 
-fn foreign_owner(ty: &type_ref::Type) -> Option<(host::defined::Defined, ImmutableString)> {
+fn foreign_owner(ty: &resolved::Type) -> Option<(host::defined::Defined, ImmutableString)> {
     match ty {
-        type_ref::Type::Path(path) => match &path.target {
-            type_ref::Target::Host { definition, owner } => Some((
+        resolved::Type::Path(path) => match &path.target {
+            resolved::Target::Host { definition, owner } => Some((
                 host::defined::Defined::of_type(definition, owner.as_ref()),
                 definition.path().into(),
             )),
@@ -4545,10 +4516,10 @@ fn erase_iterator_owner(item: &mut item::Impl) {
     if !matches!(item.trait_, Some(item::TraitImpl::User { .. })) {
         return;
     }
-    let type_ref::Type::Path(owner) = &item.owner else {
+    let resolved::Type::Path(owner) = &item.owner else {
         return;
     };
-    if owner.target != type_ref::Target::Parameter {
+    if owner.target != resolved::Target::Parameter {
         return;
     }
     let Some(position) = item
@@ -4571,10 +4542,10 @@ fn erase_iterator_owner(item: &mut item::Impl) {
                     _ => return None,
                 };
                 (name.text == "Item").then(|| {
-                    type_ref::Type::Path(type_ref::Path {
+                    resolved::Type::Path(resolved::Path {
                         name: iterator.into(),
-                        target: type_ref::Target::Builtin,
-                        arguments: Box::new([type_ref::Argument::Type(ty.clone())]),
+                        target: resolved::Target::Builtin,
+                        arguments: Box::new([resolved::Argument::Type(ty.clone())]),
                         span: owner.span,
                     })
                 })
@@ -4601,21 +4572,23 @@ fn erase_iterator_owner(item: &mut item::Impl) {
 /// and name. `Box<T>` is not one: it is `T` at runtime. A blanket impl's
 /// owner, a parameter or the iterator `erase_iterator_owner` makes of
 /// one, is `BLANKET_OWNER`.
-pub(crate) fn builtin_owner(ty: &type_ref::Type) -> Option<(i64, ImmutableString)> {
+pub(crate) fn builtin_owner(ty: &resolved::Type) -> Option<(i64, ImmutableString)> {
     let code = match ty {
-        type_ref::Type::Unit(_) => return Some((-9, "()".into())),
-        type_ref::Type::Tuple { .. } => return Some((TUPLE_OWNER, full_type_name(ty).into())),
-        type_ref::Type::Path(path)
-            if path.target == type_ref::Target::Parameter
-                || path.target == type_ref::Target::Builtin
+        resolved::Type::Unit(_) => return Some((-9, "()".into())),
+        resolved::Type::Tuple { .. } => {
+            return Some((TUPLE_OWNER, resolved::full_type_name(ty).into()))
+        }
+        resolved::Type::Path(path)
+            if path.target == resolved::Target::Parameter
+                || path.target == resolved::Target::Builtin
                     && matches!(
                         path.name.as_str(),
                         crate::item::type_ref::ITER_TYPE | crate::item::type_ref::INTO_ITER_TYPE
                     ) =>
         {
-            return Some((BLANKET_OWNER, full_type_name(ty).into()));
+            return Some((BLANKET_OWNER, resolved::full_type_name(ty).into()));
         }
-        type_ref::Type::Path(path) if path.target == type_ref::Target::Builtin => {
+        resolved::Type::Path(path) if path.target == resolved::Target::Builtin => {
             match path.name.as_str() {
                 // Every integer is the runtime's one integer, and every
                 // float its one float.
@@ -4635,14 +4608,14 @@ pub(crate) fn builtin_owner(ty: &type_ref::Type) -> Option<(i64, ImmutableString
                 // each length its own Self type.
                 name if crate::item::type_ref::array_length(name).is_some() => ARRAY_OWNER,
                 name if crate::item::type_ref::is_fn_type(name) => {
-                    return Some((FN_OWNER, full_type_name(ty).into()));
+                    return Some((FN_OWNER, resolved::full_type_name(ty).into()));
                 }
                 _ => return None,
             }
         }
         _ => return None,
     };
-    let type_ref::Type::Path(path) = ty else {
+    let resolved::Type::Path(path) = ty else {
         return None;
     };
     // `&str` is `String` marked borrowed, and its own Self type.
@@ -4660,9 +4633,9 @@ pub(crate) fn builtin_owner(ty: &type_ref::Type) -> Option<(i64, ImmutableString
 /// without a default stays missing, for the arity check to report.
 fn with_trait_defaults(
     declared: &item::Trait,
-    written: &[type_ref::Type],
-    self_ty: &type_ref::Type,
-) -> Box<[type_ref::Type]> {
+    written: &[resolved::Type],
+    self_ty: &resolved::Type,
+) -> Box<[resolved::Type]> {
     let mut arguments = written.to_vec();
     for generic in declared.generics.iter().skip(written.len()) {
         let Some(default) = &generic.default else {
@@ -4702,9 +4675,9 @@ fn fill_trait_defaults(
     }
     let fill = |generics: &mut [item::Generic]| {
         for generic in generics {
-            let self_ty = type_ref::Type::Path(type_ref::Path {
+            let self_ty = resolved::Type::Path(resolved::Path {
                 name: generic.name.text.clone(),
-                target: type_ref::Target::Parameter,
+                target: resolved::Target::Parameter,
                 arguments: Box::default(),
                 span: generic.name.span,
             });
@@ -4848,7 +4821,7 @@ fn elaborate_supertraits(items: &mut [item::Shell]) -> Result<(), LocatedError> 
             }
             // The parent's own arguments, its defaults filled in (`Self` of
             // `trait PartialOrd2<Rhs = Self>` is this trait's `Self`).
-            let written: Vec<Box<[type_ref::Type]>> = own
+            let written: Vec<Box<[resolved::Type]>> = own
                 .supertrait_arguments
                 .iter()
                 .filter(|(trait_name, _)| *trait_name == parent.text)
@@ -4922,12 +4895,12 @@ fn elaborate_supertraits(items: &mut [item::Shell]) -> Result<(), LocatedError> 
     fn push_arguments(
         arguments: &mut Vec<item::TraitArgument>,
         trait_name: &ImmutableString,
-        types: Box<[type_ref::Type]>,
+        types: Box<[resolved::Type]>,
     ) {
-        let text = |types: &[type_ref::Type]| {
+        let text = |types: &[resolved::Type]| {
             types
                 .iter()
-                .map(full_type_name)
+                .map(resolved::full_type_name)
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -4968,9 +4941,9 @@ fn elaborate_supertraits(items: &mut [item::Shell]) -> Result<(), LocatedError> 
             if parent_arguments.is_empty() {
                 continue;
             }
-            let self_ty = type_ref::Type::Path(type_ref::Path {
+            let self_ty = resolved::Type::Path(resolved::Path {
                 name: bounded.text.clone(),
-                target: type_ref::Target::Parameter,
+                target: resolved::Target::Parameter,
                 arguments: Box::default(),
                 span: bounded.span,
             });
@@ -4983,7 +4956,7 @@ fn elaborate_supertraits(items: &mut [item::Shell]) -> Result<(), LocatedError> 
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            let mut lists: Vec<Box<[type_ref::Type]>> = written
+            let mut lists: Vec<Box<[resolved::Type]>> = written
                 .iter()
                 .filter(|(trait_name, _)| *trait_name == name.text)
                 .map(|(_, types)| types.clone())
@@ -5058,10 +5031,10 @@ fn elaborate_supertraits(items: &mut [item::Shell]) -> Result<(), LocatedError> 
 }
 
 /// The trait parameter `Self`.
-fn self_parameter(span: Span) -> type_ref::Type {
-    type_ref::Type::Path(type_ref::Path {
+fn self_parameter(span: Span) -> resolved::Type {
+    resolved::Type::Path(resolved::Path {
         name: "Self".into(),
-        target: type_ref::Target::Parameter,
+        target: resolved::Target::Parameter,
         arguments: Box::default(),
         span,
     })
@@ -5294,9 +5267,9 @@ fn check_trait_bounds(
 }
 
 /// Whether `ty` is the trait parameter `Self`.
-fn is_self(ty: &type_ref::Type) -> bool {
-    matches!(ty, type_ref::Type::Path(path)
-        if path.name == "Self" && matches!(path.target, type_ref::Target::Parameter))
+fn is_self(ty: &resolved::Type) -> bool {
+    matches!(ty, resolved::Type::Path(path)
+        if path.name == "Self" && matches!(path.target, resolved::Target::Parameter))
 }
 
 /// Each associated type an item header names exists, and is keyed by the
@@ -5403,12 +5376,12 @@ fn resolve_projections(
             Some(item::TraitImpl::User {
                 name: trait_name, ..
             }),
-            type_ref::Type::Path(owner),
+            resolved::Type::Path(owner),
         ) = (&item.trait_, &item.owner)
         else {
             continue;
         };
-        let type_ref::Target::Script { definition, .. } = &owner.target else {
+        let resolved::Target::Script { definition, .. } = &owner.target else {
             continue;
         };
         for (name, _) in &item.associated {
@@ -5419,24 +5392,24 @@ fn resolve_projections(
         }
     }
     fn walk(
-        ty: &mut type_ref::Type,
-        find: &mut dyn FnMut(&type_ref::Type, &type_ref::Path) -> Result<ImmutableString, Error>,
+        ty: &mut resolved::Type,
+        find: &mut dyn FnMut(&resolved::Type, &resolved::Path) -> Result<ImmutableString, Error>,
     ) -> Result<(), Error> {
         match ty {
-            type_ref::Type::Unit(_) => Ok(()),
-            type_ref::Type::Tuple { members, .. } => {
+            resolved::Type::Unit(_) => Ok(()),
+            resolved::Type::Tuple { members, .. } => {
                 members.iter_mut().try_for_each(|member| walk(member, find))
             }
-            type_ref::Type::Reference { target, .. } => walk(target, find),
-            type_ref::Type::Path(path) => {
-                if let type_ref::Target::Projection(base, _) = &mut path.target {
+            resolved::Type::Reference { target, .. } => walk(target, find),
+            resolved::Type::Path(path) => {
+                if let resolved::Target::Projection(base, _) = &mut path.target {
                     walk(base, find)?;
                 }
                 let found = match &path.target {
-                    type_ref::Target::Projection(base, _) => Some(find(base, path)?),
+                    resolved::Target::Projection(base, _) => Some(find(base, path)?),
                     _ => None,
                 };
-                if let (Some(found), type_ref::Target::Projection(_, trait_name)) =
+                if let (Some(found), resolved::Target::Projection(_, trait_name)) =
                     (found, &mut path.target)
                 {
                     *trait_name = Some(found);
@@ -5444,22 +5417,22 @@ fn resolve_projections(
                 path.arguments
                     .iter_mut()
                     .try_for_each(|argument| match argument {
-                        type_ref::Argument::Type(ty) => walk(ty, find),
-                        type_ref::Argument::Lifetime(_) => Ok(()),
+                        resolved::Argument::Type(ty) => walk(ty, find),
+                        resolved::Argument::Lifetime(_) => Ok(()),
                     })
             }
         }
     }
     let resolve_item = |generics: &[item::Generic],
                         own_traits: &[ImmutableString],
-                        types: &mut dyn Iterator<Item = &mut type_ref::Type>|
+                        types: &mut dyn Iterator<Item = &mut resolved::Type>|
      -> Result<(), Error> {
         let mut find =
-            |base: &type_ref::Type, path: &type_ref::Path| -> Result<ImmutableString, Error> {
-                let type_ref::Target::Projection(_, written) = &path.target else {
+            |base: &resolved::Type, path: &resolved::Path| -> Result<ImmutableString, Error> {
+                let resolved::Target::Projection(_, written) = &path.target else {
                     unreachable!("only projections are resolved");
                 };
-                let type_ref::Type::Path(base_path) = base else {
+                let resolved::Type::Path(base_path) = base else {
                     return Err(Error::UnsupportedNominalSyntax {
                         construct: "an associated type of a type other than a generic parameter \
                                 or a script type"
@@ -5478,7 +5451,7 @@ fn resolve_projections(
                 };
                 let candidates: Vec<ImmutableString> = match &base_path.target {
                     // A trait's own associated types, then its supertraits'.
-                    type_ref::Target::Parameter if base_path.name == "Self" => own_traits
+                    resolved::Target::Parameter if base_path.name == "Self" => own_traits
                         .iter()
                         .find(|own| declares(own))
                         .cloned()
@@ -5486,7 +5459,7 @@ fn resolve_projections(
                         .collect(),
                     // A parameter's bounds and their supertraits, as `S::Item`
                     // of `S: Core` with `trait Core: Sip` is `Sip`'s.
-                    type_ref::Target::Parameter => elaborated(
+                    resolved::Target::Parameter => elaborated(
                         generics
                             .iter()
                             .filter(|generic| generic.name.text == base_path.name)
@@ -5502,12 +5475,12 @@ fn resolve_projections(
                     .into_iter()
                     .filter(declares)
                     .collect(),
-                    type_ref::Target::Script { definition, .. } => implemented
+                    resolved::Target::Script { definition, .. } => implemented
                         .get(&(*definition, path.name.clone()))
                         .cloned()
                         .unwrap_or_default(),
                     // `<T::A as Program>::State`: a trait bounding `T::A`.
-                    type_ref::Target::Projection(_, Some(owner)) => item_bounds
+                    resolved::Target::Projection(_, Some(owner)) => item_bounds
                         .get(&(owner.clone(), base_path.name.clone()))
                         .into_iter()
                         .flatten()
@@ -5517,7 +5490,7 @@ fn resolve_projections(
                     // A crate trait's associated type of a builtin or crate
                     // type, as `<f32 as Num>::FromStrRadixErr`: the crate's
                     // impl header gives it at lowering (D1128.2).
-                    type_ref::Target::Builtin | type_ref::Target::Host { .. } => written
+                    resolved::Target::Builtin | resolved::Target::Host { .. } => written
                         .iter()
                         .filter(|written| {
                             crate_trait_associated(host, written)
@@ -5565,7 +5538,7 @@ fn resolve_projections(
         }
         Ok(())
     };
-    fn signature(function: &mut item::Function) -> impl Iterator<Item = &mut type_ref::Type> {
+    fn signature(function: &mut item::Function) -> impl Iterator<Item = &mut resolved::Type> {
         function
             .parameters
             .iter_mut()
@@ -5791,9 +5764,9 @@ impl ItemBounds {
                     if *declaring != trait_name.text {
                         continue;
                     }
-                    let base_ty = type_ref::Type::Path(type_ref::Path {
+                    let base_ty = resolved::Type::Path(resolved::Path {
                         name: base.text.clone(),
-                        target: type_ref::Target::Parameter,
+                        target: resolved::Target::Parameter,
                         arguments: Box::default(),
                         span: base.span,
                     });
@@ -5818,9 +5791,9 @@ impl ItemBounds {
                         })
                         .map(|(_, _, ty)| ty.clone());
                     let lifted = match named {
-                        Some(type_ref::Type::Path(type_ref::Path {
+                        Some(resolved::Type::Path(resolved::Path {
                             name,
-                            target: type_ref::Target::Parameter,
+                            target: resolved::Target::Parameter,
                             arguments,
                             ..
                         })) if arguments.is_empty() => {
@@ -5846,9 +5819,9 @@ impl ItemBounds {
                                     text: associated.clone(),
                                     span: base.span,
                                 },
-                                type_ref::Type::Path(type_ref::Path {
+                                resolved::Type::Path(resolved::Path {
                                     name: name.text.clone(),
-                                    target: type_ref::Target::Parameter,
+                                    target: resolved::Target::Parameter,
                                     arguments: Box::default(),
                                     span: base.span,
                                 }),
@@ -6005,7 +5978,7 @@ struct UnwrittenEquality {
     /// Its place among the parameter's equalities.
     equality: usize,
     /// `K::Owned`, of no trait until it is resolved.
-    projection: type_ref::Type,
+    projection: resolved::Type,
 }
 
 impl Unwritten {
@@ -6016,18 +5989,18 @@ impl Unwritten {
                 if trait_name.text != crate::item::type_ref::UNWRITTEN_TRAIT {
                     continue;
                 }
-                let base = type_ref::Type::Path(type_ref::Path {
+                let base = resolved::Type::Path(resolved::Path {
                     name: generic.name.text.clone(),
-                    target: type_ref::Target::Parameter,
+                    target: resolved::Target::Parameter,
                     arguments: Box::default(),
                     span: generic.name.span,
                 });
                 unwritten.push(UnwrittenEquality {
                     owner,
                     equality,
-                    projection: type_ref::Type::Path(type_ref::Path {
+                    projection: resolved::Type::Path(resolved::Path {
                         name: name.text.clone(),
-                        target: type_ref::Target::Projection(Box::new(base), None),
+                        target: resolved::Target::Projection(Box::new(base), None),
                         arguments: Box::default(),
                         span: name.span,
                     }),
@@ -6037,7 +6010,7 @@ impl Unwritten {
         Self(unwritten)
     }
 
-    fn projections(&mut self) -> impl Iterator<Item = &mut type_ref::Type> {
+    fn projections(&mut self) -> impl Iterator<Item = &mut resolved::Type> {
         self.0.iter_mut().map(|unwritten| &mut unwritten.projection)
     }
 
@@ -6059,8 +6032,8 @@ impl Unwritten {
             projection,
         } in self.0
         {
-            let type_ref::Type::Path(type_ref::Path {
-                target: type_ref::Target::Projection(_, Some(found)),
+            let resolved::Type::Path(resolved::Path {
+                target: resolved::Target::Projection(_, Some(found)),
                 ..
             }) = projection
             else {
@@ -6069,7 +6042,7 @@ impl Unwritten {
             let generic = &mut generics[owner];
             let mut equalities = generic.projections.to_vec();
             let (trait_name, name, lifted) = &mut equalities[equality];
-            if let type_ref::Type::Path(lifted) = lifted {
+            if let resolved::Type::Path(lifted) = lifted {
                 let settled = ImmutableString::from(crate::item::type_ref::projection_parameter(
                     &generic.name.text,
                     &found,
@@ -6116,15 +6089,15 @@ fn rename(
 /// `ty` with the trait parameter `Self` replaced by `owner`, and `Self::Name`
 /// by the impl's associated type `Name` in `associated`.
 fn substitute_self(
-    ty: &type_ref::Type,
-    owner: &type_ref::Type,
-    associated: &[(crate::item::Name, type_ref::Type)],
+    ty: &resolved::Type,
+    owner: &resolved::Type,
+    associated: &[(crate::item::Name, resolved::Type)],
     trait_name: &ImmutableString,
-) -> type_ref::Type {
+) -> resolved::Type {
     match ty {
         _ if is_self(ty) => owner.clone(),
-        type_ref::Type::Path(path)
-            if let type_ref::Target::Projection(base, projected) = &path.target =>
+        resolved::Type::Path(path)
+            if let resolved::Target::Projection(base, projected) = &path.target =>
         {
             if is_self(base)
                 && projected
@@ -6134,46 +6107,46 @@ fn substitute_self(
             {
                 return bound.clone();
             }
-            type_ref::Type::Path(type_ref::Path {
-                target: type_ref::Target::Projection(
+            resolved::Type::Path(resolved::Path {
+                target: resolved::Target::Projection(
                     Box::new(substitute_self(base, owner, associated, trait_name)),
                     projected.clone(),
                 ),
                 ..path.clone()
             })
         }
-        type_ref::Type::Path(path) => type_ref::Type::Path(type_ref::Path {
+        resolved::Type::Path(path) => resolved::Type::Path(resolved::Path {
             arguments: path
                 .arguments
                 .iter()
                 .map(|argument| match argument {
-                    type_ref::Argument::Type(ty) => {
-                        type_ref::Argument::Type(substitute_self(ty, owner, associated, trait_name))
+                    resolved::Argument::Type(ty) => {
+                        resolved::Argument::Type(substitute_self(ty, owner, associated, trait_name))
                     }
-                    type_ref::Argument::Lifetime(span) => type_ref::Argument::Lifetime(*span),
+                    resolved::Argument::Lifetime(span) => resolved::Argument::Lifetime(*span),
                 })
                 .collect(),
             ..path.clone()
         }),
-        type_ref::Type::Tuple { members, span } => type_ref::Type::Tuple {
+        resolved::Type::Tuple { members, span } => resolved::Type::Tuple {
             members: members
                 .iter()
                 .map(|member| substitute_self(member, owner, associated, trait_name))
                 .collect(),
             span: *span,
         },
-        type_ref::Type::Reference {
+        resolved::Type::Reference {
             mutable,
             lifetime,
             target,
             span,
-        } => type_ref::Type::Reference {
+        } => resolved::Type::Reference {
             mutable: *mutable,
             lifetime: *lifetime,
             target: Box::new(substitute_self(target, owner, associated, trait_name)),
             span: *span,
         },
-        type_ref::Type::Unit(span) => type_ref::Type::Unit(*span),
+        resolved::Type::Unit(span) => resolved::Type::Unit(*span),
     }
 }
 
@@ -6181,15 +6154,15 @@ fn substitute_self(
 /// trait `implemented` accepts written as the type the impl's
 /// `associated` gives it.
 fn given_projections(
-    ty: &type_ref::Type,
-    owner: &type_ref::Type,
-    associated: &[(crate::item::Name, type_ref::Type)],
+    ty: &resolved::Type,
+    owner: &resolved::Type,
+    associated: &[(crate::item::Name, resolved::Type)],
     implemented: impl Fn(&ImmutableString) -> bool + Copy,
-) -> type_ref::Type {
+) -> resolved::Type {
     let given = |ty| given_projections(ty, owner, associated, implemented);
     match ty {
-        type_ref::Type::Path(path)
-            if let type_ref::Target::Projection(base, projected) = &path.target
+        resolved::Type::Path(path)
+            if let resolved::Target::Projection(base, projected) = &path.target
                 && (is_self(base) || canonical_type_name(base) == canonical_type_name(owner))
                 && projected.as_ref().is_none_or(implemented)
                 && let Some((_, bound)) =
@@ -6197,76 +6170,76 @@ fn given_projections(
         {
             bound.clone()
         }
-        type_ref::Type::Path(path) => type_ref::Type::Path(type_ref::Path {
+        resolved::Type::Path(path) => resolved::Type::Path(resolved::Path {
             arguments: path
                 .arguments
                 .iter()
                 .map(|argument| match argument {
-                    type_ref::Argument::Type(ty) => type_ref::Argument::Type(given(ty)),
-                    type_ref::Argument::Lifetime(span) => type_ref::Argument::Lifetime(*span),
+                    resolved::Argument::Type(ty) => resolved::Argument::Type(given(ty)),
+                    resolved::Argument::Lifetime(span) => resolved::Argument::Lifetime(*span),
                 })
                 .collect(),
             ..path.clone()
         }),
-        type_ref::Type::Tuple { members, span } => type_ref::Type::Tuple {
+        resolved::Type::Tuple { members, span } => resolved::Type::Tuple {
             members: members.iter().map(given).collect(),
             span: *span,
         },
-        type_ref::Type::Reference {
+        resolved::Type::Reference {
             mutable,
             lifetime,
             target,
             span,
-        } => type_ref::Type::Reference {
+        } => resolved::Type::Reference {
             mutable: *mutable,
             lifetime: *lifetime,
             target: Box::new(given(target)),
             span: *span,
         },
-        type_ref::Type::Unit(span) => type_ref::Type::Unit(*span),
+        resolved::Type::Unit(span) => resolved::Type::Unit(*span),
     }
 }
 
 /// `ty` with each trait parameter in `parameters` replaced by its argument:
 /// `T` by `i64` in `impl Convert<i64> for C`.
 fn substitute_parameters(
-    ty: &type_ref::Type,
-    parameters: &[(ImmutableString, type_ref::Type)],
-) -> type_ref::Type {
+    ty: &resolved::Type,
+    parameters: &[(ImmutableString, resolved::Type)],
+) -> resolved::Type {
     if parameters.is_empty() {
         return ty.clone();
     }
     match ty {
-        type_ref::Type::Path(path) if path.target == type_ref::Target::Parameter => parameters
+        resolved::Type::Path(path) if path.target == resolved::Target::Parameter => parameters
             .iter()
             .find(|(name, _)| *name == path.name)
             .map_or_else(|| ty.clone(), |(_, argument)| argument.clone()),
         // `&T` of `T = str` is `&str`, which `str` already is.
-        type_ref::Type::Reference {
+        resolved::Type::Reference {
             mutable: false,
             target,
             ..
-        } if matches!(&**target, type_ref::Type::Path(path)
-            if path.target == type_ref::Target::Parameter
+        } if matches!(&**target, resolved::Type::Path(path)
+            if path.target == resolved::Target::Parameter
                 && parameters
                     .iter()
                     .any(|(name, argument)| *name == path.name && argument.is_str())) =>
         {
             substitute_parameters(target, parameters)
         }
-        type_ref::Type::Path(path) => type_ref::Type::Path(type_ref::Path {
+        resolved::Type::Path(path) => resolved::Type::Path(resolved::Path {
             arguments: path
                 .arguments
                 .iter()
                 .map(|argument| match argument {
-                    type_ref::Argument::Type(ty) => {
-                        type_ref::Argument::Type(substitute_parameters(ty, parameters))
+                    resolved::Argument::Type(ty) => {
+                        resolved::Argument::Type(substitute_parameters(ty, parameters))
                     }
-                    type_ref::Argument::Lifetime(span) => type_ref::Argument::Lifetime(*span),
+                    resolved::Argument::Lifetime(span) => resolved::Argument::Lifetime(*span),
                 })
                 .collect(),
             target: match &path.target {
-                type_ref::Target::Projection(base, trait_name) => type_ref::Target::Projection(
+                resolved::Target::Projection(base, trait_name) => resolved::Target::Projection(
                     Box::new(substitute_parameters(base, parameters)),
                     trait_name.clone(),
                 ),
@@ -6274,25 +6247,25 @@ fn substitute_parameters(
             },
             ..path.clone()
         }),
-        type_ref::Type::Tuple { members, span } => type_ref::Type::Tuple {
+        resolved::Type::Tuple { members, span } => resolved::Type::Tuple {
             members: members
                 .iter()
                 .map(|member| substitute_parameters(member, parameters))
                 .collect(),
             span: *span,
         },
-        type_ref::Type::Reference {
+        resolved::Type::Reference {
             mutable,
             lifetime,
             target,
             span,
-        } => type_ref::Type::Reference {
+        } => resolved::Type::Reference {
             mutable: *mutable,
             lifetime: *lifetime,
             target: Box::new(substitute_parameters(target, parameters)),
             span: *span,
         },
-        type_ref::Type::Unit(span) => type_ref::Type::Unit(*span),
+        resolved::Type::Unit(span) => resolved::Type::Unit(*span),
     }
 }
 
@@ -6305,18 +6278,18 @@ fn substitute_parameters(
 fn trait_impl_functions(
     declared: &item::Trait,
     owner_name: &str,
-    owner: &type_ref::Type,
+    owner: &resolved::Type,
     functions: &[item::Function],
-    associated: &[(crate::item::Name, type_ref::Type)],
+    associated: &[(crate::item::Name, resolved::Type)],
     supertraits: &std::collections::BTreeSet<ImmutableString>,
-    parameters: &[(ImmutableString, type_ref::Type)],
+    parameters: &[(ImmutableString, resolved::Type)],
     span: Span,
 ) -> Result<Vec<(item::Function, bool)>, Error> {
     // `Self` is the owner, and each trait parameter its argument.
     // The trait's parameters first, then `Self`: the owner may name a
     // parameter of the impl's that shares a trait parameter's name, as
     // `impl<T> From<[T; 2]> for Point<T>` does `From<T>`'s.
-    let substitute = |ty: &type_ref::Type| {
+    let substitute = |ty: &resolved::Type| {
         substitute_self(
             &substitute_parameters(ty, parameters),
             owner,
@@ -6351,7 +6324,7 @@ fn trait_impl_functions(
         })
     };
     let signature = |function: &item::Function, from_trait: bool| {
-        let ty = |ty: &type_ref::Type| {
+        let ty = |ty: &resolved::Type| {
             if from_trait {
                 canonical_type_name(&substitute(ty))
             } else {
@@ -6527,7 +6500,7 @@ fn elided_lifetimes(items: &[item::Shell]) -> Result<(), LocatedError> {
 /// type's or a trait object's own arguments may leave it out.
 fn unnamed_lifetimes(
     ty: &crate::item::type_ref::Type,
-    types: &BTreeMap<ImmutableString, type_ref::Target>,
+    types: &BTreeMap<ImmutableString, resolved::Target>,
     unnamed: &mut Vec<(type_def::Id, Span)>,
 ) {
     use crate::item::type_ref::{is_fn_type, Argument, Type, DYN_SEGMENT};
@@ -6550,7 +6523,7 @@ fn unnamed_lifetimes(
                     .arguments
                     .iter()
                     .any(|argument| matches!(argument, Argument::Lifetime(_)))
-                && let Some(type_ref::Target::Script { definition, .. }) =
+                && let Some(resolved::Target::Script { definition, .. }) =
                     types.get(segment.name.text.as_str())
             {
                 unnamed.push((*definition, segment.name.span));
@@ -6583,7 +6556,7 @@ fn resolve_functions(items: &mut [item::Shell]) -> Result<(), LocatedError> {
 /// The type names in scope inside an item declaring generics (when it
 /// declares any), and its parameters with their bounds.
 type GenericScope = (
-    Option<BTreeMap<ImmutableString, type_ref::Target>>,
+    Option<BTreeMap<ImmutableString, resolved::Target>>,
     Box<[item::Generic]>,
 );
 
@@ -6593,7 +6566,7 @@ type GenericScope = (
 /// A [`GenericScope`] with the parameters lifted for a type's `where`
 /// bounds on other types apart.
 type BoundedScope = (
-    Option<BTreeMap<ImmutableString, type_ref::Target>>,
+    Option<BTreeMap<ImmutableString, resolved::Target>>,
     Box<[item::Generic]>,
     Box<[item::Generic]>,
 );
@@ -6604,7 +6577,7 @@ type BoundedScope = (
 fn bounded_scope(
     generics: Box<[crate::item::GenericParam]>,
     where_bounds: Box<[crate::item::GenericParam]>,
-    types: &BTreeMap<ImmutableString, type_ref::Target>,
+    types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
     #[cfg(feature = "rust-import")] native: Option<native::Site<'_>>,
 ) -> Result<BoundedScope, Error> {
@@ -6712,7 +6685,7 @@ pub(crate) fn crate_trait_associated(
 
 fn generic_scope(
     generics: Box<[crate::item::GenericParam]>,
-    types: &BTreeMap<ImmutableString, type_ref::Target>,
+    types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &host::Registry,
     #[cfg(feature = "rust-import")] native: Option<native::Site<'_>>,
 ) -> Result<GenericScope, Error> {
@@ -6793,7 +6766,7 @@ fn generic_scope(
             })
             .collect();
         arguments.push(trait_arguments);
-        scope.insert(parameter.name.text.clone(), type_ref::Target::Parameter);
+        scope.insert(parameter.name.text.clone(), resolved::Target::Parameter);
         let constant = parameter
             .constant
             .map(|ty| {
@@ -6829,7 +6802,7 @@ fn generic_scope(
     let mut default_scope = scope.clone();
     default_scope
         .entry("Self".into())
-        .or_insert(type_ref::Target::Parameter);
+        .or_insert(resolved::Target::Parameter);
     for (generic, default) in resolved.iter_mut().zip(defaults) {
         generic.default = default
             .map(|ty| {
@@ -7069,7 +7042,7 @@ fn name_arguments_empty(segments: &[crate::item::type_ref::Segment]) -> bool {
 /// conversion `.into()` and `?` use.
 fn resolve_trait(
     path: crate::item::type_ref::Path,
-    types: &BTreeMap<ImmutableString, type_ref::Target>,
+    types: &BTreeMap<ImmutableString, resolved::Target>,
     host: &crate::host::Registry,
     #[cfg(feature = "rust-import")] native: Option<native::Site<'_>>,
 ) -> Result<item::TraitImpl, Error> {
@@ -7348,16 +7321,16 @@ fn dyn_own_incompatibility(
     bindings: &[ImmutableString],
     span: Span,
 ) -> Option<Error> {
-    fn mentions_self(ty: &type_ref::Type) -> bool {
+    fn mentions_self(ty: &resolved::Type) -> bool {
         match ty {
-            type_ref::Type::Unit(_) => false,
-            type_ref::Type::Tuple { members, .. } => members.iter().any(mentions_self),
-            type_ref::Type::Reference { target, .. } => mentions_self(target),
-            type_ref::Type::Path(path) => {
-                (path.name == "Self" && path.target == type_ref::Target::Parameter)
+            resolved::Type::Unit(_) => false,
+            resolved::Type::Tuple { members, .. } => members.iter().any(mentions_self),
+            resolved::Type::Reference { target, .. } => mentions_self(target),
+            resolved::Type::Path(path) => {
+                (path.name == "Self" && path.target == resolved::Target::Parameter)
                     || path.arguments.iter().any(|argument| match argument {
-                        type_ref::Argument::Type(ty) => mentions_self(ty),
-                        type_ref::Argument::Lifetime(_) => false,
+                        resolved::Argument::Type(ty) => mentions_self(ty),
+                        resolved::Argument::Lifetime(_) => false,
                     })
             }
         }
@@ -7461,30 +7434,30 @@ fn fill_type_defaults(items: &mut [item::Shell]) {
     if declared.is_empty() {
         return;
     }
-    fn fill(ty: &mut type_ref::Type, declared: &BTreeMap<type_def::Id, Box<[item::Generic]>>) {
+    fn fill(ty: &mut resolved::Type, declared: &BTreeMap<type_def::Id, Box<[item::Generic]>>) {
         match ty {
-            type_ref::Type::Unit(_) => {}
-            type_ref::Type::Tuple { members, .. } => {
+            resolved::Type::Unit(_) => {}
+            resolved::Type::Tuple { members, .. } => {
                 for member in members.iter_mut() {
                     fill(member, declared);
                 }
             }
-            type_ref::Type::Reference { target, .. } => fill(target, declared),
-            type_ref::Type::Path(path) => {
+            resolved::Type::Reference { target, .. } => fill(target, declared),
+            resolved::Type::Path(path) => {
                 let mut arguments = path.arguments.to_vec();
                 for argument in &mut arguments {
-                    if let type_ref::Argument::Type(ty) = argument {
+                    if let resolved::Argument::Type(ty) = argument {
                         fill(ty, declared);
                     }
                 }
-                if let type_ref::Target::Script { definition, .. } = &path.target
+                if let resolved::Target::Script { definition, .. } = &path.target
                     && let Some(generics) = declared.get(definition)
                 {
                     let mut written = arguments
                         .iter()
                         .filter_map(|argument| match argument {
-                            type_ref::Argument::Type(ty) => Some(ty.clone()),
-                            type_ref::Argument::Lifetime(_) => None,
+                            resolved::Argument::Type(ty) => Some(ty.clone()),
+                            resolved::Argument::Lifetime(_) => None,
                         })
                         .collect::<Vec<_>>();
                     for generic in generics.iter().skip(written.len()) {
@@ -7498,7 +7471,7 @@ fn fill_type_defaults(items: &mut [item::Shell]) {
                             .collect::<Vec<_>>();
                         let filled = substitute_parameters(default, &parameters);
                         written.push(filled.clone());
-                        arguments.push(type_ref::Argument::Type(filled));
+                        arguments.push(resolved::Argument::Type(filled));
                     }
                 }
                 path.arguments = arguments.into_boxed_slice();
@@ -7511,10 +7484,10 @@ fn fill_type_defaults(items: &mut [item::Shell]) {
 /// Apply `visit` to each type an item header of `items` writes: fields,
 /// variant payloads, impl owners, function parameters and outputs, and
 /// the types their bounds name.
-fn header_types(items: &mut [item::Shell], visit: &mut dyn FnMut(&mut type_ref::Type)) {
+fn header_types(items: &mut [item::Shell], visit: &mut dyn FnMut(&mut resolved::Type)) {
     // A bound's trait arguments and associated types, as `Size` of an
     // argument's `impl Into<Size>`.
-    fn generics(generics: &mut [item::Generic], visit: &mut dyn FnMut(&mut type_ref::Type)) {
+    fn generics(generics: &mut [item::Generic], visit: &mut dyn FnMut(&mut resolved::Type)) {
         for generic in generics {
             for (_, arguments) in generic.trait_arguments.iter_mut() {
                 for ty in arguments.iter_mut() {
@@ -7526,7 +7499,7 @@ fn header_types(items: &mut [item::Shell], visit: &mut dyn FnMut(&mut type_ref::
             }
         }
     }
-    fn function(function: &mut item::Function, visit: &mut dyn FnMut(&mut type_ref::Type)) {
+    fn function(function: &mut item::Function, visit: &mut dyn FnMut(&mut resolved::Type)) {
         generics(&mut function.generics, visit);
         for parameter in &mut function.parameters {
             visit(&mut parameter.ty);
@@ -7579,7 +7552,7 @@ fn fill_dyn_defaults(
     let defaulted = traits
         .iter()
         .filter(|(name, (_, declared))| {
-            !type_ref::is_native_trait(name)
+            !resolved::is_native_trait(name)
                 && declared
                     .generics
                     .iter()
@@ -7590,23 +7563,23 @@ fn fill_dyn_defaults(
     if defaulted.is_empty() {
         return;
     }
-    fn fill(ty: &mut type_ref::Type, defaulted: &BTreeMap<ImmutableString, item::Trait>) {
+    fn fill(ty: &mut resolved::Type, defaulted: &BTreeMap<ImmutableString, item::Trait>) {
         match ty {
-            type_ref::Type::Unit(_) => {}
-            type_ref::Type::Tuple { members, .. } => {
+            resolved::Type::Unit(_) => {}
+            resolved::Type::Tuple { members, .. } => {
                 for member in members.iter_mut() {
                     fill(member, defaulted);
                 }
             }
-            type_ref::Type::Reference { target, .. } => fill(target, defaulted),
-            type_ref::Type::Path(_) => {
+            resolved::Type::Reference { target, .. } => fill(target, defaulted),
+            resolved::Type::Path(_) => {
                 let written = ty.dyn_arguments().into_iter().cloned().collect::<Vec<_>>();
                 let filled = ty
                     .dyn_trait()
                     .and_then(|name| defaulted.get(name))
                     .filter(|declared| written.len() < declared.generics.len())
                     .map(|declared| with_trait_defaults(declared, &written, ty));
-                let type_ref::Type::Path(path) = ty else {
+                let resolved::Type::Path(path) = ty else {
                     return;
                 };
                 if let Some(filled) = filled {
@@ -7616,7 +7589,7 @@ fn fill_dyn_defaults(
                         .arguments
                         .iter()
                         .position(|argument| {
-                            matches!(argument, type_ref::Argument::Type(type_ref::Type::Path(binding))
+                            matches!(argument, resolved::Argument::Type(resolved::Type::Path(binding))
                                 if binding.name.starts_with(crate::item::type_ref::BINDING_PREFIX))
                         })
                         .unwrap_or(path.arguments.len());
@@ -7626,12 +7599,12 @@ fn fill_dyn_defaults(
                         filled[written.len()..]
                             .iter()
                             .cloned()
-                            .map(type_ref::Argument::Type),
+                            .map(resolved::Argument::Type),
                     );
                     path.arguments = arguments.into_boxed_slice();
                 }
                 for argument in path.arguments.iter_mut() {
-                    if let type_ref::Argument::Type(ty) = argument {
+                    if let resolved::Argument::Type(ty) = argument {
                         fill(ty, defaulted);
                     }
                 }
@@ -7668,23 +7641,23 @@ fn check_generic_arity(
         })
         .collect::<BTreeMap<_, _>>();
     fn check(
-        ty: &type_ref::Type,
+        ty: &resolved::Type,
         arity: &BTreeMap<type_def::Id, usize>,
         traits: &BTreeMap<ImmutableString, (program::source::Id, item::Trait)>,
     ) -> Result<(), Error> {
         match ty {
-            type_ref::Type::Unit(_) => Ok(()),
-            type_ref::Type::Tuple { members, .. } => members
+            resolved::Type::Unit(_) => Ok(()),
+            resolved::Type::Tuple { members, .. } => members
                 .iter()
                 .try_for_each(|member| check(member, arity, traits)),
-            type_ref::Type::Reference { target, .. } => check(target, arity, traits),
+            resolved::Type::Reference { target, .. } => check(target, arity, traits),
             // A native trait's object: the crate checked the trait.
-            type_ref::Type::Path(_) if ty.dyn_trait().is_some_and(type_ref::is_native_trait) => ty
+            resolved::Type::Path(_) if ty.dyn_trait().is_some_and(resolved::is_native_trait) => ty
                 .dyn_arguments()
                 .into_iter()
                 .chain(ty.dyn_bindings().into_iter().map(|(_, ty)| ty))
                 .try_for_each(|ty| check(ty, arity, traits)),
-            type_ref::Type::Path(path) if let Some(name) = ty.dyn_trait() => {
+            resolved::Type::Path(path) if let Some(name) = ty.dyn_trait() => {
                 let Some((_, declared)) = traits.get(name) else {
                     return Err(Error::UnknownType {
                         name: name.into(),
@@ -7716,16 +7689,16 @@ fn check_generic_arity(
                     .chain(bindings.into_iter().map(|(_, ty)| ty))
                     .try_for_each(|ty| check(ty, arity, traits))
             }
-            type_ref::Type::Path(path) => {
+            resolved::Type::Path(path) => {
                 let arguments = path
                     .arguments
                     .iter()
                     .filter_map(|argument| match argument {
-                        type_ref::Argument::Type(ty) => Some(ty),
-                        type_ref::Argument::Lifetime(_) => None,
+                        resolved::Argument::Type(ty) => Some(ty),
+                        resolved::Argument::Lifetime(_) => None,
                     })
                     .collect::<Vec<_>>();
-                if let type_ref::Target::Script { definition, .. } = &path.target
+                if let resolved::Target::Script { definition, .. } = &path.target
                     && let Some(expected) = arity.get(definition)
                     && *expected != arguments.len()
                 {
@@ -7776,28 +7749,28 @@ fn check_generic_arity(
 }
 
 /// The type arguments of an impl's owner: `T` of `impl<T> Pair<T>`.
-fn owner_arguments(ty: &type_ref::Type) -> Box<[type_ref::Type]> {
+fn owner_arguments(ty: &resolved::Type) -> Box<[resolved::Type]> {
     // A tuple's members are its arguments: `A` and `B` of `(A, B)`.
-    if let type_ref::Type::Tuple { members, .. } = ty {
+    if let resolved::Type::Tuple { members, .. } = ty {
         return members.clone();
     }
-    let type_ref::Type::Path(path) = ty else {
+    let resolved::Type::Path(path) = ty else {
         return Box::default();
     };
     path.arguments
         .iter()
         .filter_map(|argument| match argument {
-            type_ref::Argument::Type(ty) => Some(ty.clone()),
-            type_ref::Argument::Lifetime(_) => None,
+            resolved::Argument::Type(ty) => Some(ty.clone()),
+            resolved::Argument::Lifetime(_) => None,
         })
         .collect()
 }
 
 /// The type whose impls an impl for `ty` is among: `Point` of `impl
 /// Describe for &Point`, which is `Point`'s impl for the Self type `&Point`.
-fn referent(ty: &type_ref::Type) -> &type_ref::Type {
+fn referent(ty: &resolved::Type) -> &resolved::Type {
     match ty {
-        type_ref::Type::Reference { target, .. } => target,
+        resolved::Type::Reference { target, .. } => target,
         ty => ty,
     }
 }
@@ -7811,7 +7784,7 @@ struct Declarations(BTreeMap<(type_def::Id, ImmutableString), Vec<Declared>>);
 /// One impl's declaration of a member.
 struct Declared {
     /// The impl's Self type.
-    self_ty: type_ref::Type,
+    self_ty: resolved::Type,
     /// Where it is written.
     source: program::source::Id,
     span: Span,
@@ -7825,7 +7798,7 @@ impl Declarations {
         &mut self,
         owner: type_def::Id,
         member: ImmutableString,
-        self_ty: &type_ref::Type,
+        self_ty: &resolved::Type,
         source: program::source::Id,
         span: Span,
     ) -> Result<(), (program::source::Id, Span)> {
@@ -7849,8 +7822,8 @@ impl Declarations {
 /// any type: `Foo<T>` and `Foo<i32>` overlap, `Foo<i32>` and `Foo<i64>`
 /// don't. A type this can't tell apart (a projection, an alias) overlaps
 /// everything.
-fn overlaps(left: &type_ref::Type, right: &type_ref::Type) -> bool {
-    use type_ref::{Argument, Target, Type};
+fn overlaps(left: &resolved::Type, right: &resolved::Type) -> bool {
+    use crate::resolved::{Argument, Target, Type};
     let open = |ty: &Type| {
         matches!(ty, Type::Path(path) if !matches!(
             path.target,
@@ -7898,7 +7871,7 @@ fn overlaps(left: &type_ref::Type, right: &type_ref::Type) -> bool {
                 }
                 _ => false,
             };
-            let types = |path: &type_ref::Path| {
+            let types = |path: &resolved::Path| {
                 path.arguments
                     .iter()
                     .filter_map(|argument| match argument {
@@ -7922,7 +7895,7 @@ fn overlaps(left: &type_ref::Type, right: &type_ref::Type) -> bool {
 /// its impl's Self type: `<Foo<i32> as Describe>::describe` beside
 /// `<Foo<i64> as Describe>::describe`. A key no other definition has stays
 /// as it is.
-fn key_by_self_type(definitions: &mut [method::Definition], self_types: &[type_ref::Type]) {
+fn key_by_self_type(definitions: &mut [method::Definition], self_types: &[resolved::Type]) {
     let mut keys = BTreeMap::<crate::item::Key, usize>::new();
     for definition in definitions.iter() {
         *keys.entry(definition.key().clone()).or_default() += 1;
@@ -7932,7 +7905,7 @@ fn key_by_self_type(definitions: &mut [method::Definition], self_types: &[type_r
             continue;
         }
         let name = definition.key().name();
-        let self_name = full_type_name(self_ty);
+        let self_name = resolved::full_type_name(self_ty);
         let qualified = match name.rsplit_once("::") {
             Some((trait_name, function)) => format!("<{self_name} as {trait_name}>::{function}"),
             None => format!("<{self_name}>::{name}"),
@@ -7942,14 +7915,14 @@ fn key_by_self_type(definitions: &mut [method::Definition], self_types: &[type_r
     }
 }
 
-fn impl_owner(ty: &type_ref::Type) -> Result<(type_def::Id, ImmutableString), Error> {
-    let type_ref::Type::Path(path) = ty else {
+fn impl_owner(ty: &resolved::Type) -> Result<(type_def::Id, ImmutableString), Error> {
+    let resolved::Type::Path(path) = ty else {
         return Err(Error::InvalidImplOwner {
             owner: type_name(ty),
             reference: type_span(ty),
         });
     };
-    let type_ref::Target::Script { definition, .. } = path.target else {
+    let resolved::Target::Script { definition, .. } = path.target else {
         return Err(Error::InvalidImplOwner {
             owner: path.name.clone(),
             reference: path.span,
@@ -7970,7 +7943,7 @@ fn validate_method_signature(
     // (`lower_nominal::this_parameter`).
     let mut receiver_free = free;
     for parameter in &function.parameters {
-        if let type_ref::Type::Reference { mutable, .. } = parameter.ty {
+        if let resolved::Type::Reference { mutable, .. } = parameter.ty {
             // Invocation-scoped references are validated once the full program
             // is available below.
             if direct_mutable_invocation(&parameter.ty) {
@@ -8016,7 +7989,7 @@ fn validate_method_signature(
         function.parameters.iter().any(|parameter| {
             matches!(
                 parameter.ty,
-                type_ref::Type::Reference { mutable: true, .. }
+                resolved::Type::Reference { mutable: true, .. }
             ) && !direct_mutable_invocation(&parameter.ty)
         })
     } else {
@@ -8040,14 +8013,14 @@ fn validate_method_signature(
 /// module's bindings ask it alike, so the writer leaves out a binding the
 /// check would refuse (D1156.4).
 pub(crate) fn unsupported_mutable_output(
-    output: &type_ref::Type,
+    output: &resolved::Type,
     receiver: bool,
 ) -> Option<&'static str> {
     let borrowed = match output {
-        type_ref::Type::Reference { mutable: true, .. } => true,
-        type_ref::Type::Path(path) if path.name == "Option" => matches!(
+        resolved::Type::Reference { mutable: true, .. } => true,
+        resolved::Type::Path(path) if path.name == "Option" => matches!(
             path.arguments.as_ref(),
-            [type_ref::Argument::Type(type_ref::Type::Reference {
+            [resolved::Argument::Type(resolved::Type::Reference {
                 mutable: true,
                 ..
             })]
@@ -8071,121 +8044,75 @@ pub(crate) fn unsupported_mutable_output(
 
 /// Whether a value of type `ty` holds a `&mut` (a callable's inputs are
 /// its own).
-fn borrows_mutably(ty: &type_ref::Type) -> bool {
+fn borrows_mutably(ty: &resolved::Type) -> bool {
     match ty {
-        type_ref::Type::Unit(_) => false,
-        type_ref::Type::Reference {
+        resolved::Type::Unit(_) => false,
+        resolved::Type::Reference {
             mutable, target, ..
         } => *mutable || borrows_mutably(target),
-        type_ref::Type::Tuple { members, .. } => members.iter().any(borrows_mutably),
-        type_ref::Type::Path(path)
+        resolved::Type::Tuple { members, .. } => members.iter().any(borrows_mutably),
+        resolved::Type::Path(path)
             if matches!(path.name.as_str(), "Fn" | "FnMut" | "FnOnce")
                 || crate::item::type_ref::is_fn_type(&path.name) =>
         {
             false
         }
-        type_ref::Type::Path(path) => path.arguments.iter().any(|argument| match argument {
-            type_ref::Argument::Type(ty) => borrows_mutably(ty),
-            type_ref::Argument::Lifetime(_) => false,
+        resolved::Type::Path(path) => path.arguments.iter().any(|argument| match argument {
+            resolved::Argument::Type(ty) => borrows_mutably(ty),
+            resolved::Argument::Lifetime(_) => false,
         }),
     }
 }
 
-/// A type as Rust spells it, generic arguments included.
-pub(crate) fn full_type_name(ty: &type_ref::Type) -> String {
-    type_name_of(ty, false)
-}
-
-/// `full_type_name` with each host type by its facade path, as a trait's
+/// `resolved::full_type_name` with each host type by its facade path, as a trait's
 /// signature and an impl's compare however each imports the type.
-fn canonical_type_name(ty: &type_ref::Type) -> String {
-    type_name_of(ty, true)
+fn canonical_type_name(ty: &resolved::Type) -> String {
+    resolved::type_name_of(ty, true)
 }
 
-fn type_name_of(ty: &type_ref::Type, canonical: bool) -> String {
-    let name = |ty| type_name_of(ty, canonical);
+fn type_span(ty: &resolved::Type) -> Span {
     match ty {
-        type_ref::Type::Unit(_) => "()".into(),
-        type_ref::Type::Tuple { members, .. } => format!(
-            "({})",
-            members.iter().map(name).collect::<Vec<_>>().join(", ")
-        ),
-        // `&str` is `String` marked borrowed, and a type apart from it.
-        type_ref::Type::Path(_) if ty.is_str() => "&str".into(),
-        type_ref::Type::Path(path) => {
-            let arguments = path
-                .arguments
-                .iter()
-                .filter_map(|argument| match argument {
-                    type_ref::Argument::Type(ty) => Some(name(ty)),
-                    type_ref::Argument::Lifetime(_) => None,
-                })
-                .collect::<Vec<_>>();
-            let written = match &path.target {
-                type_ref::Target::Host { definition, .. } if canonical => definition.path(),
-                _ => path.name.to_string(),
-            };
-            if let type_ref::Target::Projection(base, _) = &path.target {
-                format!("{}::{}", name(base), path.name)
-            } else if arguments.is_empty()
-                // An opaque output's arguments are the parameters it
-                // captures, which it never writes (D1109).
-                || matches!(path.target, type_ref::Target::Opaque(_))
-            {
-                written
-            } else {
-                format!("{written}<{}>", arguments.join(", "))
-            }
-        }
-        type_ref::Type::Reference {
-            mutable, target, ..
-        } => format!("&{}{}", if *mutable { "mut " } else { "" }, name(target)),
+        resolved::Type::Unit(span)
+        | resolved::Type::Tuple { span, .. }
+        | resolved::Type::Reference { span, .. } => *span,
+        resolved::Type::Path(path) => path.span,
     }
 }
 
-fn type_span(ty: &type_ref::Type) -> Span {
+fn type_name(ty: &resolved::Type) -> ImmutableString {
     match ty {
-        type_ref::Type::Unit(span)
-        | type_ref::Type::Tuple { span, .. }
-        | type_ref::Type::Reference { span, .. } => *span,
-        type_ref::Type::Path(path) => path.span,
-    }
-}
-
-fn type_name(ty: &type_ref::Type) -> ImmutableString {
-    match ty {
-        type_ref::Type::Unit(_) => "()".into(),
-        type_ref::Type::Tuple { members, .. } => format!(
+        resolved::Type::Unit(_) => "()".into(),
+        resolved::Type::Tuple { members, .. } => format!(
             "({})",
             members.iter().map(type_name).collect::<Vec<_>>().join(", ")
         )
         .into(),
-        type_ref::Type::Path(path) => path.name.clone(),
-        type_ref::Type::Reference { target, .. } => type_name(target),
+        resolved::Type::Path(path) => path.name.clone(),
+        resolved::Type::Reference { target, .. } => type_name(target),
     }
 }
 
 fn declared_type(
     name: &crate::item::Name,
-    types: &BTreeMap<ImmutableString, type_ref::Target>,
+    types: &BTreeMap<ImmutableString, resolved::Target>,
 ) -> (type_def::Id, type_def::Key) {
     let target = types
         .get(name.text.as_str())
         .expect("predeclared nominal types retain their definition identity");
 
     match target {
-        type_ref::Target::Script {
+        resolved::Target::Script {
             definition,
             identity: type_def::Identity::Script(key),
         } => (*definition, key.clone()),
-        type_ref::Target::Builtin
-        | type_ref::Target::Host { .. }
-        | type_ref::Target::Parameter
-        | type_ref::Target::Opaque(_)
-        | type_ref::Target::Projection(..)
-        | type_ref::Target::Alias(_)
-        | type_ref::Target::Std(_)
-        | type_ref::Target::Script {
+        resolved::Target::Builtin
+        | resolved::Target::Host { .. }
+        | resolved::Target::Parameter
+        | resolved::Target::Opaque(_)
+        | resolved::Target::Projection(..)
+        | resolved::Target::Alias(_)
+        | resolved::Target::Std(_)
+        | resolved::Target::Script {
             identity: type_def::Identity::Host(_),
             ..
         } => unreachable!("declared nominal types always have script identities"),
@@ -8195,8 +8122,8 @@ fn declared_type(
 #[cfg(test)]
 mod tests {
     use super::item::Kind;
-    use super::type_ref::{Target, Type};
     use super::{resolve, resolve_with, AllocationOrder, Category, Error, Namespace, Program};
+    use crate::resolved::{Target, Type};
     use crate::{host, program, type_def, Engine};
     use std::any::TypeId;
 
@@ -8321,7 +8248,7 @@ mod tests {
         let Type::Path(boxed) = &event.variants[0].payload[0] else {
             panic!("expected `Box<State>`");
         };
-        let [super::type_ref::Argument::Type(boxed)] = &*boxed.arguments else {
+        let [crate::resolved::Argument::Type(boxed)] = &*boxed.arguments else {
             panic!("expected `Box<State>`'s argument");
         };
         assert_eq!(path_identity(boxed), &state_identity);

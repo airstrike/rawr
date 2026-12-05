@@ -1555,12 +1555,12 @@ impl<'a> Parser<'a> {
     pub(super) fn convert_into_host(
         &mut self,
         generics: &[item::Generic],
-        parameter: &type_ref::Type,
+        parameter: &resolved::Type,
         argument: &mut ParsedExpr,
     ) -> Result<(), Error> {
-        let type_ref::Type::Path(type_ref::Path {
+        let resolved::Type::Path(resolved::Path {
             name,
-            target: type_ref::Target::Parameter,
+            target: resolved::Target::Parameter,
             ..
         }) = parameter
         else {

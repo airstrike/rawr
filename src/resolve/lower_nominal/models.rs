@@ -9,7 +9,8 @@ use super::{
     item_generics, lex_rust, mentions_parameter, opaque_outputs, sequence, source_span,
     trait_objects, use_blocks, ImplArguments,
 };
-use crate::resolve::{item, type_ref, Program};
+use crate::resolve::{item, Program};
+use crate::resolved;
 use crate::tokenizer::Token;
 use crate::{capability, method, type_def, Engine, ImmutableString, Position, Shared, Span};
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,7 +57,7 @@ pub(super) struct Tables {
     pub(super) access: crate::Access,
     /// The features Cargo enables for the package: `cfg(feature = "..")`
     /// holds for each.
-    pub(super) features: crate::project::cargo::features::Enabled,
+    pub(super) features: crate::features::Enabled,
     /// The edition each source's package is written in, by the source's
     /// index: empty for a source compiled alone.
     editions: Box<[crate::edition::Edition]>,
@@ -110,7 +111,7 @@ pub(super) struct Tables {
     pub(super) qualified_owners: BTreeMap<(crate::program::source::Id, Span), type_def::Identity>,
     /// The type alias a body's path names through a module, by the path's
     /// span.
-    pub(super) qualified_aliases: BTreeMap<(crate::program::source::Id, Span), type_ref::Alias>,
+    pub(super) qualified_aliases: BTreeMap<(crate::program::source::Id, Span), resolved::Alias>,
     pub(super) qualified_pattern_owners:
         BTreeMap<(crate::program::source::Id, Span), type_def::Identity>,
     pub(super) qualified_rust: BTreeMap<(crate::program::source::Id, Span), Box<[ImmutableString]>>,
@@ -139,7 +140,7 @@ pub(super) struct Tables {
     /// The crates the program's paths may start with (`Program::crates`).
     pub(super) crates: Option<crate::resolve::extern_prelude::Prelude>,
     /// The type aliases each source names, resolved once with the headers.
-    pub(super) aliases: BTreeMap<(crate::program::source::Id, ImmutableString), type_ref::Alias>,
+    pub(super) aliases: BTreeMap<(crate::program::source::Id, ImmutableString), resolved::Alias>,
     /// The module each source is, which decides what it sees of another
     /// module's private items.
     pub(super) namespaces: BTreeMap<crate::program::source::Id, crate::resolve::Namespace>,
@@ -184,7 +185,7 @@ pub(super) struct Tables {
         BTreeMap<(ImmutableString, type_def::Id, bool), Vec<obligation::Impl>>,
     /// The distinct argument lists without parameters of each generic
     /// trait's impls: one dispatcher per instance.
-    pub(super) trait_instances: BTreeMap<ImmutableString, Vec<Box<[type_ref::Type]>>>,
+    pub(super) trait_instances: BTreeMap<ImmutableString, Vec<Box<[resolved::Type]>>>,
     /// `type Name = T;` of each `impl Trait for Owner`.
     pub(super) associated: Shared<AssociatedTypes>,
     /// The crate traits a bound names whose headers declare associated
@@ -197,11 +198,11 @@ pub(super) struct Tables {
     pub(super) std_traits: BTreeSet<ImmutableString>,
     /// Every function's opaque outputs by name (D1109): type parameters
     /// no caller chooses, which every body knows by their bounds.
-    pub(super) opaque_outputs: Shared<BTreeMap<type_ref::Opaque, item::OpaqueOutput>>,
+    pub(super) opaque_outputs: Shared<BTreeMap<resolved::Opaque, item::OpaqueOutput>>,
     pub(super) functions: BTreeMap<(crate::program::source::Id, ImmutableString), ScriptFunction>,
     pub(super) functions_by_key: BTreeMap<crate::item::Key, ScriptFunction>,
     /// The key of each function that holds a crate trait's provided method
-    /// (`crate_source::provided`), found once per lowering: a method call
+    /// (`crate::naming::provided`), found once per lowering: a method call
     /// asks for them, and every opened module's bindings are functions
     /// too (#2698).
     #[cfg(feature = "rust-import")]
@@ -220,7 +221,7 @@ pub(super) struct Tables {
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     pub(super) script_impls: Vec<ScriptTraitImpl>,
     /// The program's own `macro_rules!` macros and their scopes.
-    pub(super) macros: crate::resolve::macros::Table,
+    pub(super) macros: crate::macros::Table,
     /// Each of `macros`' rules, by its source and span, read once.
     pub(super) macro_rules: MacroRules,
     /// The tokens of the expansion of each call in a body that is laid
@@ -241,7 +242,7 @@ pub(super) type TraitImports =
 /// (`Models::macro_rules`).
 pub(super) type MacroRules = BTreeMap<
     (crate::program::source::Id, Span),
-    Result<Shared<crate::resolve::macro_rules::Rules>, crate::resolve::macro_rules::Malformed>,
+    Result<Shared<crate::macro_rules::Rules>, crate::macro_rules::Malformed>,
 >;
 
 pub(super) type LaidOut =
@@ -259,14 +260,14 @@ pub(super) struct ScriptTraitImpl {
     /// The impl's own type parameters.
     pub(super) generics: Box<[ImmutableString]>,
     /// The type it is for.
-    pub(super) owner: type_ref::Type,
+    pub(super) owner: resolved::Type,
     /// The trait's arguments as the header writes them.
-    pub(super) arguments: Box<[type_ref::Type]>,
+    pub(super) arguments: Box<[resolved::Type]>,
     /// The crate traits each of `generics` is bounded by, as the impl's
     /// `W: Widget<Message, Theme, Renderer>` (`Generic::crate_bounds`).
-    pub(super) crate_bounds: Box<[(ImmutableString, type_ref::Type)]>,
+    pub(super) crate_bounds: Box<[(ImmutableString, resolved::Type)]>,
     /// The associated types it gives, by name, as `type State = Strokes`.
-    pub(super) associated: Box<[(ImmutableString, type_ref::Type)]>,
+    pub(super) associated: Box<[(ImmutableString, resolved::Type)]>,
 }
 
 impl std::ops::Deref for Models {
@@ -770,7 +771,7 @@ impl Models {
         let mut impl_arguments = BTreeMap::<(ImmutableString, type_def::Id), ImplArguments>::new();
         let mut impl_bounds = BTreeMap::<_, Vec<obligation::Impl>>::new();
         let mut reference_impls = BTreeMap::<_, Vec<obligation::Impl>>::new();
-        let mut trait_instances = BTreeMap::<ImmutableString, Vec<Box<[type_ref::Type]>>>::new();
+        let mut trait_instances = BTreeMap::<ImmutableString, Vec<Box<[resolved::Type]>>>::new();
         for shell in program.items.iter() {
             let item::Kind::Impl(implementation) = &shell.kind else {
                 continue;
@@ -780,8 +781,8 @@ impl Models {
             // Ticker`: `<Ticker as canvas::Program>::State`, by the trait's
             // path (D1138.3).
             if let Some(item::TraitImpl::Native { path, .. }) = &implementation.trait_
-                && let type_ref::Type::Path(owner) = &implementation.owner
-                && let type_ref::Target::Script { definition, .. } = &owner.target
+                && let resolved::Type::Path(owner) = &implementation.owner
+                && let resolved::Target::Script { definition, .. } = &owner.target
             {
                 let (parameters, written) = owner_arguments(owner);
                 for (assoc, ty) in &implementation.associated {
@@ -805,17 +806,17 @@ impl Models {
             };
             // `impl Describe for &Point` is `Point`'s impl for `&Point`.
             let (reference, referent) = match &implementation.owner {
-                type_ref::Type::Reference {
+                resolved::Type::Reference {
                     mutable, target, ..
                 } => (Some(*mutable), &**target),
                 owner => (None, owner),
             };
-            let type_ref::Type::Path(owner) = referent else {
+            let resolved::Type::Path(owner) = referent else {
                 continue;
             };
             // An impl for a builtin type is keyed by its witness.
             let definition = &match &owner.target {
-                type_ref::Target::Script { definition, .. } => *definition,
+                resolved::Target::Script { definition, .. } => *definition,
                 _ => match crate::resolve::builtin_owner(referent) {
                     Some((code, _)) => type_def::Id::builtin(code),
                     None => continue,
@@ -1012,14 +1013,14 @@ impl Models {
                 .is_some_and(|(_, declared)| declared.name.span == Span::NONE)
         };
         let builtin_path = |name: &str| {
-            type_ref::Type::Path(type_ref::Path {
+            resolved::Type::Path(resolved::Path {
                 name: name.into(),
-                target: type_ref::Target::Builtin,
+                target: resolved::Target::Builtin,
                 arguments: Box::default(),
                 span: Span::NONE,
             })
         };
-        let mut add_instance = |trait_name: &str, instance: type_ref::Type| {
+        let mut add_instance = |trait_name: &str, instance: resolved::Type| {
             let instances = trait_instances.entry(trait_name.into()).or_default();
             let text = instance_text(std::slice::from_ref(&instance));
             if !instances.iter().any(|known| instance_text(known) == text) {
@@ -1041,9 +1042,9 @@ impl Models {
                 }
                 let target = match method.builtin_owner() {
                     Some(owner) => owner.clone(),
-                    None => type_ref::Type::Path(type_ref::Path {
+                    None => resolved::Type::Path(resolved::Path {
                         name: method.owner_name().into(),
-                        target: type_ref::Target::Script {
+                        target: resolved::Target::Script {
                             definition: method.owner(),
                             identity: method.owner_identity().clone(),
                         },
@@ -1059,8 +1060,8 @@ impl Models {
         // `Alias { .. }` and `Alias::new()`.
         for ((source, name), alias) in &program.aliases {
             if let Some(target) = &alias.target
-                && let type_ref::Type::Path(path) = &**target
-                && let type_ref::Target::Script { definition, .. } = &path.target
+                && let resolved::Type::Path(path) = &**target
+                && let resolved::Target::Script { definition, .. } = &path.target
                 && path.arguments.is_empty()
                 && let Some(nominal) = by_definition.get(definition)
             {
@@ -1178,8 +1179,8 @@ impl Models {
                 .filter_map(|shell| match &shell.kind {
                     item::Kind::Impl(implementation) if implementation.statics => {
                         match &implementation.owner {
-                            type_ref::Type::Path(type_ref::Path {
-                                target: type_ref::Target::Script { definition, .. },
+                            resolved::Type::Path(resolved::Path {
+                                target: resolved::Target::Script { definition, .. },
                                 ..
                             }) => Some(*definition),
                             _ => None,
@@ -1224,9 +1225,7 @@ impl Models {
             #[cfg(feature = "rust-import")]
             provided: functions_by_key
                 .iter()
-                .filter(|(_, function)| {
-                    crate::package::crate_source::is_provided(&function.definition.name.text)
-                })
+                .filter(|(_, function)| crate::naming::is_provided(&function.definition.name.text))
                 .map(|(key, _)| key.clone())
                 .collect(),
             functions_by_key,
@@ -1286,8 +1285,8 @@ impl Models {
                     };
                     matches!(
                         &implementation.owner,
-                        type_ref::Type::Path(type_ref::Path {
-                            target: type_ref::Target::Script { .. },
+                        resolved::Type::Path(resolved::Path {
+                            target: resolved::Target::Script { .. },
                             ..
                         })
                     )
@@ -1411,12 +1410,12 @@ impl Models {
             .map(AsRef::as_ref)
     }
 
-    pub(super) fn alias(&self, name: &str) -> Option<&type_ref::Alias> {
+    pub(super) fn alias(&self, name: &str) -> Option<&resolved::Alias> {
         self.aliases.get(&(self.context, name.into()))
     }
 
     /// The type alias the path at `span` names through a module.
-    pub(super) fn qualified_alias(&self, span: Span) -> Option<&type_ref::Alias> {
+    pub(super) fn qualified_alias(&self, span: Span) -> Option<&resolved::Alias> {
         self.qualified_aliases.get(&(self.context, span))
     }
 
@@ -1840,11 +1839,11 @@ impl Models {
     }
 
     /// Whether `trait_name` is a native crate's trait, by its full path
-    /// (`type_ref::is_native_trait`), and none the program knows by a path:
+    /// (`resolved::is_native_trait`), and none the program knows by a path:
     /// `home::Shape`, `first::Shape` and `std::io::Write` are the
     /// program's and std's (#758).
     pub(super) fn native_trait(&self, trait_name: &str) -> bool {
-        type_ref::is_native_trait(trait_name) && !self.traits.contains_key(trait_name)
+        resolved::is_native_trait(trait_name) && !self.traits.contains_key(trait_name)
     }
 
     /// The crate trait the path at `span` names through a module, as
@@ -2114,8 +2113,7 @@ fn trait_imports(items: &[item::Shell]) -> TraitImports {
 /// by its source and span. A definition whose text the last call read is
 /// read from what that call made (`by_text`).
 fn macro_rules(program: &Program, engine: &Engine) -> MacroRules {
-    type Read =
-        Result<Shared<crate::resolve::macro_rules::Rules>, crate::resolve::macro_rules::Malformed>;
+    type Read = Result<Shared<crate::macro_rules::Rules>, crate::macro_rules::Malformed>;
     thread_local! {
         static FOUND: std::cell::RefCell<super::by_text::Found<Read>> =
             std::cell::RefCell::default();
@@ -2131,8 +2129,7 @@ fn macro_rules(program: &Program, engine: &Engine) -> MacroRules {
                     definition.span(),
                 );
                 let rules = pass.read(&text, |text| {
-                    crate::resolve::macro_rules::Rules::from_tokens(&lex_rust(engine, text))
-                        .map(Shared::new)
+                    crate::macro_rules::Rules::from_tokens(&lex_rust(engine, text)).map(Shared::new)
                 });
                 ((definition.source(), definition.span()), rules)
             })
@@ -2195,20 +2192,20 @@ fn laid_out_reading(
 /// `impl<T> Shape for Wrapper<T>`, and the type arguments as the impl
 /// writes them: what an associated type of the impl is instantiated by.
 fn owner_arguments(
-    owner: &type_ref::Path,
-) -> (Box<[Option<ImmutableString>]>, Box<[type_ref::Type]>) {
+    owner: &resolved::Path,
+) -> (Box<[Option<ImmutableString>]>, Box<[resolved::Type]>) {
     let types = || {
         owner
             .arguments
             .iter()
             .filter_map(|argument| match argument {
-                type_ref::Argument::Type(ty) => Some(ty),
-                type_ref::Argument::Lifetime(_) => None,
+                resolved::Argument::Type(ty) => Some(ty),
+                resolved::Argument::Lifetime(_) => None,
             })
     };
     let parameters = types()
         .map(|ty| match ty {
-            type_ref::Type::Path(path) if path.target == type_ref::Target::Parameter => {
+            resolved::Type::Path(path) if path.target == resolved::Target::Parameter => {
                 Some(path.name.clone())
             }
             _ => None,
@@ -2222,20 +2219,20 @@ fn owner_arguments(
 /// headers declare associated types (`Models::native_projected`).
 #[cfg(feature = "rust-import")]
 fn native_projected(items: &[item::Shell], host: &crate::host::Registry) -> Box<[ImmutableString]> {
-    fn projected<'a>(ty: &'a type_ref::Type, found: &mut Vec<&'a ImmutableString>) {
+    fn projected<'a>(ty: &'a resolved::Type, found: &mut Vec<&'a ImmutableString>) {
         match ty {
-            type_ref::Type::Unit(_) => {}
-            type_ref::Type::Tuple { members, .. } => {
+            resolved::Type::Unit(_) => {}
+            resolved::Type::Tuple { members, .. } => {
                 members.iter().for_each(|member| projected(member, found));
             }
-            type_ref::Type::Reference { target, .. } => projected(target, found),
-            type_ref::Type::Path(path) => {
-                if let type_ref::Target::Projection(base, trait_name) = &path.target {
+            resolved::Type::Reference { target, .. } => projected(target, found),
+            resolved::Type::Path(path) => {
+                if let resolved::Target::Projection(base, trait_name) = &path.target {
                     projected(base, found);
                     found.extend(trait_name);
                 }
                 for argument in &path.arguments {
-                    if let type_ref::Argument::Type(ty) = argument {
+                    if let resolved::Argument::Type(ty) = argument {
                         projected(ty, found);
                     }
                 }

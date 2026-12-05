@@ -9,10 +9,11 @@ use super::op::{Op, PreludeOp};
 use super::range;
 use super::ty::{contains_inference, CellKind, Float, Int, Ty};
 use super::{
-    cargo_env, cell, counted, cow, origin, point_span, span, split_arguments, stringify_tokens,
-    text_end, thread, token_text, Binding, BindingKind, ParseError, ParsedExpr, Parser, STR_PIECES,
+    cargo_env, cow, origin, point_span, span, split_arguments, stringify_tokens, text_end, thread,
+    token_text, Binding, BindingKind, ParseError, ParsedExpr, Parser, STR_PIECES,
 };
-use crate::resolve::{type_ref, Error, Placeholder};
+use crate::resolve::{Error, Placeholder};
+use crate::resolved;
 use crate::tokenizer::Token;
 use crate::types::dynamic::Union;
 use crate::{capability, Dynamic, ImmutableString, Position, Span, INT};
@@ -463,15 +464,15 @@ pub(super) fn debug_text(value: &Dynamic, models: &Models, spec: Option<&DebugSp
         return debug_value_spec(&referent, models, spec);
     }
     // An `Rc` or `Arc` writes its value; a `Weak` `(Weak)`.
-    if let Some(inner) = counted::value(value) {
+    if let Some(inner) = crate::std_value::counted::value(value) {
         return debug_value_spec(&inner, models, spec);
     }
-    if counted::is_weak(value) {
+    if crate::std_value::counted::is_weak(value) {
         return "(Weak)".into();
     }
-    if let Some((name, inner)) = cell::named_value(value) {
+    if let Some((name, inner)) = crate::std_value::cell::named_value(value) {
         // std's `Debug` of a `Mutex` no thread poisoned.
-        if cell::is_mutex(value) {
+        if crate::std_value::cell::is_mutex(value) {
             return format!(
                 "Mutex {{ data: {}, poisoned: false, .. }}",
                 debug_value_spec(&inner, models, spec)
@@ -487,7 +488,7 @@ pub(super) fn debug_text(value: &Dynamic, models: &Models, spec: Option<&DebugSp
     }
     // std's ranges write their bounds around `..` or `..=`, as std's
     // `Debug` of each does.
-    if let Some(bounds) = range::read(value) {
+    if let Some(bounds) = crate::std_value::range::read(value) {
         let bound = |bound: &Option<Dynamic>| {
             bound
                 .as_ref()
@@ -497,7 +498,7 @@ pub(super) fn debug_text(value: &Dynamic, models: &Models, spec: Option<&DebugSp
         return format!("{}{dots}{}", bound(&bounds.start), bound(&bounds.end));
     }
     // A `Cow` writes what it derefs to.
-    if let Some(inner) = cow::payload(value) {
+    if let Some(inner) = crate::std_value::cow::payload(value) {
         return debug_value_spec(&inner, models, spec);
     }
     if let Some(option) = crate::option::read(value) {
@@ -616,27 +617,27 @@ pub(super) fn debug_text(value: &Dynamic, models: &Models, spec: Option<&DebugSp
 /// `Vec`, `Box` or tuple; a builtin number prints as its declared type.
 pub(super) fn debug_typed(
     value: &Dynamic,
-    ty: &type_ref::Type,
+    ty: &resolved::Type,
     models: &Models,
     spec: Option<&DebugSpec>,
 ) -> String {
     match (ty, &value.0) {
         // A stored `&mut` writes what it refers to (D1113).
-        (type_ref::Type::Reference { target, .. }, Union::Array(..))
+        (resolved::Type::Reference { target, .. }, Union::Array(..))
             if let Some(referent) = crate::Engine::stored_referent(value) =>
         {
             debug_typed(&referent, target, models, spec)
         }
-        (type_ref::Type::Path(path), Union::Int(..) | Union::Float(..))
-            if path.target == type_ref::Target::Builtin
+        (resolved::Type::Path(path), Union::Int(..) | Union::Float(..))
+            if path.target == resolved::Target::Builtin
                 && let Some(leaf) = DebugLeaf::of_name(path.name.as_str()) =>
         {
             spec.unwrap_or(&DebugSpec::PLAIN).leaf(value, leaf)
         }
         // `ParseIntError` and its kin are their messages at runtime, and
         // print std's `Debug` of the error with that message.
-        (type_ref::Type::Path(path), Union::Str(text, ..))
-            if path.target == type_ref::Target::Builtin
+        (resolved::Type::Path(path), Union::Str(text, ..))
+            if path.target == resolved::Target::Builtin
                 && let Some(error) = ParseError::named(path.name.as_str()) =>
         {
             error
@@ -645,8 +646,8 @@ pub(super) fn debug_typed(
                 .find(|(message, _)| *message == text.as_str())
                 .map_or_else(|| text.to_string(), |(_, debug)| (*debug).to_owned())
         }
-        (type_ref::Type::Path(path), Union::Int(value, ..))
-            if path.target == type_ref::Target::Builtin && path.name.as_str() == "Ordering" =>
+        (resolved::Type::Path(path), Union::Int(value, ..))
+            if path.target == resolved::Target::Builtin && path.name.as_str() == "Ordering" =>
         {
             match value {
                 ..0 => "Less",
@@ -655,7 +656,7 @@ pub(super) fn debug_typed(
             }
             .into()
         }
-        (type_ref::Type::Tuple { members, .. }, Union::Array(values, ..))
+        (resolved::Type::Tuple { members, .. }, Union::Array(values, ..))
             if members.len() == values.len() =>
         {
             let members = values
@@ -709,7 +710,7 @@ pub(super) fn debug_typed(
         }
         _ if let Some(element) = ty.box_element() => debug_typed(value, element, models, spec),
         _ if let Some(element) = ty.counted_element()
-            && let Some(inner) = counted::value(value) =>
+            && let Some(inner) = crate::std_value::counted::value(value) =>
         {
             debug_typed(&inner, element, models, spec)
         }
@@ -878,7 +879,7 @@ pub(super) fn debug_declared(value: &Dynamic, ty: &Ty, models: &Models) -> Strin
         (Ty::Reference { target: inner, .. } | Ty::Boxed(inner), _) => {
             debug_declared(value, inner, models)
         }
-        (Ty::Counted(_, inner), _) if let Some(held) = counted::value(value) => {
+        (Ty::Counted(_, inner), _) if let Some(held) = crate::std_value::counted::value(value) => {
             debug_declared(&held, inner, models)
         }
         (Ty::Reverse(inner), _)

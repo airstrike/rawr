@@ -68,7 +68,8 @@ use super::models::Models;
 use super::parts::{Input, Parts};
 use crate::host::image;
 use crate::program::source;
-use crate::resolve::{item, type_ref, Program};
+use crate::resolve::{item, Program};
+use crate::resolved;
 use crate::tokenizer::Token;
 use crate::types::position::Places;
 use crate::{Engine, ImmutableString, Position, Span};
@@ -390,12 +391,12 @@ fn declared(named: &BTreeSet<&str>, types: &BTreeMap<Box<str>, [u8; 32]>) -> [u8
 }
 
 /// Whether `namespace` is a program module that holds a crate module's
-/// generic items (`crate_source::is_name`).
+/// generic items (`crate::naming::is_name`).
 fn opened(namespace: &crate::resolve::Namespace) -> bool {
     namespace
         .modules
         .first()
-        .is_some_and(|module| crate::package::crate_source::is_name(module))
+        .is_some_and(|module| crate::naming::is_name(module))
 }
 
 /// What each template's instances are, by the template's key: each
@@ -1555,7 +1556,7 @@ enum Held<'p> {
     Template(&'p crate::item::Key, &'p [crate::resolve::Instance]),
     Instance(
         &'p crate::item::Key,
-        &'p [(crate::ImmutableString, type_ref::Type)],
+        &'p [(crate::ImmutableString, resolved::Type)],
     ),
     #[cfg(not(target_arch = "wasm32"))]
     Native(&'p crate::resolve::record::Native),
@@ -1659,7 +1660,7 @@ fn lowered(
             .is_err()
     };
     let referent = |field: &item::Field| {
-        field.shared_str || matches!(field.ty, type_ref::Type::Reference { .. })
+        field.shared_str || matches!(field.ty, resolved::Type::Reference { .. })
     };
     let dropped =
         |field: &item::Field| !public(field) && plain(&super::ty::Ty::from_resolved(&field.ty));
@@ -1871,28 +1872,28 @@ fn declared_names<'k>(
 /// The names of the types `ty` writes, a type parameter's aside, each with
 /// the key of the program's type it names, when it names one.
 fn type_names<'t>(
-    ty: &'t type_ref::Type,
+    ty: &'t resolved::Type,
     names: &mut Vec<(&'t str, Option<&'t crate::type_def::Key>)>,
 ) {
     match ty {
-        type_ref::Type::Unit(_) => {}
-        type_ref::Type::Tuple { members, .. } => {
+        resolved::Type::Unit(_) => {}
+        resolved::Type::Tuple { members, .. } => {
             for member in members {
                 type_names(member, names);
             }
         }
-        type_ref::Type::Reference { target, .. } => type_names(target, names),
-        type_ref::Type::Path(path) => {
+        resolved::Type::Reference { target, .. } => type_names(target, names),
+        resolved::Type::Path(path) => {
             match &path.target {
-                type_ref::Target::Parameter => {}
-                type_ref::Target::Script {
+                resolved::Target::Parameter => {}
+                resolved::Target::Script {
                     identity: crate::type_def::Identity::Script(key),
                     ..
                 } => names.push((key.name(), Some(key))),
                 _ => names.push((last(&path.name), None)),
             }
             for argument in &path.arguments {
-                if let type_ref::Argument::Type(argument) = argument {
+                if let resolved::Argument::Type(argument) = argument {
                     type_names(argument, names);
                 }
             }
@@ -2405,7 +2406,7 @@ impl Outline {
                 _ => merged.push((start, end)),
             }
         }
-        let tokens = super::lex_rust(engine, text);
+        let tokens = crate::tokenizer::rust::lex_rust(engine, text);
         let private = private_names(&tokens);
         let paths = Paths::new(&tokens);
         let mut starts = Vec::new();

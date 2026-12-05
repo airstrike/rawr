@@ -51,7 +51,7 @@ pub(crate) enum Frames {
     /// holds only what it has left to walk.
     Resumed,
     /// One may be copied, as a lazy iterator's step is when the iterator
-    /// is cloned (`lower_nominal::lazy`): a `for` loop's cursor keeps the
+    /// is cloned (`std_value::lazy`): a `for` loop's cursor keeps the
     /// value it walks, which a copy walks again to the same item.
     Copied,
 }

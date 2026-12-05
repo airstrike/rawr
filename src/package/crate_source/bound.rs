@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::naming::BINDING;
 use crate::package::polyglot::{self, ModuleItem, Token};
 use crate::ImmutableString;
 
@@ -52,9 +53,6 @@ pub(crate) const REFUSED: &str = "refused#";
 /// whole set of trait impls, and another only what a record names
 /// (D1158.2).
 pub(crate) const DERIVED: &str = "derived#";
-
-/// The prefix of each function that binds a concrete item.
-pub(super) const BINDING: &str = "__rawr_bind_";
 
 /// How many binding functions this process wrote, each a body rawr's
 /// check lowers, and how many of them bind a structural row (D1157.2).

@@ -773,3 +773,28 @@ impl Engine {
         }
     }
 }
+
+/// Why a crate value has no `Debug` text where a debugger reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unreadable {
+    /// Its type, by this name, doesn't implement `Debug`.
+    NoDebug(&'static str),
+    /// A native call up this thread's stack holds the values the host
+    /// keeps behind handles, as a runner's arena (#533).
+    Held,
+    /// The host keeps it where this thread can't reach: another thread's
+    /// values, or another call's.
+    Elsewhere,
+}
+
+/// How a host that keeps crate values behind handles says why one has no
+/// `Debug` text, as a runner's arena does.
+pub type Undebuggable = fn(&Dynamic) -> Option<Unreadable>;
+
+pub(crate) static UNDEBUGGABLE: std::sync::OnceLock<Undebuggable> = std::sync::OnceLock::new();
+
+/// Say why a crate value the host keeps behind a handle has no `Debug`
+/// text with `name`. Set once per process.
+pub fn name_undebuggable_with(name: Undebuggable) {
+    let _ = UNDEBUGGABLE.set(name);
+}

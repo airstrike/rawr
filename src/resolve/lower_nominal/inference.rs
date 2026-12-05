@@ -8,7 +8,7 @@ use super::{
     Parameter, ParseError, Ty,
 };
 use crate::resolve::item;
-use crate::resolve::type_ref;
+use crate::resolved;
 use crate::{type_def, ImmutableString, Shared};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,7 +29,7 @@ pub(super) struct Inference {
     pub(super) trait_arguments: BTreeMap<(ImmutableString, ImmutableString), Box<[Ty]>>,
     /// Every function's opaque output (D1109), whose written bindings
     /// (`impl Named<Out = i64>`) its projections are.
-    pub(super) opaque_outputs: Shared<BTreeMap<type_ref::Opaque, item::OpaqueOutput>>,
+    pub(super) opaque_outputs: Shared<BTreeMap<resolved::Opaque, item::OpaqueOutput>>,
     /// The variables a diverging expression was coerced into, as rustc's
     /// diverging type variables: one nothing else settles falls back once
     /// the body is read (`fall_back_diverging`). A rollback drops those it
@@ -80,15 +80,15 @@ pub(super) struct AssociatedTypes {
 }
 
 /// An equality of an associated type's bound, as `(trait, name, type)`.
-pub(super) type AssociatedEquality = (ImmutableString, ImmutableString, type_ref::Type);
+pub(super) type AssociatedEquality = (ImmutableString, ImmutableString, resolved::Type);
 
 /// An associated type's `T`, with the impl parameter each of the owner's
 /// type arguments names, and the owner's type arguments as its impl writes
 /// them: `i32` of `impl Shape for Foo<i32>`.
 pub(super) type AssociatedType = (
-    type_ref::Type,
+    resolved::Type,
     Box<[Option<ImmutableString>]>,
-    Box<[type_ref::Type]>,
+    Box<[resolved::Type]>,
 );
 
 #[derive(Clone, Copy)]
@@ -454,10 +454,10 @@ impl Inference {
             .filter(|(_, _, written)| super::generics::instance_fits(written, &arguments))
             .collect::<Vec<_>>();
         let last = fitting.last()?;
-        let named = |written: &[type_ref::Type]| {
+        let named = |written: &[resolved::Type]| {
             written
                 .iter()
-                .map(crate::resolve::full_type_name)
+                .map(crate::resolved::full_type_name)
                 .collect::<Vec<_>>()
         };
         fitting
@@ -596,9 +596,9 @@ impl Inference {
                 if name.as_str() == "Item"
                     && is_iterator_trait(trait_name)
                     && let Some((
-                        super::range::Kind::Range
-                        | super::range::Kind::Inclusive
-                        | super::range::Kind::From,
+                        crate::std_value::range::Kind::Range
+                        | crate::std_value::range::Kind::Inclusive
+                        | crate::std_value::range::Kind::From,
                         element,
                     )) = super::range::parts(range)
                     && let element @ (Ty::Int(_) | Ty::Char) = self.resolve(&element) =>

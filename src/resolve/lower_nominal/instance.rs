@@ -13,7 +13,8 @@ use super::naming::{function_name, method_key_name, INSTANCE_SENTINEL, METHOD_IN
 use super::ty::{contains, Float, Int, Ty};
 use super::Parser;
 use crate::capability::Kind;
-use crate::resolve::{item, type_ref};
+use crate::resolve::item;
+use crate::resolved;
 use crate::tokenizer::Token;
 use crate::{ImmutableString, Position, Span};
 use std::collections::BTreeMap;
@@ -80,14 +81,14 @@ pub(super) fn directs(generic: &item::Generic) -> bool {
 pub(super) fn definition(
     function: &item::Function,
     parameters: &[ImmutableString],
-    types: &[type_ref::Type],
+    types: &[resolved::Type],
 ) -> item::Function {
     let substituted = parameters
         .iter()
         .cloned()
         .zip(types.iter().cloned())
         .collect::<Box<[_]>>();
-    let substitute = |ty: &type_ref::Type| type_ref::substitute_parameters(ty, &substituted);
+    let substitute = |ty: &resolved::Type| resolved::substitute_parameters(ty, &substituted);
     let mut instance = function.clone();
     instance.generics = function
         .generics
@@ -154,8 +155,8 @@ pub(super) fn method_template_parameters(
 ) -> Option<Box<[ImmutableString]>> {
     let generics = definition.generics();
     if definition.builtin_owner().is_some_and(|owner| {
-        matches!(owner, type_ref::Type::Path(path)
-            if matches!(path.target, type_ref::Target::Host { .. }))
+        matches!(owner, resolved::Type::Path(path)
+            if matches!(path.target, resolved::Target::Host { .. }))
     }) || !generics.iter().any(directs)
         || generics.iter().any(|generic| {
             generic.constant.is_some()
@@ -376,7 +377,7 @@ pub(super) fn concrete(ty: &Ty) -> bool {
 
 /// The tokens of `text`, each at `at`.
 fn lexed(engine: &crate::Engine, text: &str, at: Position) -> Vec<(Token, Position)> {
-    super::lex_rust(engine, text)
+    crate::tokenizer::rust::lex_rust(engine, text)
         .into_iter()
         .filter(|(token, _)| !matches!(token, Token::EOF))
         .map(|(token, _)| (token, at))
@@ -567,9 +568,9 @@ impl Parser<'_> {
         // `x.into()` of a parameter `x: T` under `T: Into<U>` converts into
         // `U`, as the generic read takes it.
         for parameter in parameters {
-            let type_ref::Type::Path(type_ref::Path {
+            let resolved::Type::Path(resolved::Path {
                 name,
-                target: type_ref::Target::Parameter,
+                target: resolved::Target::Parameter,
                 arguments,
                 ..
             }) = &parameter.ty

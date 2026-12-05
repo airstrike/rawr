@@ -831,19 +831,19 @@ pub fn universe() {
     rawr_import::universe::set();
 }
 
-pub use crate::resolve::lower_nominal::counted::Link;
 pub use crate::std_facade::panic::adapting;
+pub use crate::std_value::counted::Link;
 
 /// A rawr `Rc` or `Arc` of `value`, the handle of a crate value a crate's
 /// own pointer holds, which `link` reads (#775).
 pub fn counted(value: Dynamic, link: Link) -> Dynamic {
-    crate::resolve::lower_nominal::counted::native(value, link)
+    crate::std_value::counted::native(value, link)
 }
 
 /// A new rawr `Rc` or `Arc` of `value`, the value Rust's own pointer to a
 /// value that crosses by value held, as an `Arc<String>` a crate gives.
 pub fn shared(value: Dynamic) -> Dynamic {
-    crate::resolve::lower_nominal::counted::new(value)
+    crate::std_value::counted::new(value)
 }
 
 /// The value the rawr `Rc` or `Arc` `pointer` points to, rawr's strong
@@ -851,13 +851,13 @@ pub fn shared(value: Dynamic) -> Dynamic {
 /// or weak.
 #[must_use]
 pub fn pointee(pointer: &Dynamic) -> Option<(Dynamic, usize, bool)> {
-    crate::resolve::lower_nominal::counted::pointee(pointer)
+    crate::std_value::counted::pointee(pointer)
 }
 
 /// Link the rawr `Rc` or `Arc` `pointer` to the crate's own pointer `link`
 /// reads, where its value moved into one when it crossed (#775).
 pub fn link(pointer: &Dynamic, link: Link) {
-    crate::resolve::lower_nominal::counted::link(pointer, link);
+    crate::std_value::counted::link(pointer, link);
 }
 
 /// A crate value a program lends a `self: Pin<&mut Self>` method, as

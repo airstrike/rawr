@@ -153,7 +153,7 @@ impl<'a> Parser<'a> {
             // A `Range` or a `RangeFrom` steps where a crate takes an
             // iterator, as the iterator `0..n` once was; a plain `T` takes
             // the range itself, as rustc fills it.
-            Ty::Range(_) | Ty::OpenRange(range::Open::From, _)
+            Ty::Range(_) | Ty::OpenRange(crate::std_value::range::Open::From, _)
                 if self.stepped_item(&ty).is_some() =>
             {
                 iterator || into_iter
@@ -1913,7 +1913,7 @@ impl<'a> Parser<'a> {
     pub(super) fn note_opaque_value(
         &mut self,
         value: Ty,
-        written: Option<&type_ref::Type>,
+        written: Option<&resolved::Type>,
         substitution: &BTreeMap<ImmutableString, Ty>,
         function: &crate::item::Key,
     ) -> Ty {
@@ -2002,10 +2002,10 @@ impl<'a> Parser<'a> {
                 (value.written.clone(), &value.substitution.clone())
             }
         };
-        let type_ref::Type::Path(opaque) = written else {
+        let resolved::Type::Path(opaque) = written else {
             return;
         };
-        let Some(trait_name) = type_ref::Type::Path(opaque.clone())
+        let Some(trait_name) = resolved::Type::Path(opaque.clone())
             .opaque_trait()
             .map(String::from)
         else {
@@ -2046,7 +2046,7 @@ impl<'a> Parser<'a> {
             return;
         }
         let owner = self.models.host.type_owner(&trait_name).cloned();
-        let written = type_ref::Type::Path(opaque)
+        let written = resolved::Type::Path(opaque)
             .opaque_arguments()
             .into_iter()
             .map(|ty| instantiate(&Ty::from_resolved(ty), substitution))
@@ -2865,7 +2865,7 @@ impl<'a> Parser<'a> {
 #[cfg(feature = "rust-import")]
 pub(super) struct OpaqueValue {
     pub(super) value: Ty,
-    pub(super) written: type_ref::Type,
+    pub(super) written: resolved::Type,
     pub(super) substitution: BTreeMap<ImmutableString, Ty>,
 }
 

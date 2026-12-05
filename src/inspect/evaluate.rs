@@ -174,8 +174,7 @@ fn frame_of(context: &mut EvalContext, frame: usize, position: Position) -> Resu
              {last}: a call made before the debugger attached isn't on it"
         ));
     };
-    let shown =
-        |symbol: &str| crate::resolve::lower_nominal::function_display_name(symbol).to_owned();
+    let shown = |symbol: &str| crate::naming::function_display_name(symbol).to_owned();
     let function = &stack[index];
     let call = &stack[index + 1];
     let (name, callee) = (shown(&function.fn_name), shown(&stack[within].fn_name));
@@ -539,7 +538,7 @@ fn evaluate(
 fn expression_end(engine: &crate::Engine, text: &str, span: crate::Span) -> Option<usize> {
     use crate::tokenizer::Token;
     let start = span.start();
-    let (before, _) = crate::resolve::lower_nominal::lex_rust(engine, text)
+    let (before, _) = crate::tokenizer::rust::lex_rust(engine, text)
         .into_iter()
         .take_while(|(token, position)| *token != Token::EOF && *position < start)
         .last()?;
@@ -651,7 +650,7 @@ mod tests {
             .iter_fn_def()
             .map(|function| function.name.clone())
             .find(|name| {
-                crate::resolve::lower_nominal::function_display_name(name)
+                crate::naming::function_display_name(name)
                     .rsplit("::")
                     .next()
                     == Some("main")

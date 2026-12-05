@@ -1368,11 +1368,11 @@ impl<'a> Parser<'a> {
     /// the move.
     pub(super) fn closure_kind_needed(
         &self,
-        ty: &crate::resolve::type_ref::Type,
+        ty: &crate::resolved::Type,
         argument: &ParsedExpr,
     ) -> Result<(), Error> {
         use crate::item::type_ref::{FN_MUT_TYPE, FN_TYPE};
-        use crate::resolve::type_ref::{Target, Type};
+        use crate::resolved::{Target, Type};
         let Ty::FnItem { key, .. } = self.inference.resolve(&argument.ty) else {
             return Ok(());
         };

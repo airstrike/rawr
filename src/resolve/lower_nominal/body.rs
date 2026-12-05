@@ -258,7 +258,7 @@ impl<'a> Parser<'a> {
 
     /// The type a body's tail is checked against: its declared output, or
     /// the output being revealed.
-    pub(super) fn tail_expected(&self, output: Option<&type_ref::Type>) -> Ty {
+    pub(super) fn tail_expected(&self, output: Option<&resolved::Type>) -> Ty {
         #[cfg(feature = "rust-import")]
         if let Some(revealing) = &self.revealing {
             return revealing.clone();
@@ -287,7 +287,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn fix_opaque(
         &mut self,
-        written: &type_ref::Type,
+        written: &resolved::Type,
         hidden: &Ty,
     ) -> Result<(), Error> {
         if written.opaque_trait().is_some() {
@@ -298,15 +298,15 @@ impl<'a> Parser<'a> {
         }
         let hidden = self.inference.resolve(hidden);
         match (written, &hidden) {
-            (type_ref::Type::Tuple { members, .. }, Ty::Tuple(hidden)) => {
+            (resolved::Type::Tuple { members, .. }, Ty::Tuple(hidden)) => {
                 for (member, hidden) in members.iter().zip(hidden.iter()) {
                     self.fix_opaque(member, hidden)?;
                 }
             }
-            (type_ref::Type::Reference { target, .. }, Ty::Reference { target: hidden, .. }) => {
+            (resolved::Type::Reference { target, .. }, Ty::Reference { target: hidden, .. }) => {
                 self.fix_opaque(target, hidden)?;
             }
-            (type_ref::Type::Path(path), _) => {
+            (resolved::Type::Path(path), _) => {
                 let inner = match &hidden {
                     Ty::Option(element)
                     | Ty::Array { element, .. }
@@ -322,8 +322,8 @@ impl<'a> Parser<'a> {
                     _ => Vec::new(),
                 };
                 let written = path.arguments.iter().filter_map(|argument| match argument {
-                    type_ref::Argument::Type(ty) => Some(ty),
-                    type_ref::Argument::Lifetime(_) => None,
+                    resolved::Argument::Type(ty) => Some(ty),
+                    resolved::Argument::Lifetime(_) => None,
                 });
                 for (written, hidden) in written.zip(inner) {
                     self.fix_opaque(written, hidden)?;
@@ -344,7 +344,7 @@ impl<'a> Parser<'a> {
     /// the argument's type, so the revealed output names iced's handle. What
     /// stays open is `reveal`'s `fix_opaque` to report.
     #[cfg(feature = "rust-import")]
-    pub(super) fn settle_opaque(&mut self, written: &type_ref::Type) {
+    pub(super) fn settle_opaque(&mut self, written: &resolved::Type) {
         if let Some(hidden) = self.revealing.clone() {
             let _ = self.fix_opaque(written, &hidden);
         }
@@ -361,7 +361,7 @@ impl<'a> Parser<'a> {
     /// for `-> impl Widget<Message>` takes the default theme and renderer:
     /// the calls of the column's children take their instances at them.
     #[cfg(feature = "rust-import")]
-    pub(super) fn settle_collected_tail(&mut self, written: Option<&type_ref::Type>) {
+    pub(super) fn settle_collected_tail(&mut self, written: Option<&resolved::Type>) {
         let Some(written) = written else {
             return;
         };
@@ -378,7 +378,7 @@ impl<'a> Parser<'a> {
     /// This instance's param-env (`Instances::bounds`), or a demand
     /// read's (decision 3), which no program instance holds.
     #[cfg(feature = "rust-import")]
-    pub(super) fn param_env(&self) -> Option<Box<[(type_ref::Type, type_ref::Type)]>> {
+    pub(super) fn param_env(&self) -> Option<Box<[(resolved::Type, resolved::Type)]>> {
         if let Some(bounds) = &self.demand {
             return Some(bounds.clone());
         }
@@ -471,9 +471,10 @@ impl<'a> Parser<'a> {
                             return false;
                         };
                         let name = function.definition.name.text.as_str();
-                        trait_path.rsplit("::").next().is_some_and(|last| {
-                            name == crate::package::crate_source::provided(last, member)
-                        })
+                        trait_path
+                            .rsplit("::")
+                            .next()
+                            .is_some_and(|last| name == crate::naming::provided(last, member))
                     })
             })
             .map(ImmutableString::from)
@@ -540,7 +541,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn fix_opaque_in(
         &mut self,
-        written: &type_ref::Type,
+        written: &resolved::Type,
         hidden: &Ty,
         substitution: &BTreeMap<ImmutableString, Ty>,
     ) -> Result<(), Error> {
@@ -611,10 +612,10 @@ impl<'a> Parser<'a> {
         // The body's own bound on the type fixes what its impls leave open.
         self.fix_by_param_env(&resolved, header.identity, &arguments);
         let span = match written {
-            type_ref::Type::Unit(span)
-            | type_ref::Type::Tuple { span, .. }
-            | type_ref::Type::Reference { span, .. } => *span,
-            type_ref::Type::Path(path) => path.span,
+            resolved::Type::Unit(span)
+            | resolved::Type::Tuple { span, .. }
+            | resolved::Type::Reference { span, .. } => *span,
+            resolved::Type::Path(path) => path.span,
         };
         // `impl Staged<State = u32>`: the hidden type's associated type is
         // the bound's, through the crate's impls, as rustc proves the
@@ -672,7 +673,7 @@ impl<'a> Parser<'a> {
     /// gives, which `reveal` names from then on: an erased reading of the
     /// body goes on to its end.
     #[cfg(feature = "rust-import")]
-    pub(super) fn expect_output(&mut self, output: Option<&type_ref::Type>) -> Result<(), Error> {
+    pub(super) fn expect_output(&mut self, output: Option<&resolved::Type>) -> Result<(), Error> {
         if let Some(output) = output.filter(|output| output.has_opaque()) {
             let expected = self.opaque_expected(output)?;
             self.return_ty = Some(expected.clone());
@@ -684,7 +685,7 @@ impl<'a> Parser<'a> {
     /// `output` with a fresh inference variable for each opaque `impl
     /// Trait` in it, which the body's tail then binds to its hidden type.
     #[cfg(feature = "rust-import")]
-    pub(super) fn opaque_expected(&mut self, output: &type_ref::Type) -> Result<Ty, Error> {
+    pub(super) fn opaque_expected(&mut self, output: &resolved::Type) -> Result<Ty, Error> {
         if output.opaque_trait().is_some() {
             return Ok(self.inference.fresh());
         }
@@ -694,36 +695,36 @@ impl<'a> Parser<'a> {
         let unsupported = || Error::UnsupportedNominalSyntax {
             construct: "`impl Trait` of an imported trait inside this return type".into(),
             source: match output {
-                type_ref::Type::Unit(span)
-                | type_ref::Type::Tuple { span, .. }
-                | type_ref::Type::Reference { span, .. } => *span,
-                type_ref::Type::Path(path) => path.span,
+                resolved::Type::Unit(span)
+                | resolved::Type::Tuple { span, .. }
+                | resolved::Type::Reference { span, .. } => *span,
+                resolved::Type::Path(path) => path.span,
             },
         };
-        let arguments = |this: &mut Self, path: &type_ref::Path| {
+        let arguments = |this: &mut Self, path: &resolved::Path| {
             path.arguments
                 .iter()
                 .filter_map(|argument| match argument {
-                    type_ref::Argument::Type(ty) => Some(this.opaque_expected(ty)),
-                    type_ref::Argument::Lifetime(_) => None,
+                    resolved::Argument::Type(ty) => Some(this.opaque_expected(ty)),
+                    resolved::Argument::Lifetime(_) => None,
                 })
                 .collect::<Result<Vec<_>, _>>()
         };
         Ok(match output {
-            type_ref::Type::Unit(_) => Ty::Unit,
-            type_ref::Type::Tuple { members, .. } => Ty::Tuple(
+            resolved::Type::Unit(_) => Ty::Unit,
+            resolved::Type::Tuple { members, .. } => Ty::Tuple(
                 members
                     .iter()
                     .map(|member| self.opaque_expected(member))
                     .collect::<Result<_, _>>()?,
             ),
-            type_ref::Type::Reference {
+            resolved::Type::Reference {
                 mutable, target, ..
             } => Ty::Reference {
                 mutable: *mutable,
                 target: Box::new(self.opaque_expected(target)?),
             },
-            type_ref::Type::Path(path) => {
+            resolved::Type::Path(path) => {
                 let mut inner = arguments(self, path)?.into_iter();
                 let mut next = || inner.next().map(Box::new).ok_or_else(unsupported);
                 if output.option_element().is_some() {
@@ -888,13 +889,13 @@ impl<'a> Parser<'a> {
         let receiver = this_parameter(definition);
         for (index, parameter) in definition.parameters.iter().enumerate() {
             let ty = match &parameter.ty {
-                type_ref::Type::Reference { target, .. } => &**target,
+                resolved::Type::Reference { target, .. } => &**target,
                 ty => ty,
             };
-            let type_ref::Type::Path(path) = ty else {
+            let resolved::Type::Path(path) = ty else {
                 continue;
             };
-            let type_ref::Target::Script { definition: id, .. } = &path.target else {
+            let resolved::Target::Script { definition: id, .. } = &path.target else {
                 continue;
             };
             let Nominal::Struct {

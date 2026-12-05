@@ -283,7 +283,7 @@ fn start(location: &Path, name: &OsStr, arguments: &[OsString]) -> std::io::Resu
     }
     #[cfg(not(unix))]
     let _ = name;
-    rawr::project::cargo::features::Selection::selected().hand(&mut command);
+    rawr::features::Selection::selected().hand(&mut command);
     crate::color::hand(&mut command);
     #[cfg(unix)]
     crate::events::session::prepare(&mut command);

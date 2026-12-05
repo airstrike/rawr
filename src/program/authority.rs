@@ -117,7 +117,7 @@ impl Authority {
     }
 
     /// The next item of `value`, a runtime iterator of the program's
-    /// (`lower_nominal::lazy`) native code pulls from: its step runs in this
+    /// (`std_value::lazy`) native code pulls from: its step runs in this
     /// program against `runtime`, as the program's own calls do.
     #[cfg(feature = "rust-import")]
     pub(crate) fn next_item(
@@ -138,7 +138,7 @@ impl Authority {
             &global,
             crate::Position::NONE,
         ));
-        crate::resolve::lower_nominal::lazy::next(&context, value)
+        crate::std_value::lazy::next(&context, value)
     }
 
     /// Validate `value` against the exact type `witness` proves.

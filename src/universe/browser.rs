@@ -241,7 +241,7 @@ pub fn prepare() -> Result<(), JsError> {
 pub fn run(manifest: &str, source: &str) -> Result<String, JsError> {
     let root = PathBuf::from(ROOT);
     let files = vec![(root.join("Cargo.toml"), Box::from(manifest))];
-    let features = crate::project::cargo::features::Enabled::default();
+    let features = crate::features::Enabled::default();
     SUSPENDABLE.set(true);
     let answer = started(
         root.join("src").join("main.rs"),
@@ -279,8 +279,7 @@ pub fn start(entry: &str, files: &str, directory: &str, cfg: &str) -> Result<Str
     let (_, text) = files.swap_remove(at);
     let lines = serde_json::from_str::<Vec<String>>(cfg)
         .map_err(|error| JsError::new(&format!("rawr: the package's cfg doesn't read: {error}")))?;
-    let features =
-        crate::project::cargo::features::Enabled::of_lines(lines.iter().map(String::as_str));
+    let features = crate::features::Enabled::of_lines(lines.iter().map(String::as_str));
     started(entry, text, files, features)
 }
 
@@ -291,7 +290,7 @@ fn started(
     entry: PathBuf,
     text: Box<str>,
     files: Vec<(PathBuf, Box<str>)>,
-    features: crate::project::cargo::features::Enabled,
+    features: crate::features::Enabled,
 ) -> Result<String, JsError> {
     prepare()?;
     let Some(universe) = UNIVERSE.take() else {

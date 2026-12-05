@@ -130,7 +130,7 @@ pub fn target_arguments(arguments: Vec<OsString>) -> Result<Vec<OsString>, Strin
         .first()
         .is_some_and(|command| command == "run" || command == "check" || command == "test")
     {
-        let (selection, arguments) = rawr::project::cargo::features::Selection::take(arguments);
+        let (selection, arguments) = rawr::features::Selection::take(arguments);
         selection.select();
         arguments
     } else {
@@ -994,7 +994,7 @@ fn forward(arguments: &[OsString]) -> ExitCode {
 fn hand_off(binary: &Path, arguments: &[OsString], handed: Option<&events::Handed>) -> ExitCode {
     let mut command = Command::new(binary);
     command.args(arguments);
-    rawr::project::cargo::features::Selection::selected().hand(&mut command);
+    rawr::features::Selection::selected().hand(&mut command);
     color::hand(&mut command);
     #[cfg(not(unix))]
     let _ = handed;

@@ -94,8 +94,7 @@ impl Stops {
                 .map_or(function.name.as_str(), String::as_str);
             let first = stops.collect(function.body.iter(), Some(runs_as), locate);
             if let Some(first) = first.or_else(|| firsts.get(&function.name).copied()) {
-                let name =
-                    crate::resolve::lower_nominal::function_display_name(&function.name).to_owned();
+                let name = crate::naming::function_display_name(&function.name).to_owned();
                 stops.functions.push((name, first));
             }
             let mut path = Vec::new();
@@ -128,7 +127,7 @@ impl Stops {
     pub fn function_name(&self, name: &str) -> String {
         match self.closures.get(name) {
             Some(within) => format!("{}::{{{{closure}}}}", self.function_name(within)),
-            None => crate::resolve::lower_nominal::function_display_name(name).to_owned(),
+            None => crate::naming::function_display_name(name).to_owned(),
         }
     }
 
@@ -266,7 +265,7 @@ fn paths(ast: &AST) -> HashMap<String, String> {
         .filter(|function| !function.name.contains("::"))
         .filter_map(|function| {
             let path = by_body.get(&function.body.position())?;
-            let shown = crate::resolve::lower_nominal::function_display_name(path);
+            let shown = crate::naming::function_display_name(path);
             shown
                 .strip_suffix(function.name.as_str())?
                 .ends_with("::")
@@ -508,7 +507,7 @@ mod tests {
         let run = ast
             .iter_fn_def()
             .filter(|function| !crate::parser::is_anonymous_fn(&function.name))
-            .map(|function| crate::resolve::lower_nominal::function_display_name(&function.name))
+            .map(|function| crate::naming::function_display_name(&function.name))
             .max_by_key(|name| name.len())
             .expect("`run` is a function of the program");
         assert!(run.ends_with("run"), "{run}");

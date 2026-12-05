@@ -17,7 +17,7 @@
 
 use super::op::{IntrinsicOperation, Op};
 use super::ty::{Auto, Ty};
-use super::{counted, invariant, ParsedExpr, Parser};
+use super::{invariant, ParsedExpr, Parser};
 use crate::func::FnCallArgs;
 use crate::host::type_ref::Shape;
 use crate::resolve::Error;
@@ -69,7 +69,7 @@ impl Coercion {
         let Some(members) = &self.members else {
             return Ok(value);
         };
-        let value = counted::value(&value).unwrap_or(value);
+        let value = crate::std_value::counted::value(&value).unwrap_or(value);
         Ok(Dynamic::from(crate::object::Program::coerced(
             value,
             members.iter().cloned().collect(),

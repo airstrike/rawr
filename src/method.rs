@@ -1,6 +1,7 @@
 //! Stable method signatures and generation-local resolved definitions.
 
-use crate::resolve::{self, type_ref};
+use crate::resolve;
+use crate::resolved;
 use crate::{item, program, receiver, signature, type_def, ImmutableString, Span};
 
 /// A generation-local resolved method identifier.
@@ -56,14 +57,14 @@ pub(crate) struct Definition {
     /// receiver is one.
     receiver_boxed: bool,
     parameters: Box<[resolve::item::Parameter]>,
-    output: type_ref::Type,
+    output: resolved::Type,
     body: Span,
     /// `Some(T)` for `from` in `impl From<T> for Owner`.
-    conversion: Option<type_ref::Type>,
+    conversion: Option<resolved::Type>,
     /// The trait of the `impl Trait for Owner` this function belongs to.
     trait_: Option<ImmutableString>,
     /// The trait's type arguments: `i64` of `impl Convert<i64> for Owner`.
-    trait_arguments: Box<[type_ref::Type]>,
+    trait_arguments: Box<[resolved::Type]>,
     /// This function is the trait's default body, which the impl receives.
     trait_default: bool,
     /// An associated `const NAME: T = value;`, used as `Type::NAME`.
@@ -85,16 +86,16 @@ pub(crate) struct Definition {
     /// How many of `generics` are the impl's.
     impl_generics: usize,
     /// The owner's type arguments in the impl header: `T` of `impl<T> Pair<T>`.
-    owner_arguments: Box<[type_ref::Type]>,
+    owner_arguments: Box<[resolved::Type]>,
     /// Where the impl header writes its self type: `S<T>` of `impl<T>
     /// S<T>`.
     owner_span: Span,
     /// The owner type of an impl for a builtin type (`i64`, `Vec<T>`);
     /// `owner` is then `type_def::Id::builtin`.
-    builtin_owner: Option<type_ref::Type>,
+    builtin_owner: Option<resolved::Type>,
     /// The impl's Self type where it is a reference to the owner: `&Point`
     /// of `impl Describe for &Point`, an impl of `Point`'s.
-    reference_self: Option<type_ref::Type>,
+    reference_self: Option<resolved::Type>,
     /// The text `body` spans when it is not its source's: the declaration
     /// of a facade trait (iced's `canvas::Program`) whose default body this is.
     body_text: Option<ImmutableString>,
@@ -130,7 +131,7 @@ impl Definition {
         let output = function
             .output
             .clone()
-            .unwrap_or(type_ref::Type::Unit(function.body.span));
+            .unwrap_or(resolved::Type::Unit(function.body.span));
         let owner_identity = type_def::Identity::Script(owner.key().clone());
         let fingerprint = signature::Fingerprint::function(
             true,
@@ -202,25 +203,25 @@ impl Definition {
     }
 
     /// This function in an impl for the builtin type `owner`.
-    pub(crate) fn for_builtin(mut self, owner: type_ref::Type) -> Self {
+    pub(crate) fn for_builtin(mut self, owner: resolved::Type) -> Self {
         self.builtin_owner = Some(owner);
         self
     }
 
     /// The owner type of an impl for a builtin type.
-    pub(crate) const fn builtin_owner(&self) -> Option<&type_ref::Type> {
+    pub(crate) const fn builtin_owner(&self) -> Option<&resolved::Type> {
         self.builtin_owner.as_ref()
     }
 
     /// This function of an impl whose Self type `self_ty` is a reference to
     /// the owner (`impl Describe for &Point`).
-    pub(crate) fn for_reference(mut self, self_ty: type_ref::Type) -> Self {
+    pub(crate) fn for_reference(mut self, self_ty: resolved::Type) -> Self {
         self.reference_self = Some(self_ty);
         self
     }
 
     /// The impl's Self type where it is a reference to the owner.
-    pub(crate) const fn reference_self(&self) -> Option<&type_ref::Type> {
+    pub(crate) const fn reference_self(&self) -> Option<&resolved::Type> {
         self.reference_self.as_ref()
     }
 
@@ -229,7 +230,7 @@ impl Definition {
     pub(crate) fn in_generic_impl(
         mut self,
         impl_generics: &[resolve::item::Generic],
-        owner_arguments: Box<[type_ref::Type]>,
+        owner_arguments: Box<[resolved::Type]>,
         owner_span: Span,
     ) -> Self {
         let mut generics = impl_generics.to_vec();
@@ -280,12 +281,12 @@ impl Definition {
     }
 
     /// The owner's type arguments in the impl header.
-    pub(crate) fn owner_arguments(&self) -> &[type_ref::Type] {
+    pub(crate) fn owner_arguments(&self) -> &[resolved::Type] {
         &self.owner_arguments
     }
 
     /// This method as `from` of `impl From<source> for Owner`.
-    pub(crate) fn with_conversion(mut self, source: type_ref::Type) -> Self {
+    pub(crate) fn with_conversion(mut self, source: resolved::Type) -> Self {
         self.conversion = Some(source);
         self
     }
@@ -297,13 +298,13 @@ impl Definition {
     }
 
     /// The trait's type arguments in `impl Trait<arguments> for Owner`.
-    pub(crate) fn with_trait_arguments(mut self, arguments: Box<[type_ref::Type]>) -> Self {
+    pub(crate) fn with_trait_arguments(mut self, arguments: Box<[resolved::Type]>) -> Self {
         self.trait_arguments = arguments;
         self
     }
 
     /// The type arguments of the trait this function's impl implements.
-    pub(crate) fn trait_arguments(&self) -> &[type_ref::Type] {
+    pub(crate) fn trait_arguments(&self) -> &[resolved::Type] {
         &self.trait_arguments
     }
 
@@ -343,7 +344,7 @@ impl Definition {
     }
 
     /// `T` of the `impl From<T>` this method is `from` of.
-    pub(crate) const fn conversion(&self) -> Option<&type_ref::Type> {
+    pub(crate) const fn conversion(&self) -> Option<&resolved::Type> {
         self.conversion.as_ref()
     }
 
@@ -423,14 +424,14 @@ impl Definition {
         &self.lifetimes
     }
 
-    pub(crate) const fn output(&self) -> &type_ref::Type {
+    pub(crate) const fn output(&self) -> &resolved::Type {
         &self.output
     }
 
     /// Name the hidden type of an opaque `impl Trait` output, as its body
     /// revealed it (`lower_nominal::reveal`); the signature then has it.
     #[cfg(feature = "rust-import")]
-    pub(crate) fn reveal_output(&mut self, output: type_ref::Type) {
+    pub(crate) fn reveal_output(&mut self, output: resolved::Type) {
         self.fingerprint =
             signature::Fingerprint::function(true, self.receiver, &self.parameters, Some(&output));
         let written = std::mem::replace(&mut self.output, output);
@@ -451,7 +452,7 @@ impl Definition {
         id: Id,
         key: item::Key,
         name: ImmutableString,
-        substitute: impl Fn(&type_ref::Type) -> type_ref::Type,
+        substitute: impl Fn(&resolved::Type) -> resolved::Type,
     ) -> Self {
         let mut instance = self.clone();
         instance.id = id;
@@ -514,7 +515,7 @@ impl Definition {
         &self,
         key: item::Key,
         name: ImmutableString,
-        substitute: impl Fn(&type_ref::Type) -> type_ref::Type,
+        substitute: impl Fn(&resolved::Type) -> resolved::Type,
         kept: Box<[resolve::item::Generic]>,
     ) -> Self {
         let mut instance = self.instance(self.id, key, name, substitute);
@@ -536,7 +537,7 @@ impl Definition {
 
 /// The generated name of the method keyed `key` (`Definition::symbol`).
 pub(crate) fn symbol(key: &item::Key) -> ImmutableString {
-    use crate::resolve::lower_nominal::PRIVATE_METHOD;
+    use crate::naming::PRIVATE_METHOD;
     match key.block() {
         Some(block) => format!("{PRIVATE_METHOD}{block}\0{key}").into(),
         None => format!("{PRIVATE_METHOD}{key}").into(),
@@ -545,11 +546,11 @@ pub(crate) fn symbol(key: &item::Key) -> ImmutableString {
 
 /// Whether `ty` is the parameter `generic` written bare: `T` of `where T:
 /// AsRef<str>`.
-fn names(ty: &type_ref::Type, generic: &resolve::item::Generic) -> bool {
+fn names(ty: &resolved::Type, generic: &resolve::item::Generic) -> bool {
     matches!(
         ty,
-        type_ref::Type::Path(path)
-            if path.target == type_ref::Target::Parameter
+        resolved::Type::Path(path)
+            if path.target == resolved::Target::Parameter
                 && path.arguments.is_empty()
                 && path.name == generic.name.text
     )

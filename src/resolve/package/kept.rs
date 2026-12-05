@@ -34,7 +34,8 @@ use super::{
 };
 use crate::package::source;
 use crate::resolve::miss::{Family, Misses};
-use crate::resolve::{item, std_trait, type_ref};
+use crate::resolve::{item, std_trait};
+use crate::resolved;
 use crate::{program, ImmutableString, Span};
 
 /// A compiler's kept resolutions.
@@ -112,20 +113,20 @@ pub(super) struct Unit {
 #[derive(Clone)]
 pub(super) struct Resolved {
     /// The names the blocks around the unit's derive bind.
-    pub(super) entering: BTreeMap<ImmutableString, type_ref::Target>,
+    pub(super) entering: BTreeMap<ImmutableString, resolved::Target>,
     /// Each derive of the unit's items, by its expansion's source.
     pub(super) sites: Vec<(source::Id, Span)>,
     pub(super) shells: Vec<item::Shell>,
-    pub(super) aliases: BTreeMap<(program::source::Id, ImmutableString), type_ref::Alias>,
+    pub(super) aliases: BTreeMap<(program::source::Id, ImmutableString), resolved::Alias>,
     /// The names the blocks around each derive of the unit's items bind,
     /// by its expansion's source.
-    pub(super) around: Vec<(source::Id, BTreeMap<ImmutableString, type_ref::Target>)>,
+    pub(super) around: Vec<(source::Id, BTreeMap<ImmutableString, resolved::Target>)>,
     /// The names the crate root's items see, when the unit is the root.
     #[cfg_attr(
         not(all(feature = "rust-import", not(target_arch = "wasm32"))),
         allow(dead_code)
     )]
-    pub(super) root: Option<BTreeMap<ImmutableString, type_ref::Target>>,
+    pub(super) root: Option<BTreeMap<ImmutableString, resolved::Target>>,
 }
 
 /// One resolution's output, and what it read and did.
@@ -742,7 +743,7 @@ pub fn outline(circle: &Circle) -> f64 {
                     .namespace
                     .modules
                     .first()
-                    .is_some_and(|module| crate::package::crate_source::is_name(module))
+                    .is_some_and(|module| crate::naming::is_name(module))
             })
             .expect("the program holds `shapes` as a crate-source module");
         let resolved = crate_source

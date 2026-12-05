@@ -807,8 +807,8 @@ impl<'a> Parser<'a> {
                     .alias(&owner)
                     .and_then(|alias| alias.target.as_deref().cloned())
                 {
-                    Some(type_ref::Type::Path(type_ref::Path {
-                        target: type_ref::Target::Host { definition, owner },
+                    Some(resolved::Type::Path(resolved::Path {
+                        target: resolved::Target::Host { definition, owner },
                         ..
                     })) => item::Binding {
                         name: binding.name,
@@ -1151,12 +1151,12 @@ impl<'a> Parser<'a> {
                     through.into()
                 } else if let Some(crate::host::Entry::TypeAlias(alias)) =
                     self.models.host.entry(&through)
-                    && let Some(type_ref::Alias {
+                    && let Some(resolved::Alias {
                         target: Some(target),
                         ..
                     }) = type_ref::host_alias(alias, &self.models.host, owner_span)
-                    && let type_ref::Type::Path(type_ref::Path {
-                        target: type_ref::Target::Host { definition, .. },
+                    && let resolved::Type::Path(resolved::Path {
+                        target: resolved::Target::Host { definition, .. },
                         ..
                     }) = *target
                 {

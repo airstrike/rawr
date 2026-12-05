@@ -108,7 +108,7 @@ impl<'a> Parser<'a> {
 
     /// The bounds of the opaque output `opaque` (D1109), which every body
     /// knows it by.
-    pub(super) fn opaque_bounds(&self, opaque: &type_ref::Opaque) -> Option<&item::Generic> {
+    pub(super) fn opaque_bounds(&self, opaque: &resolved::Opaque) -> Option<&item::Generic> {
         self.models
             .opaque_outputs
             .get(opaque)
@@ -119,7 +119,7 @@ impl<'a> Parser<'a> {
     /// fills each with one hidden type, a fresh type whose bounds are
     /// pending as a call's type parameters' are (D1109): every `return`
     /// and the tail meet it, so a second hidden type is E0308.
-    pub(super) fn define_opaque_outputs(&mut self, output: &type_ref::Type) {
+    pub(super) fn define_opaque_outputs(&mut self, output: &resolved::Type) {
         let ty = Ty::from_resolved(output);
         let outputs = Shared::clone(&self.models.opaque_outputs);
         let mut hidden = BTreeMap::new();
@@ -161,7 +161,7 @@ impl<'a> Parser<'a> {
         &mut self,
         trait_name: &str,
         member: &str,
-        output: &type_ref::Type,
+        output: &resolved::Type,
     ) {
         let Some(declared) = self
             .models
@@ -184,9 +184,9 @@ impl<'a> Parser<'a> {
             .into_iter()
             .filter_map(|(written, opaque)| match &opaque.target {
                 // Not its own `impl Trait`, which its body fills.
-                type_ref::Target::Opaque(Some(opaque))
-                    if !matches!(written, type_ref::Type::Path(own)
-                        if matches!(own.target, type_ref::Target::Opaque(_))) =>
+                resolved::Target::Opaque(Some(opaque))
+                    if !matches!(written, resolved::Type::Path(own)
+                        if matches!(own.target, resolved::Target::Opaque(_))) =>
                 {
                     let bounds = self.models.opaque_outputs.get(opaque)?.bounds.clone();
                     Some((Ty::from_resolved(written), written.span(), bounds))
@@ -1642,8 +1642,8 @@ impl<'a> Parser<'a> {
             .script_impls
             .iter()
             .filter(|candidate| {
-                matches!(&candidate.owner, type_ref::Type::Path(type_ref::Path {
-                    target: type_ref::Target::Script { definition: owner, .. },
+                matches!(&candidate.owner, resolved::Type::Path(resolved::Path {
+                    target: resolved::Target::Script { definition: owner, .. },
                     ..
                 }) if *owner == definition.owner())
                     && candidate.path.rsplit("::").next() == Some(last)
@@ -1969,7 +1969,7 @@ pub(super) const UNKNOWN_WITNESS: crate::INT = -1;
 /// (`i32` of `impl Shape for Foo<i32>`) is for the owner's instance at the
 /// resolved `arguments`: each written type is its argument, or its
 /// argument's literal fallback, where it is not an impl parameter.
-pub(super) fn instance_fits(written: &[type_ref::Type], arguments: &[Ty]) -> bool {
+pub(super) fn instance_fits(written: &[resolved::Type], arguments: &[Ty]) -> bool {
     written.iter().zip(arguments).all(|(written, argument)| {
         let ty = || Ty::from_resolved(written);
         mentions_parameter(written)
@@ -1979,18 +1979,18 @@ pub(super) fn instance_fits(written: &[type_ref::Type], arguments: &[Ty]) -> boo
 }
 
 /// Whether a resolved type names a generic parameter.
-pub(super) fn mentions_parameter(ty: &type_ref::Type) -> bool {
+pub(super) fn mentions_parameter(ty: &resolved::Type) -> bool {
     match ty {
-        type_ref::Type::Unit(_) => false,
-        type_ref::Type::Tuple { members, .. } => members.iter().any(mentions_parameter),
-        type_ref::Type::Reference { target, .. } => mentions_parameter(target),
-        type_ref::Type::Path(path) => {
+        resolved::Type::Unit(_) => false,
+        resolved::Type::Tuple { members, .. } => members.iter().any(mentions_parameter),
+        resolved::Type::Reference { target, .. } => mentions_parameter(target),
+        resolved::Type::Path(path) => {
             matches!(
                 path.target,
-                type_ref::Target::Parameter | type_ref::Target::Projection(..)
+                resolved::Target::Parameter | resolved::Target::Projection(..)
             ) || path.arguments.iter().any(|argument| match argument {
-                type_ref::Argument::Type(ty) => mentions_parameter(ty),
-                type_ref::Argument::Lifetime(_) => false,
+                resolved::Argument::Type(ty) => mentions_parameter(ty),
+                resolved::Argument::Lifetime(_) => false,
             })
         }
     }
@@ -2100,7 +2100,7 @@ pub(super) fn opaque_substitution(
 /// any body reads as it reads its own type parameters.
 pub(super) fn opaque_outputs(
     items: &[item::Shell],
-) -> BTreeMap<type_ref::Opaque, item::OpaqueOutput> {
+) -> BTreeMap<resolved::Opaque, item::OpaqueOutput> {
     items
         .iter()
         .flat_map(|shell| match &shell.kind {

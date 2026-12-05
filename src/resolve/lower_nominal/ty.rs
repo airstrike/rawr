@@ -4,10 +4,10 @@
 #[cfg(feature = "rust-import")]
 use super::ImportedFunctionProof;
 use super::{
-    any_object, cell, counted, cow, dyn_arguments, error_object, range, range_type_id, sequence,
-    thread, Models, Nominal, ParseError, PreludeOp,
+    any_object, dyn_arguments, error_object, range, range_type_id, sequence, thread, Models,
+    Nominal, ParseError, PreludeOp,
 };
-use crate::resolve::type_ref;
+use crate::resolved;
 use crate::types::nominal;
 use crate::{type_def, Dynamic, ImmutableString, INT};
 use std::any::TypeId;
@@ -424,7 +424,7 @@ pub(super) enum CellKind {
 }
 
 impl CellKind {
-    /// The cell `name` is, as `type_ref::Type::cell_element` names it.
+    /// The cell `name` is, as `resolved::Type::cell_element` names it.
     pub(super) fn named(name: &str) -> Self {
         match name {
             "Cell" => Self::Cell,
@@ -460,7 +460,7 @@ pub(super) enum Pointer {
 }
 
 impl Pointer {
-    /// The pointer `name` is, as `type_ref::Type::pointer_element` names it.
+    /// The pointer `name` is, as `resolved::Type::pointer_element` names it.
     pub(super) fn named(name: &str) -> Self {
         match name {
             "Rc" => Self::Rc,
@@ -513,7 +513,7 @@ impl Counter {
     }
 
     /// Rawr's builtin name for the pointer's `Weak`, as
-    /// `type_ref::Type::weak_element` names it.
+    /// `resolved::Type::weak_element` names it.
     pub(super) const fn weak_name(self) -> &'static str {
         match self {
             Self::Rc => "Weak",
@@ -861,8 +861,8 @@ pub(super) enum Ty {
     Range(Box<Ty>),
     /// `a..`, `..b`, `..=b` or `..` of `T` (`Unit` for `..`): std.s
     /// `RangeFrom<T>`, `RangeTo<T>`, `RangeToInclusive<T>` or `RangeFull`,
-    /// a `RangeFrom<Dynamic>` and kin at runtime (`range::Open`).
-    OpenRange(range::Open, Box<Ty>),
+    /// a `RangeFrom<Dynamic>` and kin at runtime (`crate::std_value::range::Open`).
+    OpenRange(crate::std_value::range::Open, Box<Ty>),
     /// Rust's `RangeInclusive<T>` of a crate's type, as iced's
     /// `Radians::RANGE` is: a `RangeInclusive<Dynamic>` of its two bounds
     /// at runtime.
@@ -911,9 +911,9 @@ pub(super) enum Ty {
     /// which `compare_value` orders backwards.
     Reverse(Box<Ty>),
     /// `std::borrow::Cow<'_, B>` of its borrowed type `B` (`str`, `[T]` or
-    /// a sized `T`): a `cow::Value` at runtime.
+    /// a sized `T`): a `crate::std_value::cow::Value` at runtime.
     Cow(Box<Ty>),
-    /// `std::cell::RefCell<T>` or `std::cell::Cell<T>`: a `cell::Cell` at
+    /// `std::cell::RefCell<T>` or `std::cell::Cell<T>`: a `crate::std_value::cell::Cell` at
     /// runtime, which every copy of it shares (`cell.rs`).
     Cell(CellKind, Box<Ty>),
     /// `std::thread::JoinHandle<T>`, `std::sync::mpsc::Sender<T>` or
@@ -1080,13 +1080,13 @@ pub(super) enum Parameter {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(super) struct Captured {
-    pub(super) opaque: type_ref::Opaque,
+    pub(super) opaque: resolved::Opaque,
     pub(super) arguments: Box<[Ty]>,
 }
 
 impl Parameter {
     /// The opaque output `opaque` at `arguments`.
-    pub(super) fn opaque(opaque: type_ref::Opaque, arguments: Box<[Ty]>) -> Self {
+    pub(super) fn opaque(opaque: resolved::Opaque, arguments: Box<[Ty]>) -> Self {
         Self::Opaque(Box::new(Captured { opaque, arguments }))
     }
 }
@@ -1312,7 +1312,7 @@ impl Ty {
         }
     }
 
-    pub(super) fn from_resolved(ty: &type_ref::Type) -> Self {
+    pub(super) fn from_resolved(ty: &resolved::Type) -> Self {
         if let Some(element) = ty.option_element() {
             return Self::Option(Box::new(Self::from_resolved(element)));
         }
@@ -1352,9 +1352,9 @@ impl Ty {
             // (D1142.4).
             let marked = |mark| ty.dyn_marked(mark);
             let (send, sync, pinned) = (
-                marked(type_ref::OBJECT_SEND),
-                marked(type_ref::OBJECT_SYNC),
-                marked(type_ref::OBJECT_PINNED),
+                marked(resolved::OBJECT_SEND),
+                marked(resolved::OBJECT_SYNC),
+                marked(resolved::OBJECT_PINNED),
             );
             let auto = if send || sync || pinned {
                 Auto::Crate { send, sync, pinned }
@@ -1376,7 +1376,7 @@ impl Ty {
             );
         }
         if let Some((item, _)) = ty.iterator_item() {
-            let peekable = matches!(ty, type_ref::Type::Path(path)
+            let peekable = matches!(ty, resolved::Type::Path(path)
                 if path.name.as_str() == crate::item::type_ref::PEEKABLE_TYPE);
             let traits = if peekable {
                 Traits::PEEKABLE
@@ -1388,7 +1388,7 @@ impl Ty {
         if let Some(inner) = ty.reverse_element() {
             return Self::Reverse(Box::new(Self::from_resolved(inner)));
         }
-        // A header's bare `str` reads as a `&str` (`type_ref::Type::is_str`);
+        // A header's bare `str` reads as a `&str` (`resolved::Type::is_str`);
         // a `Cow`'s `B` is the unsized `str`.
         if let Some(borrowed) = ty.cow_element() {
             return Self::Cow(Box::new(match Self::from_resolved(borrowed) {
@@ -1413,19 +1413,19 @@ impl Ty {
             );
         }
         match ty {
-            type_ref::Type::Unit(_) => Self::Unit,
-            type_ref::Type::Tuple { members, .. } => {
+            resolved::Type::Unit(_) => Self::Unit,
+            resolved::Type::Tuple { members, .. } => {
                 Self::Tuple(members.iter().map(Self::from_resolved).collect())
             }
-            type_ref::Type::Reference {
+            resolved::Type::Reference {
                 mutable, target, ..
             } => Self::Reference {
                 mutable: *mutable,
                 target: Box::new(Self::from_resolved(target)),
             },
-            type_ref::Type::Path(_) if ty.is_str() => Self::Str,
-            type_ref::Type::Path(path) => match &path.target {
-                type_ref::Target::Builtin => match path.name.as_str() {
+            resolved::Type::Path(_) if ty.is_str() => Self::Str,
+            resolved::Type::Path(path) => match &path.target {
+                resolved::Target::Builtin => match path.name.as_str() {
                     crate::item::type_ref::NEVER_TYPE => Self::Never,
                     name if let Some(value) = crate::item::type_ref::const_value(name) => {
                         Self::Const(value.text().into())
@@ -1433,7 +1433,7 @@ impl Ty {
                     "bool" => Self::Bool,
                     "char" => Self::Char,
                     "String" => Self::String,
-                    crate::resolve::type_ref::UNSIZED_STR => Self::UnsizedStr,
+                    crate::resolved::UNSIZED_STR => Self::UnsizedStr,
                     "Ordering" => Self::Ordering,
                     "Arguments" => Self::Arguments,
                     "Duration" => Self::Time(Time::Duration),
@@ -1441,7 +1441,7 @@ impl Ty {
                     // `RangeInclusive<f64>` and `RangeInclusive<i64>`, and
                     // one of a crate's type.
                     "RangeInclusive" => match path.arguments.first() {
-                        Some(type_ref::Argument::Type(element)) => {
+                        Some(resolved::Argument::Type(element)) => {
                             match Self::from_resolved(element) {
                                 Self::Float(_) => Self::FloatRange,
                                 element @ (Self::Host { .. }
@@ -1454,13 +1454,15 @@ impl Ty {
                         }
                         _ => Self::InclusiveRange(Int::I64),
                     },
-                    "RangeFull" => Self::OpenRange(range::Open::Full, Box::new(Self::Unit)),
+                    "RangeFull" => {
+                        Self::OpenRange(crate::std_value::range::Open::Full, Box::new(Self::Unit))
+                    }
                     name @ ("Range" | "RangeFrom" | "RangeTo" | "RangeToInclusive") => {
                         let element = match path.arguments.first() {
-                            Some(type_ref::Argument::Type(element)) => Self::from_resolved(element),
+                            Some(resolved::Argument::Type(element)) => Self::from_resolved(element),
                             _ => Self::Unknown,
                         };
-                        match range::Open::named(name) {
+                        match crate::std_value::range::Open::named(name) {
                             Some(open) => Self::OpenRange(open, Box::new(element)),
                             None => Self::Range(Box::new(element)),
                         }
@@ -1470,13 +1472,13 @@ impl Ty {
                         .or_else(|| numeric_type(name))
                         .unwrap_or(Self::Unknown),
                 },
-                type_ref::Target::Host { definition, owner } => {
+                resolved::Target::Host { definition, owner } => {
                     let arguments: Box<[Self]> = path
                         .arguments
                         .iter()
                         .filter_map(|argument| match argument {
-                            type_ref::Argument::Type(ty) => Some(Self::from_resolved(ty)),
-                            type_ref::Argument::Lifetime(_) => None,
+                            resolved::Argument::Type(ty) => Some(Self::from_resolved(ty)),
+                            resolved::Argument::Lifetime(_) => None,
                         })
                         .collect();
                     // A mirror is its marked type, wherever a resolved type
@@ -1492,18 +1494,18 @@ impl Ty {
                         arguments,
                     }
                 }
-                type_ref::Target::Script { definition, .. } => Self::Script(
+                resolved::Target::Script { definition, .. } => Self::Script(
                     *definition,
                     path.arguments
                         .iter()
                         .filter_map(|argument| match argument {
-                            type_ref::Argument::Type(ty) => Some(Self::from_resolved(ty)),
-                            type_ref::Argument::Lifetime(_) => None,
+                            resolved::Argument::Type(ty) => Some(Self::from_resolved(ty)),
+                            resolved::Argument::Lifetime(_) => None,
                         })
                         .collect(),
                 ),
-                type_ref::Target::Parameter => Self::param(path.name.clone()),
-                type_ref::Target::Opaque(opaque) => Self::Param(
+                resolved::Target::Parameter => Self::param(path.name.clone()),
+                resolved::Target::Opaque(opaque) => Self::Param(
                     path.name.clone(),
                     opaque.map_or(Parameter::Declared, |opaque| {
                         Parameter::opaque(
@@ -1511,21 +1513,21 @@ impl Ty {
                             path.arguments
                                 .iter()
                                 .filter_map(|argument| match argument {
-                                    type_ref::Argument::Type(ty) => Some(Self::from_resolved(ty)),
-                                    type_ref::Argument::Lifetime(_) => None,
+                                    resolved::Argument::Type(ty) => Some(Self::from_resolved(ty)),
+                                    resolved::Argument::Lifetime(_) => None,
                                 })
                                 .collect(),
                         )
                     }),
                 ),
-                type_ref::Target::Projection(base, trait_name) => Self::Projection(
+                resolved::Target::Projection(base, trait_name) => Self::Projection(
                     Box::new(Self::from_resolved(base)),
                     trait_name.clone().unwrap_or_default(),
                     path.name.clone(),
                 ),
                 // A resolved header names an alias's target, never the alias,
                 // and never a std type Rawr doesn't represent.
-                type_ref::Target::Alias(_) | type_ref::Target::Std(_) => Self::Unknown,
+                resolved::Target::Alias(_) | resolved::Target::Std(_) => Self::Unknown,
             },
         }
     }
@@ -1581,7 +1583,7 @@ impl Ty {
             }
             Self::FloatRange => format!("{}<f64>", self.std_head(models)).into(),
             Self::String
-            | Self::OpenRange(range::Open::Full, _)
+            | Self::OpenRange(crate::std_value::range::Open::Full, _)
             | Self::Ordering
             | Self::Time(_)
             | Self::ParseError(_) => self.std_head(models).as_ref().into(),
@@ -1765,8 +1767,8 @@ impl Ty {
             | Self::Iter(..)
             | Self::Keyed(..) => Some(TypeId::of::<crate::Array>()),
             Self::Reverse(_) => Some(TypeId::of::<std::cmp::Reverse<Dynamic>>()),
-            Self::Cow(_) => Some(TypeId::of::<cow::Value>()),
-            Self::Cell(..) => Some(TypeId::of::<cell::Cell>()),
+            Self::Cow(_) => Some(TypeId::of::<crate::std_value::cow::Value>()),
+            Self::Cell(..) => Some(TypeId::of::<crate::std_value::cell::Cell>()),
             Self::Thread(kind, _) => match kind {
                 thread::Kind::JoinHandle => Some(TypeId::of::<crate::eval::threads::Handle>()),
                 thread::Kind::ScopedJoinHandle => {
@@ -1775,7 +1777,7 @@ impl Ty {
                 thread::Kind::Scope => Some(TypeId::of::<thread::Scope>()),
                 thread::Kind::Sender => Some(TypeId::of::<thread::Sender>()),
                 thread::Kind::SyncSender => Some(TypeId::of::<thread::SyncSender>()),
-                thread::Kind::Receiver => Some(TypeId::of::<thread::Receiver>()),
+                thread::Kind::Receiver => Some(TypeId::of::<crate::std_value::thread::Receiver>()),
                 thread::Kind::SendError => Some(TypeId::of::<thread::SendError>()),
                 thread::Kind::Panic => Some(TypeId::of::<thread::Panic>()),
                 // No value is made: no lock rawr runs is poisoned.
@@ -1807,8 +1809,8 @@ impl Ty {
             Self::Time(Time::Instant) => Some(TypeId::of::<crate::Instant>()),
             Self::ParseError(_) | Self::Arguments => Some(TypeId::of::<ImmutableString>()),
             Self::Reference { target, .. } | Self::Boxed(target) => target.native_type_id(models),
-            Self::Counted(..) => Some(TypeId::of::<counted::Counted>()),
-            Self::Weak(..) => Some(TypeId::of::<counted::Weak>()),
+            Self::Counted(..) => Some(TypeId::of::<crate::std_value::counted::Counted>()),
+            Self::Weak(..) => Some(TypeId::of::<crate::std_value::counted::Weak>()),
             Self::Host { proof, .. } => proof.definition.native_identity(),
 
             Self::Script(id, ..) => Some(match models.definition(*id) {
@@ -1848,13 +1850,13 @@ impl Ty {
             TypeId::of::<crate::FnPtr>(),
             TypeId::of::<crate::Array>(),
             TypeId::of::<std::cmp::Reverse<Dynamic>>(),
-            TypeId::of::<cow::Value>(),
-            TypeId::of::<cell::Cell>(),
+            TypeId::of::<crate::std_value::cow::Value>(),
+            TypeId::of::<crate::std_value::cell::Cell>(),
             TypeId::of::<crate::eval::threads::Handle>(),
             TypeId::of::<thread::Scope>(),
             TypeId::of::<thread::Sender>(),
             TypeId::of::<thread::SyncSender>(),
-            TypeId::of::<thread::Receiver>(),
+            TypeId::of::<crate::std_value::thread::Receiver>(),
             TypeId::of::<thread::SendError>(),
             TypeId::of::<thread::Panic>(),
             TypeId::of::<crate::option::Value>(),
@@ -1871,8 +1873,8 @@ impl Ty {
             TypeId::of::<std::ops::RangeInclusive<Dynamic>>(),
             TypeId::of::<std::time::Duration>(),
             TypeId::of::<crate::Instant>(),
-            TypeId::of::<counted::Counted>(),
-            TypeId::of::<counted::Weak>(),
+            TypeId::of::<crate::std_value::counted::Counted>(),
+            TypeId::of::<crate::std_value::counted::Weak>(),
             TypeId::of::<nominal::Struct>(),
             TypeId::of::<nominal::Enum>(),
             TypeId::of::<error_object::ErrorObject>(),
@@ -2366,10 +2368,10 @@ pub(super) fn same_inferred(left: &Ty, right: &Ty) -> bool {
     compare(left, right, &mut BTreeMap::new(), &mut BTreeMap::new())
 }
 
-pub(super) fn exact_symbolic_type(ty: &type_ref::Type) -> Option<Ty> {
+pub(super) fn exact_symbolic_type(ty: &resolved::Type) -> Option<Ty> {
     match ty {
-        type_ref::Type::Unit(_) | type_ref::Type::Path(_) => Some(Ty::from_resolved(ty)),
-        type_ref::Type::Tuple { .. } | type_ref::Type::Reference { .. } => None,
+        resolved::Type::Unit(_) | resolved::Type::Path(_) => Some(Ty::from_resolved(ty)),
+        resolved::Type::Tuple { .. } | resolved::Type::Reference { .. } => None,
     }
 }
 
@@ -2377,9 +2379,9 @@ pub(super) fn exact_symbolic_type(ty: &type_ref::Type) -> Option<Ty> {
 /// value, or a tuple of owned values, as iced's `new` gives its state and
 /// first task, `(Self, Task<Message>)`, which the generated runner carries
 /// as the tuple it is.
-pub(super) fn owned_symbolic_type(ty: &type_ref::Type) -> Option<Ty> {
+pub(super) fn owned_symbolic_type(ty: &resolved::Type) -> Option<Ty> {
     match ty {
-        type_ref::Type::Tuple { members, .. }
+        resolved::Type::Tuple { members, .. }
             if members
                 .iter()
                 .all(|member| owned_symbolic_type(member).is_some()) =>
@@ -2393,9 +2395,9 @@ pub(super) fn owned_symbolic_type(ty: &type_ref::Type) -> Option<Ty> {
 /// A symbolic callable's input: an owned value, or a shared borrow of one as
 /// in an iced style function's `&Theme`. Its type keeps the borrow, which
 /// the runtime passes by value.
-pub(super) fn symbolic_input_type(ty: &type_ref::Type) -> Option<Ty> {
+pub(super) fn symbolic_input_type(ty: &resolved::Type) -> Option<Ty> {
     match ty {
-        type_ref::Type::Reference {
+        resolved::Type::Reference {
             mutable: false,
             target,
             ..

@@ -1,9 +1,9 @@
 //! A `macro_rules!` macro called from a body, the program's own or a
-//! dependency's: its rules (`crate::resolve::macro_rules`) expand the call's
+//! dependency's: its rules (`crate::macro_rules`) expand the call's
 //! tokens, which are parsed in its place, as rustc parses an expansion.
 
 use super::*;
-use crate::resolve::macro_rules;
+use crate::macro_rules;
 
 /// The input after a crate macro call's `!`, as it is ahead.
 #[cfg(feature = "rust-import")]
@@ -640,7 +640,7 @@ impl Parser<'_> {
         let key = self.models.sources.key(self.models.context.index());
         let written = self.models.sources.resolve(key).ok();
         let written = written.as_ref().map(|source| source.text());
-        let input = token_text_in(&tokens, written);
+        let input = crate::tokenizer::rust::token_text_in(&tokens, written);
         let call = call::Call {
             path: path.to_owned(),
             delimiter,
@@ -676,7 +676,7 @@ impl Parser<'_> {
             }
             return Ok(Some(span(name_span.start(), end)));
         };
-        let origins = super::location_origins(
+        let origins = crate::tokenizer::rust::location_origins(
             &tokens,
             written,
             &call::locations(&text).unwrap_or_default(),
@@ -702,7 +702,7 @@ impl Parser<'_> {
                     .into_iter()
                     .map(|(token, _)| (token, at))
                     .collect::<Vec<_>>();
-                let calls = super::location_calls(&expansion).collect::<Vec<_>>();
+                let calls = crate::tokenizer::rust::location_calls(&expansion).collect::<Vec<_>>();
                 for (index, origin) in calls.into_iter().zip(origins) {
                     if let Some(origin) = origin {
                         expansion[index].1 = origin;

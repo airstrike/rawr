@@ -72,7 +72,7 @@ impl Reached {
             Some((low, high)) => (low, high - low),
             None => (0, self.length()?),
         };
-        let (low, high) = crate::resolve::lower_nominal::slice_window(low, high, inclusive, len)?;
+        let (low, high) = crate::std_value::slice::slice_window(low, high, inclusive, len)?;
         self.window = Some((base + low, base + high));
         Ok(())
     }

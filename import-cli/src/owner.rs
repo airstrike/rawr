@@ -2008,7 +2008,7 @@ fn project(target: &rawr::project::Target) -> Option<PathBuf> {
     if let Some(project) = target.project() {
         return Some(project.root().as_path().to_path_buf());
     }
-    if !rawr::project::frontmatter::is_script(target.source().text()) {
+    if !rawr::frontmatter::is_script(target.source().text()) {
         return None;
     }
     let root = rawr::package::Graph::root_of(target);

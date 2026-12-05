@@ -635,7 +635,7 @@ pub(crate) struct Step {
     input: Option<Dynamic>,
     state: State,
     waker: Option<Waker>,
-    /// Whether the reload's live bodies list it (`reload::live`): from its
+    /// Whether the reload's live bodies list it (`live`): from its
     /// first suspension on.
     listed: bool,
 }
@@ -848,16 +848,14 @@ fn run(
 /// the live bodies a reload checks: one that waits in a function the
 /// reload changed can't resume (#2117).
 fn suspend(shared: &Arc<Mutex<Step>>) {
-    crate::reload::live::live()
-        .suspended
-        .push(Arc::downgrade(shared));
+    crate::live::live().suspended.push(Arc::downgrade(shared));
 }
 
 /// The step function of each async body suspended now, with the hash of
 /// the body it waits in: it resumes only in a generation whose function
 /// has the same one.
 pub fn suspended() -> Vec<(item::Value, u64)> {
-    let steps = crate::reload::live::live().suspended.alive();
+    let steps = crate::live::live().suspended.alive();
     steps
         .iter()
         .filter_map(|shared| {
@@ -1429,7 +1427,7 @@ pub(crate) fn frame(
                 let kept = keep(&argument.clone_cast::<item::Value>(), &program);
                 // One `main`'s own frame gave is held as `main` gives it.
                 if called_by_main {
-                    crate::reload::live::live().held.push(Arc::downgrade(&kept));
+                    crate::live::live().held.push(Arc::downgrade(&kept));
                 }
                 kept
             })
@@ -1594,7 +1592,7 @@ pub struct Held {
 /// Each callable a marked `main`'s own frame gave native code that native
 /// code still holds, with the program that made it.
 pub fn held() -> Vec<(item::Value, Program)> {
-    let held = crate::reload::live::live().held.alive();
+    let held = crate::live::live().held.alive();
     held.iter()
         .map(|held| (held.function.clone(), held.program.clone()))
         .collect()
@@ -1607,13 +1605,13 @@ fn keep(function: &item::Value, program: &Program) -> Arc<Held> {
         function: function.bind(Vec::new()),
         program: program.clone(),
     });
-    crate::reload::live::live().kept.push(Arc::downgrade(&kept));
+    crate::live::live().kept.push(Arc::downgrade(&kept));
     kept
 }
 
 /// Each callable native code holds, with the program that made it.
 pub fn kept() -> Vec<(item::Value, Program)> {
-    let kept = crate::reload::live::live().kept.alive();
+    let kept = crate::live::live().kept.alive();
     kept.iter()
         .map(|kept| (kept.function.clone(), kept.program.clone()))
         .collect()
@@ -1658,7 +1656,7 @@ pub(crate) fn clone_value(value: &Dynamic) -> Option<RawrResultOf<Dynamic>> {
 pub struct Callable {
     function: item::Value,
     program: Program,
-    /// What the reload's live callables hold it by (`reload::live`), as
+    /// What the reload's live callables hold it by (`live`), as
     /// kept, and as held too when a marked `main`'s own frame made it.
     _kept: Arc<Held>,
 }
@@ -1680,7 +1678,7 @@ impl Callable {
             here().ok_or_else(|| failure("rawr: no program runs closures on this thread"))?;
         let kept = keep(&function, &program);
         if outermost() {
-            crate::reload::live::live().held.push(Arc::downgrade(&kept));
+            crate::live::live().held.push(Arc::downgrade(&kept));
         }
         Ok(Self {
             function,

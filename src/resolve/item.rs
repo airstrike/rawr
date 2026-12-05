@@ -1,15 +1,15 @@
 //! Resolved, deliberately non-executable item shells.
 
-use super::type_ref;
+use crate::resolved;
 use crate::{item, type_def, Span};
 
 /// A generic trait's name and its type arguments: `(Convert, [i64])` of
 /// `Convert<i64>`.
-pub type TraitArgument = (crate::ImmutableString, Box<[type_ref::Type]>);
+pub type TraitArgument = (crate::ImmutableString, Box<[resolved::Type]>);
 
 /// An associated type equality of a bound, as `(trait, name, type)`:
 /// `(Iterator, Item, Self::For)` of `Iterator<Item = Self::For>`.
-pub type Equality = (crate::ImmutableString, crate::item::Name, type_ref::Type);
+pub type Equality = (crate::ImmutableString, crate::item::Name, resolved::Type);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
@@ -245,12 +245,12 @@ pub(crate) struct Generic {
     /// Associated type equalities of the bounds: `Output = i64` of
     /// `T: Shape<Output = i64>`.
     /// Each is `(trait, name, type)`: `(Shape, Output, i64)`.
-    pub projections: Box<[(crate::item::Name, crate::item::Name, type_ref::Type)]>,
+    pub projections: Box<[(crate::item::Name, crate::item::Name, resolved::Type)]>,
     /// The type arguments of each generic trait among `traits`: `i64` of
     /// `T: Convert<i64>`, as `(trait, arguments)`.
     pub trait_arguments: Box<[TraitArgument]>,
     /// A trait parameter's default type: `Self` of `trait Add<Rhs = Self>`.
-    pub default: Option<type_ref::Type>,
+    pub default: Option<resolved::Type>,
     /// The function's signature names this parameter inside a host type
     /// (`Element<'static, Message>`). The function then takes the
     /// parameter's runtime type as a hidden witness, which its host
@@ -260,7 +260,7 @@ pub(crate) struct Generic {
     /// Trait<..>` is (`impl iced::Widget<Message>`). rawr compiles the
     /// function per instantiation (D629), and the trait's defaults and the
     /// crate's impls fix what a caller's type leaves open (D604).
-    pub crate_bounds: Box<[type_ref::Type]>,
+    pub crate_bounds: Box<[resolved::Type]>,
     /// The path of each crate trait a bound names, as
     /// `iced::widget::container::Catalog` of `Theme: Catalog`, whose
     /// associated types the parameter's projections may name
@@ -272,19 +272,19 @@ pub(crate) struct Generic {
     /// A const parameter's value type: `usize` of `const N: usize`. Its
     /// argument is a value (`Ty::Const`), which the item takes as its
     /// hidden witness and its body reads as `N`.
-    pub constant: Option<type_ref::Type>,
+    pub constant: Option<resolved::Type>,
     /// The type a function's `where` bound on a type other than its
     /// parameters bounds (`Vec<T>` of `where Vec<T>: Debug`), which this
     /// lifted parameter is: a call checks the bounds of the type, and the
     /// body assumes them.
-    pub fixed: Option<type_ref::Type>,
+    pub fixed: Option<resolved::Type>,
     /// The default of each position a function's signature writes this
     /// parameter bare at, read through the alias declaring it there, as
     /// `Theme` of `fn text<'a, Theme>(..) -> Text<'a, Theme>` takes
     /// `crate::Theme` from iced_widget's `type Text<'a, Theme =
     /// crate::Theme, ..>` (D1121.8). A default may name another parameter.
     #[cfg_attr(feature = "rust-import", serde(default))]
-    pub position_defaults: Box<[type_ref::Type]>,
+    pub position_defaults: Box<[resolved::Type]>,
 }
 
 impl Generic {
@@ -389,7 +389,7 @@ pub(crate) struct Struct {
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct Field {
     pub name: crate::item::Name,
-    pub ty: type_ref::Type,
+    pub ty: resolved::Type,
     pub span: Span,
     /// The field is written `&str`, which `ty` reads as `String`: `Copy`,
     /// as a shared reference is.
@@ -462,7 +462,7 @@ impl TypeRegions {
 #[cfg_attr(feature = "rust-import", derive(serde::Deserialize, serde::Serialize))]
 pub(crate) struct Variant {
     pub name: crate::item::Name,
-    pub payload: Box<[type_ref::Type]>,
+    pub payload: Box<[resolved::Type]>,
     /// A struct variant's field names, one per payload type.
     pub fields: Option<Box<[crate::item::Name]>>,
     /// `#[default]`: the variant a derived `Default` builds.
@@ -482,13 +482,13 @@ pub(crate) struct Impl {
     pub header: crate::item::Header,
     pub generics: Box<[Generic]>,
     pub trait_: Option<TraitImpl>,
-    pub owner: type_ref::Type,
+    pub owner: resolved::Type,
     /// The owner is written with `'static` (`impl Copy for Foo<'static>`):
     /// what the impl gives needs a value's borrows to be `'static`.
     pub statics: bool,
     pub functions: Box<[Function]>,
     /// Associated types: `type Output = i64;`.
-    pub associated: Box<[(crate::item::Name, type_ref::Type)]>,
+    pub associated: Box<[(crate::item::Name, resolved::Type)]>,
     /// std's impl, of the std trait this defines, for one of std's own
     /// types (`std_trait::impls`); `None` for the program's.
     pub std: Option<&'static str>,
@@ -503,7 +503,7 @@ pub(crate) enum TraitImpl {
     /// of `impl Convert<i64> for Owner`.
     User {
         name: crate::item::Name,
-        arguments: Box<[type_ref::Type]>,
+        arguments: Box<[resolved::Type]>,
     },
     /// `impl canvas::Program<Message> for Arc` of a dependency's trait, by
     /// its path from the crate's root (`iced::widget::canvas::Program`),
@@ -513,7 +513,7 @@ pub(crate) enum TraitImpl {
     Native {
         path: crate::ImmutableString,
         name: crate::item::Name,
-        arguments: Box<[type_ref::Type]>,
+        arguments: Box<[resolved::Type]>,
         /// The lifetime arguments the header writes before the types, as
         /// `'a` of `impl<'a, M> Component<'a, M> for C`.
         lifetimes: usize,
@@ -533,7 +533,7 @@ pub(crate) struct Function {
     pub lifetimes: Lifetimes,
     pub receiver: Option<crate::item::Receiver>,
     pub parameters: Box<[Parameter]>,
-    pub output: Option<type_ref::Type>,
+    pub output: Option<resolved::Type>,
     pub body: Body,
     /// Each type parameter of a dependency's trait method that native code
     /// fills, which the signature and body name as an opaque type (#593).
@@ -542,7 +542,7 @@ pub(crate) struct Function {
     /// the type parameter its opaque type is (D1109), named by the text
     /// rustc prints for it (`impl Shape`): filled by the body alone and
     /// known elsewhere by its bounds.
-    pub opaque_outputs: Box<[(type_ref::Opaque, OpaqueOutput)]>,
+    pub opaque_outputs: Box<[(resolved::Opaque, OpaqueOutput)]>,
     /// The parameter written `&mut fmt::Formatter`, through any path to
     /// it, whose body writes into it as a `fmt` body does.
     pub formatter: Option<crate::ImmutableString>,
@@ -581,7 +581,7 @@ pub(crate) struct OpaqueGeneric {
 pub(crate) struct OpaqueBound {
     pub path: crate::ImmutableString,
     pub lifetimes: Box<[crate::ImmutableString]>,
-    pub arguments: Box<[type_ref::Type]>,
+    pub arguments: Box<[resolved::Type]>,
 }
 
 /// What the borrow checker reads of a signature's lifetimes (D572.4): the
@@ -597,17 +597,17 @@ pub(crate) struct Lifetimes {
     /// `('b, 'a)` for `'b: 'a`, and `(T, 'a)` for `T: 'a`.
     pub bounds: Box<[(crate::ImmutableString, crate::ImmutableString)]>,
     /// The impl's owner, for a method: `S<'a>` of `impl<'a> S<'a>`.
-    pub owner: Option<Box<type_ref::Type>>,
+    pub owner: Option<Box<resolved::Type>>,
     /// The output as written, once `lower_nominal::reveal` has named the
     /// hidden type of an `impl Trait` in it: the signature says what the
     /// output borrows, and the hidden type does not (rustc's E0106 and
     /// edition 2024 capture rules read the `impl Trait`).
-    pub written_output: Option<Box<type_ref::Type>>,
+    pub written_output: Option<Box<resolved::Type>>,
     /// An instance's parameters as its template writes them: the signature
     /// says what each borrows, as rustc reads the generic signature, and a
     /// type argument written without its lifetimes, as `Content<M>` for
     /// `impl IntoView<'a, M> + 'a`, does not.
-    pub written_parameters: Option<Box<[type_ref::Type]>>,
+    pub written_parameters: Option<Box<[resolved::Type]>>,
     /// Each lifetime parameter the function and its impl declare, by name,
     /// and where: rustc's lifetime errors mark it.
     pub declared: Box<[(crate::ImmutableString, Span)]>,
@@ -669,7 +669,7 @@ impl Lifetimes {
         &mut self,
         lifetimes: &crate::item::Lifetimes,
         written: &crate::item::type_ref::Type,
-        owner: &type_ref::Type,
+        owner: &resolved::Type,
     ) {
         self.name(written);
         self.bound(lifetimes);
@@ -765,7 +765,7 @@ impl Introduced {
 #[cfg_attr(feature = "rust-import", derive(serde::Serialize))]
 pub(crate) struct Parameter {
     pub name: crate::item::Name,
-    pub ty: type_ref::Type,
+    pub ty: resolved::Type,
     pub span: Span,
     pub pattern: Option<crate::item::ParameterPattern>,
 }

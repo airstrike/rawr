@@ -492,20 +492,20 @@ def_package! {
         // of a program's values, by std's `Step`.
         lib.set_iter(
             TypeId::of::<std::ops::Range<char>>(),
-            crate::resolve::lower_nominal::range::steps,
+            crate::std_value::range::steps,
         );
         lib.set_iter(
             TypeId::of::<std::ops::RangeInclusive<Dynamic>>(),
-            crate::resolve::lower_nominal::range::steps,
+            crate::std_value::range::steps,
         );
         lib.set_iter(
             TypeId::of::<std::ops::RangeFrom<Dynamic>>(),
-            crate::resolve::lower_nominal::range::steps,
+            crate::std_value::range::steps,
         );
         // A channel's receiver, as `for v in rx` walks it.
         lib.set_iter(
-            TypeId::of::<crate::resolve::lower_nominal::thread::Receiver>(),
-            crate::resolve::lower_nominal::thread::Receiver::values,
+            TypeId::of::<crate::std_value::thread::Receiver>(),
+            crate::std_value::thread::Receiver::values,
         );
 
         // Register iterator types.

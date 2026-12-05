@@ -119,7 +119,7 @@ impl std::fmt::Display for Shape {
 }
 
 /// The shape of a derived type's field of declared type `ty`.
-fn field_shape(ty: &type_ref::Type) -> Shape {
+fn field_shape(ty: &resolved::Type) -> Shape {
     if mentions_unsigned(ty) {
         Shape::of(&Ty::from_resolved(ty), &Ty::clone)
     } else {
@@ -127,17 +127,17 @@ fn field_shape(ty: &type_ref::Type) -> Shape {
     }
 }
 
-fn mentions_unsigned(ty: &type_ref::Type) -> bool {
+fn mentions_unsigned(ty: &resolved::Type) -> bool {
     match ty {
-        type_ref::Type::Unit(_) => false,
-        type_ref::Type::Tuple { members, .. } => members.iter().any(mentions_unsigned),
-        type_ref::Type::Reference { target, .. } => mentions_unsigned(target),
-        type_ref::Type::Path(path) => {
-            path.target == type_ref::Target::Builtin
+        resolved::Type::Unit(_) => false,
+        resolved::Type::Tuple { members, .. } => members.iter().any(mentions_unsigned),
+        resolved::Type::Reference { target, .. } => mentions_unsigned(target),
+        resolved::Type::Path(path) => {
+            path.target == resolved::Target::Builtin
                 && matches!(path.name.as_str(), "u64" | "usize")
                 || path.arguments.iter().any(|argument| match argument {
-                    type_ref::Argument::Type(ty) => mentions_unsigned(ty),
-                    type_ref::Argument::Lifetime(_) => false,
+                    resolved::Argument::Type(ty) => mentions_unsigned(ty),
+                    resolved::Argument::Lifetime(_) => false,
                 })
         }
     }
@@ -192,7 +192,10 @@ impl Comparison<'_, '_> {
                 .transpose();
         }
         // An `Rc` or `Arc` compares its value, as std's impls do.
-        if let (Some(lhs), Some(rhs)) = (super::counted::value(lhs), super::counted::value(rhs)) {
+        if let (Some(lhs), Some(rhs)) = (
+            crate::std_value::counted::value(lhs),
+            crate::std_value::counted::value(rhs),
+        ) {
             return self.compare(&lhs, &rhs, shape);
         }
         match shape {
@@ -363,7 +366,10 @@ impl Comparison<'_, '_> {
             return self.compare_plain(&rhs.0, &lhs.0);
         }
         // A `Cow` orders as what it derefs to.
-        if let (Some(lhs), Some(rhs)) = (super::cow::payload(lhs), super::cow::payload(rhs)) {
+        if let (Some(lhs), Some(rhs)) = (
+            crate::std_value::cow::payload(lhs),
+            crate::std_value::cow::payload(rhs),
+        ) {
             return self.compare_plain(&lhs, &rhs);
         }
         if let (Ok(lhs), Ok(rhs)) = (lhs.as_array_ref(), rhs.as_array_ref()) {
@@ -390,7 +396,10 @@ impl Comparison<'_, '_> {
                 .as_bool()
                 .map_err(|_| super::invariant("a native equality lost its bool"));
         }
-        if let (Some(lhs), Some(rhs)) = (super::counted::value(lhs), super::counted::value(rhs)) {
+        if let (Some(lhs), Some(rhs)) = (
+            crate::std_value::counted::value(lhs),
+            crate::std_value::counted::value(rhs),
+        ) {
             return self.equal(&lhs, &rhs);
         }
         if let (Some(lhs), Some(rhs)) = (crate::option::read(lhs), crate::option::read(rhs)) {
@@ -413,7 +422,10 @@ impl Comparison<'_, '_> {
             return self.equal(&lhs.0, &rhs.0);
         }
         // A `Cow` compares what it derefs to, `Borrowed` or `Owned`.
-        if let (Some(lhs), Some(rhs)) = (super::cow::payload(lhs), super::cow::payload(rhs)) {
+        if let (Some(lhs), Some(rhs)) = (
+            crate::std_value::cow::payload(lhs),
+            crate::std_value::cow::payload(rhs),
+        ) {
             return self.equal(&lhs, &rhs);
         }
         match (&lhs.0, &rhs.0) {
@@ -1174,7 +1186,7 @@ impl<'a> Parser<'a> {
         match self.inference.resolve(ty) {
             Ty::Tuple(members) => members.iter().all(|member| self.plain_equality(member)),
             Ty::Array { .. } | Ty::String | Ty::Str | Ty::Reference { .. } => false,
-            // std's ranges compare their bounds (`range::read`), which the
+            // std's ranges compare their bounds (`crate::std_value::range::read`), which the
             // runtime's `==` reads only of an `i64` range.
             range if range::parts(&range).is_some() => false,
             Ty::Script(..)
@@ -1781,10 +1793,16 @@ pub(super) fn compare_value(
     ) {
         return Some(lhs.cmp(&rhs));
     }
-    if let (Some(lhs), Some(rhs)) = (cell::value(lhs), cell::value(rhs)) {
+    if let (Some(lhs), Some(rhs)) = (
+        crate::std_value::cell::value(lhs),
+        crate::std_value::cell::value(rhs),
+    ) {
         return compare_value(&lhs, &rhs, models);
     }
-    if let (Some(lhs), Some(rhs)) = (counted::value(lhs), counted::value(rhs)) {
+    if let (Some(lhs), Some(rhs)) = (
+        crate::std_value::counted::value(lhs),
+        crate::std_value::counted::value(rhs),
+    ) {
         return compare_value(&lhs, &rhs, models);
     }
     // `Reverse(a) < Reverse(b)` when `b < a`.
@@ -1795,12 +1813,18 @@ pub(super) fn compare_value(
         return compare_value(&rhs.0, &lhs.0, models);
     }
     // A `Cow` orders as what it derefs to.
-    if let (Some(lhs), Some(rhs)) = (cow::payload(lhs), cow::payload(rhs)) {
+    if let (Some(lhs), Some(rhs)) = (
+        crate::std_value::cow::payload(lhs),
+        crate::std_value::cow::payload(rhs),
+    ) {
         return compare_value(&lhs, &rhs, models);
     }
     // Two of std's ranges, which have no order of their own: by their
     // structs, then their bounds, the order a set of them keeps.
-    if let (Some(lhs), Some(rhs)) = (range::read(lhs), range::read(rhs)) {
+    if let (Some(lhs), Some(rhs)) = (
+        crate::std_value::range::read(lhs),
+        crate::std_value::range::read(rhs),
+    ) {
         let bound = |lhs: &Option<Dynamic>, rhs: &Option<Dynamic>| match (lhs, rhs) {
             (Some(lhs), Some(rhs)) => compare_value(lhs, rhs, models),
             (lhs, rhs) => Some(lhs.is_some().cmp(&rhs.is_some())),
@@ -1877,13 +1901,13 @@ pub(super) fn compare_value(
 pub(super) fn typed_lexicographic<'t>(
     lhs: &[Dynamic],
     rhs: &[Dynamic],
-    types: impl Iterator<Item = &'t type_ref::Type>,
+    types: impl Iterator<Item = &'t resolved::Type>,
     models: &Models,
 ) -> Option<std::cmp::Ordering> {
     for ((lhs, rhs), ty) in lhs.iter().zip(rhs).zip(types) {
         let ordering = match (ty, &lhs.0, &rhs.0) {
-            (type_ref::Type::Path(path), Union::Int(lhs, ..), Union::Int(rhs, ..))
-                if path.target == type_ref::Target::Builtin
+            (resolved::Type::Path(path), Union::Int(lhs, ..), Union::Int(rhs, ..))
+                if path.target == resolved::Target::Builtin
                     && matches!(path.name.as_str(), "u64" | "usize") =>
             {
                 (*lhs as u64).cmp(&(*rhs as u64))
@@ -1895,105 +1919,6 @@ pub(super) fn typed_lexicographic<'t>(
         }
     }
     Some(lhs.len().cmp(&rhs.len()))
-}
-
-pub(crate) fn equal_value(lhs: &Dynamic, rhs: &Dynamic) -> bool {
-    if let (Some(lhs), Some(rhs)) = (cell::value(lhs), cell::value(rhs)) {
-        return equal_value(&lhs, &rhs);
-    }
-    if let (Some(lhs), Some(rhs)) = (counted::value(lhs), counted::value(rhs)) {
-        return equal_value(&lhs, &rhs);
-    }
-    if let (Some(lhs), Some(rhs)) = (
-        lhs.read_lock::<std::time::Duration>(),
-        rhs.read_lock::<std::time::Duration>(),
-    ) {
-        return *lhs == *rhs;
-    }
-    if let (Some(lhs), Some(rhs)) = (
-        lhs.read_lock::<crate::Instant>(),
-        rhs.read_lock::<crate::Instant>(),
-    ) {
-        return *lhs == *rhs;
-    }
-    if let (Some(lhs), Some(rhs)) = (
-        lhs.read_lock::<std::cmp::Reverse<Dynamic>>(),
-        rhs.read_lock::<std::cmp::Reverse<Dynamic>>(),
-    ) {
-        return equal_value(&lhs.0, &rhs.0);
-    }
-    // A `Cow` compares what it derefs to, `Borrowed` or `Owned`.
-    if let (Some(lhs), Some(rhs)) = (cow::payload(lhs), cow::payload(rhs)) {
-        return equal_value(&lhs, &rhs);
-    }
-    // Two of std's ranges: one struct's, of equal bounds.
-    if let (Some(lhs), Some(rhs)) = (range::read(lhs), range::read(rhs)) {
-        let bound = |lhs: &Option<Dynamic>, rhs: &Option<Dynamic>| match (lhs, rhs) {
-            (Some(lhs), Some(rhs)) => equal_value(lhs, rhs),
-            (lhs, rhs) => lhs.is_none() && rhs.is_none(),
-        };
-        return lhs.kind == rhs.kind && bound(&lhs.start, &rhs.start) && bound(&lhs.end, &rhs.end);
-    }
-    if let (Some(lhs), Some(rhs)) = (crate::option::read(lhs), crate::option::read(rhs)) {
-        return match (lhs, rhs) {
-            (Some(lhs), Some(rhs)) => equal_value(&lhs, &rhs),
-            (lhs, rhs) => lhs.is_none() && rhs.is_none(),
-        };
-    }
-    if let (Some(lhs), Some(rhs)) = (crate::result::read(lhs), crate::result::read(rhs)) {
-        return match (lhs, rhs) {
-            (Ok(lhs), Ok(rhs)) | (Err(lhs), Err(rhs)) => equal_value(&lhs, &rhs),
-            _ => false,
-        };
-    }
-    match (&lhs.0, &rhs.0) {
-        (Union::Unit(..), Union::Unit(..)) => true,
-        (Union::Bool(lhs, ..), Union::Bool(rhs, ..)) => lhs == rhs,
-        (Union::Char(lhs, ..), Union::Char(rhs, ..)) => lhs == rhs,
-        (Union::Int(lhs, ..), Union::Int(rhs, ..)) => lhs == rhs,
-        (Union::Str(lhs, ..), Union::Str(rhs, ..)) => lhs == rhs,
-        (Union::Float(lhs, ..), Union::Float(rhs, ..)) => lhs == rhs,
-        (Union::Struct(lhs, ..), Union::Struct(rhs, ..)) => {
-            lhs.identity() == rhs.identity()
-                && lhs.schema() == rhs.schema()
-                && lhs.fields().len() == rhs.fields().len()
-                && lhs
-                    .fields()
-                    .iter()
-                    .zip(rhs.fields())
-                    .all(|(lhs, rhs)| equal_value(lhs, rhs))
-        }
-        (Union::Enum(lhs, ..), Union::Enum(rhs, ..)) => {
-            lhs.identity() == rhs.identity()
-                && lhs.schema() == rhs.schema()
-                && lhs.variant() == rhs.variant()
-                && lhs.payload().len() == rhs.payload().len()
-                && lhs
-                    .payload()
-                    .iter()
-                    .zip(rhs.payload())
-                    .all(|(lhs, rhs)| equal_value(lhs, rhs))
-        }
-        // Vectors, arrays and tuples compare element by element.
-        (Union::Array(lhs, ..), Union::Array(rhs, ..)) => {
-            lhs.len() == rhs.len()
-                && lhs
-                    .iter()
-                    .zip(rhs.iter())
-                    .all(|(lhs, rhs)| equal_value(lhs, rhs))
-        }
-        // An `i128` or a `u128` past `i64`, boxed.
-        (Union::Variant(..), Union::Variant(..) | Union::Int(..))
-        | (Union::Int(..), Union::Variant(..))
-            if let Some(ordering) = wide_order(lhs, rhs) =>
-        {
-            ordering == std::cmp::Ordering::Equal
-        }
-        (Union::Variant(..), Union::Variant(..)) => {
-            crate::host::value::host_equal(lhs, rhs).unwrap_or(false)
-        }
-        _ => false,
-    }
 }
 
 pub(super) const COMPARISON: u8 = 3;

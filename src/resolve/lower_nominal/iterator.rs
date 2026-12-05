@@ -571,7 +571,7 @@ impl Parser<'_> {
             (Some(high), false) => self.prelude_op(
                 super::PreludeOp::RangeNew,
                 [
-                    range::CHAR_RANGE.to_string().into(),
+                    crate::std_value::range::CHAR_RANGE.to_string().into(),
                     low.rendered_source(),
                     high.rendered_source(),
                 ],
@@ -579,7 +579,7 @@ impl Parser<'_> {
             (Some(high), true) => self.prelude_op(
                 super::PreludeOp::RangeNew,
                 [
-                    range::INCLUSIVE_OF.to_string().into(),
+                    crate::std_value::range::INCLUSIVE_OF.to_string().into(),
                     low.rendered_source(),
                     high.rendered_source(),
                 ],
@@ -587,14 +587,17 @@ impl Parser<'_> {
             (None, _) => self.prelude_op(
                 super::PreludeOp::RangeNew,
                 [
-                    range::Open::From.code().to_string().into(),
+                    crate::std_value::range::Open::From
+                        .code()
+                        .to_string()
+                        .into(),
                     low.rendered_source(),
                     "()".into(),
                 ],
             ),
         };
         let ty = match (high, inclusive) {
-            (None, _) => Ty::OpenRange(range::Open::From, Box::new(item)),
+            (None, _) => Ty::OpenRange(crate::std_value::range::Open::From, Box::new(item)),
             (Some(_), false) => Ty::Range(Box::new(item)),
             (Some(_), true) => match self.inference.resolve(&item) {
                 Ty::Int(kind) => Ty::InclusiveRange(kind),
@@ -817,7 +820,10 @@ impl Parser<'_> {
             return (trait_dispatcher_name("Iterator", "next"), Vec::new());
         }
         let lazy = self.push_op(Op::Prelude(PreludeOp::Lazy));
-        (lazy, vec![lazy::NEXT.to_string().into(), "()".into()])
+        (
+            lazy,
+            vec![crate::std_value::lazy::NEXT.to_string().into(), "()".into()],
+        )
     }
 
     /// `&mut it` of an iterator place, std's `impl Iterator for &mut I`: a
@@ -1130,7 +1136,11 @@ impl Parser<'_> {
         step.push_text("}");
         let made = self.prelude_op(
             PreludeOp::Lazy,
-            [step, lazy::NEW.to_string().into(), "()".into()],
+            [
+                step,
+                crate::std_value::lazy::NEW.to_string().into(),
+                "()".into(),
+            ],
         );
         let mut text = origin::Fragment::plain("{ ");
         text.push(code);
@@ -1283,7 +1293,10 @@ impl Parser<'_> {
         let mut pipeline = self.source_pipeline(source);
         // A `Range` or a `RangeInclusive` knows its length, as std's
         // `ExactSizeIterator` for it does.
-        if matches!(range, Some(range::Kind::Range | range::Kind::Inclusive)) {
+        if matches!(
+            range,
+            Some(crate::std_value::range::Kind::Range | crate::std_value::range::Kind::Inclusive)
+        ) {
             pipeline.exact = true;
         }
         Some((pipeline, item))
@@ -2577,7 +2590,7 @@ impl Parser<'_> {
                         // What `peek` sees is kept for the `next` after it.
                         let mut source = origin::Fragment::plain(format!(
                             "{{ let {peeked} = {binding}.{lazy}({}, ()); ",
-                            lazy::PEEK
+                            crate::std_value::lazy::PEEK
                         ));
                         match test {
                             None => source.push_text(&peeked),
@@ -2589,7 +2602,7 @@ impl Parser<'_> {
                                 source.push(test);
                                 source.push_text(format!(
                                     " {{ {binding}.{lazy}({}, ()) }} else {{ ",
-                                    lazy::NEXT
+                                    crate::std_value::lazy::NEXT
                                 ));
                                 let empty = none(self);
                                 source.push(empty);
@@ -2822,7 +2835,7 @@ impl Parser<'_> {
             Source::Items { values } => {
                 let lazy = self.push_op(Op::Prelude(PreludeOp::Lazy));
                 let mut length = values.clone();
-                length.push_text(format!(".{lazy}({}, ())", lazy::LEN));
+                length.push_text(format!(".{lazy}({}, ())", crate::std_value::lazy::LEN));
                 length
             }
         }
@@ -2947,7 +2960,7 @@ impl Parser<'_> {
                     Some(Source::Items { values }) => {
                         let mut copy = values.surrounded("(", ")");
                         let lazy = self.push_op(Op::Prelude(PreludeOp::Lazy));
-                        copy.push_text(format!(".{lazy}({}, ())", lazy::DRAIN));
+                        copy.push_text(format!(".{lazy}({}, ())", crate::std_value::lazy::DRAIN));
                         copy
                     }
                     _ => self.materialized(pipeline),

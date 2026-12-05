@@ -44,13 +44,13 @@ fn main() {
 /// it (`src/package/cell.rs`).
 const PARSER_SOURCES: &[&str] = &[
     "src/ast",
+    "src/frontmatter.rs",
     "src/item",
     "src/item.rs",
     "src/package/cell.rs",
     "src/parse.rs",
     "src/parser",
     "src/parser.rs",
-    "src/project/frontmatter.rs",
     "src/source.rs",
     "src/tokenizer.rs",
     "src/types/position.rs",

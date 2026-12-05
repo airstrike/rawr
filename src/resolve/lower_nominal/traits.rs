@@ -350,8 +350,8 @@ impl<'a> Parser<'a> {
             .script_impls
             .iter()
             .filter(|candidate| {
-                matches!(&candidate.owner, type_ref::Type::Path(type_ref::Path {
-                    target: type_ref::Target::Script { definition: owner, .. },
+                matches!(&candidate.owner, resolved::Type::Path(resolved::Path {
+                    target: resolved::Target::Script { definition: owner, .. },
                     ..
                 }) if *owner == definition)
             })
@@ -1177,7 +1177,7 @@ impl<'a> Parser<'a> {
         // The inherent methods a crate module whose generic code rawr runs
         // gives one of its crate's own types are inherent: in scope
         // wherever the type is (`crate_source`).
-        if crate::package::crate_source::is_inherent(trait_name) {
+        if crate::naming::is_inherent(trait_name) {
             return true;
         }
         // A dependency's trait the program implements (`impl

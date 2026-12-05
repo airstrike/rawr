@@ -86,13 +86,13 @@ impl Parser<'_> {
     /// as a value (`store_reference`).
     pub(super) fn store_argument(
         &mut self,
-        declared: &type_ref::Type,
+        declared: &resolved::Type,
         argument: &mut ParsedExpr,
     ) -> Result<(), Error> {
-        let generic = matches!(declared, type_ref::Type::Path(path)
-            if matches!(path.target, type_ref::Target::Parameter) && path.name != "Self");
+        let generic = matches!(declared, resolved::Type::Path(path)
+            if matches!(path.target, resolved::Target::Parameter) && path.name != "Self");
         match self.inference.resolve(&argument.ty) {
-            Ty::Option(_) if !matches!(declared, type_ref::Type::Reference { .. }) => {
+            Ty::Option(_) if !matches!(declared, resolved::Type::Reference { .. }) => {
                 self.store_borrow(argument)
             }
             Ty::Reference { mutable: true, .. } if generic => self.store_borrow(argument),

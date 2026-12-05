@@ -2,9 +2,9 @@
 //! its type can't hold is an error, "literal out of range for `u8`".
 
 use super::ty::Int;
-use super::wide::Wide;
 use super::{span, text_end, unsigned_negation, Parser};
 use crate::resolve::Error;
+use crate::std_value::wide::Wide;
 use crate::Span;
 
 /// The lint's error for the literal `written`, whose number is `value`, of

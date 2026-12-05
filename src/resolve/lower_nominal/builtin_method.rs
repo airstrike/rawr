@@ -2,6 +2,7 @@
 //! `String` and `&str`, `Option`, `Result` and `bool`.
 
 use super::*;
+use crate::std_value::slice::slice_index_fail;
 
 impl<'a> Parser<'a> {
     pub(super) fn parse_number_method(
@@ -235,9 +236,17 @@ impl<'a> Parser<'a> {
         };
         if !matches!(self.peek(), Token::LeftParen | Token::Unit) {
             let code = match (member.as_str(), kind) {
-                ("start", range::Kind::Range | range::Kind::From) => 0,
-                ("end", range::Kind::Range | range::Kind::To | range::Kind::ToInclusive) => 1,
-                ("start" | "end" | "exhausted", range::Kind::Inclusive) => {
+                (
+                    "start",
+                    crate::std_value::range::Kind::Range | crate::std_value::range::Kind::From,
+                ) => 0,
+                (
+                    "end",
+                    crate::std_value::range::Kind::Range
+                    | crate::std_value::range::Kind::To
+                    | crate::std_value::range::Kind::ToInclusive,
+                ) => 1,
+                ("start" | "end" | "exhausted", crate::std_value::range::Kind::Inclusive) => {
                     let reference =
                         Span::new(member_span.start(), text_end(member_span.start(), &member));
                     return Err(Error::private_field_read(
@@ -249,10 +258,12 @@ impl<'a> Parser<'a> {
                 _ => {
                     // The public fields std declares, which rustc lists.
                     let available: &[&str] = match kind {
-                        range::Kind::Range => &["start", "end"],
-                        range::Kind::From => &["start"],
-                        range::Kind::To | range::Kind::ToInclusive => &["end"],
-                        range::Kind::Inclusive | range::Kind::Full => &[],
+                        crate::std_value::range::Kind::Range => &["start", "end"],
+                        crate::std_value::range::Kind::From => &["start"],
+                        crate::std_value::range::Kind::To
+                        | crate::std_value::range::Kind::ToInclusive => &["end"],
+                        crate::std_value::range::Kind::Inclusive
+                        | crate::std_value::range::Kind::Full => &[],
                     };
                     return Err(Error::NoField {
                         owner: range.name(&self.models),
@@ -273,12 +284,19 @@ impl<'a> Parser<'a> {
             );
             return Ok(self.operator_expr(source, element, span(value.span.start(), end)));
         }
-        let inclusive = kind == range::Kind::Inclusive;
+        let inclusive = kind == crate::std_value::range::Kind::Inclusive;
         let code = match member.as_str() {
             "start" if inclusive => 0,
             "end" if inclusive => 1,
-            "contains" if kind != range::Kind::Full => 2,
-            "is_empty" if matches!(kind, range::Kind::Range | range::Kind::Inclusive) => 3,
+            "contains" if kind != crate::std_value::range::Kind::Full => 2,
+            "is_empty"
+                if matches!(
+                    kind,
+                    crate::std_value::range::Kind::Range | crate::std_value::range::Kind::Inclusive
+                ) =>
+            {
+                3
+            }
             // A range is its own `IntoIterator::IntoIter`.
             "clone" | "into_iter" => 4,
             "into_inner" if inclusive => 5,
@@ -2026,7 +2044,11 @@ impl<'a> Parser<'a> {
                 match self.inference.resolve(element) {
                     Ty::Char => self.prelude_op(
                         PreludeOp::RangeNew,
-                        [range::CHAR_RANGE.to_string().into(), bound.clone(), bound],
+                        [
+                            crate::std_value::range::CHAR_RANGE.to_string().into(),
+                            bound.clone(),
+                            bound,
+                        ],
                     ),
                     _ => {
                         let mut value = bound.clone().surrounded("(", ")");
@@ -2036,10 +2058,13 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            Ty::OpenRange(range::Open::Full, _) => self.prelude_op(
+            Ty::OpenRange(crate::std_value::range::Open::Full, _) => self.prelude_op(
                 PreludeOp::RangeNew,
                 [
-                    range::Open::Full.code().to_string().into(),
+                    crate::std_value::range::Open::Full
+                        .code()
+                        .to_string()
+                        .into(),
                     "()".into(),
                     "()".into(),
                 ],
@@ -2855,8 +2880,8 @@ pub(super) fn str_pieces(args: &mut FnCallArgs) -> RawrResult {
             String::from_utf8_lossy(&bytes).as_ref(),
         ));
         return Ok(Dynamic::from(match std::str::from_utf8(&bytes) {
-            Ok(_) => super::cow::Value::Borrowed(text),
-            Err(_) => super::cow::Value::Owned(text),
+            Ok(_) => crate::std_value::cow::Value::Borrowed(text),
+            Err(_) => crate::std_value::cow::Value::Owned(text),
         }));
     }
     if name == "from_utf8" {
@@ -3300,40 +3325,6 @@ pub(super) fn int_method_code(name: &str) -> Option<usize> {
     INT_METHODS
         .iter()
         .position(|(method, operand, _)| *method == name && *operand != 'x' && *method != "!")
-}
-
-/// std's panic for a range of a slice of `len` from `start` to `end`, in
-/// the order `SliceIndex`'s checks find it.
-pub(super) fn slice_index_fail(start: usize, end: usize, len: usize) -> String {
-    if start > len {
-        format!("range start index {start} out of range for slice of length {len}")
-    } else if start > end && end <= len {
-        format!("slice index starts at {start} but ends at {end}")
-    } else {
-        format!("range end index {end} out of range for slice of length {len}")
-    }
-}
-
-/// The elements `low..high` of a slice of `len` that `s[low..high]`,
-/// `s[low..=high]` (`inclusive`) or `s[low..]` (`high` `None`) takes, or
-/// std's panic for the range, as `Index` on a slice checks it.
-pub(crate) fn slice_window(
-    low: usize,
-    high: Option<usize>,
-    inclusive: bool,
-    len: usize,
-) -> Result<(usize, usize), String> {
-    let (end, fits) = match high {
-        None => (len, low <= len),
-        Some(high) if inclusive && high < len => (high + 1, low <= high + 1),
-        Some(high) if inclusive => (high, false),
-        Some(high) => (high, low <= high && high <= len),
-    };
-    if fits {
-        Ok((low, end))
-    } else {
-        Err(slice_index_fail(low, end, len))
-    }
 }
 
 /// The elements `Vec::drain` takes of a `Vec` of `len`, or std's panic,

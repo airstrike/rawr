@@ -1,7 +1,8 @@
 //! Generation-bound runtime models for nominal values.
 
 use super::{construction, schema, GenerationId};
-use crate::resolve::{item, type_ref, Program};
+use crate::resolve::{item, Program};
+use crate::resolved;
 use crate::types::{dynamic::Union, nominal};
 use crate::{capability, type_def, Dynamic, ImmutableString};
 use std::any::TypeId;
@@ -50,13 +51,13 @@ pub(crate) struct Model {
     /// or a tuple, by whether the function belongs to a type and its path,
     /// the receiver first: what each native value native code gives a
     /// marked function is attested as (#1139, #1224).
-    inputs: BTreeMap<(bool, String), Box<[Option<type_ref::Type>]>>,
+    inputs: BTreeMap<(bool, String), Box<[Option<resolved::Type>]>>,
     /// Each associated type of a script's impl of a crate trait, by the
     /// path of the type the runner names it by (`associated_path`): a type
     /// Rust code holds as a script value, as a `type State =
     /// RefCell<Vec<Cache>>` of a canvas program, is a proxy whose `Default` is made here.
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    associated: BTreeMap<String, type_ref::Type>,
+    associated: BTreeMap<String, resolved::Type>,
     /// Each script type, in the order the program defines them, in a
     /// universe runner (`rawr_import::universe`), with the name the runner
     /// gives it: [`crossing_name`] of its index, so it depends on the shape
@@ -145,8 +146,8 @@ struct Names {
 
 #[derive(Clone)]
 enum Shape {
-    Struct(Box<[type_ref::Type]>),
-    Enum(BTreeMap<nominal::variant::Id, Box<[type_ref::Type]>>),
+    Struct(Box<[resolved::Type]>),
+    Enum(BTreeMap<nominal::variant::Id, Box<[resolved::Type]>>),
 }
 
 /// Exact owned values recursively validated for one nominal construction.
@@ -354,8 +355,8 @@ impl Model {
             if implementation.trait_.is_none() {
                 continue;
             }
-            let type_ref::Type::Path(type_ref::Path {
-                target: type_ref::Target::Script { identity, .. },
+            let resolved::Type::Path(resolved::Path {
+                target: resolved::Target::Script { identity, .. },
                 ..
             }) = &implementation.owner
             else {
@@ -423,7 +424,7 @@ impl Model {
     /// native values, by whether each function belongs to a type and its
     /// path, as [`Self::inputs`] keeps them.
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) fn island_inputs(&self) -> &BTreeMap<(bool, String), Box<[Option<type_ref::Type>]>> {
+    pub(crate) fn island_inputs(&self) -> &BTreeMap<(bool, String), Box<[Option<resolved::Type>]>> {
         &self.inputs
     }
 
@@ -796,28 +797,28 @@ impl Model {
 
     fn default_for_type(
         &self,
-        ty: &type_ref::Type,
+        ty: &resolved::Type,
         active: &mut BTreeSet<type_def::Identity>,
     ) -> Result<Dynamic, construction::Error> {
         match ty {
-            type_ref::Type::Unit(_) => Ok(Dynamic::UNIT),
-            type_ref::Type::Tuple { members, .. } => members
+            resolved::Type::Unit(_) => Ok(Dynamic::UNIT),
+            resolved::Type::Tuple { members, .. } => members
                 .iter()
                 .map(|member| self.default_for_type(member, active))
                 .collect::<Result<crate::Array, _>>()
                 .map(Dynamic::from_array),
-            type_ref::Type::Path(_) if let Some(inner) = ty.box_element() => {
+            resolved::Type::Path(_) if let Some(inner) = ty.box_element() => {
                 self.default_for_type(inner, active)
             }
             // `Rc<T>` and `Arc<T>`: a new allocation of `T`'s default; a
             // `Weak`, `Weak::new()`.
-            type_ref::Type::Path(_) if let Some(inner) = ty.counted_element() => self
+            resolved::Type::Path(_) if let Some(inner) = ty.counted_element() => self
                 .default_for_type(inner, active)
-                .map(crate::resolve::lower_nominal::counted::new),
-            type_ref::Type::Path(_) if ty.weak_element().is_some() => {
-                Ok(crate::resolve::lower_nominal::counted::weak())
+                .map(crate::std_value::counted::new),
+            resolved::Type::Path(_) if ty.weak_element().is_some() => {
+                Ok(crate::std_value::counted::weak())
             }
-            type_ref::Type::Path(_)
+            resolved::Type::Path(_)
                 if let Some((element, length)) = ty.array_element()
                     && let Some(length) = length.fixed() =>
             {
@@ -827,27 +828,27 @@ impl Model {
                     .map(Dynamic::from_array)
             }
             // `[T; N]` of a const parameter has no `Default`, as in Rust.
-            type_ref::Type::Path(_) if ty.array_element().is_some() => {
+            resolved::Type::Path(_) if ty.array_element().is_some() => {
                 Err(construction::Error::ValueType {
                     expected: type_name(ty),
                     actual: "no executable Default implementation".into(),
                 })
             }
-            type_ref::Type::Reference { .. } => Err(construction::Error::ValueType {
+            resolved::Type::Reference { .. } => Err(construction::Error::ValueType {
                 expected: type_name(ty),
                 actual: "no executable Default implementation".into(),
             }),
             // `RefCell<T>` and `Cell<T>`: a cell of `T`'s default.
-            type_ref::Type::Path(_) if let Some((cell, inner)) = ty.cell_element() => {
+            resolved::Type::Path(_) if let Some((cell, inner)) = ty.cell_element() => {
                 let plain = cell == "Cell";
                 self.default_for_type(inner, active)
-                    .map(|value| crate::resolve::lower_nominal::cell::made(value, plain))
+                    .map(|value| crate::std_value::cell::made(value, plain))
             }
-            type_ref::Type::Path(_) if let Some(inner) = ty.reverse_element() => self
+            resolved::Type::Path(_) if let Some(inner) = ty.reverse_element() => self
                 .default_for_type(inner, active)
                 .map(|value| Dynamic::from(std::cmp::Reverse(value))),
-            type_ref::Type::Path(path) => match &path.target {
-                type_ref::Target::Builtin => match crate::host::runtime_builtin(&path.name) {
+            resolved::Type::Path(path) => match &path.target {
+                resolved::Target::Builtin => match crate::host::runtime_builtin(&path.name) {
                     "Option" => Ok(crate::option::none()),
                     "Vec" | "VecDeque" | "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet" => {
                         Ok(Dynamic::from_array(crate::Array::new()))
@@ -861,12 +862,12 @@ impl Model {
                     // `Range<T>`'s derived `Default`, `T`'s at both ends.
                     "Range" => {
                         let element = match path.arguments.first() {
-                            Some(type_ref::Argument::Type(element)) => {
+                            Some(resolved::Argument::Type(element)) => {
                                 self.default_for_type(element, active)?
                             }
                             _ => Dynamic::UNIT,
                         };
-                        crate::resolve::lower_nominal::range::empty(&element).ok_or_else(|| {
+                        crate::std_value::range::empty(&element).ok_or_else(|| {
                             construction::Error::ValueType {
                                 expected: path.name.clone(),
                                 actual: "no executable Default implementation".into(),
@@ -879,7 +880,7 @@ impl Model {
                         actual: "no executable Default implementation".into(),
                     }),
                 },
-                type_ref::Target::Script { identity, .. } => {
+                resolved::Target::Script { identity, .. } => {
                     let nested = self.definitions.get(identity).ok_or_else(|| {
                         construction::Error::UnknownTarget {
                             target: identity.clone(),
@@ -887,15 +888,15 @@ impl Model {
                     })?;
                     self.default_nominal(identity, &nested.schema.clone(), active)
                 }
-                type_ref::Target::Parameter
-                | type_ref::Target::Opaque(_)
-                | type_ref::Target::Projection(..)
-                | type_ref::Target::Alias(_)
-                | type_ref::Target::Std(_) => Err(construction::Error::ValueType {
+                resolved::Target::Parameter
+                | resolved::Target::Opaque(_)
+                | resolved::Target::Projection(..)
+                | resolved::Target::Alias(_)
+                | resolved::Target::Std(_) => Err(construction::Error::ValueType {
                     expected: path.name.clone(),
                     actual: "no executable Default implementation of a generic parameter".into(),
                 }),
-                type_ref::Target::Host { definition, .. } => {
+                resolved::Target::Host { definition, .. } => {
                     if let Some(value) = definition
                         .native_identity()
                         .and_then(crate::host::value::host_default)
@@ -954,7 +955,7 @@ impl Model {
         identity: &type_def::Identity,
         variant: Option<&str>,
         members: &[Dynamic],
-        expected: &[type_ref::Type],
+        expected: &[resolved::Type],
     ) -> Result<(), construction::Error> {
         self.validate_members_with_shared(
             identity,
@@ -971,7 +972,7 @@ impl Model {
         identity: &type_def::Identity,
         variant: Option<&str>,
         members: &[Dynamic],
-        expected: &[type_ref::Type],
+        expected: &[resolved::Type],
         reach: Reach,
         shared: &mut BTreeSet<usize>,
     ) -> Result<(), construction::Error> {
@@ -993,7 +994,7 @@ impl Model {
     fn validate_type(
         &self,
         value: &Dynamic,
-        expected: &type_ref::Type,
+        expected: &resolved::Type,
         reach: Reach,
         shared: &mut BTreeSet<usize>,
     ) -> Result<(), construction::Error> {
@@ -1066,9 +1067,9 @@ impl Model {
         }
         // An `Rc`'s or `Arc`'s value was checked where it was made.
         let pointer = if expected.counted_element().is_some() {
-            Some(crate::resolve::lower_nominal::counted::value(value).is_some())
+            Some(crate::std_value::counted::value(value).is_some())
         } else if expected.weak_element().is_some() {
-            Some(crate::resolve::lower_nominal::counted::is_weak(value))
+            Some(crate::std_value::counted::is_weak(value))
         } else {
             None
         };
@@ -1085,7 +1086,7 @@ impl Model {
 
         // A `RefCell`'s value is checked where it is stored.
         if expected.cell_element().is_some() {
-            return if crate::resolve::lower_nominal::is_cell(value) {
+            return if crate::std_value::cell::is_cell(value) {
                 Ok(())
             } else {
                 Err(construction::Error::ValueType {
@@ -1096,7 +1097,7 @@ impl Model {
         }
         // A shared reference, as a `&'a State` field, is its referent's
         // value at runtime.
-        if let type_ref::Type::Reference {
+        if let resolved::Type::Reference {
             mutable: false,
             target,
             ..
@@ -1106,7 +1107,7 @@ impl Model {
         }
         // A `&mut` field holds the reference to its place (D1113): the
         // shared handle of the place's local, then the path below it.
-        if let type_ref::Type::Reference { mutable: true, .. } = expected
+        if let resolved::Type::Reference { mutable: true, .. } = expected
             && value
                 .as_array_ref()
                 .is_ok_and(|path| path.first().is_some_and(Dynamic::is_shared))
@@ -1123,10 +1124,10 @@ impl Model {
                 }),
             };
         }
-        let type_ref::Type::Path(path) = expected else {
+        let resolved::Type::Path(path) = expected else {
             return matches_simple_type(value, expected);
         };
-        let type_ref::Target::Script {
+        let resolved::Target::Script {
             definition,
             identity,
         } = &path.target
@@ -1323,8 +1324,8 @@ impl Model {
 }
 
 /// Whether `ty` names a projection anywhere, as `Theme::Class<'a>`.
-fn names_projection(ty: &crate::resolve::type_ref::Type) -> bool {
-    use crate::resolve::type_ref::{Argument, Target, Type};
+fn names_projection(ty: &crate::resolved::Type) -> bool {
+    use crate::resolved::{Argument, Target, Type};
     match ty {
         Type::Unit(_) => false,
         Type::Tuple { members, .. } => members.iter().any(names_projection),
@@ -1340,8 +1341,8 @@ fn names_projection(ty: &crate::resolve::type_ref::Type) -> bool {
 }
 
 /// Whether `ty` names a generic parameter anywhere.
-fn names_parameter(ty: &crate::resolve::type_ref::Type) -> bool {
-    use crate::resolve::type_ref::{Argument, Target, Type};
+fn names_parameter(ty: &crate::resolved::Type) -> bool {
+    use crate::resolved::{Argument, Target, Type};
     match ty {
         Type::Unit(_) => false,
         Type::Tuple { members, .. } => members.iter().any(names_parameter),
@@ -1447,7 +1448,7 @@ fn validate_arity(
     identity: &type_def::Identity,
     variant: Option<&str>,
     members: &[Dynamic],
-    expected: &[type_ref::Type],
+    expected: &[resolved::Type],
 ) -> Result<(), construction::Error> {
     if members.len() != expected.len() {
         return Err(construction::Error::InvalidArity {
@@ -1490,11 +1491,11 @@ fn validate_identity_schema(
 /// Whether `value` is of the scalar type `expected` names, as
 /// `nominal::matches_type` decides it: `None` when `expected` is no
 /// builtin scalar.
-fn scalar_matches(value: &Dynamic, expected: &type_ref::Type) -> Option<bool> {
-    let type_ref::Type::Path(path) = expected else {
+fn scalar_matches(value: &Dynamic, expected: &resolved::Type) -> Option<bool> {
+    let resolved::Type::Path(path) = expected else {
         return None;
     };
-    if !matches!(path.target, type_ref::Target::Builtin) || !path.arguments.is_empty() {
+    if !matches!(path.target, resolved::Target::Builtin) || !path.arguments.is_empty() {
         return None;
     }
     Some(match path.name.as_str() {
@@ -1511,7 +1512,7 @@ fn scalar_matches(value: &Dynamic, expected: &type_ref::Type) -> Option<bool> {
 
 fn matches_simple_type(
     value: &Dynamic,
-    expected: &type_ref::Type,
+    expected: &resolved::Type,
 ) -> Result<(), construction::Error> {
     if nominal::matches_type(value, expected) {
         Ok(())
@@ -1523,19 +1524,19 @@ fn matches_simple_type(
     }
 }
 
-fn type_name(ty: &type_ref::Type) -> ImmutableString {
+fn type_name(ty: &resolved::Type) -> ImmutableString {
     match ty {
-        type_ref::Type::Unit(_) => "()".into(),
-        type_ref::Type::Tuple { members, .. } => format!(
+        resolved::Type::Unit(_) => "()".into(),
+        resolved::Type::Tuple { members, .. } => format!(
             "({})",
             members.iter().map(type_name).collect::<Vec<_>>().join(", ")
         )
         .into(),
-        type_ref::Type::Reference { .. } => "reference".into(),
-        type_ref::Type::Path(_) if let Some((element, length)) = ty.array_element() => {
+        resolved::Type::Reference { .. } => "reference".into(),
+        resolved::Type::Path(_) if let Some((element, length)) = ty.array_element() => {
             format!("[{}; {length}]", type_name(element)).into()
         }
-        type_ref::Type::Path(path) => path.name.clone(),
+        resolved::Type::Path(path) => path.name.clone(),
     }
 }
 
@@ -1573,7 +1574,7 @@ fn members(
             .map(|parameter| {
                 // A borrow's value is its referent's.
                 let ty = match &parameter.ty {
-                    type_ref::Type::Reference { target, .. } => target,
+                    resolved::Type::Reference { target, .. } => target,
                     ty => ty,
                 };
                 crate::host::runtime::type_ref::Type::from_resolved_in(ty, model, &[]).ok()
@@ -1586,8 +1587,8 @@ fn members(
 
 /// [`Model::inputs`] of `program`: only the public functions with a by-value
 /// parameter that holds a native value, each such parameter's type.
-fn inputs(program: &Program) -> BTreeMap<(bool, String), Box<[Option<type_ref::Type>]>> {
-    let native = |ty: &type_ref::Type| holds_native(ty).then(|| ty.clone());
+fn inputs(program: &Program) -> BTreeMap<(bool, String), Box<[Option<resolved::Type>]>> {
+    let native = |ty: &resolved::Type| holds_native(ty).then(|| ty.clone());
     let join = |modules: &[ImmutableString], name: &str| {
         modules
             .iter()
@@ -1627,9 +1628,9 @@ fn inputs(program: &Program) -> BTreeMap<(bool, String), Box<[Option<type_ref::T
         // instance gives, whose native parts are attested as those (D869).
         let receiver = method.receiver().map(|_| {
             (!method.owner_arguments().is_empty()).then(|| {
-                type_ref::Type::Path(type_ref::Path {
+                resolved::Type::Path(resolved::Path {
                     name: method.owner_name().into(),
-                    target: type_ref::Target::Script {
+                    target: resolved::Target::Script {
                         definition: method.owner(),
                         identity: method.owner_identity().clone(),
                     },
@@ -1637,7 +1638,7 @@ fn inputs(program: &Program) -> BTreeMap<(bool, String), Box<[Option<type_ref::T
                         .owner_arguments()
                         .iter()
                         .cloned()
-                        .map(type_ref::Argument::Type)
+                        .map(resolved::Argument::Type)
                         .collect(),
                     span: crate::Span::NONE,
                 })
@@ -1659,7 +1660,7 @@ fn inputs(program: &Program) -> BTreeMap<(bool, String), Box<[Option<type_ref::T
 /// Whether `ty` is a native type, or holds one in an `Option`, a `Vec`, a
 /// `Box` or a tuple, as `island::Part::of` reads it, or is a script type
 /// at type arguments, whose members' parts are found at them (D869).
-fn holds_native(ty: &type_ref::Type) -> bool {
+fn holds_native(ty: &resolved::Type) -> bool {
     if let Some(inner) = ty
         .box_element()
         .or_else(|| ty.option_element())
@@ -1669,13 +1670,13 @@ fn holds_native(ty: &type_ref::Type) -> bool {
         return holds_native(inner);
     }
     match ty {
-        type_ref::Type::Tuple { members, .. } => members.iter().any(holds_native),
-        type_ref::Type::Path(path) => match path.target {
-            type_ref::Target::Host { .. } => true,
-            type_ref::Target::Script { .. } => path
+        resolved::Type::Tuple { members, .. } => members.iter().any(holds_native),
+        resolved::Type::Path(path) => match path.target {
+            resolved::Target::Host { .. } => true,
+            resolved::Target::Script { .. } => path
                 .arguments
                 .iter()
-                .any(|argument| matches!(argument, type_ref::Argument::Type(_))),
+                .any(|argument| matches!(argument, resolved::Argument::Type(_))),
             _ => false,
         },
         _ => false,

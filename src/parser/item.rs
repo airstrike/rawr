@@ -1,8 +1,8 @@
 //! Parser for source-level Rawr item headers.
 
 use super::ParseResult;
+use crate::features::{Enabled, Operator};
 use crate::item::type_ref;
-use crate::project::cargo::features::{Enabled, Operator};
 use crate::tokenizer::{Token, TokenStream, TokenizerControl};
 use crate::{Engine, ImmutableString, Position, Span, PERR};
 
@@ -145,7 +145,7 @@ pub(crate) enum Expansion<'a> {
     /// A `macro_rules!` macro's, from its rules, `$crate` reading as
     /// `krate`.
     Rules {
-        rules: &'a crate::resolve::macro_rules::Rules,
+        rules: &'a crate::macro_rules::Rules,
         krate: &'a str,
     },
     /// rustc's, as text, with where each location call in it reads
@@ -206,7 +206,7 @@ pub(crate) fn lay_out_call(
     }
     masked.extend(super::item_macro::laid_out(&expansions));
     // A block's call is read where its body is written.
-    let site = crate::resolve::macros::sites(&expansions, call.span).last();
+    let site = crate::macros::sites(&expansions, call.span).last();
     unit.lay_out(text, expansions, items, &masked);
     if let (Some(syntax), Some(site)) = (syntax, site) {
         unit.extend_body(site.start(), &syntax);
@@ -234,12 +234,9 @@ fn lay_out_items(
                 (Token::Bang, call.name.end()),
             ];
             tokens.extend(
-                crate::resolve::lower_nominal::lex_rust(
-                    &Engine::new_raw(),
-                    &source.only([call.group]),
-                )
-                .into_iter()
-                .filter(|(token, _)| *token != Token::EOF),
+                crate::tokenizer::rust::lex_rust(&Engine::new_raw(), &source.only([call.group]))
+                    .into_iter()
+                    .filter(|(token, _)| *token != Token::EOF),
             );
             // A block's call that expands to no item and no path is the
             // lowering's to expand, as a program macro's is.
@@ -249,19 +246,17 @@ fn lay_out_items(
             let laid = super::item_macro::place(text, call.span, name, braced);
             // A location call the input holds reads where the input writes
             // it (#2291).
-            let group = crate::resolve::lower_nominal::lex_rust(
-                &Engine::new_raw(),
-                &source.only([call.group]),
-            )
-            .into_iter()
-            .filter(|(token, _)| *token != Token::EOF)
-            .collect::<Vec<_>>();
+            let group =
+                crate::tokenizer::rust::lex_rust(&Engine::new_raw(), &source.only([call.group]))
+                    .into_iter()
+                    .filter(|(token, _)| *token != Token::EOF)
+                    .collect::<Vec<_>>();
             let input = group
                 .get(1..group.len().saturating_sub(1))
                 .unwrap_or_default();
             super::item_macro::locate_at(
                 &laid.0,
-                &crate::resolve::lower_nominal::location_origins(input, None, locations),
+                &crate::tokenizer::rust::location_origins(input, None, locations),
             );
             Some(laid)
         }
@@ -329,7 +324,7 @@ fn lay_out_items(
 /// where an item goes among the items it parses, as the macros a module's
 /// `mod` item comes after do in that module (`item_macro::inherit`).
 pub(crate) fn inheriting<T>(
-    inherited: &[crate::Shared<crate::resolve::macro_rules::Rules>],
+    inherited: &[crate::Shared<crate::macro_rules::Rules>],
     parse: impl FnOnce() -> T,
 ) -> T {
     super::item_macro::inherit(inherited);
@@ -725,7 +720,7 @@ fn crate_call(
 /// begins an expression.
 fn expand_items(
     input: &mut TokenStream,
-    rules: &crate::resolve::macro_rules::Rules,
+    rules: &crate::macro_rules::Rules,
     path: Vec<(Token, Position)>,
 ) -> ParseResult<(Option<ParsedItems>, Span)> {
     let at = path[0].1;
@@ -1574,7 +1569,7 @@ fn parse_macro_rules(
     if !braced {
         end = expect(input, Token::SemiColon, "after a macro definition")?;
     }
-    let rules = crate::resolve::macro_rules::Rules::from_tokens(&tokens).map_err(|malformed| {
+    let rules = crate::macro_rules::Rules::from_tokens(&tokens).map_err(|malformed| {
         PERR::Resolution(crate::resolve::Error::Macro {
             message: malformed.message().into(),
             label: malformed.label().into(),
@@ -7650,7 +7645,7 @@ fn body_macro(tokens: &[(Token, Position)], statement: bool) -> Option<crate::it
         return None;
     };
     if name.as_str() == "macro_rules" {
-        if statement && let Ok(rules) = crate::resolve::macro_rules::Rules::from_tokens(tokens) {
+        if statement && let Ok(rules) = crate::macro_rules::Rules::from_tokens(tokens) {
             super::item_macro::define_local(rules);
         }
         return None;

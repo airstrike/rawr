@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn a_place_is_in_the_innermost_function_around_it() {
-        let lexed = crate::resolve::lower_nominal::lex_rust(&crate::Engine::new(), FILE);
+        let lexed = crate::tokenizer::rust::lex_rust(&crate::Engine::new(), FILE);
         assert_eq!(function(&lexed, 2, 5).as_deref(), Some("other"));
         assert_eq!(
             function(&lexed, 1, 10).as_deref(),

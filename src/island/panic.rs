@@ -47,7 +47,7 @@ impl Caught {
             (Some(0), _) | (_, None) => return reply,
             (_, Some(report)) => report,
         };
-        crate::package::test::panic::print(|thread| diagnostic::hooked(&report, thread));
+        crate::harness::print(|thread| diagnostic::hooked(&report, thread));
         let message = diagnostic::panic_message(&report);
         let mut unwind = Vec::with_capacity(1 + message.len());
         unwind.push(UNWIND);

@@ -17,7 +17,7 @@ use crate::resolve::borrowck::{
     signature::{self, Source, Summary, Tap},
 };
 use crate::resolve::item::Lifetimes;
-use crate::resolve::type_ref::{Argument, Path as TypePath, Target, Type};
+use crate::resolved::{Argument, Path as TypePath, Target, Type};
 use crate::std_table::{self, Item, Stability, Written};
 use crate::{Position, Span};
 

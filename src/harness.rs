@@ -7,7 +7,7 @@
 use std::any::Any;
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, PanicHookInfo};
-use std::sync::Once;
+use std::sync::{Mutex, Once};
 
 use crate::diagnostic;
 
@@ -24,7 +24,7 @@ struct Running {
 
 /// Where a running test's panics are printed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Output {
+pub(crate) enum Output {
     /// With what the test printed, which the harness shows when it fails.
     Captured,
     /// On stderr as it runs, with `--nocapture`.
@@ -34,7 +34,7 @@ pub(super) enum Output {
 /// Call `test`, the function of the test `name`, on this thread, its
 /// panics printed to `output` on a thread named after the test. `Err` is
 /// the message of a panic that unwound out of it.
-pub(super) fn catch<T>(name: &str, output: Output, test: impl FnOnce() -> T) -> Result<T, String> {
+pub(crate) fn catch<T>(name: &str, output: Output, test: impl FnOnce() -> T) -> Result<T, String> {
     hook();
     RUNNING.with_borrow_mut(|running| {
         *running = Some(Running {
@@ -80,7 +80,7 @@ impl Running {
     fn print(&self, text: impl FnOnce(&str) -> String) {
         let text = text(&self.name);
         match self.output {
-            Output::Captured => super::harness::capture_text(&text),
+            Output::Captured => capture_text(&text),
             Output::Printed => eprint!("{text}"),
         }
     }
@@ -132,4 +132,25 @@ fn message(payload: &(dyn Any + Send)) -> &str {
         .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("Box<dyn Any>")
+}
+
+/// What the tests that run printed since the last test ended, when the
+/// engines they run on [capture](crate::package::test::harness::capture) it.
+static CAPTURED: Mutex<String> = Mutex::new(String::new());
+
+/// Add `text` to what the running test printed.
+pub(crate) fn capture_text(text: &str) {
+    CAPTURED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push_str(text);
+}
+
+/// What the tests printed since this was last asked.
+pub(crate) fn captured() -> String {
+    std::mem::take(
+        &mut *CAPTURED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
 }

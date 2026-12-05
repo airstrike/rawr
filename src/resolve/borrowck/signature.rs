@@ -10,7 +10,7 @@
 
 use super::region::{Path, Step};
 use crate::resolve::item::Lifetimes;
-use crate::resolve::type_ref::{Argument, Target, Type};
+use crate::resolved::{Argument, Target, Type};
 use crate::{ImmutableString, Span};
 
 /// How a method takes its receiver.
@@ -479,10 +479,10 @@ impl Reader<'_> {
 }
 
 /// Whether a builtin path named `name` is an imported trait's `impl Trait`
-/// output (`type_ref::OPAQUE_PREFIX`).
+/// output (`resolved::OPAQUE_PREFIX`).
 fn opaque(name: &str) -> bool {
     #[cfg(feature = "rust-import")]
-    return name.starts_with(crate::resolve::type_ref::OPAQUE_PREFIX);
+    return name.starts_with(crate::resolved::OPAQUE_PREFIX);
     #[cfg(not(feature = "rust-import"))]
     {
         let _ = name;

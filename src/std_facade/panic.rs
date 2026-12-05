@@ -122,7 +122,7 @@ pub(crate) fn calling<R>(site: Option<&Site>, call: impl FnOnce() -> R) -> R {
 /// `#[track_caller]` function does, is the program's call's, as rustc
 /// places it. The runner's generated runtime calls each adapter so.
 pub fn adapting<R>(file: &'static str, call: impl FnOnce() -> R) -> R {
-    crate::package::test::panic::hook();
+    crate::harness::hook();
     /// The adapter before, back when the call ends, even by a panic.
     struct Restored(Option<&'static str>);
     impl Drop for Restored {

@@ -29,6 +29,7 @@
 //! for the next round (`keep_in`), and the runner is prepared with the
 //! concrete items the linked crates' generic bodies name (`prepared`).
 
+use crate::naming::INHERENT;
 use crate::ImmutableString;
 
 pub(crate) mod bound;
@@ -280,7 +281,7 @@ impl Prepared {
             let frames = inclusion
                 .names
                 .iter()
-                .map(|(module, _)| name(module))
+                .map(|(module, _)| crate::naming::name(module))
                 .collect::<std::collections::BTreeSet<_>>();
             for callee in inclusion
                 .follows
@@ -499,38 +500,6 @@ impl Prepared {
     }
 }
 
-/// The module at the root of a crate's canonical copy that names each
-/// module's generated child of forwarders by the module's path
-/// (`canonical`). The importer's walks and the check's names never list
-/// it (D1120.3): only a from-source body's lowering reaches it.
-pub(crate) const REGISTRY: &str = "__rawr_registry";
-
-/// The module in each module's generated child of a canonical copy that
-/// re-exports the module's public items (`canonical`): a program module
-/// of a module the program can't name reaches them there, through the
-/// registry.
-pub(crate) const ITEMS: &str = "__rawr_items";
-
-/// The prefix of a program module that holds a crate module's generic items.
-const PREFIX: &str = "__rawr_crate";
-
-/// The prefix of the trait that holds the generic inherent methods a
-/// crate-source module gives one of its crate's own concrete types: rustc
-/// lets no other crate add inherent methods to a type, so the program
-/// module holds them as this trait's impl, which is in scope wherever the
-/// type is, as inherent methods are.
-const INHERENT: &str = "__rawr_inherent__";
-
-/// The prefix of the function that holds a crate trait's provided method
-/// (`provided`).
-const PROVIDED: &str = "__rawr_provided__";
-
-/// The name of the function that holds the provided method `member` of
-/// the crate trait `trait_name` (`provided`).
-pub(crate) fn provided(trait_name: &str, member: &str) -> String {
-    format!("{PROVIDED}{trait_name}__{member}")
-}
-
 /// The prefixes of the forwarders of a struct's private fields
 /// (`bound::forwarders`), which no name a crate writes starts with.
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
@@ -621,24 +590,6 @@ pub(crate) fn variant_fields_mut(variant: &str) -> String {
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) fn taken(variant: &str) -> String {
     format!("{TAKEN}{variant}")
-}
-
-/// Whether the function `name` holds a crate trait's provided method
-/// (`provided`).
-pub(crate) fn is_provided(name: &str) -> bool {
-    name.starts_with(PROVIDED)
-}
-
-/// Whether the function `name` of the program module at `modules` binds a
-/// crate-source module's concrete item (`bound`).
-#[cfg(feature = "rust-import")]
-pub(crate) fn is_binding(modules: &[ImmutableString], name: &str) -> bool {
-    modules.first().is_some_and(|module| is_name(module)) && name.starts_with(bound::BINDING)
-}
-
-/// Whether `trait_name` holds a crate-source module's inherent methods.
-pub(crate) fn is_inherent(trait_name: &str) -> bool {
-    trait_name.starts_with(INHERENT)
 }
 
 /// The trait that holds the generic inherent methods of `owner`, a type's
@@ -1113,36 +1064,6 @@ fn keep_by(
     wrote && grew
 }
 
-/// Whether `module` is the name of a program module that holds a crate
-/// module's generic items ([`name`]).
-pub(crate) fn is_name(module: &str) -> bool {
-    module
-        .strip_prefix(PREFIX)
-        .is_some_and(|rest| rest.starts_with("__"))
-}
-
-/// The crate whose module the program module `module` holds the generic
-/// items of ([`name`]): `events` of `__rawr_crate__events__tinted`.
-pub(crate) fn crate_of(module: &str) -> Option<&str> {
-    module
-        .strip_prefix(PREFIX)?
-        .strip_prefix("__")?
-        .split("__")
-        .next()
-        .filter(|krate| !krate.is_empty())
-}
-
-/// The program module that holds the generic items of the crate module at
-/// `path` (`events::tinted` is `__rawr_crate__events__tinted`).
-pub(crate) fn name<S: AsRef<str>>(path: &[S]) -> ImmutableString {
-    let mut name = String::from(PREFIX);
-    for segment in path {
-        name.push_str("__");
-        name.push_str(segment.as_ref());
-    }
-    name.into()
-}
-
 #[cfg(all(test, feature = "rust-import", not(target_arch = "wasm32")))]
 mod imported_tests {
     use crate::ImmutableString;
@@ -1193,9 +1114,9 @@ mod name_tests {
     /// `crate::` path in it starts at.
     #[test]
     fn a_program_modules_crate_is_its_first_segment() {
-        let module = super::name(&["events", "widgets"]);
-        assert_eq!(super::crate_of(&module), Some("events"));
-        assert_eq!(super::crate_of("widgets"), None);
+        let module = crate::naming::name(&["events", "widgets"]);
+        assert_eq!(crate::naming::crate_of(&module), Some("events"));
+        assert_eq!(crate::naming::crate_of("widgets"), None);
     }
 }
 
@@ -1529,7 +1450,7 @@ mod included_tests {
         assert_eq!(
             natives,
             [(
-                super::name(&container).to_string(),
+                crate::naming::name(&container).to_string(),
                 "positioned",
                 module("w::layout")
             )]
@@ -1571,7 +1492,7 @@ mod included_tests {
                 "w|window|Manager".to_owned()
             )]
         );
-        let program_module = super::name(&window);
+        let program_module = crate::naming::name(&window);
         let unincluded = super::Unincluded {
             seeds: [(
                 (program_module.clone(), "Manager".to_owned()),

@@ -21,7 +21,8 @@ use crate::ast::{NominalEnumPattern, NominalPattern, NominalPayloadType};
 use crate::capability;
 use crate::resolve::borrowck;
 use crate::resolve::borrowck::record::Matched;
-use crate::resolve::{type_ref, BindingSite, Error, PatternOrigin, PatternTypes};
+use crate::resolve::{BindingSite, Error, PatternOrigin, PatternTypes};
+use crate::resolved;
 use crate::tokenizer::Token;
 use crate::types::nominal;
 use crate::{ast, receiver, type_def, ImmutableString, Position, Span};
@@ -2986,7 +2987,7 @@ impl<'a> Parser<'a> {
                 &written,
                 &fields,
                 definition.id(),
-                variant.payload.iter().map(type_ref::Type::span),
+                variant.payload.iter().map(resolved::Type::span),
             ));
         }
         if children.len() != variant.payload.len() {

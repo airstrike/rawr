@@ -14,11 +14,8 @@
 //! checked at runtime. A crate without `impl Drop` lowers as before.
 
 use super::*;
+use crate::naming::GLUE;
 use crate::resolve::borrowck::{Path, Step};
-
-/// The generated function that drops a value: its own `drop`, then its
-/// parts.
-pub(crate) const GLUE: &str = "__rawr_drop_glue";
 
 /// A local whose value may drop at the end of its scope.
 #[derive(Clone)]
@@ -186,7 +183,7 @@ fn each_part(
     each: &mut dyn FnMut(&Dynamic, Dynamic),
 ) {
     let declared = |identity: &type_def::Identity, variant: Option<&str>| {
-        let types: Vec<&type_ref::Type> = match models.by_identity.get(identity) {
+        let types: Vec<&resolved::Type> = match models.by_identity.get(identity) {
             Some(Nominal::Struct { item, .. }) => {
                 item.fields.iter().map(|field| &field.ty).collect()
             }
@@ -201,7 +198,7 @@ fn each_part(
         let shapes: crate::Array = types
             .into_iter()
             .map(|ty| match ty {
-                type_ref::Type::Reference { .. } => false.into(),
+                resolved::Type::Reference { .. } => false.into(),
                 _ => Dynamic::UNIT,
             })
             .collect();
@@ -245,7 +242,7 @@ fn each_part(
         }
         Union::Shared(..) => each_part(&value.flatten_clone(), shape, models, each),
         Union::Variant(..) => {
-            if let Some(inner) = cell::owned_value(value) {
+            if let Some(inner) = crate::std_value::cell::owned_value(value) {
                 each(&inner, shape.clone());
             } else if let Some(Some(inner)) = crate::option::read(value) {
                 each(&inner, shape.clone());
@@ -618,7 +615,7 @@ impl Parser<'_> {
                 }
                 visiting.push(key);
                 let substitution = self.nominal_substitution(*id, arguments);
-                let mut shape = |ty: &type_ref::Type| {
+                let mut shape = |ty: &resolved::Type| {
                     self.shape_in(
                         &instantiate(&Ty::from_resolved(ty), &substitution),
                         visiting,
@@ -870,7 +867,7 @@ impl Parser<'_> {
         visiting: &mut Vec<(type_def::Id, Box<[Ty]>)>,
     ) -> Option<Vec<Path>> {
         let substitution = self.nominal_substitution(id, arguments);
-        let fields: Vec<(Option<&str>, usize, &type_ref::Type)> = match self.models.definition(id) {
+        let fields: Vec<(Option<&str>, usize, &resolved::Type)> = match self.models.definition(id) {
             Nominal::Struct { item, .. } => item
                 .fields
                 .iter()

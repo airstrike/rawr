@@ -69,7 +69,7 @@ impl Program {
 
     /// The own modules of the Cargo package `name` whose manifest is
     /// `manifest`, of `sources`: none that holds a crate module's generic
-    /// items, which a round may add (`crate_source::name`), so what a
+    /// items, which a round may add (`crate::naming::name`), so what a
     /// walk of them finds is the program's alone (`linked`, `prepared`).
     pub(crate) fn own(
         manifest: &std::path::Path,
@@ -83,7 +83,7 @@ impl Program {
                     && !source
                         .modules()
                         .first()
-                        .is_some_and(|module| super::is_name(module))
+                        .is_some_and(|module| crate::naming::is_name(module))
             })
             .map(|source| {
                 (

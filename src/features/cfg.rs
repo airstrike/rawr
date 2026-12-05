@@ -16,7 +16,7 @@ pub struct Target {
 
 /// rustc could not print a target's options.
 #[derive(Debug)]
-pub(super) enum Error {
+pub(crate) enum Error {
     /// rustc could not be started.
     Spawn(std::io::Error),
     /// rustc refused, with what it printed on stderr.
@@ -28,7 +28,7 @@ impl Target {
     /// `platform` (the host when it names none) and its profile's
     /// `debug_assertions` and `overflow_checks`. Asked from `directory`,
     /// where rustup picks the toolchain Cargo builds the package with.
-    pub(super) fn of_unit(directory: &Path, unit: &serde_json::Value) -> Result<Self, Error> {
+    pub(crate) fn of_unit(directory: &Path, unit: &serde_json::Value) -> Result<Self, Error> {
         let mut command = rustc();
         command.current_dir(directory).args(["--print", "cfg"]);
         if let Some(platform) = unit["platform"].as_str() {

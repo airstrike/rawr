@@ -309,7 +309,7 @@ fn measure() {
     // Each from-source item rawr's parser can't read on its own: a member
     // in an impl of its own, as written.
     let engine = crate::Engine::new_raw();
-    let features = crate::project::cargo::features::Enabled::default();
+    let features = crate::features::Enabled::default();
     let mut unreadable = Vec::new();
     let mut lines = Vec::new();
     for item in &reach.items {

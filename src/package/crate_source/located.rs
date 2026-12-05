@@ -19,9 +19,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
+use crate::features::Enabled;
 use crate::package::manifest::rust::{Dependency, GitReference, Source};
 use crate::package::polyglot::{self, Token};
-use crate::project::cargo::features::Enabled;
 use crate::ImmutableString;
 
 /// How many re-exports a path may go through: a guard against a cycle of
@@ -1390,9 +1390,9 @@ impl Graph {
             // helpers::*;` gives them.
             return parent.path;
         }
-        std::iter::once(ImmutableString::from(super::REGISTRY))
+        std::iter::once(ImmutableString::from(crate::naming::REGISTRY))
             .chain(module.path.iter().cloned())
-            .chain([ImmutableString::from(super::ITEMS)])
+            .chain([ImmutableString::from(crate::naming::ITEMS)])
             .collect()
     }
 
@@ -1700,7 +1700,7 @@ fn built_features(manifest: &Path) -> Option<Built> {
         ])
         .arg("--manifest-path")
         .arg(manifest)
-        .args(crate::project::cargo::features::Selection::selected().flags())
+        .args(crate::features::Selection::selected().flags())
         .output()
         .ok()?;
     if !output.status.success() {

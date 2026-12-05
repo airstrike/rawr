@@ -100,7 +100,13 @@ impl<'a> Parser<'a> {
         // `0.5..`: a `RangeFrom<f64>`, a value std doesn't iterate.
         if rhs.is_none() && matches!(self.inference.resolve(&lhs.ty), Ty::Float(_)) {
             let element = lhs.ty.clone();
-            return Ok(self.open_range(range::Open::From, element, Some(&lhs), None, lhs.span));
+            return Ok(self.open_range(
+                crate::std_value::range::Open::From,
+                element,
+                Some(&lhs),
+                None,
+                lhs.span,
+            ));
         }
         // `'a'..='e'`: the chars between.
         if matches!(self.inference.resolve(&lhs.ty), Ty::Char) {
@@ -137,13 +143,19 @@ impl<'a> Parser<'a> {
         let (token, start) = self.next();
         if matches!(token, Token::ExclusiveRange) && self.range_ends() {
             let all = span(start, text_end(start, ".."));
-            return Ok(self.open_range(range::Open::Full, Ty::Unit, None, None, all));
+            return Ok(self.open_range(
+                crate::std_value::range::Open::Full,
+                Ty::Unit,
+                None,
+                None,
+                all,
+            ));
         }
         let high = self.parse_binary(0)?;
         let open = if matches!(token, Token::InclusiveRange) {
-            range::Open::ToInclusive
+            crate::std_value::range::Open::ToInclusive
         } else {
-            range::Open::To
+            crate::std_value::range::Open::To
         };
         let whole = span(start, high.span.end());
         let element = high.ty.clone();
@@ -153,7 +165,7 @@ impl<'a> Parser<'a> {
     /// The value of an `open` range of `element` from its bounds.
     fn open_range(
         &mut self,
-        open: range::Open,
+        open: crate::std_value::range::Open,
         element: Ty,
         low: Option<&ParsedExpr>,
         high: Option<&ParsedExpr>,

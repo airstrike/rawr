@@ -25,8 +25,8 @@ use std::sync::Arc;
 
 use sha2::{Digest as _, Sha256};
 
+use crate::features::Enabled;
 use crate::item::{self, type_ref};
-use crate::project::cargo::features::Enabled;
 use crate::{parse, source, ImmutableString, Position, Span};
 
 const MAGIC: &[u8; 4] = b"RPCL";

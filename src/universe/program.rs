@@ -8,9 +8,9 @@ use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{compile, Error, Outcome, Universe};
+use crate::features::Enabled;
 use crate::host::runtime::Registry;
 use crate::package::snapshot::Snapshot;
-use crate::project::cargo::features::Enabled;
 use crate::{future, island, reload, Dynamic, Engine, Shared};
 
 thread_local! {
@@ -97,7 +97,7 @@ impl Sources {
             source,
         })?;
         let (_, text) = read(entry.clone())?;
-        if crate::project::frontmatter::is_script(&text) {
+        if crate::frontmatter::is_script(&text) {
             return Ok(Self {
                 files: vec![(entry.clone(), text)],
                 entry,

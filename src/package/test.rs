@@ -2,10 +2,9 @@
 //! harness: each with its path from the crate root, what it must do to pass
 //! (`#[should_panic]`) and whether it is left out (`#[ignore]`), and the
 //! harness that runs them ([`harness`]), which catches and prints their
-//! panics as libtest does ([`panic`]).
+//! panics as libtest does (`crate::harness`).
 
 pub mod harness;
-pub mod panic;
 
 use std::path::Path;
 
@@ -173,7 +172,7 @@ impl Declared {
                 let item = executable.items().find(|item| {
                     item.key().package() == executable.package() && test.is(item.key())
                 })?;
-                let function = crate::resolve::lower_nominal::private_function_name(item.key());
+                let function = crate::naming::private_function_name(item.key());
                 Some(test.compiled(function))
             })
             .collect::<Vec<_>>();

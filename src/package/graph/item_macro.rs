@@ -195,7 +195,7 @@ impl super::Graph {
         &mut self,
         index: usize,
         first: usize,
-        features: &crate::project::cargo::features::Enabled,
+        features: &crate::features::Enabled,
     ) -> Result<(), Failure> {
         let parent = self.units[index].source;
         let items = self.units[index].parsed.items();
@@ -300,7 +300,7 @@ fn expansion_kept(
     named: &mut rawr_import::expand::kept::Named,
 ) -> Result<(String, Vec<Option<u32>>), crate::resolve::Error> {
     use rawr_import::expand::call as expand;
-    let tokens = crate::resolve::lower_nominal::lex_rust(
+    let tokens = crate::tokenizer::rust::lex_rust(
         &crate::Engine::new_raw(),
         &parsed.source().only([call.group]),
     );
@@ -324,7 +324,7 @@ fn expansion_kept(
     let call_of = expand::Call {
         path: path.to_owned(),
         delimiter,
-        input: crate::resolve::lower_nominal::token_text(&inner),
+        input: crate::tokenizer::rust::token_text(&inner),
         place: expand::Place::Statements,
     };
     let source = call_of.source_path(project);

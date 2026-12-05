@@ -71,11 +71,7 @@ fn start(bin: bool) -> String {
 
 /// The Rawr text of a native crate root: its [`module_text`] and a `main`
 /// that starts the native program, the binary's with `bin`.
-pub(crate) fn root_text(
-    text: &str,
-    bin: bool,
-    features: &crate::project::cargo::features::Enabled,
-) -> String {
+pub(crate) fn root_text(text: &str, bin: bool, features: &crate::features::Enabled) -> String {
     let mut declarations = module_text(text, features);
     declarations.push_str(&start(bin));
     declarations
@@ -86,10 +82,7 @@ pub(crate) fn root_text(
 /// name;` declarations that Cargo compiles under `features`, each with its
 /// visibility, at their places, and everything else blanked (line breaks
 /// kept, so positions stay the file's).
-pub(crate) fn module_text(
-    text: &str,
-    features: &crate::project::cargo::features::Enabled,
-) -> String {
+pub(crate) fn module_text(text: &str, features: &crate::features::Enabled) -> String {
     let mut kept: Vec<std::ops::Range<usize>> = Vec::new();
     for declaration in super::polyglot::declarations(text, features) {
         if declaration.explicit_path || declaration.disabled || declaration.path.len() != 1 {
@@ -4569,7 +4562,7 @@ fn uses<'s>(sources: impl IntoIterator<Item = &'s Source<'s>>) -> BTreeMap<Strin
 
 /// The trait `trait_` an impl names, as the interpreter keys its
 /// functions: its name, and each type argument as the impl writes it,
-/// `From<palette::Theme>` or `From<&Theme>` (`resolve::full_type_name`).
+/// `From<palette::Theme>` or `From<&Theme>` (`resolved::full_type_name`).
 fn instance(trait_: &type_ref::Path) -> String {
     let Some(last) = trait_.segments.last() else {
         return String::new();
@@ -4594,7 +4587,7 @@ fn native_owner(written: &type_ref::Path) -> String {
 }
 
 /// `arguments`' types as the interpreter names them in a trait's instance
-/// (`resolve::full_type_name`): each path's segments, each reference's
+/// (`resolved::full_type_name`): each path's segments, each reference's
 /// referent after `&` or `&mut `, lifetimes left out.
 fn type_arguments(arguments: &[type_ref::Argument]) -> String {
     fn name(ty: &type_ref::Type) -> String {
@@ -8221,11 +8214,7 @@ mod tests {
     fn a_root_keeps_only_its_module_declarations() {
         let text = "//! Native.\nmod physics;\npub mod util;\n#[cfg(test)]\nmod tests;\n\
                     fn main() { physics::run(); }\n";
-        let rawr = root_text(
-            text,
-            false,
-            &crate::project::cargo::features::Enabled::default(),
-        );
+        let rawr = root_text(text, false, &crate::features::Enabled::default());
         let lines = rawr.lines().collect::<Vec<_>>();
         assert_eq!(lines[0].trim(), "");
         assert_eq!(lines[1], "mod physics;");

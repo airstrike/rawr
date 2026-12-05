@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use super::{schema, Model, Shape};
-use crate::resolve::type_ref;
+use crate::resolved;
 use crate::types::dynamic::Union;
 use crate::types::nominal;
 use crate::{type_def, Dynamic, ImmutableString};
@@ -73,7 +73,7 @@ enum Source {
     /// Its type's `Default`: the field is new, or its type changed.
     Made {
         name: ImmutableString,
-        ty: Box<type_ref::Type>,
+        ty: Box<resolved::Type>,
         changed: bool,
     },
 }
@@ -456,11 +456,11 @@ impl Migration<'_> {
     /// the one this model makes.
     fn default_of(
         &self,
-        ty: &type_ref::Type,
+        ty: &resolved::Type,
         made: &dyn Fn(&type_def::Identity) -> Option<Result<Dynamic, String>>,
     ) -> Result<Dynamic, String> {
-        if let type_ref::Type::Path(path) = ty
-            && let type_ref::Target::Script { identity, .. } = &path.target
+        if let resolved::Type::Path(path) = ty
+            && let resolved::Target::Script { identity, .. } = &path.target
             && let Some(made) = made(identity)
         {
             return made;

@@ -26,7 +26,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use rawr::project::frontmatter;
+use rawr::frontmatter;
 use toml_edit::{DocumentMut, Item, TableLike};
 
 use crate::approved::{self, Approved, Refusal};

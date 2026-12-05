@@ -2,7 +2,6 @@
 
 pub mod cargo;
 mod error;
-pub mod frontmatter;
 pub mod marker;
 pub mod root;
 pub mod source;
@@ -218,7 +217,7 @@ fn discover_file(path: PathBuf, answers: &mut cargo::Answers) -> Result<Target, 
     }
     let file = source::File::load_explicit(path)?;
     // A script is its own package wherever it sits (D608 point 6).
-    if frontmatter::is_script(file.text()) {
+    if crate::frontmatter::is_script(file.text()) {
         return Ok(Target::File(file));
     }
     Ok(match owner(file.path(), answers)? {
@@ -425,7 +424,7 @@ fn reaches_marked(
             source,
         })
     };
-    let mut features: Option<cargo::features::Enabled> = None;
+    let mut features: Option<crate::features::Enabled> = None;
     let mut pending = vec![(Vec::<String>::new(), read(root)?)];
     let mut seen = std::collections::BTreeSet::new();
     while let Some((modules, text)) = pending.pop() {
@@ -441,7 +440,7 @@ fn reaches_marked(
                         .features()
                         .clone()
                 }
-                None => cargo::features::Enabled::default(),
+                None => crate::features::Enabled::default(),
             });
         }
         let enabled = features.clone().unwrap_or_default();

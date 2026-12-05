@@ -9,11 +9,11 @@
 //! loads as any inline module does. Every position on those lines is
 //! reported at the call ([`Expansion`]).
 
-use crate::resolve::lower_nominal::location_calls;
+use crate::tokenizer::rust::location_calls;
 use std::cell::RefCell;
 
 use crate::diagnostic::source::Expansion;
-use crate::resolve::macro_rules::{self, Rules};
+use crate::macro_rules::{self, Rules};
 use crate::tokenizer::Token;
 use crate::{ImmutableString, Position, Shared, Span};
 
@@ -198,10 +198,10 @@ fn locate(expansion: &[(Token, Position)], text: &str) {
 
 /// Record where each location call of `text`, an expansion just laid out,
 /// came from, in turn: at each of `origins`, or, for `None`, at the call
-/// laid out, which [`crate::resolve::macros::Table::written`] reads it at
+/// laid out, which [`crate::macros::Table::written`] reads it at
 /// with no record.
 pub(super) fn locate_at(text: &str, origins: &[Option<Position>]) {
-    let laid = crate::resolve::lower_nominal::lex_rust(&crate::Engine::new_raw(), text);
+    let laid = crate::tokenizer::rust::lex_rust(&crate::Engine::new_raw(), text);
     let locations = location_calls(&laid)
         .zip(origins)
         .filter_map(|(index, origin)| Some((laid[index].1, (*origin)?)))
@@ -309,18 +309,12 @@ fn render(tokens: &[(Token, Position)], source: &str) -> String {
             token,
             Token::SemiColon | Token::LeftBrace | Token::RightBrace | Token::Comment(_)
         ) {
-            text.push_str(&crate::resolve::lower_nominal::token_text_in(
-                &line,
-                Some(source),
-            ));
+            text.push_str(&crate::tokenizer::rust::token_text_in(&line, Some(source)));
             text.push('\n');
             line.clear();
         }
     }
-    text.push_str(&crate::resolve::lower_nominal::token_text_in(
-        &line,
-        Some(source),
-    ));
+    text.push_str(&crate::tokenizer::rust::token_text_in(&line, Some(source)));
     text
 }
 
@@ -351,7 +345,7 @@ mod tests {
         expansions: &[Expansion],
     ) -> (String, String, Box<[Expansion]>) {
         let outer = resume(text, expansions);
-        let tokens = crate::resolve::lower_nominal::lex_rust(&crate::Engine::new_raw(), call)
+        let tokens = crate::tokenizer::rust::lex_rust(&crate::Engine::new_raw(), call)
             .into_iter()
             .filter(|(token, _)| *token != Token::EOF)
             .collect::<Vec<_>>();

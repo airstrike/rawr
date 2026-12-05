@@ -2612,7 +2612,7 @@ impl<'a> Parser<'a> {
 
     /// Whether the method `member` of the crate type `ty` is one an opened
     /// module runs from source as the type's inherent method
-    /// (`crate_source::is_inherent`): the crate's own item of the name is
+    /// (`crate::naming::is_inherent`): the crate's own item of the name is
     /// that same method.
     pub(super) fn source_inherent(&self, ty: &Ty, member: &str) -> bool {
         owner_id(ty).is_some_and(|owner| {
@@ -2623,7 +2623,7 @@ impl<'a> Parser<'a> {
                     definitions.iter().any(|definition| {
                         definition
                             .trait_name()
-                            .is_some_and(|name| crate::package::crate_source::is_inherent(name))
+                            .is_some_and(|name| crate::naming::is_inherent(name))
                     })
                 })
         })
@@ -2636,7 +2636,7 @@ impl<'a> Parser<'a> {
     #[cfg(feature = "rust-import")]
     pub(super) fn source_inherent_function(&mut self) -> Option<(Ty, method::Definition)> {
         let trait_name = self.impl_trait.clone()?;
-        if !crate::package::crate_source::is_inherent(&trait_name) {
+        if !crate::naming::is_inherent(&trait_name) {
             return None;
         }
         let Token::Identifier(member) = self.peek_second() else {
@@ -2668,7 +2668,7 @@ impl<'a> Parser<'a> {
             .find(|definition| {
                 definition
                     .trait_name()
-                    .is_some_and(|name| crate::package::crate_source::is_inherent(name))
+                    .is_some_and(|name| crate::naming::is_inherent(name))
             })
             .cloned()
     }

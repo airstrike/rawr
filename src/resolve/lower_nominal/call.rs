@@ -700,7 +700,7 @@ impl<'a> Parser<'a> {
     /// whose call borrows it shared (`impl Fn`, `fn`), or a boxed one whose
     /// call borrows it `&mut` (`Box<dyn FnMut>`), as a local given it is
     /// called (T179, T188).
-    pub(super) fn note_fn_value(&mut self, ty: &type_ref::Type, value: Span) {
+    pub(super) fn note_fn_value(&mut self, ty: &resolved::Type, value: Span) {
         if ty.is_shared_call_fn() {
             self.shared_call_fns.insert(value);
         } else if ty.is_boxed_mutable_call_fn() {
@@ -1465,7 +1465,7 @@ impl<'a> Parser<'a> {
             // A value with drop glue runs it here.
             let source = if self.needs_drop(&argument.ty, argument.span)? {
                 let shape = origin::Fragment::plain(self.drop_shape(&argument.ty));
-                origin::Fragment::call(drops::GLUE, [argument.rendered_source(), shape])
+                origin::Fragment::call(crate::naming::GLUE, [argument.rendered_source(), shape])
             } else {
                 origin::Fragment::call(crate::engine::KEYWORD_DROP, [argument.rendered_source()])
             };
@@ -2450,8 +2450,8 @@ fn unsized_hint(ty: &Ty) -> bool {
 /// another parameter's names too, whose mismatch rustc labels with what
 /// each must match.
 fn shared_generic(parameters: &[item::Parameter], index: usize) -> bool {
-    let named = |ty: &type_ref::Type| match ty {
-        type_ref::Type::Path(path) => Some(path.name.clone()),
+    let named = |ty: &resolved::Type| match ty {
+        resolved::Type::Path(path) => Some(path.name.clone()),
         _ => None,
     };
     let Some(name) = parameters
@@ -2467,20 +2467,20 @@ fn shared_generic(parameters: &[item::Parameter], index: usize) -> bool {
 }
 
 /// Whether `ty` names the type `name`.
-pub(super) fn mentions(ty: &type_ref::Type, name: &str) -> bool {
+pub(super) fn mentions(ty: &resolved::Type, name: &str) -> bool {
     match ty {
-        type_ref::Type::Path(path) => {
+        resolved::Type::Path(path) => {
             path.name == name
                 || path.arguments.iter().any(|argument| match argument {
-                    type_ref::Argument::Type(ty) => mentions(ty, name),
-                    type_ref::Argument::Lifetime(_) => false,
+                    resolved::Argument::Type(ty) => mentions(ty, name),
+                    resolved::Argument::Lifetime(_) => false,
                 })
         }
-        type_ref::Type::Reference { target, .. } => mentions(target, name),
-        type_ref::Type::Tuple { members, .. } => {
+        resolved::Type::Reference { target, .. } => mentions(target, name),
+        resolved::Type::Tuple { members, .. } => {
             members.iter().any(|member| mentions(member, name))
         }
-        type_ref::Type::Unit(_) => false,
+        resolved::Type::Unit(_) => false,
     }
 }
 
@@ -2556,7 +2556,7 @@ impl Called<'_> {
         let function = self.function;
         let output = function.output.as_ref().map_or(Ty::Unit, Ty::from_resolved);
         let generic = Ty::from_resolved(&self.parameter.ty);
-        let generic = matches!(&self.parameter.ty, type_ref::Type::Path(path)
+        let generic = matches!(&self.parameter.ty, resolved::Type::Path(path)
             if function.generics.iter().any(|declared| declared.name.text == path.name))
             && contains(&output, &|ty| *ty == generic);
         Some(Error::ArgumentMismatch(Box::new(

@@ -699,7 +699,7 @@ impl<'a> Parser<'a> {
             // A `Cow<str>` a crate's `Cow<'_, str>` input takes (#1390):
             // std's runtime `Cow`, whose text the binding reads.
             Ty::Cow(ref borrowed) if matches!(**borrowed, Ty::UnsizedStr) => {
-                intrinsic::Type::builtin("Cow<str>", TypeId::of::<cow::Value>())
+                intrinsic::Type::builtin("Cow<str>", TypeId::of::<crate::std_value::cow::Value>())
             }
             Ty::Reverse(_) | Ty::Cow(_) => {
                 return Err(unpassable(ty.name(&self.models), operation, span));
@@ -733,7 +733,9 @@ impl<'a> Parser<'a> {
             }
             // A `RefCell`, as a canvas Program's State, the host keeps and
             // hands back as it is.
-            Ty::Cell(kind, _) => intrinsic::Type::builtin(kind.name(), TypeId::of::<cell::Cell>()),
+            Ty::Cell(kind, _) => {
+                intrinsic::Type::builtin(kind.name(), TypeId::of::<crate::std_value::cell::Cell>())
+            }
             // A thread's `JoinHandle`, the program's or a crate's (#1266,
             // #1274): rawr's thread handle, whose value becomes rawr's where
             // it is joined, attested as its `T` (#1275).

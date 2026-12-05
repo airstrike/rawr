@@ -1,7 +1,7 @@
 //! Helper module which defines the [`Dynamic`] data type.
 
 use super::nominal;
-use crate::resolve::lower_nominal::cow::Value as Cow;
+use crate::std_value::cow::Value as Cow;
 use crate::{ExclusiveRange, FnPtr, ImmutableString, InclusiveRange, INT};
 use std::{
     any::{type_name, Any, TypeId},
@@ -2572,8 +2572,7 @@ impl Dynamic {
                         match result {
                             Ok(v) | Err(v) => scan_inner(v, filter),
                         }
-                    } else if let Some(items) =
-                        any.downcast_mut::<crate::resolve::lower_nominal::lazy::Items>()
+                    } else if let Some(items) = any.downcast_mut::<crate::std_value::lazy::Items>()
                     {
                         // A runtime iterator's captures, step and items.
                         items.for_each_held(&mut |v| scan_inner(v, filter));

@@ -323,7 +323,7 @@ impl Running {
     ) -> Result<Self, Status> {
         let mut command = Command::new(program);
         let mut placed = None;
-        let selection = rawr::project::cargo::features::Selection::selected();
+        let selection = rawr::features::Selection::selected();
         if manifest
             .extension()
             .is_some_and(|extension| extension == "rs")

@@ -49,7 +49,7 @@ pub struct MacroRules {
     source: ImmutableString,
     krate: ImmutableString,
     #[cfg_attr(feature = "rust-import", serde(skip))]
-    rules: once_cell::sync::OnceCell<Result<crate::resolve::macro_rules::Rules, ImmutableString>>,
+    rules: once_cell::sync::OnceCell<Result<crate::macro_rules::Rules, ImmutableString>>,
 }
 
 impl MacroRules {
@@ -66,9 +66,9 @@ impl MacroRules {
     }
 
     /// The macro's rules, parsed from its source at the first call.
-    pub(crate) fn rules(&self) -> Result<&crate::resolve::macro_rules::Rules, ImmutableString> {
+    pub(crate) fn rules(&self) -> Result<&crate::macro_rules::Rules, ImmutableString> {
         self.rules
-            .get_or_init(|| crate::resolve::macro_rules::Rules::parse(&self.source))
+            .get_or_init(|| crate::macro_rules::Rules::parse(&self.source))
             .as_ref()
             .map_err(Clone::clone)
     }

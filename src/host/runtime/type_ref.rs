@@ -519,7 +519,7 @@ impl Type {
             Self::Object(_) => TypeId::of::<Dynamic>(),
             Self::Array { .. } | Self::Tuple(_) => TypeId::of::<crate::Array>(),
             Self::Option(_) => TypeId::of::<crate::option::Value>(),
-            Self::Counted { .. } => TypeId::of::<crate::resolve::lower_nominal::counted::Counted>(),
+            Self::Counted { .. } => TypeId::of::<crate::std_value::counted::Counted>(),
             Self::Result(..) => TypeId::of::<crate::result::Value>(),
             Self::Callable { .. } => TypeId::of::<crate::item::Value>(),
             Self::Builtin { runtime, .. }
@@ -740,7 +740,7 @@ impl Type {
             // A crate's trait object (D872): a program's value coerced to it,
             // or one native code gave, which the adapter takes at its exact
             // type.
-            Self::Object(name) if crate::resolve::type_ref::is_native_trait(name) => Ok(()),
+            Self::Object(name) if crate::resolved::is_native_trait(name) => Ok(()),
             // No value is of a const argument's type.
             Self::Constant(_) => Err(Error::Representation {
                 expected: self.to_string().into(),
@@ -872,13 +872,12 @@ impl Type {
             Self::Imported { path, owner, .. } => registry.attest(owner, path, value, self, model),
             // The pointer, and the value it points to as its type.
             Self::Counted { element, .. } => {
-                let pointee =
-                    crate::resolve::lower_nominal::counted::value(value).ok_or_else(|| {
-                        Error::Representation {
-                            expected: self.to_string().into(),
-                            actual: value.type_name().into(),
-                        }
-                    })?;
+                let pointee = crate::std_value::counted::value(value).ok_or_else(|| {
+                    Error::Representation {
+                        expected: self.to_string().into(),
+                        actual: value.type_name().into(),
+                    }
+                })?;
                 element
                     .iter()
                     .try_for_each(|element| element.validate(&pointee, model, registry))
@@ -955,31 +954,31 @@ impl Type {
     /// `parameters` given its type: a generic script type's member of a
     /// parameter's type takes the type its value was given (review 1).
     pub(crate) fn from_resolved_in(
-        ty: &crate::resolve::type_ref::Type,
+        ty: &crate::resolved::Type,
         model: &program::model::Model,
         parameters: &[(ImmutableString, Self)],
     ) -> Result<Self, Error> {
-        use crate::resolve::type_ref::{Argument, Target};
+        use crate::resolved::{Argument, Target};
 
-        let crate::resolve::type_ref::Type::Path(path) = ty else {
+        let crate::resolved::Type::Path(path) = ty else {
             return match ty {
-                crate::resolve::type_ref::Type::Unit(_) => Ok(Self::unit()),
-                crate::resolve::type_ref::Type::Tuple { members, .. } => Ok(Self::Tuple(
+                crate::resolved::Type::Unit(_) => Ok(Self::unit()),
+                crate::resolved::Type::Tuple { members, .. } => Ok(Self::Tuple(
                     members
                         .iter()
                         .map(|member| Self::from_resolved_in(member, model, parameters))
                         .collect::<Result<_, _>>()?,
                 )),
                 // A shared reference is its referent's value at runtime.
-                crate::resolve::type_ref::Type::Reference {
+                crate::resolved::Type::Reference {
                     mutable: false,
                     target,
                     ..
                 } => Self::from_resolved_in(target, model, parameters),
-                crate::resolve::type_ref::Type::Reference { .. } => Err(Error::Unsupported {
+                crate::resolved::Type::Reference { .. } => Err(Error::Unsupported {
                     ty: "reference".into(),
                 }),
-                crate::resolve::type_ref::Type::Path(_) => unreachable!(),
+                crate::resolved::Type::Path(_) => unreachable!(),
             };
         };
 
@@ -1122,7 +1121,7 @@ impl Type {
     /// [`Self::from_resolved_in`] reads each.
     fn script_in(
         identity: &type_def::Identity,
-        arguments: &[crate::resolve::type_ref::Argument],
+        arguments: &[crate::resolved::Argument],
         model: &program::model::Model,
         parameters: &[(ImmutableString, Self)],
     ) -> Result<Self, Error> {
@@ -1139,10 +1138,10 @@ impl Type {
             arguments
                 .iter()
                 .filter_map(|argument| match argument {
-                    crate::resolve::type_ref::Argument::Type(ty) => {
+                    crate::resolved::Argument::Type(ty) => {
                         Some(Self::from_resolved_in(ty, model, parameters))
                     }
-                    crate::resolve::type_ref::Argument::Lifetime(_) => None,
+                    crate::resolved::Argument::Lifetime(_) => None,
                 })
                 .collect::<Result<Box<[_]>, _>>()?,
         ))

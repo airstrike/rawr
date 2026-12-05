@@ -9,12 +9,10 @@
 //! body's own calls through `Self` do.
 
 use super::super::polyglot::{module_items, ModuleItem, Token};
+use crate::naming::SELF_TYPE;
 
 /// The name of the receiver parameter that stands for `self`.
 const RECEIVER: &str = "__rawr_self";
-
-/// The type parameter that stands for `Self`.
-pub(crate) const SELF_TYPE: &str = "__RawrSelf";
 
 /// The template functions of the provided methods of `item`, a trait of
 /// `text` whose tokens are `tokens`, that `reached` names: those with a
@@ -78,7 +76,7 @@ pub(crate) fn templates(
             &bound,
             &parameters,
             trait_where,
-            &super::provided(trait_name, name),
+            &crate::naming::provided(trait_name, name),
         ) {
             written.push('\n');
             written.push_str(&template);
