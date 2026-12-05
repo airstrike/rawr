@@ -725,7 +725,6 @@ mod tests {
         let error = ParseError(
             Box::new(ParseErrorType::UnexpectedEOF),
             Position::new(19, 7),
-            Default::default(),
         );
         let failure = Error::compilation(
             sources,
@@ -754,7 +753,6 @@ mod tests {
         let error = ParseError(
             Box::new(ParseErrorType::UnexpectedEOF),
             Position::new(4, 30),
-            Default::default(),
         );
         let failure = Error::parse(sources, 0, error);
 

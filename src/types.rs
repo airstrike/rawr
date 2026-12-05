@@ -27,7 +27,7 @@ pub use float::FloatWrapper;
 pub use fn_ptr::FnPtr;
 pub use immutable_string::ImmutableString;
 pub use interner::StringsInterner;
-pub use parse_error::{LexError, ParseError, ParseErrorType, Rendered};
+pub use parse_error::{LexError, ParseError, ParseErrorType};
 pub use var_def::VarDefInfo;
 
 pub use position::{Position, Span};

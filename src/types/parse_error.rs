@@ -55,39 +55,8 @@ impl LexError {
     #[cold]
     #[inline(never)]
     pub fn into_err(self, pos: Position) -> ParseError {
-        ParseError(Box::new(self.into()), pos, Rendered::default())
+        ParseError(Box::new(self.into()), pos)
     }
-}
-
-/// A compile error as rustc prints it, when the compiler kept the source it
-/// failed on. It takes no part in comparisons.
-#[derive(Clone, Default)]
-pub struct Rendered(Option<crate::ImmutableString>);
-
-impl Rendered {
-    /// The rendered error, when there is one.
-    #[must_use]
-    pub fn text(&self) -> Option<&str> {
-        self.0.as_deref()
-    }
-}
-
-impl fmt::Debug for Rendered {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(if self.0.is_some() { "Rendered" } else { "None" })
-    }
-}
-
-impl PartialEq for Rendered {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for Rendered {}
-
-impl std::hash::Hash for Rendered {
-    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
 /// Error encountered when parsing a script.
@@ -359,30 +328,21 @@ pub struct ParseError(
     pub Box<ParseErrorType>,
     /// [Position] of the parse error.
     pub Position,
-    /// The error as rustc prints it, when the compiler kept its source.
-    pub Rendered,
 );
 
 impl Error for ParseError {}
 
 impl fmt::Debug for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.2.text() {
-            Some(text) => f.write_str(text),
-            None => f
-                .debug_tuple("ParseError")
-                .field(&self.0)
-                .field(&self.1)
-                .finish(),
-        }
+        f.debug_tuple("ParseError")
+            .field(&self.0)
+            .field(&self.1)
+            .finish()
     }
 }
 
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(text) = self.2.text() {
-            return f.write_str(text);
-        }
         fmt::Display::fmt(&self.0, f)?;
 
         // Do not write any position if None
@@ -438,7 +398,7 @@ impl From<ParseErrorType> for ERR {
     #[cold]
     #[inline(never)]
     fn from(err: ParseErrorType) -> Self {
-        Self::ErrorParsing(err, Position::NONE, Rendered::default())
+        Self::ErrorParsing(err, Position::NONE)
     }
 }
 
@@ -454,6 +414,6 @@ impl From<ParseError> for ERR {
     #[cold]
     #[inline(never)]
     fn from(err: ParseError) -> Self {
-        Self::ErrorParsing(*err.0, err.1, err.2)
+        Self::ErrorParsing(*err.0, err.1)
     }
 }

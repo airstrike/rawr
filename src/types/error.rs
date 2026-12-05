@@ -22,11 +22,7 @@ pub enum EvalAltResult {
     ErrorSystem(String, Box<dyn Error + Send + Sync>),
 
     /// Syntax error.
-    ErrorParsing(
-        ParseErrorType,
-        Position,
-        crate::types::parse_error::Rendered,
-    ),
+    ErrorParsing(ParseErrorType, Position),
 
     /// Shadowing of an existing variable disallowed. Wrapped value is the variable name.
     ErrorVariableExists(String, Position),
@@ -125,10 +121,7 @@ impl fmt::Debug for EvalAltResult {
             };
         }
         match self {
-            Self::ErrorParsing(.., rendered) if rendered.text().is_some() => {
-                f.write_str(rendered.text().unwrap_or_default())
-            }
-            Self::ErrorParsing(a0, a1, _) => tuple!("ErrorParsing", a0, a1),
+            Self::ErrorParsing(a0, a1) => tuple!("ErrorParsing", a0, a1),
             Self::ErrorSystem(a0, a1) => tuple!("ErrorSystem", a0, a1),
             Self::ErrorVariableExists(a0, a1) => tuple!("ErrorVariableExists", a0, a1),
             Self::ErrorForbiddenVariable(a0, a1) => tuple!("ErrorForbiddenVariable", a0, a1),
@@ -177,9 +170,6 @@ impl EvalAltResult {
             Self::ErrorSystem(s, err) if s.is_empty() => write!(f, "{err}")?,
             Self::ErrorSystem(s, err) => write!(f, "{s}: {err}")?,
 
-            Self::ErrorParsing(.., rendered) if rendered.text().is_some() => {
-                return f.write_str(rendered.text().unwrap_or_default());
-            }
             Self::ErrorParsing(p, ..) => write!(f, "Syntax error: {p}")?,
 
             Self::ErrorInFunctionCall(s, src, err, ..) if crate::parser::is_anonymous_fn(s) => {
@@ -430,7 +420,7 @@ impl EvalAltResult {
         match self {
             Self::ErrorSystem(..) => Position::NONE,
 
-            Self::ErrorParsing(_, pos, _)
+            Self::ErrorParsing(_, pos)
             | Self::ErrorFunctionNotFound(.., pos)
             | Self::ErrorInFunctionCall(.., pos)
             | Self::ErrorInModule(.., pos)
@@ -490,7 +480,7 @@ impl EvalAltResult {
         match self {
             Self::ErrorSystem(..) => (),
 
-            Self::ErrorParsing(_, pos, _)
+            Self::ErrorParsing(_, pos)
             | Self::ErrorFunctionNotFound(.., pos)
             | Self::ErrorInFunctionCall(.., pos)
             | Self::ErrorInModule(.., pos)

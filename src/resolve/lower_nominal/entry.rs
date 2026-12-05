@@ -1648,7 +1648,6 @@ pub(super) fn lower_with_context(
                 ),
             )),
             position,
-            crate::types::parse_error::Rendered::default(),
         );
         return Err(match generated.translate(Span::new(position, position)) {
             Ok(translated) => LoweringFailure::generated(translated.source, translated.span, error),

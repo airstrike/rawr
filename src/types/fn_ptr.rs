@@ -571,12 +571,7 @@ impl TryFrom<ImmutableString> for FnPtr {
         } else if is_reserved_keyword_or_symbol(&value)
             || Token::lookup_symbol_from_syntax(&value).is_some()
         {
-            Err(ERR::ErrorParsing(
-                PERR::Reserved(value.to_string()),
-                Position::NONE,
-                crate::types::parse_error::Rendered::default(),
-            )
-            .into())
+            Err(ERR::ErrorParsing(PERR::Reserved(value.to_string()), Position::NONE).into())
         } else {
             Err(ERR::ErrorFunctionNotFound(value.to_string(), Position::NONE).into())
         }

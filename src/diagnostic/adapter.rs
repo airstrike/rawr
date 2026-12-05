@@ -402,11 +402,7 @@ mod tests {
 
     #[test]
     fn unmapped_generated_error_retains_context_without_a_fabricated_label() {
-        let error = ParseError(
-            Box::new(ParseErrorType::UnexpectedEOF),
-            Position::new(9, 4),
-            Default::default(),
-        );
+        let error = ParseError(Box::new(ParseErrorType::UnexpectedEOF), Position::new(9, 4));
         let report =
             Report::from_parse_unpositioned(&error, "generated diagnostic has no origin proof");
 
