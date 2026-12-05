@@ -4,7 +4,8 @@ Today's `rawr` lib (`src/`) becomes five workspace crates with no cycle
 between them. This map says which crate each top-level module and each moved
 symbol lands in, and how each edge that points up a tier is cut, and in which
 phase of `.agents/minimap/split-rawr-crate.md`. Symbols are named by their
-module path; line numbers drift.
+module path; line numbers drift. D1169 and D1170 decide the contested
+placements; "Decided placements" points to them.
 
 ## Rules
 
@@ -29,16 +30,22 @@ module path; line numbers drift.
 
 | Crate (dir) | Concern | Depends on |
 |---|---|---|
-| `rawr-runtime` (`runtime/`) | values, the interpreter, a compiled program's model and native interop | `rawr-codegen`, `rawr-toml-edit` |
-| `rawr-resolve` (`resolve/`) | name resolution and checking of one program | `rawr-runtime`, `rawr-import` (feature `rust-import`) |
+| `rawr-runtime` (`runtime/`) | values, the interpreter, a compiled program's model and native interop | `rawr-codegen`, `rawr-toml-edit`, `rawr-identity` (feature `rust-import`) |
+| `rawr-resolve` (`resolve/`) | name resolution and checking of one program, and the compile error | `rawr-runtime`, `rawr-import` (feature `rust-import`) |
 | `rawr-lower` (`lower/`) | the nominal lowering | `rawr-runtime`, `rawr-resolve`, `rawr-import` (feature `rust-import`) |
-| `rawr-package` (`package/`) | packages, imports, the compile pipeline and the compile API | everything below, `rawr-import`, `rawr-location` |
+| `rawr-package` (`package/`) | packages, package resolution, imports and their accounting, the compile pipeline and the compile API | everything below, `rawr-import`, `rawr-location` |
 | `rawr` (`.`) | sessions, reload, the debugger, the playground, the bins | everything below |
 
 `rawr-resolve` and `rawr-lower` depend on `rawr-import`. The lowering names
 65 distinct importer paths and the rest of `resolve` names 9, so neither can
 leave it. Phase 3 stops rawr-import from rebuilding on rawr edits, so this
-costs loop 1 nothing.
+costs loop 1 nothing. D1168 point 1 says rawr-package is the only crate that
+depends on rawr-import, so these two edges are before a Tribunal, and nothing
+that depends on them is built before it rules.
+
+A sixth crate, `rawr-identity`, is a leaf under both rawr-import and the
+runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
+"Phase 9: the importer edges".
 
 ### `rawr-runtime`
 
@@ -56,16 +63,26 @@ costs loop 1 nothing.
   `rawr-package` (Phase 7).
 - `capability`, without its derive resolution (`resolve`, `Derive`,
   `Expanded`), which goes to `rawr-resolve` (Phase 8).
-- `diagnostic`, without `adapter`, `arguments` and `arm`, which go to
-  `rawr-resolve`. `Report::from_resolution`, `from_parse`'s `Resolution` arm
-  and `from_project` become functions there (Phase 6 and Phase 8).
+- `diagnostic`, without `adapter`, `arguments`, `arm`, `requirement`,
+  `definition`, `implemented` and `code::private`, which go to
+  `rawr-resolve`'s `resolve::report` (Phase 6). `requirement`, `definition`
+  and `implemented` serve only `adapter`. `Report::from_resolution` and
+  `from_parse`'s `Resolution` arm become free functions there (Phase 6), and
+  `from_project` does too (Phase 8). `Report`, its rendering and its wire
+  form stay (D1169.5).
+- `features`, without the discovery that launches rustc
+  (`cfg::Target::of_unit`, `cfg::host`, and what `Enabled::target`
+  triggers). That discovery moves up to `project::cargo` as functions
+  (Phase 8), and higher tiers supply the target facts (D1170.5).
 - `host`, without `image`, which goes to `rawr-package` (Phase 9).
+  `image::outline`'s data (`Outline`, `Entry`, `Key`), which the lowering
+  reads, stays in the runtime's `host` (D1170.4).
 - `island`, without `refusal`, `run_tests` and `publish`'s
   `reload::installation::Bootstrap`, which go up (Phase 8).
-- `program`, without `Executable::from_package_resolved`,
-  `from_package_with_uses`, `located`, `retain_imported`, and
-  `Model::new`'s reading of `resolve::Program` (Phase 8 and Phase 11). See
-  "program's parts".
+- `program`, without `compile` (to `rawr-package`, D1169.6),
+  `Executable::from_package_resolved`, `from_package_with_uses`, `located`,
+  `retain_imported`, and every read of `resolve::Program` (Phase 8 and
+  Phase 11). See "program's parts".
 
 **Symbols moved in (Phase 5).**
 
@@ -82,7 +99,9 @@ costs loop 1 nothing.
   `Argument`, `UNSIZED_STR`, the `impl Type` methods that read no resolve
   internals, `substitute_parameters`, `is_native_trait`) and
   `resolve::full_type_name` into a new module `resolved`. The resolution
-  functions stay in `rawr-resolve`'s `type_ref`.
+  functions stay in `rawr-resolve`'s `type_ref`. A new reader of
+  `resolved::Type` that only the compiler calls is a free function in
+  `rawr-resolve`'s `type_ref`, not a method (D1170.1).
 - `resolve::BUNDLED`, `BUNDLE_TAG` and `bundled_len` into `eval::data_check`,
   which reads them.
 - `reload::live` as a new module `live`.
@@ -92,31 +111,52 @@ costs loop 1 nothing.
 - `inspect::Unreadable`, `inspect::Undebuggable` and
   `inspect::name_undebuggable_with`, which generated adapters call, into
   `eval::debugger`.
-- `package::import::runner::account::support::Owner`'s role in
-  `program::Executable` becomes a runtime keep-alive, `program::Keep`, filled
-  by `rawr-package` (Phase 8). `Keep` is a newtype over a private
-  `Arc<dyn Send + Sync>`. Its only method is `same_as(&self, other: &Keep) ->
-  bool`, which compares the two `Arc`s by pointer. `Executable` holds
-  `Option<Keep>`, and `retain_imported`'s identity check calls `same_as`.
-  `Keep` is not generic: nothing calls a method through it, so a type
-  parameter would only spread through `Authority` and its holders and
-  compile again in every crate that names them.
+
+**Symbols still to move in.**
+
+- `lower_nominal::narrow` into `std_value::narrow`, beside `std_value::wide`
+  (Phase 8, D1170.5).
+- The lowering's `Output` (`entry::Output`, with `Location`) and
+  `closure::Callable` into `program::executable`, as runtime data
+  (Phase 8, D1170.2).
+- `resolve::block::contains`, a span test, into `parse` (Phase 8).
+- `resolve::std_trait::is_operator` into `std_table`, the only thing it
+  reads (Phase 6).
+- `resolve::borrowck::LIFETIME` into `diagnostic::code`, beside
+  `code::borrow`, which matches it (Phase 6).
+- A runtime keep-alive, `Keep`, in a runtime module of its own rather than
+  `program` (Phase 8, D1170.7). It replaces
+  `package::import::runner::account::support::Owner` and `account::Receipt`
+  wherever a runtime or lowering type holds them:
+  `host::runtime::Registry.imported_receipt`, `Executable`, the lowering's
+  `Models`, and `host::ImportAllocation::support_owner`'s result. `Keep` is
+  a newtype over a private `Arc<dyn Send + Sync>`. Its only method is
+  `same_as(&self, other: &Keep) -> bool`, which compares the two `Arc`s by
+  pointer. `rawr-package` creates one `Keep` per original allocation and
+  clones it, so `same_as` names the allocation, not a wrapper.
+  `Executable` holds `Option<Keep>`, and `retain_imported`'s identity check
+  calls `same_as`. `Keep` is not generic: nothing calls a method through
+  it, so a type parameter would only spread through `Authority` and its
+  holders and compile again in every crate that names them.
+- `host::ImportAllocation` keeps its place in `host` and returns a
+  runtime-owned error, `host::Error::Allocation` (Phase 9, D1170.7).
 
 **Features.** `std`, `decimal`, `serde`, `unicode-xid-ident`, `metadata`,
 `internals`, `debugging`, `browser-debugger`, `fuzz`, `grain`,
 `wasm-bindgen`, `unstable`, `testing-environ`, `lock-counters`, `syntax`,
-and `native`. `native` is today's `rust-import` as the runtime sees it: the
-crate interop code (`island`, `object`, `stored`, `piece`, the host
-registry's crate parts) without any importer dependency. It turns on
-`dep:serde` with `serde/std` and `serde/rc`.
+and `rust-import` (D1170.6). The runtime's `rust-import` gates its crate
+interop code (`island`, `object`, `stored`, `piece`, the host registry's
+crate parts) and pulls in no importer. It turns on `dep:thiserror`,
+`dep:rawr_identity`, and `dep:serde` with `serde/std` and `serde/rc`. The
+manifest says so beside the feature. There is no `native` feature.
 
 **Dependencies.** `smallvec`, `thin-vec`, `ahash`, `num-traits`,
 `once_cell`, `bitflags`, `self_cell`, `futures-core`, `sha2`, `smartstring`,
 `rawr_codegen`, `toml_edit`, `serde_json`, `annotate-snippets`, and the
-optional `serde`, `syn`, `proc-macro2`, `unicode-xid`, `rust_decimal`,
-`getrandom`, `arbitrary`, `document-features`. Target dependencies:
-`stacker`, `libc`, `web-time`, `js-sys`, `wasm-bindgen`, as the root manifest
-gives them today.
+optional `serde`, `thiserror`, `rawr-identity`, `syn`, `proc-macro2`,
+`unicode-xid`, `rust_decimal`, `getrandom`, `arbitrary`,
+`document-features`. Target dependencies: `stacker`, `libc`, `web-time`,
+`js-sys`, `wasm-bindgen`, as the root manifest gives them today.
 
 **Root file end state.** `runtime/src/lib.rs` holds the crate docs and lint
 attributes, `pub const VERSION`, the module declarations, the type aliases
@@ -134,31 +174,55 @@ codegen emits, and the `wasm-bindgen` compile guard. The root macros
 
 ### `rawr-resolve`
 
-**Modules.** `resolve` (without `lower_nominal`, `package`, `native` and
-`record`, and without what moved down), `method`, `layer`, `splice`,
-`project` (without `frontmatter` and `cargo::features`), and from
-`diagnostic` the `adapter`, `arguments` and `arm` modules as
-`resolve::report`'s children.
+**Modules.** `resolve` (without `lower_nominal` and `package`, and without
+what moved down), `method`, `layer`, `splice`, `project` (without
+`frontmatter` and `cargo::features`). `resolve::native` and
+`resolve::record` stay in `resolve` (D1170.3). `Program.native` holds a
+`native::Capture`, about 10 signatures in `resolve` and `type_ref` name
+`native::Site`, and `Instances.natives` holds `record::Native`, which the
+lowering reads.
 
-**Symbols it gains.** `capability`'s derive resolution (`capability::resolve`,
-`Derive`, `Expanded`) as `resolve::derive`. The constructor that reads a
-resolved program into a `program::model::Model` (today `Model::new`), as
-`resolve::model` (Phase 8). The compiler-tier error that wraps a
-`ParseError` or a `resolve::Error` (Phase 6). A newtype that gives
-`rawr_import::contract::Allocation` the runtime's `host::ImportAllocation`
-(Phase 9).
+**Symbols it gains.**
 
-**Features.** `rust-import` (turns on `rawr-runtime/native` and
+- `resolve::compile` (Phase 6, D1169.1): the compile error,
+  `resolve::compile::Error`, a `ParseError` or a `resolve::Error` reached
+  through `kind()`. A leaf of `resolve::compile` holds the resolution
+  message arms, moved verbatim from `ParseErrorType`'s `Display`.
+  `LoweringFailure.error`, `package::Error`'s `Kind::Compilation`,
+  `into_file_error`, `one_file` and `Script`'s `Refused` hold it.
+- `resolve::report` (Phase 6, D1169.5): the resolution half of
+  `diagnostic::adapter` as free functions, with `diagnostic`'s `arguments`,
+  `arm`, `requirement`, `definition`, `implemented` and `code::private` as
+  its children. An inherent `Report::from_resolution` can't leave the
+  runtime, so it becomes a function here.
+- `capability`'s derive resolution (`capability::resolve`, `Derive`,
+  `Expanded`) as `resolve::derive` (Phase 8).
+- `resolve::model` (Phase 8, D1170.2): the reads of `resolve::Program` that
+  leave `program`, as free functions. They are `Model::new`,
+  `Model::mirroring`, `schema::Manifest::from_program`,
+  `signatures::Signature::from_resolved`, `executable::collect_callables`,
+  and the lowering's `this_parameter`, which reads `resolve::item::Function`
+  and `resolve::direct_mutable_invocation`.
+- One function that runs the last passes (definitions, methods, functions)
+  and builds `Program` (Phase 11, D1170.3). `resolve::package` calls it
+  instead of building a `Program` literal, so `Program`'s fields stay
+  private.
+- `write_renamed_modules`, `ORDERING_VARIANTS` and `collect_item_type_paths`
+  from `resolve::package` into `resolve` (Phase 11, D1170.3).
+- `features`' rustc discovery, as functions in `project::cargo` (Phase 8,
+  D1170.5).
+
+**Features.** `rust-import` (turns on `rawr-runtime/rust-import` and
 `dep:rawr_import`), `debugging`, `decimal`, `metadata`, `serde`.
 
 **Dependencies.** `rawr-runtime`, optional `rawr-import`, `sha2`,
-`serde_json`, `toml_edit`, `rmp-serde` (the kept lowerings' format, if
-`resolve::record` stays here; see Choices).
+`serde_json`, `toml_edit`, `rmp-serde` (the kept lowerings' format, for
+`resolve::record`).
 
 **Root file end state.** `resolve/src/lib.rs` is today's `src/resolve.rs`
-without the `lower_nominal` declaration and the cell re-exports, plus the
-declarations of `method`, `layer`, `splice`, `project`, `report`, `derive`
-and `model`.
+without the `lower_nominal` and `package` declarations and the cell
+re-exports, plus the declarations of `method`, `layer`, `splice`,
+`project`, `compile`, `report`, `derive` and `model`.
 
 ### `rawr-lower`
 
@@ -167,9 +231,10 @@ with `lower_nominal.rs` as the crate root. Its unit tests stay. The pipeline
 tests (`language_tests`, `divergence_tests`, `rustc_code_tests`,
 `collected_tests`, `reveal_tests`) move to `rawr-package`'s tests (Phase 11).
 
-**Symbols it gains.** `package::import::runner::account` (`Native`,
-`Attempt`, `Receipt`, `Axis`, `support`), which the lowering reads and
-which needs only the runtime and rawr-import (Phase 11).
+**What it names in import accounting.** Nothing in `account` (D1170.7). The
+lowering's `Models` and `kept::Recording` hold the runtime's `Keep`
+(Phase 8). Its two reads of `Engine::imported_native()` (in `interface` and
+`disk`) become values the compile-API type passes in (Phase 7).
 
 **Features.** `rust-import`, `debugging`, `decimal`.
 
@@ -182,18 +247,44 @@ the modules together, the `Parser` struct and its constructors.
 
 ### `rawr-package`
 
-**Modules.** `package`, `resolve::package` (with `kept`, `scope`,
-`tables`), `resolve::native`, `resolve::record`, `host::image`, and from
-`api` the `compile`, `eval`, `run`, `files` and `script` modules on the
-compile-API type (Phase 7).
+**Modules.** `package`, with `import::runner::account` whole (D1170.7),
+`resolve::package` (with `kept`, `scope`, `tables`), `host::image` without
+its outline data, `program::compile` with `compile_authority` (D1169.6),
+and from `api` the `compile`, `eval`, `run`, `files` and `script` modules
+on the compile-API type (Phase 7).
 
-**Symbols it gains.** `reload::Candidate` and `reload::source`
-(`Graph`, `Snapshot`, `Error`), which the compile pipeline makes.
-`inspect::Located`, which `Executable::located` makes. The `Executable`
-constructors that drive the lowering. `island::refusal` and
-`island::run_tests`. The free function that replaces
-`From<facade::Form> for host::type_def::Form` (`runner::form`), since an
-impl of neither crate's type can live here.
+**Symbols it gains.**
+
+- `package::eval` (Phase 6, D1169.2): the error of the operations that
+  compile and run, `package::eval::Error`, which is `Compile`,
+  `Evaluation`, `Read`, or a source-identity failure with its typed cause.
+- `package::Compiler`, the compile-API type, borrowing `&Engine`
+  (Phase 6, D1169.7). Phase 6 adds it with its final error types and moves
+  the callers to it once. Phase 7 moves the bodies and the remaining
+  high-tier `impl Engine` blocks without changing a caller-facing
+  signature.
+- `reload::Candidate` and `reload::source` (`Graph`, `Snapshot`, `Error`),
+  which the compile pipeline makes.
+- `inspect::Located`, which `Executable::located` makes.
+- The `Executable` constructors that drive the lowering (Phase 11). The
+  compile pipeline mints, in one place, the bundle the runtime assembles an
+  `Executable` from: the model, the schema manifest, the callables and the
+  lowered `Output` (Phase 8, D1170.2).
+- `island::refusal` and `island::run_tests`.
+- The free function that replaces
+  `From<facade::Form> for host::type_def::Form` (`runner::form`), since an
+  impl of neither crate's type can live here.
+- `native::Capture::from_graph`, as a constructor from the dependency
+  aliases (Phase 11, D1170.3).
+- A holder of the kept resolutions beside `Lowerings`, which takes
+  `Lowerings.resolutions` (Phase 11, D1170.3).
+- A newtype that gives `rawr_import::contract::Allocation` the runtime's
+  `host::ImportAllocation` (Phase 9). `account::Attempt` and
+  `support::Pending` keep their `ImportAllocation` impls, since they are
+  this crate's types.
+
+`account::tests::carrier()` is built only under `cfg(test)`. Tests in other
+crates that need it need a fixtures feature.
 
 **Features.** `rust-import` (turns on `rawr-lower/rust-import` and
 `dep:rawr_import`, `dep:rawr_location`, `dep:thiserror`, `dep:rmp-serde`),
@@ -212,9 +303,9 @@ plus the declarations of the modules it gains.
 `Candidate`), `inspect` (without `Located` and the adapter hooks),
 `repl`, `play`, `src/bin/*`, `tests/`, `benches/`.
 
-**Features.** `default`, `std`, and each feature above forwarded to the
-crates that check it, so generated runner manifests that enable
-`debugging`, `rust-import` and `std` keep working.
+**Features.** `default`, `std`, and each feature above forwarded under the
+same name to the crates that check it, so generated runner manifests that
+enable `debugging`, `rust-import` and `std` keep working.
 
 **Root file end state.** `src/lib.rs` holds the crate docs and the module
 declarations. Bins, tests and dependents name the lower crates directly.
@@ -226,20 +317,28 @@ The `extern crate` aliases live in generated code (see "Generated code").
 |---|---|---|
 | `origin` | runtime | `Engine.origin` holds `origin::Slot`. |
 | `path` | runtime | `item` and `type_def` build `program::Path`. |
-| `schema` | runtime | `KindParts.schema`, `host::projection`, `host::structural` and `future::runtime` hold `schema::Fingerprint`. `Manifest`'s reading of `resolve::Program` moves up. |
+| `schema` | runtime | `KindParts.schema`, `host::projection`, `host::structural` and `future::runtime` hold `schema::Fingerprint`. `Manifest::from_program` moves up to `resolve::model`. |
 | `construction` | runtime | `types::nominal` returns `construction::Error`. |
-| `model` | runtime | `types::nominal`, `host::runtime`, `place::statics` and `island` read `Model` and `model::island`. Its constructor from a `resolve::Program` moves up. |
+| `model` | runtime | `types::nominal`, `host::runtime`, `place::statics` and `island` read `Model` and `model::island`, and `Model` stores resolved types in its fields. `Model::new` and `Model::mirroring` move up to `resolve::model`. |
 | `hosted` | runtime | It names only `host`, `future::facade` and `origin`. `AST.host` then needs no cut. |
-| `authority` | runtime | `island`, `future` and `host::runtime` hold `Authority`. |
-| `executable` | runtime, type and readers only | `Authority` holds an `Executable`. Its constructors from a package go to `rawr-package`. |
-| `signatures` | runtime | `Executable::into_hosted_parts` returns them. It names `resolve::type_ref`, which moves down. |
+| `authority` | runtime | `island::Shared` holds `Authority`. |
+| `executable` | runtime: the type, its readers and its assembly | `Authority` holds an `Executable`. The runtime assembles it from the one bundle the compile pipeline mints. `collect_callables` moves up to `resolve::model`, and the constructors that drive the lowering go to `rawr-package`. |
+| `signatures` | runtime | `Executable::into_hosted_parts` returns them. `Signature::from_resolved` moves up to `resolve::model`. |
 | `generation` | runtime | `GenerationId` is a counter that `Model` holds. |
 | `source` | runtime | `type_ref::Opaque` and `Executable` hold `source::Id`. |
-| `error`, `termination`, `compile` | runtime | They name only `ParseError`, `item` and `std_facade`. |
+| `error`, `termination` | runtime | They name only `ParseError`, `item` and `std_facade`. |
+| `compile` | `rawr-package` | After Phase 6 its `Compilation` variant holds a `resolve::compile::Error`. It moves with `compile_authority`, its only producer (D1169.6). |
 
 The plan's table put `executable`, `compile` and `generation` in
 `rawr-package`. The runtime holds `Authority`, which holds `Executable`, so
-the type stays down and only its constructors move up.
+the type stays down and only its reads of the compiler move up.
+
+The bundle keeps D27–D28's private construction: a lowering can't be paired
+with another compile's proofs. The runtime's assembly constructor is
+private to `rawr-runtime`, and no constructor is `#[doc(hidden)]`. If the
+bundle can't keep that pairing across the crate line, Phase 8 stops and the
+question returns to an Oracle with the option of moving `Executable` and
+`Authority` up behind a runtime execution interface (D1170.2).
 
 ## Other placements
 
@@ -248,9 +347,13 @@ the type stays down and only its constructors move up.
   Its `rawr::config` and `rawr::grain` paths become `crate::` or
   `rawr_runtime::` paths in the extraction commit.
 - **`project`** goes to `rawr-resolve`. `frontmatter` and
-  `cargo::features` with `cargo::cfg` move down first (Phase 5), because
+  `cargo::features` with `cargo::cfg` moved down first (Phase 5), because
   the tokenizer and the parser read them. `project.rs`'s call to
   `package::polyglot::declarations` is an edge (Phase 11).
+- **`features`** keeps configuration facts and predicates in the runtime.
+  The discovery that launches rustc moves up to `project::cargo` (Phase 8).
+- **`harness`** is renamed for its concern when it becomes public beside
+  `package::test::harness`, inside Phase 10's re-pathing (D1170.5).
 - **`item`** goes to `rawr-runtime`. Its `program` use is a doc link.
   `program::Authority` is runtime too.
 - **`diagnostic`** goes to `rawr-runtime`, split as "rawr-runtime" says.
@@ -269,6 +372,9 @@ the type stays down and only its constructors move up.
   `signature::Fingerprint`.
 - **`parse`** goes to `rawr-runtime`, since the parser builds `parse::Unit`.
   Its `resolve::block::contains` and `resolve::resolve` uses are edges.
+- **`package::import::runner::account`** stays whole in `rawr-package`
+  (D1170.7). Its `Native::decode` and `reconstruct` return `runner::Error`,
+  which is in the same crate.
 - **`lib.rs`'s inline `cow` module** disappears. Generated code names
   `std_value::cow::text` in the runtime.
 
@@ -276,7 +382,8 @@ the type stays down and only its constructors move up.
 
 Each symbol below is called from the runtime. It moves to the runtime
 module named, under the new parent `std_value`. Symbols not named stay in
-the lowering.
+the lowering. Phase 5 moved every row except `narrow` and `Location`, which
+move in Phase 8.
 
 | From | Symbols that move | To | What they read in the lowering |
 |---|---|---|---|
@@ -287,13 +394,17 @@ the lowering.
 | `cell` | `Cell`, `made`, `cell_new`, `cell_held`, `cell_lock`, `is_cell` | `std_value::cell` | `crossing::StdOf`, `island::place`, `func::waited_*` |
 | `thread` | `Receiver` (and `Receiver::values`) | `std_value::thread` | `entry::HiddenSend` moves with it |
 | `wide` | `Wide`, `wide_range`, `wide_operator`, `wide_binary` | `std_value::wide` | `op::PreludeOp` (the operator's name); that use becomes a plain enum in `wide` |
-| `op` | `narrow`, `NARROW` | `std_value::narrow` | nothing |
+| `op` | `narrow` | `std_value::narrow`, beside `wide` (Phase 8) | nothing |
+| `op` | `NARROW` | `naming` | nothing |
 | `builtin_method` | `slice_window` | `std_value::slice` | nothing |
-| `compare` | `equal_value`, `compare_value` | `std_value::compare` | nothing |
+| `compare` | `equal_value` | `std_value::compare` | nothing |
 | `tokens` | `lex_rust`, `token_text_in`, `location_calls`, `location_origins` | `tokenizer`'s new child `rust` | `resolve::Unsupported` for one message; it becomes the caller's |
-| `location` | `Location` | `program::executable`'s `Location` | nothing |
+| `entry`, `location`, `closure` | `Output`, `Location`, `Callable` | `program::executable` (Phase 8) | nothing; `Output` holds only runtime data |
 | `naming` | `function_display_name`, `private_function_name`, `PRIVATE_METHOD` | `naming` | `item::Key` |
 | `drops` | `GLUE` | `naming` | nothing |
+
+`compare_value` stays in the lowering. It reads the lowering's `Models`, and
+no runtime module calls it.
 
 ## Edges
 
@@ -309,8 +420,11 @@ accessor.
 
 | From | To | Cut | Phase |
 |---|---|---|---|
-| `types::parse_error` | `resolve::Error` and its 90 variants and constants | The compiler-tier error wraps `ParseError` | 6 |
+| `types::parse_error` | `resolve::Error` and its 90 variants and constants | `ParseErrorType::Resolution` goes; `resolve::compile::Error` holds a `ParseError` or a `resolve::Error`, and `EvalAltResult::ErrorParsing` holds runtime parse failures only (D1169.1, D1169.3) | 6 |
 | `types::parse_error` | `diagnostic::{Report::from_parse, Source::new, render}` | none: `diagnostic` is runtime | — |
+| `parser::item` (`parse_macro_rules`) | `resolve::Error::Macro` | a `macro_rules!` definition error is a `ParseErrorType::Unexpected` with a new `note: Option<String>` (D1169.4) | 6 |
+| `parser::item` (`parse_type`) | `resolve::std_path::experimental_never` | `!` as a type is `ParseErrorType::ExperimentalNever(Span)` with E0658; its note is one runtime constant that `std_path::experimental_never` also reads (D1169.4) | 6 |
+| `parser::item` | `resolve::std_trait::is_operator` | move down (to `std_table`, the only thing it reads) | 6 |
 | `types::nominal` | `program::schema::Fingerprint`, `program::model::{Model, Construction}`, `program::construction::Error` | none: runtime | — |
 | `types::nominal` | `resolve::type_ref::{Type, Target, UNSIZED_STR}` | move down (`resolved`) | 5 |
 | `types::nominal`, `types::dynamic`, `types::error` | `lower_nominal::{counted, lazy, cow, function_display_name}` | move down (`std_value`, `naming`) | 5 |
@@ -320,7 +434,7 @@ accessor.
 | `engine` | `package::import::runner::account::Native` (`imported_native`) | move up: the field goes to the compile-API type | 7 |
 | `engine` | `api::{limits, options, default_limits}` | none: runtime | — |
 | `eval::data_check` | `resolve::bundled_len` | move down | 5 |
-| `eval::slot`, `eval::stmt`, `eval::view` | `lower_nominal::{narrow, NARROW, slice_window, cow}` | move down | 5 |
+| `eval::stmt`, `eval::view` | `lower_nominal::{NARROW, slice_window, cow}` | move down | 5 |
 | `eval::threads`, `island::panic` | `diagnostic::{located, hooked, panic_message, Report}` | none: runtime | — |
 | `func::builtin` | `lower_nominal::{wide_operator, wide_range}` | move down | 5 |
 | `parser`, `parser::item`, `parser::item_macro` | `resolve::macro_rules`, `resolve::macros::sites` | move down | 5 |
@@ -328,16 +442,17 @@ accessor.
 | `parser`, `parser::item` | `project::cargo::features` | move down (`features`) | 5 |
 | `tokenizer` | `project::frontmatter::read` | move down (`frontmatter`) | 5 |
 | `parser`, `parser::item` | `parse::Unit` | none: runtime | — |
-| `parse` | `resolve::block::contains` | move down (`block::contains` is a span test) | 5 |
 | `parse` | `resolve::resolve` | move up: the caller resolves the unit | 8 |
 | `host::item` | `resolve::macro_rules::Rules` | move down | 5 |
 | `host::runtime::type_ref`, `program::model`, `program::model::island`, `program::signatures` | `resolve::type_ref::{Type, Target, Argument, is_native_trait, substitute_parameters}` | move down (`resolved`) | 5 |
-| `program::model` | `resolve::{Program, item::Kind}` | move up: `Model::new` becomes `resolve::model`, which builds a `Model` from a proof bundle of the parts it read | 8 |
+| `program::model` | `resolve::{Program, item::Kind}` (`Model::new`, `Model::mirroring`) | move up: both become free functions in `resolve::model`, which builds a `Model` from the parts it read (D1170.2) | 8 |
 | `program::model`, `crossing` | `lower_nominal::{counted, cell, range, is_cell}` | move down | 5 |
 | `host::value` | `lower_nominal::equal_value` | move down | 5 |
 | `host` | `package::crate_source::REGISTRY` | move down (`naming`) | 5 |
 | `host::image::entry` | `package::import::runner::{Error, shape, imported_type, signature, item_definition, ty, impl_header}` | move up: `host::image` goes to `rawr-package`; the registry asks a `host::Source` trait object for a root's entries | 9 |
-| `host`, `host::runtime` | `package::import::runner::account` | move up with `host::image`, and `host::ImportAllocation`'s importer impl as a newtype | 9 |
+| `host`, `host::facade`, `host::runtime` | `host::image::Held` (fields of the registry, the facade and the runtime registry) | inversion: the runtime's `host::Source` trait object, which `rawr-package`'s `host::image` fills | 9 |
+| `host::runtime` (`Registry.imported_receipt`) | `package::import::runner::account::Receipt` | inversion: the field holds `Keep` (D1170.7) | 8 |
+| `host` (`ImportAllocation::support_owner`) | `package::import::runner::account::support::Owner` | inversion: it returns `Option<Keep>` (D1170.7) | 8 |
 | `capability` | `resolve::{item, std_path, type_ref, Error, Expansion, LocatedError, attribute::unknown, full_type_name}`, `package::{expansion_path, snapshot::Snapshot}` | move up: derive resolution goes to `resolve::derive` | 8 |
 | `item` | `signature::Fingerprint` | none: runtime | — |
 | `island` | `reload::installation::Bootstrap` | inversion: `publish` takes the runtime parts of a bootstrap (proof bundle) | 8 |
@@ -346,51 +461,70 @@ accessor.
 | `island`, `std_facade::panic` | `package::test::panic::{hook, print}` | move down (`harness`) | 5 |
 | `island` | `package::crate_source::is_name` | move down (`naming`) | 5 |
 | `island`, `program::authority` | `lower_nominal::{lazy, function_display_name, GLUE}` | move down | 5 |
-| `program::executable` | `lower_nominal::{reveal, with_uses, Output, ImportedOutput, Lowerings}`, `package::compile::steps`, `package::import` | move up: the constructors go to `rawr-package` | 11 |
-| `program::executable` | `package::import::runner::account::support::{Owner, Completed}` | inversion: `program::Keep` | 8 |
+| `program::executable` | `lower_nominal::{Output, closure::Callable}` | move down (`program::executable`, D1170.2) | 8 |
+| `program::executable` | `lower_nominal::{reveal, with_uses, ImportedOutput, Lowerings}`, `package::compile::steps`, `package::import` | move up: the constructors that drive the lowering go to `rawr-package`, and the runtime assembles an `Executable` from the bundle they mint | 11 |
+| `program::executable` | `resolve::Program` (`from_resolved_at`, `collect_callables`) | move up: `collect_callables` goes to `resolve::model`, and the runtime's assembly takes the bundle instead of a `Program` (D1170.2) | 8 |
+| `program::executable` | `package::import::runner::account::support::{Owner, Completed}` | inversion: `Keep` | 8 |
 | `program::executable` | `inspect::Located` | move down (`Located` to `rawr-package`) and move up (`located` to `rawr-package`) | 8 |
-| `program::executable` | `lower_nominal::{Location, this_parameter, private_function_name}` | move down (`Location`, `naming`); `this_parameter` reads `item::Function` only and moves down too | 5 |
-| `program::schema` | `resolve::Program` | move up: the manifest's reading of a program becomes `resolve::model` | 8 |
+| `program::executable` | `lower_nominal::private_function_name` | move down (`naming`) | 5 |
+| `program::signatures` | `resolve::item::Function` (`Signature::from_resolved`) | move up (`resolve::model`, D1170.2) | 8 |
+| `program::schema` | `resolve::Program` (`Manifest::from_program`) | move up (`resolve::model`, D1170.2) | 8 |
+| `program::compile` | `resolve::compile::Error` (once Phase 6 lands) | move up: the module goes to `rawr-package` with `compile_authority` (D1169.6) | 6 |
 | `std_facade::io` | `cow::text` | move down (`std_value::cow`) | 5 |
 | `std_facade::path` | `lower_nominal::cow::Value` | move down | 5 |
 | `packages::iter_basic` | `lower_nominal::thread::Receiver` | move down | 5 |
-| `diagnostic::adapter` | `resolve`, `program::Positions`, `project::Error` | move up (`resolve::report`) | 6, 8 |
-| `diagnostic::{arguments, arm}` | `resolve::{Arguments, Missing, Arms}` | move up (`resolve::report`) | 8 |
-| `diagnostic::code` | `resolve::{borrowck::LIFETIME, Private}` | move down (the two constants) | 5 |
-| `diagnostic::implemented` | `resolve::forced_trim::trimmed` | move down (`forced_trim` is 72 lines of text trimming) | 5 |
+| `diagnostic::adapter` | `resolve`, `program::Positions`, `project::Error` | move up: its resolution half becomes free functions in `resolve::report` (D1169.5); `from_project` follows in Phase 8 | 6, 8 |
+| `diagnostic::{arguments, arm}` | `resolve::{Arguments, Missing, Arms}` | move up (`resolve::report`) | 6 |
+| `diagnostic::requirement` | `resolve::{Requirement, Site}` | move up with `adapter` (`resolve::report`); `definition` and `implemented` go with it, since only `adapter` uses the three | 6 |
 | `diagnostic::report` | `resolve::macro_rules::written` | none after `macro_rules` moves | 5 |
 | `signature` | `resolve::type_ref::Type` | move down | 5 |
-| `api::{compile, eval, run, files, script}` | `package::compile`, `layer`, `parse`, `project`, `reload` | move up (Phase 7's compile-API type) | 7 |
-| 37 `impl Engine` blocks | — | the runtime keeps those in `api`, `eval`, `func`, `engine`, `optimizer`, `parser`, `tokenizer`, `serde::metadata`, `host::export`, `program::hosted`; those in `package::import`, `package::import::resident`, `package::import::runner`, `account` and `api::{compile, eval, run, files, script}` move to the compile-API type | 7 |
+| `api::{compile, eval, run, files, script}` | `package::compile`, `layer`, `parse`, `project`, `reload` | move up (`package::Compiler`) | 7 |
+| 37 `impl Engine` blocks | — | the runtime keeps those in `api`, `eval`, `func`, `engine`, `optimizer`, `parser`, `tokenizer`, `serde::metadata`, `host::export`, `program::hosted`; those in `package::import`, `package::import::resident`, `package::import::runner`, `account` and `api::{compile, eval, run, files, script}` move to `package::Compiler`. Phase 6 adds `package::Compiler` with the final error types and moves the callers once; Phase 7 moves the bodies (D1169.7) | 6, 7 |
 | `engine`'s `pub(crate)` fields | read from other modules | accessor | 4 |
+
+### Edges Phase 5 left in place
+
+Phase 5 booked these and did not move them. Each is cut as below.
+
+| From | To | Cut | Phase |
+|---|---|---|---|
+| `eval::slot::run` | `lower_nominal::narrow` | move down (`std_value::narrow`, beside `wide`, D1170.5) | 8 |
+| — | `lower_nominal::compare_value` | none: it reads the lowering's `Models`, and no runtime module calls it | — |
+| `program::executable` (`locations`) | `lower_nominal::Location` | move down with `Output` (`program::executable`, D1170.2) | 8 |
+| `program::executable` (`collect_callables`) | `lower_nominal::this_parameter` | move up (`resolve::model`): it reads `resolve::item::Function` and `resolve::direct_mutable_invocation` (D1170.2) | 8 |
+| `parse` | `resolve::block::contains` | move down (`parse`; it is a span test) | 8 |
+| `diagnostic::code` (`borrow`) | `resolve::borrowck::LIFETIME` | move down (`diagnostic::code`; it is a string constant) | 6 |
+| `diagnostic::implemented` | `resolve::forced_trim::trimmed` | move up: `implemented` goes to `resolve::report` with `adapter`, its only user, and `forced_trim` stays in `rawr-resolve` | 6 |
+| `diagnostic::code` (`private`) | `resolve::Private` | move up: `code::private` goes to `resolve::report`, since only `adapter` calls it | 6 |
 
 ### The runtime's importer edges
 
 | From | To | Cut | Phase |
 |---|---|---|---|
-| `host::image`, `host::image::{entry, lookup, outline}` | `surface::facade::{Macro, image::{Image, Facade, Kind}}`, `test_fixture::runner_foreign_facade_plan` | move up with `host::image` | 9 |
+| `host::image`, `host::image::{entry, lookup, outline}` | `surface::facade::{Macro, image::{Image, Facade, Kind}}`, `test_fixture::runner_foreign_facade_plan` | move up with `host::image`; the outline data stays in `host` | 9 |
 | `host`, `host::{facade, family, item, path, signature, type_def, type_ref, runtime}` | `surface::Error` (`Allocation`, `AdapterPlan`) as `try_clone`'s and `try_fingerprint`'s error | a runtime-owned error, `host::Error::Allocation`; `rawr-package` maps it | 9 |
-| `host` | `contract::Allocation` (`ImportAllocation` impl) | the impl becomes a newtype's in `rawr-resolve` | 9 |
-| `host::type_def`, `host::item`, `host::defined`, `host::family`, `future` tests | `surface::identity::{Selector, Definition, Field, Form}` | the contract crate | 9 |
+| `host` | `contract::Allocation` (`ImportAllocation` impl) | the impl becomes a newtype's in `rawr-package`, beside `account` | 9 |
+| `host::type_def` (`ImportedSelector`), `host::item`, `host::defined`, `host::family`, `future` tests | `surface::identity::{Selector, Definition, Field, Form}` | the contract crate (`rawr-identity`) | 9 |
 | `host::type_ref` | `classify::representability::object::{Pointer, Auto}` | the contract crate | 9 |
 | `host::item` | `classify::representability::signature::Scope` | the contract crate | 9 |
 | `host::family` | `classify::representability::ownership` | the contract crate | 9 |
 | `host::facade` | `classify::representability::signature::Outputs` | move up: the function that reads it converts a facade plan and goes to `rawr-package` | 9 |
 | `host::defined` | `surface::opaque::declared` | the contract crate (a function of `&str`) | 9 |
+| `program::model` (`Model::new`) | `universe::enabled` | move up with `Model::new` (`resolve::model`) | 8 |
 | `crossing` | `universe::set` | move up: `rawr-package` calls it where the runtime called it, or the runtime keeps its own flag that `rawr-package` reads | 9 |
 
 ### `rawr-resolve`'s edges
 
 | From | To | Cut | Phase |
 |---|---|---|---|
-| `resolve` (`lower_resolved`, `imported`, `reveal`) | `lower_nominal::{lower, reveal, imported, Output, ImportedOutput, Lowerings, CarriedInstance, ImportedUse, runtime_entry}` | move up: the pipeline's driver goes to `rawr-package`; `ImportedUse` and `CarriedInstance` move down as data | 11 |
+| `resolve` (`lower_resolved`, `imported`, `reveal`) | `lower_nominal::{lower, reveal, imported, Output, ImportedOutput, Lowerings, CarriedInstance, ImportedUse, runtime_entry}` | move up: the pipeline's driver goes to `rawr-package`; `ImportedUse` and `CarriedInstance` move down as data, and `Output` is runtime data from Phase 8 | 11 |
 | `resolve` | `lower_nominal::cell::Cell` and `cell_*` re-exports | move down (`std_value::cell`) | 5 |
 | `resolve` | `lower_nominal::counted::std_weak` | move down | 5 |
 | `resolve::macro_rules` | `lower_nominal::lex_rust` | both move down | 5 |
 | `resolve::item`, `resolve::type_ref`, `resolve::borrowck` | `lower_nominal::*` | per symbol: data the runtime reads moves down, the rest of the caller moves up | 11 |
 | `resolve::package` (whole) | `package::{graph, source, snapshot, Graph, compile::steps, crate_source, instances::key, island::BIN}` | move up: `resolve::package` goes to `rawr-package` | 11 |
 | `resolve` | `resolve::package::{write_renamed_modules, ORDERING_VARIANTS, collect_item_type_paths}` | move down into `resolve` | 11 |
-| `resolve::native` | `package::{Graph, source::Id}` | move up with `resolve::package` | 11 |
+| `resolve::native` (`Capture::from_graph`, `Site`) | `package::{Graph, source::Id}` | move up: `Capture::from_graph` goes to `rawr-package` as a constructor from the dependency aliases, and `native::Site` stops naming `package::source::Id`; the rest of `resolve::native` stays (D1170.3) | 11 |
 | `resolve::borrowck::differential` | `package::{Graph, Error}` | move up (a differential test driver) | 11 |
 | `resolve::extern_prelude` | `package::graph::Package` | inversion: take the package's crate names | 11 |
 | `method` | `lower_nominal::PRIVATE_METHOD` | move down (`naming`) | 5 |
@@ -404,8 +538,12 @@ accessor.
 |---|---|---|---|
 | `entry`, `imported` | `package::compile::steps::next` | move down | 11 |
 | `imported`, `demand`, `interface`, `dispatch`, `models`, `body`, `provided` | `package::crate_source::{is_binding, is_inherent, is_name, is_provided, provided, provided::SELF_TYPE}` | move down (`naming`) | 5 |
-| `kept`, `models` | `package::import::runner::account` | move down (`account` to `rawr-lower`) | 11 |
-| `kept` | `package::Graph`, `resolve::package::{resolve_kept, resolve_captured, Resolutions, Failure}` | move up: the function that resolves a graph goes to `rawr-package` | 11 |
+| `models` (`Models._imported_owner`), `kept` (`Recording::support_owner`) | `package::import::runner::account::support::Owner` | inversion: they hold `Keep` (D1170.7) | 8 |
+| `interface`, `disk` | `Engine::imported_native()` (`is_some`, `carrier().identity()`) | the compile-API type passes both facts in as values (D1170.7) | 7 |
+| `kept` | `package::Graph`, `resolve::package::{resolve_kept, resolve_captured, Failure}` | move up: the function that resolves a graph goes to `rawr-package` | 11 |
+| `kept` (`Lowerings.resolutions`) | `resolve::package::Resolutions` | move up: the field goes to a `rawr-package` holder beside `Lowerings` (D1170.3) | 11 |
+| `kept`, `interface` | `host::image::{Held, Outline::new, outline::Key::of}` | `Outline`, `Entry` and `Key` stay in the runtime's `host`; `Outline::new` and `Key::of`, which read `Held`, go up with `host::image`, and the lowering gets the outline through the runtime's `host::Source` trait object (D1170.4) | 9 |
+| `interface` | `resolve::record::Native` | none: `resolve::record` stays in `rawr-resolve` | — |
 | pipeline tests | `package::*` | move up to `rawr-package`'s tests | 11 |
 
 ### `rawr-package`'s edges
@@ -414,20 +552,27 @@ accessor.
 |---|---|---|---|
 | `package::compile`, `package::compile::captured`, `package::import::resident` | `reload::Candidate`, `Candidate::from_package_plain` | move down (`Candidate` to `rawr-package`) | 11 |
 | `package::compile`, `package::import`, `package::error` | `reload::source::{Graph, Snapshot, Error}` | move down (`reload::source` to `rawr-package`) | 11 |
+| `resolve::package` (the `Program { .. }` literal) | `resolve::Program`'s private fields | one `rawr-resolve` function runs the last passes and builds `Program` (D1170.3) | 11 |
+| `resolve::package` | about 50 `resolve` items it reaches through `super::` | they become `pub` in `rawr-resolve` | 11 |
 
 ## Phase 9: the importer edges
 
-**Choice: a narrow data-contract crate, and everything else moves up.**
+**Placement: a narrow data-contract crate, and everything else moves up
+(D1170.4).**
 
 The runtime names 24 distinct importer paths, 103 times, in 13 files: 101
-in `host`, 1 in `crossing` and 1 in a `future` test. They fall into three
-groups.
+in `host`, 1 in `crossing` and 1 in a `future` test. A read in
+`program::model` (`universe::enabled`) goes up with `Model::new` in
+Phase 8. The rest fall into three groups.
 
 1. **The facade plan's image** (`surface::facade::image::{Image, Facade,
    Kind}`, `surface::facade::Macro`, 6 paths). `host::image` reads it and
    builds entries through 12 calls to `package::import::runner`, so it is
    package-tier code already. It moves up, and the registry takes it as a
-   trait object.
+   `host::Source` trait object. Its plain outline data (`Outline`,
+   `Entry`, `Key`), which the lowering reads, stays in the runtime's
+   `host`. `host::image` keeps its lazy lookup: it builds an entry only
+   when a name reaches it.
 2. **Plain data the runtime stores in its own fields**
    (`surface::identity::{Selector, Definition, Field, Form}`,
    `representability::ownership::Receiver`,
@@ -435,12 +580,15 @@ groups.
    `representability::signature::Scope`, and `surface::opaque::declared`,
    10 paths). These go into a new crate, `rawr-identity`, which both
    rawr-import and the runtime depend on. rawr-import re-exports them at
-   their old paths.
+   their old paths. `host::type_def::ImportedSelector` names
+   rawr-identity's `Selector`.
 3. **Errors, allocation and flags** (`surface::Error`,
    `contract::Allocation`, `universe::set`,
-   `representability::signature::Outputs`, 8 paths). The runtime gets its
-   own allocation error, the `ImportAllocation` impl becomes a newtype's
-   above, `Outputs`'s reader moves up, and `universe::set` moves up.
+   `representability::signature::Outputs`, 8 paths). The runtime owns
+   `ImportAllocation` and its error. The `contract::Allocation` impl becomes
+   a newtype's in `rawr-package`. `Outputs`'s reader moves up, and
+   `universe::set` moves up. The runtime registry's import receipt is a
+   `Keep`, not an edge that moves with `host::image` (D1170.7).
 
 **Why not the whole facade plan as a contract crate.** `image::view` reads
 `facade::{Item, TypeDefinition, ImplHeader, TraitHeader, TypeAlias,
@@ -456,9 +604,27 @@ matches `Selector`s it hands back to rawr-import (in `collect`, `demand`,
 `imported`, `path`, `surface`), and `Selector` is named in 22 files. Copies
 would need conversions both ways at each of them.
 
-**`rawr-identity`'s closure.** `serde` and its own 32-byte hex serde helper
-(the importer's `hex::serialize` is 129 lines and serves `Definition`).
-Nothing from `api`, `classify`, `limits` or the importer's `hex` module.
+**`rawr-identity`'s contents.**
+
+- The types: `Selector`, `Definition`, `Field`, `Form`, `Receiver`,
+  `Pointer`, `Auto`, `Scope`, and the function `declared`.
+- The methods that touch only their data: `as_bytes`, `authenticated`,
+  `try_clone`, `retained_bytes` and `fingerprint`.
+- The selector framing (`Framed` over SHA-256), which `Selector::fingerprint`,
+  `impl Hash for Selector` and rawr-import's `Identity` digest all use.
+- Its own 32-byte hex serde helper. The importer's `hex::serialize` is 129
+  lines and serves `Definition`.
+- An `Allocation` error, which its fallible methods return.
+  rawr-import's `surface::Error` converts from it.
+
+**`rawr-identity`'s closure.** `serde` and `sha2`. Nothing from `api`,
+`classify`, `limits` or the importer's `hex` module.
+
+**What stays in rawr-import.** `Definition`'s digest constructors (about
+30, among them `of(&api::Definition)` and `std_path`, which read `api` and
+`classify`) become free functions or a trait that adds methods to
+rawr-identity's type. `Form::from_fields`, which reads importer model
+types, becomes a free function there too.
 
 ## Generated code
 
@@ -497,33 +663,40 @@ None of these has been run yet.
 - **fuzz.** `cargo check --manifest-path fuzz/Cargo.toml` with its own
   `CARGO_TARGET_DIR`. The fuzz crate is its own workspace.
 
-## Choices
+## Decided placements
 
-These are decided. Each keeps its alternative and its reason.
+D1170 decides the seven contested placements, and D1169 decides the compile
+error. The decisions are the authority. Each entry below states the
+placement and its reason.
 
-
-1. **`resolve::type_ref`'s data moves down** (to the runtime's `resolved`)
-   instead of moving `types::nominal::{construct, matches_type}`,
-   `host::runtime::type_ref`'s readers and `program::model::island` up.
-   The runtime reads resolved types in four modules; the data names only
-   runtime types.
-2. **Most of `program` is runtime**, `Executable` included, against the
-   plan's table. The runtime holds `Authority`, which holds `Executable`.
-3. **`resolve::package` goes to `rawr-package`** instead of moving
-   `package::{graph, source, snapshot}` down to `rawr-resolve`. Package
-   resolution reads loaded graphs, snapshots and instances; the rest of
-   `resolve` resolves one program.
-4. **Phase 9: `rawr-identity`** (narrow contract crate) plus moving the
-   image reader up, instead of moving every site up or the whole facade
-   plan into a contract crate.
-5. **New module names**: `std_value` (lowered runtime values), `naming`,
-   `resolved`, `live`, `features`, `frontmatter`, `harness`. The
-   alternatives are keeping today's paths under a runtime `lowering`
-   parent, or `std_facade` children.
-6. **The runtime's feature is `native`**, not `rust-import`, since it pulls
-   in no importer. The top crate's `rust-import` turns it on.
-7. **`account` goes to `rawr-lower`**, the lowest tier that has both the
-   runtime and rawr-import and reads it.
+1. **`resolve::type_ref`'s data is in the runtime's `resolved`** (D1170.1).
+   `Model` stores resolved types in its fields, so their readers can't move
+   up.
+2. **Most of `program` is runtime, `Executable` included, and only its
+   reads of `resolve::Program` go up** (D1170.2). `Authority` holds an
+   `Executable`, and the runtime assembles it from one bundle the pipeline
+   mints so a lowering can't meet another compile's proofs. If the bundle
+   can't keep that pairing across the crate line, Phase 8 stops and the
+   question returns to an Oracle.
+3. **`resolve::package` goes to `rawr-package`, and `resolve::native` and
+   `resolve::record` stay in `rawr-resolve`** (D1170.3). Package resolution
+   reads loaded graphs, and moving the graph down would rebuild the
+   lowering on every graph edit.
+4. **A narrow `rawr-identity` crate holds the importer vocabulary the
+   runtime stores, and `host::image` goes to `rawr-package`** (D1170.4).
+   Importer types are fields of runtime types, and the whole facade plan
+   would pull `classify` under the runtime.
+5. **The landed module names stay** (D1170.5). Each names a concern, and
+   renaming them buys no build time.
+6. **Every crate's feature is called `rust-import`** (D1170.6). One name
+   forwards uniformly and moved code keeps its `cfg`s.
+7. **`account` lives whole in `rawr-package`, behind the runtime's `Keep`**
+   (D1170.7). The lowering only keeps an allocation alive and reads a
+   carrier's identity, and `Keep` and passed-in values cover both.
+8. **Compile failures are `resolve::compile::Error`, and the operations
+   that compile and run return `package::eval::Error`** (D1169). The
+   runtime can't name `resolve::Error`, and `EvalAltResult` keeps runtime
+   failures only.
 
 ## Baseline and results
 
