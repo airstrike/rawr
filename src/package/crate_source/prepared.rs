@@ -81,40 +81,13 @@ fn tail_join(item: &super::reach::Reached, seeds: &BTreeSet<super::index::scope:
 /// member itself, as none names `Compositor::configure_surface`. The floor
 /// holds what crate bodies touch (D1157), and a type reached whole brings
 /// only what a record names of such methods (D1158.2), as the recorded
-/// `fill_quad` is; any other is no binding of the set (#2698). `text` is
-/// the member's file's.
-fn unrecorded_pathed_method(item: &super::reach::Reached, text: Option<&str>) -> bool {
+/// `fill_quad` is; any other is no binding of the set (#2698). A method is
+/// what its signature's receiver says (`Member::receiver`).
+fn unrecorded_pathed_method(item: &super::reach::Reached) -> bool {
     item.trait_impl == Some(super::reach::TraitImpl::Other)
         && item.joined
         && item.pathed_trait
-        && text
-            .and_then(|text| text.get(item.bytes.clone()))
-            .is_some_and(takes_self)
-}
-
-/// Whether the function `written` takes a `self`: its first input, past
-/// its own generics, names it.
-fn takes_self(written: &str) -> bool {
-    let mut depth = 0_usize;
-    let Some(open) = written.char_indices().find_map(|(at, character)| {
-        match character {
-            '<' => depth += 1,
-            '>' => depth = depth.saturating_sub(1),
-            '(' if depth == 0 => return Some(at),
-            _ => {}
-        }
-        None
-    }) else {
-        return false;
-    };
-    written[open + 1..]
-        .split([',', ')'])
-        .next()
-        .is_some_and(|first| {
-            first
-                .split(|character: char| !character.is_alphanumeric() && character != '_')
-                .any(|word| word == "self")
-        })
+        && item.receiver
 }
 
 /// The format of a prepared set's file, which [`key`] covers. Format 10
@@ -353,8 +326,6 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
         }
     }
     let mut prepared = Prepared::default();
-    // The texts of the files whose members `unrecorded_pathed_method` reads.
-    let mut texts = BTreeMap::<std::path::PathBuf, Option<String>>::new();
     // A trait impl's member is reached with its impl, as a call through
     // the trait selects it; a destructor's never is called (E0040). A
     // crate root's items and an inline module's are prepared as a module
@@ -363,13 +334,7 @@ pub(crate) fn prepared(program: &Program, linked: &Linked) -> Rc<Prepared> {
         !item.generic
             && item.trait_impl != Some(super::reach::TraitImpl::Destructor)
             && !tail_join(item, &seed_types)
-            && !unrecorded_pathed_method(
-                item,
-                texts
-                    .entry(item.file.clone())
-                    .or_insert_with(|| std::fs::read_to_string(&item.file).ok())
-                    .as_deref(),
-            )
+            && !unrecorded_pathed_method(item)
     }) {
         let Some(index) = graph.index_of(&item.canonical.package) else {
             continue;
@@ -1852,6 +1817,7 @@ mod tests {
             self_type: Some(self_type),
             joined,
             pathed_trait: false,
+            receiver: true,
         };
         let seeds = [ty(0)].into_iter().collect();
         assert!(!super::tail_join(&member(ty(0), true), &seeds));
@@ -1868,21 +1834,12 @@ mod tests {
     /// `impl graphics::Compositor for Compositor`, gives two methods: the
     /// one a recorded call names is bound, and the one reached only with
     /// the whole impl is not, nor is the impl's associated function left
-    /// out, which takes no `self` (D1157, D1158.2, #2698).
+    /// out, whose signature takes no `self` (D1157, D1158.2, #2698).
     #[test]
     fn a_pathed_trait_impls_method_is_bound_only_where_a_record_names_it() {
         use super::super::index::scope::Canonical;
         use super::super::reach::{Reached, TraitImpl};
-        let text = "impl graphics::Compositor for Compositor {\n\
-                    fn configure_surface(&mut self, surface: &mut Surface, width: u32) {}\n\
-                    fn present<T: Fn(u8)>(&mut self, frame: T) {}\n\
-                    fn with_backend(settings: Settings) -> Self { todo!() }\n\
-                    }\n";
-        let span = |name: &str| {
-            let start = text.find(&format!("fn {name}")).unwrap();
-            start..start + text[start..].find('}').unwrap() + 1
-        };
-        let member = |name: &str, joined| Reached {
+        let member = |name: &str, joined, receiver| Reached {
             canonical: Canonical {
                 package: "iced_wgpu".to_owned(),
                 module: vec!["window".to_owned(), "compositor".to_owned()],
@@ -1891,20 +1848,20 @@ mod tests {
             kind: super::super::index::package::Kind::Fn,
             generic: false,
             file: std::path::PathBuf::new(),
-            bytes: span(name),
+            bytes: 0..0,
             trait_impl: Some(TraitImpl::Other),
             self_type: None,
             joined,
             pathed_trait: true,
+            receiver,
         };
-        let unrecorded = |item: &Reached| super::unrecorded_pathed_method(item, Some(text));
-        assert!(unrecorded(&member("configure_surface", true)));
-        assert!(!unrecorded(&member("present", false)));
-        assert!(unrecorded(&member("present", true)));
-        assert!(!unrecorded(&member("with_backend", true)));
+        let unrecorded = super::unrecorded_pathed_method;
+        assert!(unrecorded(&member("configure_surface", true, true)));
+        assert!(!unrecorded(&member("present", false, true)));
+        assert!(!unrecorded(&member("with_backend", true, false)));
         let through_name = Reached {
             pathed_trait: false,
-            ..member("configure_surface", true)
+            ..member("configure_surface", true, true)
         };
         assert!(!unrecorded(&through_name));
     }
