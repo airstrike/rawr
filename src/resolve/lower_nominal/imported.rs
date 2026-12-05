@@ -473,6 +473,7 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
     allocation: &mut A,
     kept: Option<&mut kept::Lowerings>,
 ) -> Result<(), crate::resolve::ImportedFailure> {
+    crate::package::compile::steps::next("reveal › instance templates");
     instance_templates(program);
     // The instances the runner's earlier compiles added, which its rounds
     // add again (D1165.1).
@@ -561,6 +562,7 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
             }
             continue;
         }
+        crate::package::compile::steps::next("reveal › opaque outputs");
         let runtime =
             crate::program::model::Model::new(crate::program::GenerationId::issue(), program)
                 .mirroring(program, host);
@@ -1485,6 +1487,7 @@ pub(super) fn body_templates<A: crate::host::ImportAllocation>(
         if candidates.is_empty() {
             break;
         }
+        crate::package::compile::steps::next("reveal › erased bodies round");
         let runtime =
             crate::program::model::Model::new(crate::program::GenerationId::issue(), program)
                 .mirroring(program, host);
@@ -2027,6 +2030,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         .cloned()
         .collect::<BTreeSet<_>>();
     {
+        crate::package::compile::steps::next("reveal › instance round: models and interface");
         let runtime =
             crate::program::model::Model::new(crate::program::GenerationId::issue(), program)
                 .mirroring(program, host);
@@ -2034,6 +2038,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         if let Some(readings) = readings.as_deref_mut() {
             readings.begin(program, &models);
         }
+        crate::package::compile::steps::next("reveal › instance round: selecting templates");
         let mut ahead = Vec::new();
         let selections =
             select_templates(engine, program, &models, &templates, allocation, &mut ahead);
@@ -2043,6 +2048,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         let mut found = Vec::<(crate::item::Key, crate::item::Key, Vec<Ty>, Span)>::new();
         let mut impl_uses = Vec::new();
         let mut seeds = Vec::new();
+        crate::package::compile::steps::next("reveal › instance round: reading bodies");
         for shell in program.items.iter() {
             let item::Kind::Function(definition) = &shell.kind else {
                 continue;
@@ -2196,6 +2202,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         }
         // The opened bodies the runner's fixed arguments settle, read for
         // their native uses alone (decision 3), each once per check.
+        crate::package::compile::steps::next("reveal › instance round: adding instances");
         let mut done = std::mem::take(&mut program.instances.demanded);
         let mut demanded =
             super::demand::read(engine, program, &models, allocation, &seeds, &mut done);
