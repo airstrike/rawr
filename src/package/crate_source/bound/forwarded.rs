@@ -687,7 +687,7 @@ fn variants(
         let _ = writeln!(
             methods,
             "{cfgs}pub fn {}(&self) -> bool {{ matches!(self.0, {built} {{ .. }}) }}",
-            crate::package::crate_source::tested(variant.name),
+            crate::package::crate_source::tested(&variant.name),
         );
         let fields = variant.fields();
         // Each field's projection, `None` at another variant (D1144.2).
@@ -704,7 +704,7 @@ fn variants(
                 let _ = writeln!(
                     methods,
                     "{cfgs}pub fn {}({borrow}self) -> Option<{borrow}{ty}> {{ match {reference} {{ {built} {{ {key}: field, .. }} => Some({lent}), _ => None }} }}",
-                    crate::package::crate_source::variant_field(variant.name, key, mutable),
+                    crate::package::crate_source::variant_field(&variant.name, key, mutable),
                 );
             }
         }
@@ -722,7 +722,7 @@ fn variants(
             let _ = writeln!(
                 methods,
                 "{cfgs}pub fn {}(&mut self) -> Option<({})> {{ match &mut self.0 {{ {built} {{ {} }} => Some(({})), _ => None }} }}",
-                crate::package::crate_source::variant_fields_mut(variant.name),
+                crate::package::crate_source::variant_fields_mut(&variant.name),
                 fields
                     .iter()
                     .map(|(_, ty)| format!("&mut {ty},"))
@@ -754,7 +754,7 @@ fn variants(
                 let _ = writeln!(
                     methods,
                     "{cfgs}pub fn {}(self) -> ({}) {{ match self.0 {{ {built} {{ {} }} => ({}), _ => unreachable!() }} }}",
-                    crate::package::crate_source::taken(variant.name),
+                    crate::package::crate_source::taken(&variant.name),
                     outputs.concat(),
                     bindings.join(", "),
                     values.concat(),
@@ -764,7 +764,7 @@ fn variants(
     }
     let names = declared
         .iter()
-        .map(|variant| variant.name)
+        .map(|variant| variant.name.as_str())
         .collect::<Vec<_>>();
     let arms = declared
         .iter()
@@ -787,8 +787,8 @@ fn variants(
 }
 
 /// One variant of an enum, as its module writes it.
-struct Variant<'t> {
-    name: &'t str,
+struct Variant {
+    name: String,
     fields: Fields,
 }
 
@@ -800,12 +800,14 @@ enum Fields {
     Named(Vec<(String, String)>),
 }
 
-impl<'t> Variant<'t> {
+impl Variant {
     /// The variant `declared` writes, its discriminant aside, of the enum
     /// `owner`, which its fields' `Self` names: `None` when a `cfg` is on
-    /// it, an attribute on a field, or it can't be read.
-    fn of(declared: &'t str, owner: &str) -> Option<Self> {
-        let mut declared = declared.trim();
+    /// it, an attribute on a field, or it can't be read. Its comments, as
+    /// a field's doc, are no part of it.
+    fn of(declared: &str, owner: &str) -> Option<Self> {
+        let uncommented = uncommented(declared);
+        let mut declared = uncommented.trim();
         // Its attributes, as `#[default]`, whose `#` the split leaves out;
         // a `cfg` among them, or one on a field, leaves the surface unsure.
         while let Some(rest) = declared.strip_prefix('[') {
@@ -825,8 +827,9 @@ impl<'t> Variant<'t> {
         let name = declared[..open.unwrap_or(declared.len())]
             .split('=')
             .next()?
-            .trim();
-        if name.is_empty() || raw(name) || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            .trim()
+            .to_owned();
+        if name.is_empty() || raw(&name) || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
             return None;
         }
         let Some(open) = open else {
@@ -875,6 +878,36 @@ impl<'t> Variant<'t> {
                 .map(|(index, ty)| (index.to_string(), ty.clone()))
                 .collect(),
             Fields::Named(named) => named.clone(),
+        }
+    }
+}
+
+/// `declared` without its comments, line and block, doc comments among
+/// them, each a space: a declaration's fields hold no string a comment's
+/// marks could be part of.
+fn uncommented(declared: &str) -> String {
+    let mut kept = String::with_capacity(declared.len());
+    let mut rest = declared;
+    loop {
+        let line = rest.find("//");
+        let block = rest.find("/*");
+        match (line, block) {
+            (Some(at), block) if block.is_none_or(|block| at < block) => {
+                kept.push_str(&rest[..at]);
+                kept.push(' ');
+                rest = rest[at..].find('\n').map_or("", |end| &rest[at + end..]);
+            }
+            (_, Some(at)) => {
+                kept.push_str(&rest[..at]);
+                kept.push(' ');
+                rest = rest[at + 2..]
+                    .find("*/")
+                    .map_or("", |end| &rest[at + 2 + end + 2..]);
+            }
+            _ => {
+                kept.push_str(rest);
+                return kept;
+            }
         }
     }
 }

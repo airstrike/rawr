@@ -299,3 +299,45 @@ fn a_wrappers_method_keeps_its_receivers_declared_lifetime() {
         assert!(generated.contains(expected), "{expected}\n{file}");
     }
 }
+
+/// A private enum's variant field with a doc comment is named without it,
+/// as png's `FormatErrorInner::CrcMismatch { /// Stored CRC32 value
+/// crc_val: u32 }`, and a private function whose parameters carry a `cfg`,
+/// as async-io's `set_nonblocking(#[cfg(unix)] fd: BorrowedFd<'_>,
+/// #[cfg(windows)] fd: BorrowedSocket<'_>)`, forwards with the parameter
+/// whose `cfg` holds at the target, as rustc reads it.
+#[test]
+fn a_documented_variant_field_and_a_cfg_parameter_forward_as_rust_reads_them() {
+    let text = "pub struct Error { inner: Inner }\n\
+                enum Inner {\n    \
+                    /// A mismatch.\n    \
+                    Mismatch {\n        \
+                        /// Stored value\n        \
+                        stored: u32,\n        \
+                        /* computed */ computed: u32,\n    },\n}\n\
+                fn set(#[cfg(unix)] fd: u32, #[cfg(windows)] fd: u64) -> u8 { 0 }\n\
+                fn plain(fd: u32) -> u8 { 0 }\n";
+    let file = super::file(text, true, &|_| None, &|_| false);
+    let generated = &file[file.find("pub(crate) mod __rawr").unwrap_or_default()..];
+    for expected in [
+        "pub fn __rawr_field__Mismatch__stored(&self) -> Option<&u32>",
+        "pub fn __rawr_field__Mismatch__computed(&self) -> Option<&u32>",
+        "pub fn plain(",
+    ] {
+        assert!(generated.contains(expected), "{expected}\n{file}");
+    }
+    assert!(!generated.contains("Stored value"), "{file}");
+    // The parameter whose `cfg` holds at the target is the forwarder's.
+    let held = if cfg!(unix) { "u32" } else { "u64" };
+    assert!(
+        generated.contains(&format!(
+            "pub fn set(__a0: {held}) -> u8 {{ super::set(__a0) }}"
+        )),
+        "{file}"
+    );
+    // A feature's `cfg`, which the copy shared by every configuration can't
+    // settle, leaves the function out.
+    let featured = "fn by_feature(#[cfg(feature = \"x\")] fd: u32) -> u8 { 0 }\n";
+    let file = super::file(featured, true, &|_| None, &|_| false);
+    assert!(!file.contains("pub fn by_feature("), "{file}");
+}

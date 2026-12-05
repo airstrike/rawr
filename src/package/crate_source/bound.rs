@@ -1710,7 +1710,35 @@ impl Bound<'_> {
         // elided lifetime of the output is, as rustc reads a method.
         let mut self_elided = false;
         for parameter in split(header, open + 1, close) {
-            let written = self.text[parameter.clone()].trim();
+            let mut parameter = parameter;
+            let mut written = self.text[parameter.clone()].trim();
+            // A parameter's `#[cfg(..)]`s are read at the target, as rustc
+            // reads them: of async-io's `#[cfg(unix)] fd: BorrowedFd<'_>` and
+            // `#[cfg(windows)] fd: BorrowedSocket<'_>`, the one that holds is
+            // the binding's, and the other is no parameter. One a crate's
+            // copy can't settle, as a feature's, leaves the function out.
+            // The split leaves a part's first `#` out, so its attributes
+            // start at the `[` after it, where a slice pattern starts at
+            // one too.
+            if self.text[..parameter.start].trim_end().ends_with('#') {
+                let attributed = format!("#{written}");
+                let Some((held, rest)) = polyglot::parameter_cfg(&attributed) else {
+                    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                        eprintln!(
+                            "rawr: a binding is left out: `{name}`'s parameter `#{written}` has \
+                             an attribute a crate's copy can't settle"
+                        );
+                    }
+                    return None;
+                };
+                if !held {
+                    continue;
+                }
+                let base = &self.text[parameter.clone()];
+                let lead = base.len() - base.trim_start().len();
+                parameter = parameter.start + lead + written.len() - rest.len()..parameter.end;
+                written = self.text[parameter.clone()].trim();
+            }
             let receiver = written
                 .trim_start_matches('&')
                 .trim_start_matches("mut ")
