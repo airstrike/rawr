@@ -197,7 +197,7 @@ fn build_key<B: crate::surface::Runner>(
     // and built again for another build of rawr, not kept from it, even
     // when its generated files and the Cargo view naming rawr are the same
     // (#1712).
-    digest.update(crate::host::DIGEST);
+    digest.update(crate::host::carried_digest());
     digest.update(request.contract.as_bytes());
     digest.update(request.fingerprint.as_bytes());
     digest.update(native.native()?.as_bytes());
@@ -226,7 +226,7 @@ pub(crate) fn rendering_key<B: crate::surface::Runner>(
     digest.update(b"rawr.import.rendering/v1");
     digest.update(REQUEST_SCHEMA.to_le_bytes());
     digest.update(GENERATOR_VERSION.to_le_bytes());
-    digest.update(crate::host::DIGEST);
+    digest.update(crate::host::carried_digest());
     digest.update(request.contract.as_bytes());
     digest.update(request.fingerprint.as_bytes());
     digest.update(native.runner_harness_digest());
@@ -286,7 +286,7 @@ impl<B> GenerationRequestKey<B> {
         let mut digest = Sha256::new();
         digest.update(b"rawr.import.runner-meaning/v1");
         digest.update(GENERATOR_VERSION.to_le_bytes());
-        digest.update(crate::host::DIGEST);
+        digest.update(crate::host::carried_digest());
         digest.update(self.request.api.as_bytes());
         digest.update(self.request.snapshot.as_bytes());
         Meaning(digest.finalize().into())

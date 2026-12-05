@@ -26,9 +26,6 @@ unicode-hosts = ["dep:icu_collections", "dep:icu_normalizer", "dep:idna_adapter"
 # Every command that reads manifests has it; a project's runner does not.
 unicode-names = ["dep:unicode-ident"]
 test-fixtures = ["unicode-hosts", "unicode-names"]
-# Embed the Rawr source tree a generated harness builds against, so an
-# installed `rawr` never reads a development checkout.
-embedded-host = []
 
 [[bin]]
 name = "rawr-import-driver"

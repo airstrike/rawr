@@ -4577,6 +4577,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rawr-host-sources"
+version = "0.5.24"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
 name = "rawr-hot"
 version = "0.5.24"
 dependencies = [
@@ -4626,6 +4633,7 @@ dependencies = [
  "nix 0.27.1",
  "rawr",
  "rawr-cli",
+ "rawr-host-sources",
  "rawr-import",
  "rawr-location",
  "rawr-watch",

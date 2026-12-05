@@ -265,14 +265,9 @@ fn shared(
     toolchain: &Toolchain,
     environment: &crate::cargo::config::Environment,
 ) -> Result<(Runtime, bool), node::Error> {
-    let build = build::Build::plan(
-        root,
-        dependency,
-        toolchain,
-        environment,
-        &crate::host::DIGEST,
-    )?;
-    let key = build.entry_key(&crate::host::DIGEST);
+    let host = crate::host::carried_digest();
+    let build = build::Build::plan(root, dependency, toolchain, environment, &host)?;
+    let key = build.entry_key(&host);
     let runtimes = runtimes()?;
     let entry = runtimes.join(&key[..16]);
     let (runtime, compiled) = ensure(&entry, &key, &build, toolchain, environment)?;

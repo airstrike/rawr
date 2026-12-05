@@ -10800,7 +10800,7 @@ fn root_main() -> String {
          #[cfg(not(target_arch = \"wasm32\"))]\n    \
          __rawr_internal::package::instances::identify({:?});\n    \
          __rawr_main::main()\n}}\n",
-        crate::host::DIGEST
+        crate::host::carried_digest()
     )
 }
 /// What the runner's module and each crate of adapters' module import from

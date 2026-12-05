@@ -213,8 +213,8 @@ fn build(
     run(&mut command, "rawr-import-driver --std-table")
 }
 
-/// Write the driver's package: the embedded sources, or without them, the
-/// same files from this checkout.
+/// Write the driver's package: the sources this process carries, or
+/// without them, the same files from this checkout.
 fn write_sources(source: &Path) -> Result<()> {
     let write = |relative: &str, bytes: &[u8]| {
         let path = source.join(relative);
@@ -224,15 +224,15 @@ fn write_sources(source: &Path) -> Result<()> {
         fs::write(&path, bytes).map_err(|error| io("write", &path, error))
     };
     write("Cargo.toml", MANIFEST.as_bytes())?;
-    if FILES.is_empty() {
+    if let Some(files) = crate::host::driver_files() {
+        for (relative, bytes) in files {
+            write(relative, bytes)?;
+        }
+    } else {
         for relative in NAMES {
             let path = Path::new(CHECKOUT).join(relative);
             let bytes = fs::read(&path).map_err(|error| io("read", &path, error))?;
             write(relative, &bytes)?;
-        }
-    } else {
-        for (relative, bytes) in FILES {
-            write(relative, bytes)?;
         }
     }
     Ok(())
