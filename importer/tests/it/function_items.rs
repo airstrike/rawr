@@ -15,7 +15,7 @@ fn concrete_function_item_generates_one_exact_rooted_thunk() {
         .selector()
         .try_clone()
         .expect("the selector duplicates");
-    let base = outcome.identity().clone();
+    let base = outcome.identity().to_identity();
     let mut compiler = contract
         .compiler((), p4::snapshot(&limits), &limits)
         .expect("the concrete compiler starts");
@@ -51,7 +51,7 @@ fn concrete_function_item_generates_one_exact_rooted_thunk() {
         .require_instance(
             contract
                 .accept(
-                    constant.identity(),
+                    &constant.identity().to_identity(),
                     &constant
                         .identity()
                         .selector()

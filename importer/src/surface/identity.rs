@@ -837,16 +837,10 @@ impl Identity {
             })
     }
 
-    /// What [`Self::same_binding`] compares: the definition, export and
+    /// What [`Placed::same_binding`] compares: the definition, export and
     /// implementation, as a key.
     pub(crate) const fn binding(&self) -> Binding {
         (self.definition, self.export, self.implementation)
-    }
-
-    pub(crate) fn same_binding(&self, other: &Self) -> bool {
-        self.definition == other.definition
-            && self.export == other.export
-            && self.implementation == other.implementation
     }
 
     pub(crate) fn imported(
@@ -1203,6 +1197,213 @@ impl Identity {
     #[must_use]
     pub const fn hook(&self) -> Option<&Hook> {
         self.hook.as_ref()
+    }
+}
+
+/// An identity where a path reads it: an associated item of a set every
+/// path to its implementations' target shares, at the export of the path
+/// that reads the set (D1162.3). It names that export without sealing it:
+/// its digest is sealed only when asked for ([`Self::semantic`],
+/// [`Self::to_identity`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Placed<'a> {
+    identity: &'a Identity,
+    /// The export it is read at, when that is another than its own.
+    export: Option<Export>,
+}
+
+impl<'a> Placed<'a> {
+    /// `identity` at its own export.
+    #[must_use]
+    pub const fn own(identity: &'a Identity) -> Self {
+        Self {
+            identity,
+            export: None,
+        }
+    }
+
+    /// `identity` read at `export`.
+    pub(crate) const fn at(identity: &'a Identity, export: Export) -> Self {
+        Self {
+            identity,
+            export: Some(export),
+        }
+    }
+
+    /// The identity, when it is read at its own export.
+    #[must_use]
+    pub const fn unplaced(&self) -> Option<&'a Identity> {
+        match self.export {
+            None => Some(self.identity),
+            Some(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn definition(&self) -> Option<Definition> {
+        self.identity.definition
+    }
+
+    #[must_use]
+    pub const fn export(&self) -> Export {
+        match self.export {
+            Some(export) => export,
+            None => self.identity.export,
+        }
+    }
+
+    #[must_use]
+    pub const fn implementation(&self) -> Option<Implementation> {
+        self.identity.implementation
+    }
+
+    #[must_use]
+    pub const fn selector(&self) -> &'a Selector {
+        &self.identity.selector
+    }
+
+    /// What [`Identity::binding`] gives of the identity sealed here.
+    pub(crate) const fn binding(&self) -> Binding {
+        (self.definition(), self.export(), self.implementation())
+    }
+
+    /// Whether the identity sealed here binds what `other` binds.
+    pub(crate) fn same_binding(&self, other: &Identity) -> bool {
+        self.binding() == other.binding()
+    }
+
+    /// The identity sealed at the export it is read at.
+    #[must_use]
+    pub fn to_identity(&self) -> Identity {
+        match self.export {
+            None => self.identity.clone(),
+            Some(export) => self.identity.at_export(export),
+        }
+    }
+
+    /// The digest of the identity sealed here.
+    #[must_use]
+    pub fn semantic(&self) -> [u8; 32] {
+        match self.export {
+            None => self.identity.semantic,
+            Some(export) => self.identity.at_export(export).semantic,
+        }
+    }
+
+    /// [`Identity::selected`] of the identity sealed here.
+    pub(crate) fn selected(&self, selector: Selector) -> Identity {
+        Identity::seal(
+            self.definition(),
+            self.export(),
+            self.implementation(),
+            selector,
+        )
+    }
+
+    /// [`Identity::instantiated`] of the identity sealed here.
+    pub(crate) fn instantiated(
+        &self,
+        selector: Selector,
+        instance: super::instance::Arguments,
+    ) -> Identity {
+        match self.export {
+            None => self.identity.instantiated(selector, instance),
+            Some(export) => Identity {
+                export,
+                ..self.identity.clone()
+            }
+            .instantiated(selector, instance),
+        }
+    }
+
+    /// What [`Identity::checked_retained_bytes_with`] counts, which no
+    /// export changes.
+    pub(crate) fn checked_retained_bytes_with(&self, selector: &Selector) -> Option<usize> {
+        self.identity.checked_retained_bytes_with(selector)
+    }
+
+    /// What [`Identity::checked_retained_bytes_with_instance`] counts.
+    pub(crate) fn checked_retained_bytes_with_instance(
+        &self,
+        selector: &Selector,
+        instance: &super::instance::Arguments,
+    ) -> Option<usize> {
+        self.identity
+            .checked_retained_bytes_with_instance(selector, instance)
+    }
+
+    /// The fields the identity's order compares, in its order, its digest
+    /// left out: equal fields seal one digest.
+    #[allow(clippy::type_complexity)]
+    fn ordered(
+        &self,
+    ) -> (
+        (
+            Option<Definition>,
+            Export,
+            Option<Implementation>,
+            &'a Selector,
+            &'a [convert::Type],
+            &'a [convert::Constant],
+            &'a [super::instance::Binder],
+        ),
+        (
+            Option<super::callable::Class>,
+            &'a [super::instance::FunctionItem],
+            &'a [super::instance::EventMapper],
+            &'a [Implementation],
+            &'a [super::instance::Slot],
+            &'a [super::instance::ScriptImpl],
+            Option<&'a Hook>,
+        ),
+    ) {
+        let identity = self.identity;
+        (
+            (
+                identity.definition,
+                self.export(),
+                identity.implementation,
+                &identity.selector,
+                &identity.types,
+                &identity.constants,
+                &identity.binders,
+            ),
+            (
+                identity.callable,
+                &identity.functions,
+                &identity.mappers,
+                &identity.predicates,
+                &identity.slots,
+                &identity.impls,
+                identity.hook.as_ref(),
+            ),
+        )
+    }
+}
+
+impl PartialEq for Placed<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.ordered() == other.ordered()
+    }
+}
+
+impl Eq for Placed<'_> {}
+
+impl PartialOrd for Placed<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Placed<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.ordered().cmp(&other.ordered())
+    }
+}
+
+impl PartialEq<Identity> for Placed<'_> {
+    fn eq(&self, other: &Identity) -> bool {
+        *self == Placed::own(other)
     }
 }
 

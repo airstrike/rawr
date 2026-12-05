@@ -53,7 +53,7 @@ impl Step {
         origin: super::Origin,
         arguments: Box<[Value]>,
     ) -> Self {
-        let identity = outcome.identity().clone();
+        let identity = outcome.identity().to_identity();
         Self::Construct(super::Entry { identity, origin }, arguments)
     }
 
@@ -64,7 +64,7 @@ impl Step {
         origin: super::Origin,
         arguments: Box<[Value]>,
     ) -> Self {
-        let identity = outcome.identity().clone();
+        let identity = outcome.identity().to_identity();
         Self::Consume {
             entry: super::Entry { identity, origin },
             arguments,

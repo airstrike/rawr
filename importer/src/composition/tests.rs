@@ -187,7 +187,7 @@ pub(super) fn demand(
         .find(|outcome| outcome.representability().is_demandable())
         .expect("demandable outcome")
         .identity()
-        .clone();
+        .to_identity();
     let mut compiler = contract.compiler((), source, limits).expect("compiler");
     compiler
         .require(

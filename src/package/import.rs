@@ -830,7 +830,9 @@ impl crate::Engine {
             }
             let mut accepted = None;
             for outcome in paths.outcomes(used.path.as_str()) {
-                let Some(found) = contract.accept(outcome.identity(), &used.selector) else {
+                let Some(found) =
+                    contract.accept(&outcome.identity().to_identity(), &used.selector)
+                else {
                     continue;
                 };
                 assert!(
@@ -897,7 +899,8 @@ impl crate::Engine {
             for function in used.functions {
                 let mut selected = None;
                 for outcome in paths.outcomes(function.path.as_str()) {
-                    let Some(found) = contract.accept(outcome.identity(), &function.selector)
+                    let Some(found) =
+                        contract.accept(&outcome.identity().to_identity(), &function.selector)
                     else {
                         continue;
                     };
@@ -3219,7 +3222,7 @@ fn imported_paths<'contract>(
     entries.sort_unstable_by(|left, right| {
         left.path
             .cmp(&right.path)
-            .then_with(|| left.outcome.identity().cmp(right.outcome.identity()))
+            .then_with(|| left.outcome.identity().cmp(&right.outcome.identity()))
     });
     Ok(ImportedPaths { entries })
 }
@@ -4016,7 +4019,7 @@ fn build(
     facade.entries.sort_unstable_by(|left, right| {
         left.relative
             .cmp(&right.relative)
-            .then_with(|| left.outcome.identity().cmp(right.outcome.identity()))
+            .then_with(|| left.outcome.identity().cmp(&right.outcome.identity()))
     });
     let type_count = facade
         .entries
