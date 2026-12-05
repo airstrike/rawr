@@ -918,13 +918,24 @@ fn top_level(written: &str) -> Vec<&str> {
     let bytes = written.as_bytes();
     let mut parts = Vec::new();
     let mut depth = 0_usize;
+    // A type's generic arguments, opened right after a name or a `::`: a
+    // shift in an array's length (`[i16; 1 << LOOKAHEAD]`) opens none.
+    let mut angle = 0_usize;
     let mut start = 0;
     for (at, byte) in bytes.iter().enumerate() {
+        let before = at.checked_sub(1).map(|before| bytes[before]);
         match byte {
-            b'(' | b'[' | b'{' | b'<' => depth += 1,
-            b'>' if at > 0 && bytes[at - 1] == b'-' => {}
-            b')' | b']' | b'}' | b'>' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 => {
+            b'(' | b'[' | b'{' => depth += 1,
+            b'<' if before.is_some_and(|before| {
+                before.is_ascii_alphabetic() || before == b'_' || before == b':'
+            }) =>
+            {
+                angle += 1;
+            }
+            b'>' if before == Some(b'-') => {}
+            b'>' if angle > 0 => angle -= 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 && angle == 0 => {
                 parts.push(written[start..at].trim());
                 start = at + 1;
             }

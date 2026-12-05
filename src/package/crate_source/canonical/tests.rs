@@ -341,3 +341,26 @@ fn a_documented_variant_field_and_a_cfg_parameter_forward_as_rust_reads_them() {
     let file = super::file(featured, true, &|_| None, &|_| false);
     assert!(!file.contains("pub fn by_feature("), "{file}");
 }
+
+/// A field whose array length shifts, as zune-jpeg's `lookup: [i32; 1 <<
+/// HUFF_LOOKAHEAD]`, ends at its own `,`: a shift opens no generic
+/// arguments, so the next field is its own, in a struct and in a variant.
+#[test]
+fn a_shift_in_an_array_length_ends_no_field_but_its_own() {
+    let text = "pub struct Table {\n    \
+                    lookup: [i32; 1 << LOOKAHEAD],\n    \
+                    ac: Option<[i16; 1 << LOOKAHEAD]>,\n    \
+                    values: [u8; 256],\n}\n\
+                pub struct Kept { inner: Inner }\n\
+                enum Inner { Shifted { lookup: [i32; 1 << LOOKAHEAD], values: Vec<u8> } }\n";
+    let file = super::file(text, true, &|_| None, &|_| false);
+    let generated = &file[file.find("pub(crate) mod __rawr").unwrap_or_default()..];
+    for expected in [
+        "pub fn __rawr_field__lookup(&self) -> &[i32; 1 << LOOKAHEAD]",
+        "pub fn __rawr_field__ac(&self) -> &Option<[i16; 1 << LOOKAHEAD]>",
+        "pub fn __rawr_field__values(&self) -> &[u8; 256]",
+        "pub fn __rawr_field__Shifted__values(&self) -> Option<&Vec<u8>>",
+    ] {
+        assert!(generated.contains(expected), "{expected}\n{file}");
+    }
+}

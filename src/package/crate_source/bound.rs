@@ -2590,17 +2590,29 @@ fn closing(tokens: &[(Token<'_>, usize)], at: usize, open: u8, close: u8) -> Opt
 fn split(tokens: &[(Token<'_>, usize)], from: usize, to: usize) -> Vec<Range<usize>> {
     let mut parts = Vec::new();
     let mut depth = 0_usize;
+    // A type's generic arguments, opened after a name or a `::`: a shift
+    // in an array's length (`[i32; 1 << HUFF_LOOKAHEAD]`) opens none.
+    let mut angle = 0_usize;
     let mut start = None;
     for index in from..to {
         let (token, at) = tokens[index];
         if token == Token::Punct(b'#') && depth == 0 && start.is_none() {
             continue;
         }
+        let before = index.checked_sub(1).map(|before| tokens[before].0);
         match token {
-            Token::Punct(b'(' | b'[' | b'{' | b'<') => depth += 1,
-            Token::Punct(b'>') if index > 0 && tokens[index - 1].0 == Token::Punct(b'-') => {}
-            Token::Punct(b')' | b']' | b'}' | b'>') => depth = depth.saturating_sub(1),
-            Token::Punct(b',') if depth == 0 => {
+            Token::Punct(b'(' | b'[' | b'{') => depth += 1,
+            Token::Punct(b'<')
+                if matches!(before, Some(Token::Punct(b':')))
+                    || matches!(before, Some(Token::Ident(name, _))
+                        if name.starts_with(|first: char| first.is_alphabetic() || first == '_')) =>
+            {
+                angle += 1;
+            }
+            Token::Punct(b'>') if before == Some(Token::Punct(b'-')) => {}
+            Token::Punct(b'>') if angle > 0 => angle -= 1,
+            Token::Punct(b')' | b']' | b'}') => depth = depth.saturating_sub(1),
+            Token::Punct(b',') if depth == 0 && angle == 0 => {
                 if let Some(start) = start.take() {
                     parts.push(start..at);
                 }
