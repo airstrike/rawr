@@ -156,7 +156,8 @@ fn a_type_spelled_through_two_paths_is_written_alike_by_identity() {
     // `iced::Theme` and `__rawr_source_iced_widget::Theme` are one type,
     // which a save reaches through the second once iced_widget's modules
     // run from source. A held closure's signature writes it alike either
-    // way, so the closure stays held (#2698). Another type is another.
+    // way, so the closure stays held, and a message shows it by the
+    // program's own path (#2698). Another type is another.
     let theme = host::type_def::import::Identity::new([0x51; 32]);
     let color = host::type_def::import::Identity::new([0x52; 32]);
     let mut registry = host::Registry::new();
@@ -206,8 +207,9 @@ fn a_type_spelled_through_two_paths_is_written_alike_by_identity() {
         crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
     let models = Models::new(&program, runtime, Shared::new(registry), &engine);
     let written = |ty: &Ty| ty.spelled(&models, super::Spelling::Identity);
-    // The paths it is shown by differ.
-    assert_ne!(public.name(&models), source.name(&models));
+    // It is shown by the program's own path either way.
+    assert_eq!(public.name(&models), source.name(&models));
+    assert_eq!(&*public.name(&models), "fn(()) -> iced::Theme");
     assert_eq!(written(&public), written(&source));
     assert_ne!(written(&public), written(&other));
 }

@@ -175,8 +175,16 @@ impl Proof {
         self.receiver == Some(crate::receiver::Mode::Shared)
     }
 
+    /// The op's name among the program's private names: a hash of what
+    /// picks its native target and calling shape (its owner's root, the
+    /// item, its operand and output types by identity, its instance and
+    /// how it is called), and of nothing a generation has of its own. The
+    /// facade's fingerprint, which a save that loads more of a crate
+    /// changes, the paths its types are reached through and its spans are
+    /// left out, so a live crate frame that makes the same call lowers to
+    /// the same name in the next generation (D1141.2, #2698).
     pub(super) fn symbol_id(&self) -> u64 {
-        crate::program::schema::symbol_id(self)
+        crate::program::schema::symbol_id(&Identity(self))
     }
 
     /// This proof with each program type's schema as `schema` gives it
@@ -353,6 +361,47 @@ impl Proof {
     }
 }
 
+/// A proof hashed by what it calls (`Proof::symbol_id`).
+struct Identity<'a>(&'a Proof);
+
+impl std::hash::Hash for Identity<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let Proof {
+            facade,
+            owner,
+            item,
+            path,
+            kind,
+            receiver,
+            operands,
+            output,
+            span: _,
+            instance,
+            place,
+            copies,
+            opens,
+            caller,
+        } = self.0;
+        facade.hash_root_and_abi(state);
+        owner.root().hash(state);
+        item.hash(state);
+        path.hash(state);
+        kind.hash(state);
+        receiver.hash(state);
+        operands.len().hash(state);
+        for operand in operands {
+            operand.ty.hash_identity(state);
+            operand.receiver.hash(state);
+        }
+        output.hash_identity(state);
+        instance.hash(state);
+        place.hash(state);
+        copies.hash(state);
+        opens.hash(state);
+        caller.hash(state);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Operand, Proof, Type};
@@ -395,6 +444,62 @@ mod tests {
         );
 
         assert_ne!(first.symbol_id(), second.symbol_id());
+    }
+
+    /// A save that registers more of a crate's items changes its facade's
+    /// fingerprint, and the call's span moves with the program's text. The
+    /// same call keeps its name, so a live crate frame that makes it lowers
+    /// alike in the next generation (D1141.2, #2698). Another operand type
+    /// is another call.
+    #[test]
+    fn an_operation_keeps_its_symbol_across_a_grown_facade_and_a_moved_span() {
+        let base = list_facade(1);
+        let grown = {
+            let mut builder = facade::Builder::new("ui", facade::Abi::new(1).unwrap()).unwrap();
+            for name in ["list", "more"] {
+                let mut signature = signature::Builder::new();
+                signature.parameter(type_ref::Type::builtin(type_ref::Builtin::I64));
+                signature.output(type_ref::Type::builtin(type_ref::Builtin::I64));
+                builder
+                    .item(item::Definition::intrinsic_macro(name, signature.finish()).unwrap())
+                    .unwrap();
+            }
+            builder.finish().unwrap()
+        };
+        assert_ne!(base.fingerprint(), grown.fingerprint());
+        let integer = || Type::builtin("i64", TypeId::of::<crate::INT>());
+        let proof = |facade: &facade::Definition, operand: Type, span: Span| {
+            let item = facade
+                .items()
+                .find(|item| item.path() == "ui::list")
+                .unwrap()
+                .clone();
+            Proof::new(
+                facade.fingerprint().clone(),
+                crate::host::facade::Dependency::new(
+                    facade.root_path(),
+                    facade.fingerprint().clone(),
+                ),
+                &item,
+                vec![Operand::new(operand, span, false)].into_boxed_slice(),
+                integer(),
+                span,
+            )
+        };
+        let moved = Span::new(crate::Position::new(518, 5), crate::Position::new(518, 40));
+        assert_eq!(
+            proof(&base, integer(), Span::NONE).symbol_id(),
+            proof(&grown, integer(), moved).symbol_id()
+        );
+        assert_ne!(
+            proof(&base, integer(), Span::NONE).symbol_id(),
+            proof(
+                &base,
+                Type::builtin("bool", TypeId::of::<bool>()),
+                Span::NONE
+            )
+            .symbol_id()
+        );
     }
 
     #[test]

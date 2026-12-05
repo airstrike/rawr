@@ -2151,6 +2151,7 @@ pub(super) fn host_type_name(proof: &HostTyProof, models: &Models) -> ImmutableS
     }
     #[cfg(feature = "rust-import")]
     if let Some(identity) = proof.definition.identity().imported() {
+        use crate::host::path::through_source_dependency;
         let imported = models
             .imports
             .range((models.context, ImmutableString::new())..)
@@ -2159,15 +2160,39 @@ pub(super) fn host_type_name(proof: &HostTyProof, models: &Models) -> ImmutableS
                 crate::resolve::item::Import::Type { definition, .. }
                     if definition.identity().imported() == Some(identity) =>
                 {
-                    Some(definition.path()).filter(|path| !is_hidden(path))
+                    Some(definition.path())
+                        .filter(|path| !is_hidden(path) && !through_source_dependency(path))
                 }
                 _ => None,
             });
+        // The shortest of the paths the facade that reached it gives, the
+        // first by its text among equals. A type reached through the
+        // program's hidden dependency on a crate run from source, which only
+        // some generations have, is named by a path of any other facade
+        // instead, so one type is named alike in each generation (#2698).
+        let rank = |path: &String| {
+            (
+                is_hidden(path),
+                through_source_dependency(path),
+                path.matches("::").count(),
+                path.clone(),
+            )
+        };
         let shortest = || {
-            models
-                .host
-                .imported_type_paths(identity, proof.owner.as_ref()?)?
-                .min_by_key(|path| (is_hidden(path), path.matches("::").count()))
+            let owned = proof
+                .owner
+                .as_ref()
+                .and_then(|owner| models.host.imported_type_paths(identity, owner))
+                .into_iter()
+                .flatten()
+                .filter(|path| !through_source_dependency(path))
+                .min_by_key(rank);
+            owned.or_else(|| {
+                models
+                    .host
+                    .imported_type_paths_anywhere(identity)
+                    .min_by_key(rank)
+            })
         };
         if let Some(path) = imported.or_else(shortest) {
             return public(&path).as_ref().into();

@@ -224,6 +224,21 @@ pub(crate) fn is_hidden(path: &str) -> bool {
     path.contains(HIDDEN_CRATE)
 }
 
+/// The root a crate module run from source reaches a dependency's items
+/// through: `__rawr_source_iced_widget::Theme` is `iced_widget`'s `Theme`
+/// as the program's hidden dependency on it names it.
+#[cfg(feature = "rust-import")]
+const SOURCE_DEPENDENCY: &str = "__rawr_source_";
+
+/// Whether `path` reaches its item through the program's hidden dependency
+/// on a crate whose modules run from source (`__rawr_source_<crate>::..`),
+/// which only some generations have: a name shown to the user, or written
+/// where two generations compare, prefers a path the program itself has.
+#[cfg(feature = "rust-import")]
+pub(crate) fn through_source_dependency(path: &str) -> bool {
+    path.starts_with(SOURCE_DEPENDENCY)
+}
+
 /// `path` with any crate's hidden segment left out, so
 /// `events::__rawr_crate_<..>::widgets::Row::boxed` is the item at
 /// `events::widgets::Row::boxed`.
