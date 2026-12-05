@@ -976,7 +976,7 @@ struct Parser<'a> {
     /// The trait instances' cells a demand read binds, each where it first
     /// asks for it, which its pass replays once (D1166.1).
     #[cfg(feature = "rust-import")]
-    demand_cells: Vec<(exact::Key, Span)>,
+    demand_cells: Vec<exact::Given>,
     /// The crate traits whose exact native instances this body's calls
     /// bound so far, each by its identity and its arguments: a trait is
     /// bound once at one set of arguments (`exact.rs`).

@@ -349,6 +349,9 @@ pub(super) struct Found {
     /// with the parameters it fixes: a demand read's seed (decision 3).
     #[serde(default)]
     pub(super) seeds: Vec<super::demand::Seed>,
+    /// What a demand read of a template at fixed types found (D1166.3).
+    #[serde(default)]
+    pub(super) demand: Option<super::demand::Read>,
 }
 
 /// What reveal's reading of one body found, kept under its key with what
@@ -361,6 +364,10 @@ struct Scanned {
     /// reading read them (`Instances`): it is reused only while each is
     /// the same.
     instances: Box<[(crate::item::Key, Option<[u8; 32]>)]>,
+    /// What else it read of the program, beyond what its key names
+    /// (`Pass::stamp`): it is reused only while that is the same.
+    #[serde(default)]
+    stamp: [u8; 32],
     /// Whether this reveal read or reused it: one it didn't is gone once
     /// it succeeds.
     #[serde(skip)]
@@ -591,16 +598,22 @@ struct Pass {
     instances: Instances,
     /// Each source's digest so far: what its bodies' readings read of it.
     sources: BTreeMap<source::Id, [u8; 32]>,
+    /// Each source's digest so far as a demand read reads it: its text and
+    /// what its bodies read of the program, not where it is in it.
+    texts: BTreeMap<source::Id, [u8; 32]>,
 }
 
 /// What a reveal's pass reads its bodies for.
 #[derive(Clone, Copy)]
-pub(super) enum Purpose {
+pub(super) enum Purpose<'a> {
     /// The templates each calls (`instance_round`).
     Calls,
     /// Whether it touches a crate's types with its parameters erased
     /// (`body_templates`).
     Erased,
+    /// A template's native uses at the runner's fixed types
+    /// (`demand::read`), kept by the template and those types alone.
+    Demand(&'a super::demand::Node),
 }
 
 impl<'e> Readings<'e> {
@@ -640,6 +653,7 @@ impl<'e> Readings<'e> {
                 calls,
                 instances,
                 sources: BTreeMap::new(),
+                texts: BTreeMap::new(),
             });
     }
 
@@ -664,6 +678,7 @@ impl<'e> Readings<'e> {
             return found;
         };
         let key = pass.key(body);
+        let stamp = pass.stamp(body);
         if self.first && self.loaded.insert(body.source) {
             let entry = disk::Entry {
                 identity: body.program.source.identity_at(body.source),
@@ -689,10 +704,11 @@ impl<'e> Readings<'e> {
             .into_iter()
             .flatten()
             .find(|scanned| {
-                scanned
-                    .instances
-                    .iter()
-                    .all(|(template, instances)| pass.instances.of(template) == *instances)
+                scanned.stamp == stamp
+                    && scanned
+                        .instances
+                        .iter()
+                        .all(|(template, instances)| pass.instances.of(template) == *instances)
             });
         if let Some(scanned) = found.filter(|scanned| scanned.outside.holds(models)) {
             scanned.outside.charge(allocation)?;
@@ -718,6 +734,7 @@ impl<'e> Readings<'e> {
             found: found.clone(),
             outside: Outside::new(recording.charges, reads),
             instances,
+            stamp,
             used: true,
         };
         let kept = self.kept.entry(key).or_default();
@@ -787,7 +804,7 @@ pub(super) struct Reading<'a> {
     pub(super) source: source::Id,
     /// The function's or the method's key.
     pub(super) key: &'a crate::item::Key,
-    pub(super) purpose: Purpose,
+    pub(super) purpose: Purpose<'a>,
 }
 
 impl Pass {
@@ -801,6 +818,15 @@ impl Pass {
             key,
             purpose,
         } = body;
+        let mut written = Written(Sha256::new());
+        // A demand read is named by what it reads, never by where its
+        // template is in the program (D1166.3).
+        if let Purpose::Demand(node) = purpose {
+            written.0.update(b"rawr.reveal.demand/v1");
+            written.0.update(node.types());
+            let _ = write!(written, "{key:?}");
+            return written.0.finalize().into();
+        }
         let interface = &self.interface;
         let of_source = *self.sources.entry(source).or_insert_with(|| {
             let mut digest = Sha256::new();
@@ -810,16 +836,45 @@ impl Pass {
             framed(&mut digest, program.source.text_at(source));
             digest.finalize().into()
         });
-        let mut written = Written(Sha256::new());
         written.0.update(of_source);
         written.0.update(self.calls.of(key));
         written.0.update([match purpose {
             Purpose::Calls => 0,
-            Purpose::Erased => 1,
+            Purpose::Erased | Purpose::Demand(_) => 1,
         }]);
         // A key's `Debug` can't fail to write.
         let _ = write!(written, "{key:?}");
         written.0.finalize().into()
+    }
+
+    /// What `body`'s reading reads of the program beyond its key and the
+    /// instances it binds. A demand read reads its template's source and
+    /// what its bodies read of the program, the declarations of the
+    /// program's types among its fixed types, through what their sources'
+    /// bodies read, and its node's other reads (`demand::Node`).
+    fn stamp(&mut self, body: Reading<'_>) -> [u8; 32] {
+        let Purpose::Demand(node) = body.purpose else {
+            return [0; 32];
+        };
+        let interface = &self.interface;
+        let program = body.program;
+        let mut text = |source: source::Id| {
+            *self.texts.entry(source).or_insert_with(|| {
+                let mut digest = Sha256::new();
+                digest.update(b"rawr.reveal.demand.source/v1");
+                digest.update(interface.revealed(source));
+                framed(&mut digest, program.source.text_at(source));
+                digest.finalize().into()
+            })
+        };
+        let mut digest = Sha256::new();
+        digest.update(b"rawr.reveal.demand.stamp/v1");
+        digest.update(text(body.source));
+        digest.update(node.reads());
+        for declaring in node.declaring() {
+            digest.update(interface.revealed(*declaring));
+        }
+        digest.finalize().into()
     }
 }
 
@@ -1670,6 +1725,74 @@ mod tests {
             .admit_structural(adapter, &mut host::TestImportAllocation::default())
             .unwrap();
         assert!(kept.admitted(&engine.host_registry));
+    }
+
+    /// A demand read is kept by its template and its fixed types (D1166.3):
+    /// a later reveal of the same program reuses it, and one whose
+    /// template's source changed reads it again.
+    #[test]
+    fn a_kept_demand_read_is_reused_until_its_templates_source_changes() {
+        let engine = crate::Engine::new();
+        let mut lowerings = super::Lowerings::new();
+        // What a reveal of `text` finds of `f` at no fixed types, given a
+        // fresh read finds `fresh`.
+        let mut reveal = |text: &str, fresh: &str| {
+            let program =
+                crate::resolve::resolve(engine.parse_unit(text).unwrap(), &engine.host_registry)
+                    .unwrap();
+            let runtime =
+                crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
+            let models =
+                super::Models::new(&program, runtime, engine.host_registry.share(), &engine);
+            let key = program
+                .items
+                .iter()
+                .find_map(|shell| shell.key.clone().filter(|key| key.name() == "f"))
+                .unwrap();
+            let node = crate::resolve::lower_nominal::demand::Node::new(
+                (&program, &models),
+                &key,
+                &[],
+                &[],
+                [0; 32],
+            );
+            let mut readings = super::Readings::open(&engine, &mut lowerings);
+            readings.begin(&program, &models);
+            let reading = super::Reading {
+                program: &program,
+                source: program.source.entry(),
+                key: &key,
+                purpose: super::Purpose::Demand(&node),
+            };
+            let found = readings
+                .read(
+                    reading,
+                    &models,
+                    &mut host::TestImportAllocation::default(),
+                    |_, _| {
+                        Ok(super::Found {
+                            templates: BTreeSet::from([key.renamed(fresh.into())]),
+                            ..super::Found::default()
+                        })
+                    },
+                )
+                .unwrap();
+            readings.succeeded(&program);
+            found
+                .templates
+                .into_iter()
+                .map(|key| key.name().to_string())
+                .collect::<Vec<_>>()
+        };
+        let text = "fn f() {}\nfn main() {}\n";
+        assert_eq!(reveal(text, "first"), ["first"]);
+        assert_eq!(reveal(text, "second"), ["first"], "nothing it read changed");
+        let edited = "fn f() { let _ = 1; }\nfn main() {}\n";
+        assert_eq!(
+            reveal(edited, "third"),
+            ["third"],
+            "its source's text changed"
+        );
     }
 
     #[test]

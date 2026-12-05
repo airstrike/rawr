@@ -17,14 +17,16 @@
 //! as the program's check binds them.
 
 use super::imported::{
-    instance_bounds, into_conversions, named_type, substitute_parameters, take_impl_uses,
-    take_instance_calls,
+    called_templates, instance_bounds, into_conversions, named_type, substitute_parameters,
+    take_impl_uses, take_instance_calls,
 };
+use super::kept;
 use super::models::Models;
 use super::ty::{Spelling, Ty};
 use super::{body_source, source_span, ImportedContext, ImportedUse, Parser};
 use crate::resolve::{item, type_ref, Program};
 use crate::{method, Engine, ImmutableString, Span};
+use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A script impl of a crate trait that a settled use of the trait fits,
@@ -38,7 +40,7 @@ pub(super) struct Seed {
 /// A binding a demand read asks for (`Parser::demand_bound`), each type
 /// written by what it is (`Spelling::Identity`), so two modules'
 /// `Message`s are two bindings and one type reached by two paths is one.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize)]
 pub(super) enum Asked {
     /// Every native impl of the crate trait `identity` at the trait
     /// arguments `arguments` (`exact.rs::bind_trait_cell`).
@@ -74,9 +76,9 @@ pub(super) type Done = crate::resolve::Demanded;
 /// types, whatever `done` already holds left out.
 pub(super) fn read(
     engine: &Engine,
-    program: &Program,
-    models: &Models,
+    (program, models): (&Program, &Models),
     allocation: &mut dyn crate::host::ImportAllocation,
+    mut readings: Option<&mut kept::Readings<'_>>,
     seeds: &[Seed],
     done: &mut Done,
 ) -> Vec<ImportedUse> {
@@ -98,54 +100,158 @@ pub(super) fn read(
     let mut demanded = Uses::default();
     // The trait instances' cells the pass replayed, each once (D1166.1).
     let mut given = BTreeSet::new();
-    while let Some((template, fixed)) = pending.pop() {
+    let marks = marks(models);
+    while let Some((key, fixed)) = pending.pop() {
         let names = fixed
             .iter()
             .map(|(name, ty)| (name.clone(), ty.spelled(models, Spelling::Identity)))
             .collect::<Box<[_]>>();
-        if !done.insert((template.clone(), names)) {
+        if !done.insert((key.clone(), names.clone())) {
             continue;
         }
-        let Some(read) = read_one(engine, program, models, allocation, (&template, &fixed[..]))
-        else {
+        let Some(template) = template(program, &key) else {
+            continue;
+        };
+        let node = Node::new((program, models), &key, &fixed, &names, marks);
+        let read = |allocation: &mut dyn crate::host::ImportAllocation,
+                    reads: &mut Vec<kept::Read>| {
+            read_one(
+                engine,
+                (program, models),
+                (allocation, reads),
+                (&key, template),
+                &fixed,
+            )
+        };
+        let reading = kept::Reading {
+            program,
+            source: template.source(),
+            key: &key,
+            purpose: kept::Purpose::Demand(&node),
+        };
+        let found = match readings.as_deref_mut() {
+            Some(readings) => readings.read(reading, models, allocation, read),
+            None => read(allocation, &mut Vec::new()),
+        };
+        // A read the allocation stopped gives nothing, as one that fails to
+        // parse does: the program's own check reports what ran out.
+        let Some(read) = found.ok().and_then(|found| found.demand) else {
             continue;
         };
         demanded.extend(read.uses);
-        for (key, span) in read.cells {
-            if given.contains(&key) {
-                continue;
-            }
-            let mut uses = Vec::new();
-            if super::exact::replay_cell(&key, &mut uses, read.source, span) {
+        for cell in &read.cells {
+            if given.insert(cell.key().clone()) {
+                let mut uses = Vec::new();
+                cell.replay(&mut uses, template.source());
                 demanded.extend(uses.into_iter().filter(super::collect::demanded));
             }
-            given.insert(key);
         }
-        for (called, types, _) in read.calls {
-            let Some(generics) = template_generics(program, &called) else {
-                continue;
-            };
-            let fixed = generics
-                .iter()
-                .zip(&types)
-                .filter(|(_, ty)| settled(ty, models))
-                .map(|(name, ty)| (name.clone(), ty.clone()))
-                .collect::<Vec<_>>();
-            if !fixed.is_empty() {
-                pending.push((called, fixed));
-            }
-        }
-        for (index, types, _) in read.impl_uses {
-            let fixed = types
-                .into_iter()
-                .filter(|(_, ty)| settled(ty, models))
-                .collect::<Vec<_>>();
-            if !fixed.is_empty() {
-                impl_templates(program, index, &fixed, &mut pending);
-            }
-        }
+        pending.extend(read.next);
     }
     demanded.uses
+}
+
+/// A template a demand read reads: a method, or a function item.
+#[derive(Clone, Copy)]
+enum Template<'p> {
+    Method(&'p method::Definition),
+    Function(&'p item::Shell, &'p item::Function),
+}
+
+impl Template<'_> {
+    fn source(self) -> crate::program::source::Id {
+        match self {
+            Self::Method(definition) => definition.source(),
+            Self::Function(shell, _) => shell.source,
+        }
+    }
+
+    fn generics(&self) -> &[item::Generic] {
+        match self {
+            Self::Method(definition) => definition.generics(),
+            Self::Function(_, definition) => &definition.generics,
+        }
+    }
+}
+
+/// The template `key` in `program`.
+fn template<'p>(program: &'p Program, key: &crate::item::Key) -> Option<Template<'p>> {
+    if let Some(definition) = method_of(program, key) {
+        return Some(Template::Method(definition));
+    }
+    program.items.iter().find_map(|shell| match &shell.kind {
+        item::Kind::Function(definition) if shell.key.as_ref() == Some(key) => {
+            Some(Template::Function(shell, definition))
+        }
+        _ => None,
+    })
+}
+
+/// A demand read's node: a template at fixed types, kept across saves
+/// (D1166.3). Its key is the template's and its fixed types' identities;
+/// what else it reads makes it valid.
+pub(super) struct Node {
+    /// Each fixed parameter's name and its type's identity.
+    types: [u8; 32],
+    /// The template's selections and the program's marks, which the read
+    /// and the trait cells it binds read.
+    reads: [u8; 32],
+    /// The sources declaring the program's types among the fixed types,
+    /// whose declarations and impls the read reads though the template's
+    /// text never names them.
+    declaring: Box<[crate::program::source::Id]>,
+}
+
+impl Node {
+    pub(super) fn new(
+        (program, models): (&Program, &Models),
+        key: &crate::item::Key,
+        fixed: &[(ImmutableString, Ty)],
+        names: &[(ImmutableString, ImmutableString)],
+        marks: [u8; 32],
+    ) -> Self {
+        let mut types = Sha256::new();
+        types.update(format!("{names:?}"));
+        let mut reads = Sha256::new();
+        reads.update(marks);
+        reads.update(format!("{:?}", program.instances.selections.get(key)));
+        let found = std::cell::RefCell::new(BTreeSet::new());
+        for (_, ty) in fixed {
+            super::ty::contains(ty, &|ty| {
+                if let Ty::Script(id, _) = ty
+                    && let Some(source) = models.declared_in.get(id)
+                {
+                    found.borrow_mut().insert(*source);
+                }
+                false
+            });
+        }
+        Self {
+            types: types.finalize().into(),
+            reads: reads.finalize().into(),
+            declaring: found.into_inner().into_iter().collect(),
+        }
+    }
+
+    pub(super) fn types(&self) -> [u8; 32] {
+        self.types
+    }
+
+    pub(super) fn reads(&self) -> [u8; 32] {
+        self.reads
+    }
+
+    pub(super) fn declaring(&self) -> &[crate::program::source::Id] {
+        &self.declaring
+    }
+}
+
+/// The digest of the crate types the program marks, which it holds as its
+/// mirrors: a trait instance's cell is bound against them.
+fn marks(models: &Models) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    digest.update(format!("{:?}", models.mirrors));
+    digest.finalize().into()
 }
 
 /// The native uses a pass of demand reads found, each once whichever
@@ -172,15 +278,48 @@ impl Uses {
 
 /// What one demand read found, read from an empty set of bindings
 /// (D1166.1): its settled native uses, the trait instances' cells it
-/// binds, each where it first asks for it, and the templates and script
-/// impls it calls, at the types it gives them.
-struct Read {
-    /// The template's source, whose uses the cells' are too.
-    source: crate::program::source::Id,
+/// binds, each where it first asks for it, and each template it reaches
+/// at the types it settles, by the template's key.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+pub(super) struct Read {
     uses: Vec<ImportedUse>,
-    cells: Vec<(super::exact::Key, Span)>,
+    cells: Vec<super::exact::Given>,
+    next: Vec<(crate::item::Key, Vec<(ImmutableString, Ty)>)>,
+}
+
+/// Each template `calls` and the script impls `impl_uses` reach, at the
+/// types they settle: a script impl by its functions' keys, never its
+/// place in the program.
+fn next(
+    (program, models): (&Program, &Models),
     calls: Vec<(crate::item::Key, Vec<Ty>, Span)>,
     impl_uses: Vec<super::imported::ImplUse>,
+) -> Vec<(crate::item::Key, Vec<(ImmutableString, Ty)>)> {
+    let mut next = Vec::new();
+    for (called, types, _) in calls {
+        let Some(generics) = template_generics(program, &called) else {
+            continue;
+        };
+        let fixed = generics
+            .iter()
+            .zip(&types)
+            .filter(|(_, ty)| settled(ty, models))
+            .map(|(name, ty)| (name.clone(), ty.clone()))
+            .collect::<Vec<_>>();
+        if !fixed.is_empty() {
+            next.push((called, fixed));
+        }
+    }
+    for (index, types, _) in impl_uses {
+        let fixed = types
+            .into_iter()
+            .filter(|(_, ty)| settled(ty, models))
+            .collect::<Vec<_>>();
+        if !fixed.is_empty() {
+            impl_templates(program, index, &fixed, &mut next);
+        }
+    }
+    next
 }
 
 /// Each template among the functions of the impl item `index`, at `fixed`.
@@ -452,21 +591,12 @@ fn template_generics(program: &Program, key: &crate::item::Key) -> Option<Vec<Im
     if !program.instances.templates.contains_key(key) {
         return None;
     }
-    let names = |generics: &[item::Generic]| {
-        generics
-            .iter()
-            .map(|generic| generic.name.text.clone())
-            .collect()
-    };
-    if let Some(definition) = method_of(program, key) {
-        return Some(names(definition.generics()));
-    }
-    program.items.iter().find_map(|shell| match &shell.kind {
-        item::Kind::Function(definition) if shell.key.as_ref() == Some(key) => {
-            Some(names(&definition.generics))
-        }
-        _ => None,
-    })
+    let names = template(program, key)?
+        .generics()
+        .iter()
+        .map(|generic| generic.name.text.clone())
+        .collect();
+    Some(names)
 }
 
 fn method_of<'p>(program: &'p Program, key: &crate::item::Key) -> Option<&'p method::Definition> {
@@ -541,26 +671,29 @@ fn kept_generics(
         .collect()
 }
 
-/// The demand read of the template `template` with the parameters
-/// `fixed` gives at their types.
+/// The demand read of the template `template`, whose key is `key`, with
+/// the parameters `fixed` gives at their types: an empty read when it
+/// can't be read, and the allocation's failure when that stopped it.
 fn read_one(
     engine: &Engine,
-    program: &Program,
-    models: &Models,
-    allocation: &mut dyn crate::host::ImportAllocation,
-    (template, fixed): (&crate::item::Key, &[(ImmutableString, Ty)]),
-) -> Option<Read> {
-    let substituted = fixed
+    (program, models): (&Program, &Models),
+    (allocation, reads): (&mut dyn crate::host::ImportAllocation, &mut Vec<kept::Read>),
+    (key, template): (&crate::item::Key, Template<'_>),
+    fixed: &[(ImmutableString, Ty)],
+) -> Result<kept::Found, rawr_import::surface::Error> {
+    let Some(substituted) = fixed
         .iter()
         .map(|(name, ty)| Some((name.clone(), named_type(ty, models, Span::NONE)?)))
-        .collect::<Option<Box<[_]>>>()?;
-    let key = template.renamed(format!("{}#demand", template.name()).into());
+        .collect::<Option<Box<[_]>>>()
+    else {
+        return Ok(kept::Found::default());
+    };
+    let renamed = key.renamed(format!("{}#demand", key.name()).into());
     let mut uses = Vec::new();
     let mut dependencies = BTreeSet::new();
-    let mut reads = Vec::new();
     let mut failure = None;
     // This round's generic reads, which the round's models predate.
-    let selections = program.instances.selections.get(template).cloned();
+    let selections = program.instances.selections.get(key).cloned();
     let setup =
         |parser: &mut Parser<'_>, generics: &[item::Generic], parameters: &[item::Parameter]| {
             parser.symbolic_only = true;
@@ -583,110 +716,109 @@ fn read_one(
                 })
                 .collect::<BTreeMap<_, _>>();
         };
-    let finish = |parser: &mut Parser<'_>, source| Read {
-        source,
-        uses: parser.demanded_uses(),
-        cells: std::mem::take(&mut parser.demand_cells),
-        calls: take_instance_calls(parser),
-        impl_uses: take_impl_uses(parser),
-    };
-    if let Some(definition) = method_of(program, template) {
-        let instance = definition.demand_instance(
-            key,
-            format!("{}#demand", definition.name()).into(),
-            |ty| substitute_parameters(ty, &substituted),
-            kept_generics(definition.generics(), &substituted),
-        );
-        let text = source_span(
-            definition
-                .body_text()
-                .unwrap_or_else(|| program.source.text_at(definition.source())),
-            definition.body(),
-        );
-        let context = ImportedContext {
-            native: None,
-            allocation,
-            failure: &mut failure,
-            source: definition.source(),
-            uses: &mut uses,
-            dependencies: &mut dependencies,
-            reads: &mut reads,
-        };
-        let mut parser = Parser::for_method(
-            engine,
-            &text,
-            models.for_source(definition.source()),
-            &instance,
-            0,
-            0,
-            Some(context),
-        )
-        .ok()?;
-        setup(&mut parser, definition.generics(), definition.parameters());
-        let _ = parser
-            .expect_output(Some(instance.output()))
-            .and_then(|()| parser.parse_method_body(&instance));
-        return Some(finish(&mut parser, definition.source()));
-    }
-    let (shell, definition) = program.items.iter().find_map(|shell| match &shell.kind {
-        item::Kind::Function(definition) if shell.key.as_ref() == Some(template) => {
-            Some((shell, definition))
+    let finish = |parser: &mut Parser<'_>| {
+        let calls = take_instance_calls(parser);
+        let impl_uses = take_impl_uses(parser);
+        kept::Found {
+            templates: called_templates(parser),
+            demand: Some(Read {
+                uses: parser.demanded_uses(),
+                cells: std::mem::take(&mut parser.demand_cells),
+                next: next((program, models), calls, impl_uses),
+            }),
+            ..kept::Found::default()
         }
-        _ => None,
-    })?;
-    let mut instance = definition.clone();
-    instance.generics = kept_generics(&definition.generics, &substituted);
-    if instance.lifetimes.written_parameters.is_none() {
-        instance.lifetimes.written_parameters = Some(
-            definition
-                .parameters
-                .iter()
-                .map(|parameter| parameter.ty.clone())
-                .collect(),
-        );
-    }
-    for parameter in instance.parameters.iter_mut() {
-        parameter.ty = substitute_parameters(&parameter.ty, &substituted);
-    }
-    instance.output = instance
-        .output
-        .as_ref()
-        .map(|output| substitute_parameters(output, &substituted));
-    if instance.lifetimes.written_output.is_none() {
-        instance.lifetimes.written_output = definition.output.clone().map(Box::new);
-    }
-    let text = body_source(
-        definition
-            .body
-            .text
-            .as_deref()
-            .unwrap_or_else(|| program.source.text_at(shell.source)),
-        &definition.body,
-    );
+    };
     let context = ImportedContext {
         native: None,
         allocation,
         failure: &mut failure,
-        source: shell.source,
+        source: template.source(),
         uses: &mut uses,
         dependencies: &mut dependencies,
-        reads: &mut reads,
+        reads,
     };
-    let mut parser = Parser::for_function(
-        engine,
-        &text,
-        models.for_source(shell.source),
-        &instance,
-        key,
-        0,
-        0,
-        Some(context),
-    );
-    setup(&mut parser, &definition.generics, &definition.parameters);
-    let _ = parser
-        .expect_output(instance.output.as_ref())
-        .and_then(|()| parser.parse_function_body(&instance));
-    Some(finish(&mut parser, shell.source))
+    let found = match template {
+        Template::Method(definition) => {
+            let instance = definition.demand_instance(
+                renamed,
+                format!("{}#demand", definition.name()).into(),
+                |ty| substitute_parameters(ty, &substituted),
+                kept_generics(definition.generics(), &substituted),
+            );
+            let text = source_span(
+                definition
+                    .body_text()
+                    .unwrap_or_else(|| program.source.text_at(definition.source())),
+                definition.body(),
+            );
+            match Parser::for_method(
+                engine,
+                &text,
+                models.for_source(definition.source()),
+                &instance,
+                0,
+                0,
+                Some(context),
+            ) {
+                Ok(mut parser) => {
+                    setup(&mut parser, definition.generics(), definition.parameters());
+                    let _ = parser
+                        .expect_output(Some(instance.output()))
+                        .and_then(|()| parser.parse_method_body(&instance));
+                    finish(&mut parser)
+                }
+                Err(_) => kept::Found::default(),
+            }
+        }
+        Template::Function(shell, definition) => {
+            let mut instance = definition.clone();
+            instance.generics = kept_generics(&definition.generics, &substituted);
+            if instance.lifetimes.written_parameters.is_none() {
+                instance.lifetimes.written_parameters = Some(
+                    definition
+                        .parameters
+                        .iter()
+                        .map(|parameter| parameter.ty.clone())
+                        .collect(),
+                );
+            }
+            for parameter in instance.parameters.iter_mut() {
+                parameter.ty = substitute_parameters(&parameter.ty, &substituted);
+            }
+            instance.output = instance
+                .output
+                .as_ref()
+                .map(|output| substitute_parameters(output, &substituted));
+            if instance.lifetimes.written_output.is_none() {
+                instance.lifetimes.written_output = definition.output.clone().map(Box::new);
+            }
+            let text = body_source(
+                definition
+                    .body
+                    .text
+                    .as_deref()
+                    .unwrap_or_else(|| program.source.text_at(shell.source)),
+                &definition.body,
+            );
+            let mut parser = Parser::for_function(
+                engine,
+                &text,
+                models.for_source(shell.source),
+                &instance,
+                renamed,
+                0,
+                0,
+                Some(context),
+            );
+            setup(&mut parser, &definition.generics, &definition.parameters);
+            let _ = parser
+                .expect_output(instance.output.as_ref())
+                .and_then(|()| parser.parse_function_body(&instance));
+            finish(&mut parser)
+        }
+    };
+    failure.map_or(Ok(found), Err)
 }
 
 #[cfg(test)]

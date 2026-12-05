@@ -342,7 +342,7 @@ impl Parser<'_> {
         // A demand read names the cell, which its pass replays once
         // whichever reads ask for it (D1166.1).
         if self.demand.is_some() {
-            self.demand_cells.push((key, span));
+            self.demand_cells.push(Given { key, cell, span });
             return;
         }
         let Some(context) = self.imported.as_mut() else {
@@ -1358,7 +1358,7 @@ pub(super) type Fillings = BTreeMap<([u8; 32], Box<[ImmutableString]>), std::rc:
 
 /// One use of a native member a trait instance binds (`bind_member`),
 /// without the body and the place that first asked for it.
-#[derive(Clone)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(super) struct Binding {
     path: ImmutableString,
     selector: rawr_import::surface::identity::Selector,
@@ -1368,6 +1368,7 @@ pub(super) struct Binding {
 
 /// What binding one crate trait instance did (`Parser::bind_trait_cell`):
 /// the uses it made and the self types whose inherent members it bound.
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 struct Cell {
     uses: Box<[Binding]>,
     inherent: super::demand::Bound,
@@ -1382,25 +1383,30 @@ impl Cell {
     }
 }
 
-/// Each use of the trait instance's cell under `key` among `uses`, as a
-/// use of `source` at `span`, while the thread holds the cell: `false`
-/// once it was dropped, as a change of the registry or the marks drops
-/// each.
-pub(super) fn replay_cell(
-    key: &Key,
-    uses: &mut Vec<ImportedUse>,
-    source: crate::program::source::Id,
+/// A trait instance's cell a demand read binds, where it first asks for
+/// it: the read keeps the cell with it, which its pass replays once
+/// whichever reads bind it (D1166.1).
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+pub(super) struct Given {
+    key: Key,
+    cell: std::rc::Rc<Cell>,
     span: Span,
-) -> bool {
-    let Some(cell) = CELLS.with_borrow(|cells| cells.by.get(key).cloned()) else {
-        return false;
-    };
-    cell.replay(uses, source, span);
-    true
+}
+
+impl Given {
+    /// The cell's key.
+    pub(super) fn key(&self) -> &Key {
+        &self.key
+    }
+
+    /// Each of the cell's uses among `uses`, as uses of `source`.
+    pub(super) fn replay(&self, uses: &mut Vec<ImportedUse>, source: crate::program::source::Id) {
+        self.cell.replay(uses, source, self.span);
+    }
 }
 
 /// A cell's key (`Parser::trait_cell_key`).
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize)]
 pub(super) struct Key {
     /// The trait's identity.
     identity: [u8; 32],

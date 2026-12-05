@@ -2200,6 +2200,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
                     impl_uses: take_impl_uses(&mut parser),
                     reaches: false,
                     seeds: std::mem::take(&mut parser.demand_seeds),
+                    demand: None,
                 };
                 drop(parser);
                 allocation_failure.map_or(Ok(found), Err)
@@ -2297,8 +2298,14 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         // their native uses alone (decision 3), each once per check.
         crate::package::compile::steps::next("reveal › instance round: demanded instances");
         let mut done = std::mem::take(&mut program.instances.demanded);
-        let mut demanded =
-            super::demand::read(engine, program, &models, allocation, &seeds, &mut done);
+        let mut demanded = super::demand::read(
+            engine,
+            (program, &models),
+            allocation,
+            readings,
+            &seeds,
+            &mut done,
+        );
         program.instances.demanded = done;
         program.instances.ahead.append(&mut demanded);
         crate::package::compile::steps::next("reveal › instance round: natives' instances");
