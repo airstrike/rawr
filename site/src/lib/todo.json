@@ -1,6 +1,6 @@
 {
   "repo": "airstrike/rawr",
-  "updated": "2026-11-27",
+  "updated": "2026-12-05",
   "version": "0.5.24",
   "examples": {
     "running": 55,
@@ -6621,7 +6621,10 @@
     {"issue":2700,"title":"A crate macro reads an integer literal as written","state":"closed","category":"No glue (D593)","release":"0.5.24"},
     {"issue":2701,"title":"A start with opened crate modules checks in seconds","state":"closed","category":"No glue (D593)","release":"0.5.24"},
     {"issue":2702,"title":"?play: open crate modules from source in the wasm playground","state":"open","category":"No glue (D593)"},
-    {"issue":2703,"title":"Literals and stringify in crate macro expansions read text from the wrong source","state":"open","category":"No glue (D593)"}
+    {"issue":2703,"title":"Literals and stringify in crate macro expansions read text from the wrong source","state":"open","category":"No glue (D593)"},
+    {"issue":2707,"title":"The commit hook lints the whole workspace and audits on every commit","state":"open","category":"Health"},
+    {"issue":2708,"title":"Every edit to rawr's sources recompiles rawr-import","state":"open","category":"Health"},
+    {"issue":2709,"title":"Split rawr's 480k-line library into layered crates","state":"open","category":"Health"}
   ],
   "groups": [
     {
@@ -8876,6 +8879,47 @@
             {"number":2092,"title":"A frontmatter script outside any workspace fails to build serde_json or regex","state":"open"}
           ],
           "milestone": "0.6"
+        }
+      ]
+    },
+    {
+      "id": "rebuilds",
+      "title": "Fast rebuilds",
+      "subtitle": "An edit to rawr rebuilds its own crate and those above it, in 30 s or less",
+      "open": true,
+      "rows": [
+        {
+          "id": "scoped-hook",
+          "name": "The commit hook checks what a commit changes",
+          "start": 100,
+          "size": 1,
+          "state": "now",
+          "note": "",
+          "issues": [
+            {"number":2707,"title":"The commit hook lints the whole workspace and audits on every commit","state":"open"}
+          ]
+        },
+        {
+          "id": "embedded-sources",
+          "name": "rawr-import stops embedding rawr's sources",
+          "start": 100,
+          "size": 1,
+          "state": "next",
+          "note": "",
+          "issues": [
+            {"number":2708,"title":"Every edit to rawr's sources recompiles rawr-import","state":"open"}
+          ]
+        },
+        {
+          "id": "crate-split",
+          "name": "rawr in layered crates",
+          "start": 101,
+          "size": 8,
+          "state": "next",
+          "note": "rawr-runtime, rawr-resolve, rawr-lower, rawr-package and a thin rawr",
+          "issues": [
+            {"number":2709,"title":"Split rawr's 480k-line library into layered crates","state":"open"}
+          ]
         }
       ]
     },

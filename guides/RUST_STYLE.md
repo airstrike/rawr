@@ -66,6 +66,14 @@ A parent declares its children and never defines them inline (`mod scheduler { .
 
 Why: a reader finds a concern by reading the parent's list of modules, never by scrolling the parent. Structure and content stay apart.
 
+### Private Modules Draw the Boundaries
+
+A module's privacy is its boundary. Declare children private, write the items their callers need as plain `pub`, and re-export from the parent with `pub use`. A `pub` item inside a private module is visible only where that module is. A type that only one module may construct keeps its constructor private to that module, and the parent re-exports the type alone.
+
+Never write `pub(in path)`. An item that needs a scope path to reach its caller means the tree is wrong. Usually a parent holds logic, or a public field or a `pub mod` exposes a grandchild. Fix the tree instead. `pub(crate)` and `pub(super)` are fine where no private module already bounds the item.
+
+Why: the boundary sits on one `mod` line, not on every item. iced, for one, has no `pub(in …)` at all.
+
 ### One Abstraction Per Leaf Module
 
 A leaf module holds one abstraction. Usually that is one primary type and its closely related types. "Closely related" means types that exist only to serve the primary type: enum variants, configuration structs, small helpers.
@@ -732,3 +740,190 @@ earlier version of this code and doesn't know it was ever different?** If it
 leans on a before-state, a build phase, or "we used to…", it's archaeology — cut
 it. A good comment reads as though the code was always this way, and quietly
 explains the one non-obvious *why* that remains.
+
+---
+
+## Library Code
+
+These rules are for crates other code depends on: a published crate, or a workspace crate that other teams or projects call. Application code is a binary with no downstream users, and it may skip this section. There, simplicity wins, and generality waits for a use that needs it. The rule "Keep Dependencies' Types Out of the Public API" does not apply between rawr's own workspace crates, because they ship together.
+
+### Take `impl Into<T>` Sparingly
+
+Take `impl Into<T>` only where call-site ergonomics matter most, such as a constructor called in many places with literals. Elsewhere take `T` or `&T`.
+
+```rust
+// Fine: callers write Client::new("https://example.com").
+pub fn new(base: impl Into<String>) -> Client { ... }
+
+// Not worth it: one internal-feeling call site, and the signature hides the type.
+pub fn set_timeout(&mut self, timeout: impl Into<Duration>) { ... }
+```
+
+Why: each generic parameter makes the signature harder to read, compiles a copy per caller type and can break type inference at the call.
+
+### Iterators In, Iterators Out
+
+Take `impl IntoIterator<Item = T>` when the function only iterates. Return `impl Iterator<Item = T>` (or a named iterator type) when callers may only iterate the result.
+
+```rust
+pub fn add_all(&mut self, users: impl IntoIterator<Item = User>) { ... }
+
+pub fn active(&self) -> impl Iterator<Item = &User> + '_ {
+    self.users.iter().filter(|user| user.is_active())
+}
+```
+
+Return a `Vec` when building one is the function's purpose, when the vector already exists, or when most callers would collect it anyway.
+
+Why: callers pass whatever collection they hold, skip an allocation they don't need and chain further adaptors.
+
+### Generics Over `dyn Trait`
+
+Take `T: Trait` or `impl Trait` rather than `&dyn Trait`, unless code size matters more than speed.
+
+```rust
+// Good
+pub fn render(out: &mut impl io::Write, page: &Page) -> io::Result<()> { ... }
+
+// Only when code size matters
+pub fn render(out: &mut dyn io::Write, page: &Page) -> io::Result<()> { ... }
+```
+
+Why: `dyn` costs a vtable call and blocks inlining, and some traits can't be made into objects. A generic leaves the choice to the caller, who can still pass a `&mut dyn Write`.
+
+### Implement the Traits Users Expect
+
+A library can't add an impl later for a user who needs it, so it anticipates. Users also can't implement a std trait for your type themselves, because of the orphan rule.
+
+- `Debug` on every public type.
+- `Clone` on most types, unless the type stands for an external resource such as a connection or a file handle.
+- `Default` when the type has a `new()` with no arguments or a natural default.
+- `PartialEq` and `Eq` when equality means something. `PartialOrd` and `Ord` only for a real order.
+- `Hash` beside `Eq` on any type that can be a map key or a cache key.
+- `Copy` only when the type will clearly stay small and plain, because removing it breaks callers.
+- `Display` for errors and for types with one obvious text form (an id, an address). Not for a type whose text form is a choice.
+- A type with public fields implements the traits all its fields implement.
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct UserId(u64);
+
+impl fmt::Display for UserId { ... }
+```
+
+### Know Whether Your Types Are `Send` and `Sync`
+
+Keep public types `Send` and `Sync` when they can be. A type that stops being `Send` breaks every caller that moves it across threads, and the compiler infers the change silently from a new field. Pin the promise with a test.
+
+```rust
+#[test]
+fn client_is_send_and_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Client>();
+}
+```
+
+Error types are `Send + Sync + 'static`, so callers can box them and send them across threads.
+
+### Mark Types That Will Grow
+
+Mark a public enum or a public-field struct `#[non_exhaustive]` when you expect to add variants or fields in a minor release. Leave it off fixed sets (`Ordering`, `Direction { Up, Down }`), two-state enums, builder types and options structs meant for `..Default::default()`.
+
+```rust
+#[non_exhaustive]
+pub enum Error {
+    NotFound(String),
+    Timeout(Duration),
+}
+```
+
+Why: without it, adding a variant or a field is a breaking change. With it, callers must write a wildcard arm and use a constructor, so add it only where growth is planned (see "`#[non_exhaustive]` — Use Sparingly").
+
+### `From` Beside an Explicit Constructor
+
+When a `From` impl is a main way to build a type, also give the type a named constructor that does the same.
+
+```rust
+impl From<SocketAddr> for Endpoint {
+    fn from(addr: SocketAddr) -> Self { Self::from_addr(addr) }
+}
+
+impl Endpoint {
+    pub fn from_addr(addr: SocketAddr) -> Self { ... }
+}
+```
+
+Why: `Endpoint::from_addr` shows up in the type's docs and reads clearly at a call. `.into()` hides the target type.
+
+### Options Structs With `Default`
+
+When a function takes many independent options with no invariant between them, a struct of public fields with `Default` is simpler than a builder.
+
+```rust
+#[derive(Debug, Clone, Default)]
+pub struct RenderOptions {
+    pub line_numbers: bool,
+    pub tab_width: Option<u8>,
+    pub theme: Option<Theme>,
+}
+
+render(&page, RenderOptions { line_numbers: true, ..Default::default() });
+```
+
+Why: the caller names only what it changes. Use a builder instead when fields constrain each other, because public fields can't hold an invariant (OPAQUE N2).
+
+### Keep Dependencies' Types Out of the Public API
+
+A public signature names a dependency's type only if the crate re-exports it. Otherwise wrap it in a type of your own.
+
+```rust
+// Good: callers use the same Url this crate was built against.
+pub use url::Url;
+
+pub fn fetch(url: &Url) -> Result<Page, Error> { ... }
+```
+
+Why: a type in your signature makes the dependency's version part of your API. A major bump of the dependency becomes a major bump of yours, and callers who depend on another version of it get type mismatches they can't read. The re-export also saves callers from adding the dependency themselves.
+
+### Document Panics, Errors and Safety
+
+Every public function that can panic has a `# Panics` section. Every public function that returns `Result` has an `# Errors` section that says when each error comes back. Every public `unsafe fn` has a `# Safety` section.
+
+```rust
+/// Splits the buffer at `index`.
+///
+/// # Panics
+///
+/// Panics if `index` is greater than `len()`.
+pub fn split_at(&self, index: usize) -> (&[u8], &[u8]) { ... }
+
+/// Reads the config file at `path`.
+///
+/// # Errors
+///
+/// Returns `Error::Io` if the file can't be read, and `Error::Parse` if it isn't valid TOML.
+pub fn load(path: &Path) -> Result<Config, Error> { ... }
+```
+
+Why: the caller can't read your code to find out, and these are the facts a signature can't carry. Clippy's `missing_panics_doc`, `missing_errors_doc` and `missing_safety_doc` check them.
+
+### Show How the Crate Is Used
+
+Turn on `#![warn(missing_docs)]`. Give the crate root a `//!` doc with a short example of the common use, and give the main types an example each. Examples are doctests, so they compile and run.
+
+Why: a user reads the docs, not the source. An example that runs can't go stale.
+
+### Follow Semver
+
+Bump the major version for any change that can break a caller. Breaking changes include:
+
+- removing or renaming a public item;
+- changing a public function's signature;
+- adding a variant to an exhaustive public enum, or a field to a struct with all public fields;
+- removing a trait impl, `Copy`, `Send`, `Sync` or `const`;
+- raising the minimum supported Rust version, if the crate promises one;
+- a major bump of a dependency whose types the public API names.
+
+Run `cargo semver-checks` before a release.
+
+Why: callers pin `^1.2`, and Cargo upgrades them to any `1.x`. A break in a minor release reaches them without their consent.
