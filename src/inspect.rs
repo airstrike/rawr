@@ -541,7 +541,7 @@ fn frame_position(context: &EvalContext, frame: usize, position: Position) -> Op
 /// Rust's reason instead.
 pub fn debug_text(context: &mut EvalContext, value: &Dynamic) -> Result<String, String> {
     if let Some(unreadable) = undebuggable(value) {
-        return Err(unreadable.reason());
+        return Err(reason(unreadable));
     }
     let mut receiver = value.clone();
     let mut formatter = Dynamic::from(crate::ImmutableString::from(""));
@@ -583,23 +583,6 @@ pub enum Unreadable {
     /// The host keeps it where this thread can't reach: another thread's
     /// values, or another call's.
     Elsewhere,
-}
-
-impl Unreadable {
-    /// The reason, as a tool shows it.
-    fn reason(self) -> String {
-        match self {
-            Self::NoDebug(name) => format!("`{}` doesn't implement `Debug`", short_type_name(name)),
-            Self::Held => "the program's crate values can't be read at this step: a native call \
-                           it runs inside holds them"
-                .to_owned(),
-            Self::Elsewhere => {
-                "this crate value can't be read from this thread: another thread or \
-                                call holds it"
-                    .to_owned()
-            }
-        }
-    }
 }
 
 /// How a host that keeps crate values behind handles says why one has no
@@ -671,6 +654,21 @@ fn lent_unreadable(
         Ok(None) => Some(Unreadable::NoDebug(name)),
         Err(crate::scope::Error::Busy) => Some(Unreadable::Held),
         Err(_) => Some(Unreadable::Elsewhere),
+    }
+}
+
+/// Why `unreadable` has no `Debug` text, as a tool shows it.
+fn reason(unreadable: Unreadable) -> String {
+    match unreadable {
+        Unreadable::NoDebug(name) => {
+            format!("`{}` doesn't implement `Debug`", short_type_name(name))
+        }
+        Unreadable::Held => "the program's crate values can't be read at this step: a native \
+                             call it runs inside holds them"
+            .to_owned(),
+        Unreadable::Elsewhere => "this crate value can't be read from this thread: another \
+                                  thread or call holds it"
+            .to_owned(),
     }
 }
 
@@ -2928,7 +2926,7 @@ mod tests {
         });
         let held = Dynamic::from_array(vec![Dynamic::from(1_i64), Dynamic::from(HeldHandle)]);
         assert_eq!(
-            undebuggable(&held).map(super::Unreadable::reason),
+            undebuggable(&held).map(super::reason),
             Some(
                 "the program's crate values can't be read at this step: a native call it runs \
                  inside holds them"

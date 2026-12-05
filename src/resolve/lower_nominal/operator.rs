@@ -1600,7 +1600,7 @@ pub(super) fn cast_value(value: &Dynamic, code: INT) -> RawrResult {
         && let Some(number) = wide_value(value).map(|_| kind_value(value, source))
     {
         return Ok(match (code, Int::from_code(code)) {
-            (_, Some(kind)) => number.store(kind),
+            (_, Some(kind)) => wide::store(number, kind),
             (10, _) => Dynamic::from_float(match number {
                 Wide::Signed(value) => value as f32 as crate::FLOAT,
                 Wide::Unsigned(value) => value as f32 as crate::FLOAT,

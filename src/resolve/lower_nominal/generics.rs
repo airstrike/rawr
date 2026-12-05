@@ -909,7 +909,7 @@ impl<'a> Parser<'a> {
         for (id, value, at) in std::mem::take(&mut self.literal_values) {
             let value = Wide::Signed(value.into());
             if let Ty::Int(kind) = self.inference.resolve(&Ty::Int(Int::Var(id)))
-                && value.fits(kind).is_err()
+                && wide::fits(value, kind).is_err()
             {
                 return Err(self.overflowing(kind, value, at));
             }
@@ -920,7 +920,7 @@ impl<'a> Parser<'a> {
                 Ty::Int(kind) => kind,
                 _ => continue,
             };
-            if pending.value.fits(kind).is_err() {
+            if wide::fits(pending.value, kind).is_err() {
                 return Err(self.overflowing(kind, pending.value, pending.at));
             }
             let [signed, unsigned, bits] = &pending.texts;

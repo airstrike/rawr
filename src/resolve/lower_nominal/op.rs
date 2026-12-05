@@ -1304,7 +1304,7 @@ impl PreludeOp {
                 let text = args[0].clone_cast::<ImmutableString>();
                 let kind = Int::from_code(args[1].as_int().unwrap_or(3)).unwrap_or(Int::I64);
                 return match integer_text(&text) {
-                    Some(value) => Ok(value.store(kind)),
+                    Some(value) => Ok(super::wide::store(value, kind)),
                     None => Err(invariant("a wide literal is not a number")),
                 };
             }

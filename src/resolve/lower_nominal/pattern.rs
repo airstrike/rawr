@@ -3370,7 +3370,7 @@ impl<'a> Parser<'a> {
                         let literal = match ty {
                             Ty::Int(kind) => {
                                 let wide = super::Wide::Signed((*value).into());
-                                if wide.fits(kind).is_err() {
+                                if super::wide::fits(wide, kind).is_err() {
                                     return Err(self.overflowing(kind, wide, *span));
                                 }
                                 ast::NominalLiteral::Int(kind.store(i128::from(*value)))

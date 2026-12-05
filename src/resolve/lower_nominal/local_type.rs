@@ -645,7 +645,7 @@ impl<'a> Parser<'a> {
             }
             // A crate's type alias, as `iced::Result`.
             if let Some(crate::host::Entry::TypeAlias(alias)) = self.models.host.entry(&path)
-                && let Some(alias) = type_ref::Alias::host(alias, &self.models.host, name_span)
+                && let Some(alias) = type_ref::host_alias(alias, &self.models.host, name_span)
             {
                 return self.parse_alias_type(name, name_span, &alias);
             }

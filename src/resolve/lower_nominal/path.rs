@@ -1154,7 +1154,7 @@ impl<'a> Parser<'a> {
                     && let Some(type_ref::Alias {
                         target: Some(target),
                         ..
-                    }) = type_ref::Alias::host(alias, &self.models.host, owner_span)
+                    }) = type_ref::host_alias(alias, &self.models.host, owner_span)
                     && let type_ref::Type::Path(type_ref::Path {
                         target: type_ref::Target::Host { definition, .. },
                         ..

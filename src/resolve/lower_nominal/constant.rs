@@ -557,7 +557,7 @@ impl<'a> Parser<'a> {
         {
             self.next();
             if let Ty::Int(kind) = ty
-                && Wide::Signed(value.into()).fits(kind).is_err()
+                && wide::fits(Wide::Signed(value.into()), kind).is_err()
             {
                 return Err(self.overflowing(kind, Wide::Signed(value.into()), span));
             }

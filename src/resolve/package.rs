@@ -6241,7 +6241,7 @@ fn host_target(
             type_ref::Alias::builtin(builtin, reference),
         ))),
         // A crate's type alias, as `use iced::Result;`.
-        Some(host::Entry::TypeAlias(alias)) => type_ref::Alias::host(alias, host, reference)
+        Some(host::Entry::TypeAlias(alias)) => type_ref::host_alias(alias, host, reference)
             .map(|alias| Target::Type(type_ref::Target::Alias(alias)))
             .ok_or_else(|| Error::UnknownType {
                 name: qualified.clone(),

@@ -58,7 +58,7 @@ fn wider(kind: Int, value: Wide) -> Option<Int> {
     candidates
         .iter()
         .copied()
-        .find(|candidate| value.fits(*candidate).is_ok())
+        .find(|candidate| super::wide::fits(value, *candidate).is_ok())
 }
 
 /// `kind`'s bounds as rustc prints them.

@@ -163,44 +163,6 @@ impl Alias {
         }
     }
 
-    /// A crate's type alias (`host::Entry::TypeAlias`), as `iced::Result`
-    /// is `Result<(), iced::Error>`. `None` when a header cannot name what
-    /// it names.
-    pub(crate) fn host(
-        alias: &host::facade::TypeAlias,
-        host: &host::Registry,
-        span: Span,
-    ) -> Option<Self> {
-        let params = alias.parameters();
-        let owner = host.type_owner(&alias.path().to_string()).cloned();
-        let parameters = params
-            .iter()
-            .map(|name| {
-                Type::Path(Path {
-                    name: name.clone(),
-                    target: Target::Parameter,
-                    arguments: Box::default(),
-                    span,
-                })
-            })
-            .collect::<Vec<_>>();
-        let named = |ty: &host::type_ref::Type| {
-            host_type(ty, params, &parameters, owner.as_ref(), None, host, span)
-        };
-        Some(Self {
-            params: params.into(),
-            target: Some(Box::new(named(alias.target())?)),
-            defaults: alias
-                .defaults()
-                .iter()
-                .map(|default| match default {
-                    Some(default) => named(default).map(Some),
-                    None => Some(None),
-                })
-                .collect::<Option<_>>()?,
-        })
-    }
-
     /// `arguments` with each parameter not written filled by its default,
     /// as `Element<'a, Message>` leaves `Theme` to its default. `None` when
     /// they don't fill the parameters.
@@ -229,6 +191,44 @@ impl Alias {
         substitute(&mut ty, &self.params, arguments, span);
         Some(ty)
     }
+}
+
+/// A crate's type alias (`host::Entry::TypeAlias`), as `iced::Result` is
+/// `Result<(), iced::Error>`. `None` when a header cannot name what it
+/// names.
+pub(crate) fn host_alias(
+    alias: &host::facade::TypeAlias,
+    host: &host::Registry,
+    span: Span,
+) -> Option<Alias> {
+    let params = alias.parameters();
+    let owner = host.type_owner(&alias.path().to_string()).cloned();
+    let parameters = params
+        .iter()
+        .map(|name| {
+            Type::Path(Path {
+                name: name.clone(),
+                target: Target::Parameter,
+                arguments: Box::default(),
+                span,
+            })
+        })
+        .collect::<Vec<_>>();
+    let named = |ty: &host::type_ref::Type| {
+        host_type(ty, params, &parameters, owner.as_ref(), None, host, span)
+    };
+    Some(Alias {
+        params: params.into(),
+        target: Some(Box::new(named(alias.target())?)),
+        defaults: alias
+            .defaults()
+            .iter()
+            .map(|default| match default {
+                Some(default) => named(default).map(Some),
+                None => Some(None),
+            })
+            .collect::<Option<_>>()?,
+    })
 }
 
 /// Replace each parameter of `params` in `ty` with its argument, and give
@@ -386,7 +386,7 @@ pub(super) fn resolve(
             let host_alias = (!types.contains_key(written.as_str()))
                 .then(|| match host.entry(&super::std_reexport(&written, host)) {
                     Some(host::Entry::TypeAlias(alias)) => {
-                        Alias::host(alias, host, path.span).map(Target::Alias)
+                        host_alias(alias, host, path.span).map(Target::Alias)
                     }
                     _ => None,
                 })
@@ -578,7 +578,7 @@ pub(super) fn alias_position_defaults(
         .join("::");
     let host_alias = (!types.contains_key(written.as_str()))
         .then(|| match host.entry(&super::std_reexport(&written, host)) {
-            Some(host::Entry::TypeAlias(alias)) => Alias::host(alias, host, path.span),
+            Some(host::Entry::TypeAlias(alias)) => host_alias(alias, host, path.span),
             _ => None,
         })
         .flatten();

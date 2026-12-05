@@ -41,40 +41,40 @@ impl Wide {
             Self::Unsigned(value) => value,
         }
     }
+}
 
-    /// The number in `kind`'s bounds, as `TryFrom` asks: `Err(true)` when
-    /// it is below them, `Err(false)` above.
-    pub(super) fn fits(self, kind: Int) -> Result<(), bool> {
-        let (negative, magnitude) = match self {
-            Self::Signed(value) => (value < 0, value.unsigned_abs()),
-            Self::Unsigned(value) => (false, value),
-        };
-        let (low, high): (u128, u128) = match kind {
-            Int::U128 => (0, u128::MAX),
-            Int::I128 => (1 << 127, i128::MAX as u128),
-            kind => {
-                let (low, high) = kind.full_range();
-                (low.unsigned_abs(), high as u128)
-            }
-        };
-        match (negative, magnitude) {
-            (true, magnitude) if magnitude > low => Err(true),
-            (false, magnitude) if magnitude > high => Err(false),
-            _ => Ok(()),
+/// `value` in `kind`'s bounds, as `TryFrom` asks: `Err(true)` when it is
+/// below them, `Err(false)` above.
+pub(super) fn fits(value: Wide, kind: Int) -> Result<(), bool> {
+    let (negative, magnitude) = match value {
+        Wide::Signed(value) => (value < 0, value.unsigned_abs()),
+        Wide::Unsigned(value) => (false, value),
+    };
+    let (low, high): (u128, u128) = match kind {
+        Int::U128 => (0, u128::MAX),
+        Int::I128 => (1 << 127, i128::MAX as u128),
+        kind => {
+            let (low, high) = kind.full_range();
+            (low.unsigned_abs(), high as u128)
         }
+    };
+    match (negative, magnitude) {
+        (true, magnitude) if magnitude > low => Err(true),
+        (false, magnitude) if magnitude > high => Err(false),
+        _ => Ok(()),
     }
+}
 
-    /// The number as the runtime keeps a value of `kind`, wrapped to it:
-    /// an `i128` or a `u128` an `i64` when it fits one, else boxed.
-    pub(super) fn store(self, kind: Int) -> Dynamic {
-        match kind {
-            Int::I128 => wide_i128(self.signed()),
-            Int::U128 => wide_u128(self.unsigned()),
-            kind => {
-                let bits = kind.bits();
-                let pattern = self.unsigned() & (u128::MAX >> (128 - bits));
-                Dynamic::from_int(kind.store(kind.sign(pattern as i128)))
-            }
+/// `value` as the runtime keeps a value of `kind`, wrapped to it: an
+/// `i128` or a `u128` an `i64` when it fits one, else boxed.
+pub(super) fn store(value: Wide, kind: Int) -> Dynamic {
+    match kind {
+        Int::I128 => wide_i128(value.signed()),
+        Int::U128 => wide_u128(value.unsigned()),
+        kind => {
+            let bits = kind.bits();
+            let pattern = value.unsigned() & (u128::MAX >> (128 - bits));
+            Dynamic::from_int(kind.store(kind.sign(pattern as i128)))
         }
     }
 }
@@ -190,8 +190,8 @@ pub(super) fn wide_method(kind: Int, operand_kind: Int, args: &mut FnCallArgs) -
     if name == "try_from" {
         let source = kind_value(args[0], operand_kind);
         // `TryFromIntError`'s `Debug`, its runtime value.
-        return Ok(match source.fits(kind) {
-            Ok(()) => crate::result::ok(source.store(kind)),
+        return Ok(match fits(source, kind) {
+            Ok(()) => crate::result::ok(store(source, kind)),
             Err(below) => crate::result::err(
                 ImmutableString::from(if below {
                     "TryFromIntError(NegOverflow)"
@@ -452,7 +452,7 @@ impl<'a> Parser<'a> {
                 });
                 placeholder
             }
-            Ty::Int(kind) if value.fits(kind).is_err() => {
+            Ty::Int(kind) if fits(value, kind).is_err() => {
                 return Err(self.overflowing(kind, value, at));
             }
             Ty::Int(Int::U64 | Int::Usize) => bits,

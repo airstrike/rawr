@@ -2094,7 +2094,7 @@ fn resolve_imports(
                     }
                     // A crate's type alias, as `use iced::Result;`.
                     Some(host::Entry::TypeAlias(alias)) => {
-                        if let Some(alias) = type_ref::Alias::host(alias, host, binding.name.span) {
+                        if let Some(alias) = type_ref::host_alias(alias, host, binding.name.span) {
                             types.insert(binding.name.text.clone(), type_ref::Target::Alias(alias));
                         }
                     }
@@ -2166,7 +2166,7 @@ fn module_header_types<P: std::borrow::Borrow<crate::item::Parsed>>(
                 );
             }
             Some(host::Entry::TypeAlias(alias)) => {
-                if let Some(alias) = type_ref::Alias::host(alias, host, path.span) {
+                if let Some(alias) = type_ref::host_alias(alias, host, path.span) {
                     types.insert(name, type_ref::Target::Alias(alias));
                 }
             }
