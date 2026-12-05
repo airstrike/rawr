@@ -1598,7 +1598,11 @@ impl Bound<'_> {
 
     /// The binding function that calls `member` on the value `binding`'s
     /// call gives, an opaque type's, and drops what it gives: its plan's
-    /// call, which no program can write the opaque type's name for.
+    /// call, which no program can write the opaque type's name for. The
+    /// call is a statement of its own, never a `let`: what it gives may
+    /// borrow a slice the producer keeps lent, as iced's `Layout::iter_mut
+    /// (..).next()` gives a `&mut Tree`, which rawr holds only for the
+    /// statement's frame (#2698).
     fn write_consumer(&mut self, binding: &Binding, member: &str) {
         if raw_pointer(&binding.parameters.join(", ")) {
             return;
@@ -1608,7 +1612,7 @@ impl Bound<'_> {
         let opening = self.opening();
         let _ = writeln!(
             self.written,
-            "{opening}fn {name}{}({}) {{\n    let _ = {}({}).{}();\n}}",
+            "{opening}fn {name}{}({}) {{\n    {}({}).{}();\n}}",
             binding.lifetimes,
             binding.parameters.join(", "),
             binding.path,
@@ -3066,9 +3070,9 @@ mod tests {
         }
         let bound = super::functions(text, &[], &|_| true, &instances);
         for expected in [
-            "<'a>(__a0: Layout<'a>, __a1: &'a [u8]) {\n    let _ = Layout::iter(__a0, __a1).next();",
-            "let _ = Layout::iter(__a0, __a1).count();",
-            "() {\n    let _ = evens().next();",
+            "<'a>(__a0: Layout<'a>, __a1: &'a [u8]) {\n    Layout::iter(__a0, __a1).next();",
+            "Layout::iter(__a0, __a1).count();",
+            "() {\n    evens().next();",
         ] {
             assert!(bound.contains(expected), "{expected}\n{bound}");
         }

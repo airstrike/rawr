@@ -112,6 +112,7 @@ pub(crate) fn with_uses<A: crate::host::ImportAllocation>(
             prepared: Box::default(),
             impls,
             programs,
+            dropped: Box::default(),
         },
     ))
 }

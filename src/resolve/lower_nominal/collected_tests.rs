@@ -1463,3 +1463,124 @@ fn an_associated_const_is_used_at_its_types_one_path() {
         .collect::<Vec<_>>();
     assert_eq!(paths, ["native::Size::ZERO", "native::Size::ZERO"]);
 }
+
+/// The floor's consumer bindings of iced's `Layout::iter(self, &[Tree])`
+/// and `Layout::iter_mut(self, &mut [Tree])`, whose opaque iterators keep
+/// the slice they take lent (D558 tier 1), each call a statement of its
+/// own as the binding writes it: each call and each `next` is a native
+/// use, so the floor holds `iter_mut` for a from-source container's
+/// `operate` (#2698).
+#[test]
+fn a_consumer_binding_of_a_lending_iterator_over_a_mut_slice_uses_it() {
+    use rawr_import::classify::representability::ownership::Receiver;
+    use rawr_import::classify::representability::signature::Scope;
+    let layout = host::type_def::import::Identity::new([0x71; 32]);
+    let tree = host::type_def::import::Identity::new([0x72; 32]);
+    let mut builder = facade::Builder::new("shapes", facade::Abi::new(1).unwrap()).unwrap();
+    let mut allocation = host::TestImportAllocation::default();
+    let types = [
+        ("Layout", layout),
+        ("Tree", tree),
+        (
+            "__rawr_opaque_Layout__iter",
+            host::type_def::import::Identity::new([0x73; 32]),
+        ),
+        (
+            "__rawr_opaque_Layout__iter_mut",
+            host::type_def::import::Identity::new([0x74; 32]),
+        ),
+    ];
+    for (index, (path, identity)) in types.iter().enumerate() {
+        let copied: &[crate::capability::Kind] = if index == 0 {
+            &[
+                crate::capability::Kind::Copy,
+                crate::capability::Kind::Clone,
+            ]
+        } else {
+            &[]
+        };
+        builder
+            .imported_type(
+                path,
+                *identity,
+                copied,
+                Box::default(),
+                Box::default(),
+                Shared::new(host::type_def::Shape::Opaque),
+                &mut allocation,
+            )
+            .unwrap();
+    }
+    for (name, mutable, (opaque, identity), id) in [
+        ("iter", false, types[2], 1),
+        ("iter_mut", true, types[3], 3),
+    ] {
+        let mut call = signature::Builder::new();
+        call.parameter(type_ref::Type::reference(
+            mutable,
+            type_ref::Type::slice(type_ref::Type::imported(tree, [])),
+        ))
+        .output(type_ref::Type::imported(identity, []));
+        builder
+            .item(
+                item::Definition::method(
+                    format!("Layout::{name}"),
+                    crate::receiver::Mode::Owned,
+                    call.finish(),
+                )
+                .unwrap()
+                .imported(identity::Selector::Method {
+                    item: identity::Definition::authenticated([id; 32]),
+                    receiver: Receiver::Owned,
+                })
+                .opening(Some(Scope::Lends))
+                .lending(0b1),
+            )
+            .unwrap();
+        let mut next = signature::Builder::new();
+        next.output(type_ref::Type::option(
+            type_ref::Type::tuple([
+                type_ref::Type::imported(layout, []),
+                type_ref::Type::reference(mutable, type_ref::Type::imported(tree, [])),
+            ])
+            .unwrap(),
+        ));
+        builder
+            .item(
+                item::Definition::method(
+                    format!("{opaque}::next"),
+                    crate::receiver::Mode::Mutable,
+                    next.finish(),
+                )
+                .unwrap()
+                .imported(identity::Selector::Method {
+                    item: identity::Definition::authenticated([id + 1; 32]),
+                    receiver: Receiver::Mutable,
+                }),
+            )
+            .unwrap();
+    }
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(builder.finish().unwrap())
+        .unwrap();
+    let (_, collected) = parity(
+        &engine,
+        "use shapes::{Layout, Tree};
+         pub fn walked(l: Layout, c: &[Tree]) { Layout::iter(l, c).next(); }
+         pub fn lent(l: Layout, c: &mut [Tree]) { Layout::iter_mut(l, c).next(); }",
+    );
+    let paths = collected
+        .uses
+        .iter()
+        .map(|used| used.path.as_str())
+        .collect::<Vec<_>>();
+    for path in [
+        "shapes::Layout::iter",
+        "shapes::Layout::iter_mut",
+        "shapes::__rawr_opaque_Layout__iter::next",
+        "shapes::__rawr_opaque_Layout__iter_mut::next",
+    ] {
+        assert!(paths.contains(&path), "{paths:?}");
+    }
+}

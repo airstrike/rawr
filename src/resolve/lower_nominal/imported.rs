@@ -82,6 +82,7 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
     // (#2698).
     let mut lending = BTreeMap::new();
     let mut method_calls = Vec::new();
+    let mut dropped = Vec::new();
     for checked in &bodies {
         let source = checked.source;
         if reused.contains(&source) {
@@ -140,10 +141,25 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
         // asked for and refuses (`refused`) binds nothing too.
         if let Err(error) = &lowered
             && LoweringFailure::miss_of(error).is_none_or(refused)
-            && checked.key.is_some_and(|key| {
-                crate::package::crate_source::is_binding(key.modules(), key.name())
-            })
+            && let Some(key) = checked
+                .key
+                .filter(|key| crate::package::crate_source::is_binding(key.modules(), key.name()))
         {
+            // Never silently: the item the binding names is then missing
+            // from every runner of the configuration, and a save that
+            // reaches it is refused far from here (#2698).
+            if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                eprintln!(
+                    "rawr: {} in `{}` binds nothing: {error}",
+                    key.name(),
+                    program.source.identity_at(source)
+                );
+            }
+            dropped.push(Dropped {
+                source,
+                span: error.primary_span(),
+                reason: error.to_string().into(),
+            });
             uses.truncate(before);
             continue;
         }
@@ -230,6 +246,7 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
         prepared: prepared.into_boxed_slice(),
         impls,
         programs,
+        dropped: dropped.into_boxed_slice(),
     })
 }
 
@@ -2454,6 +2471,19 @@ pub(crate) struct ImportedOutput {
     pub(crate) impls: Box<[NativeImpl]>,
     /// The program each source is in.
     pub(crate) programs: Programs,
+    /// Each prepared binding the check lowered without its uses, because
+    /// rawr can't hold what it binds: where its lowering failed and why,
+    /// which the check keeps with its refusals (#2698).
+    pub(crate) dropped: Box<[Dropped]>,
+}
+
+/// A prepared binding that binds nothing (`ImportedOutput::dropped`): the
+/// source and span its lowering failed at, and the error.
+#[cfg(feature = "rust-import")]
+pub(crate) struct Dropped {
+    pub(crate) source: crate::program::source::Id,
+    pub(crate) span: Span,
+    pub(crate) reason: Box<str>,
 }
 
 /// One script impl of a dependency's trait (D594): the script path of the
