@@ -4451,6 +4451,9 @@ fn cargo_unit_arguments(manifest: &Path, target: &str, profile: &str) -> Vec<OsS
     ])
 }
 
+/// The authoritative build's arguments. It keeps going past a crate that
+/// fails, so one start reports each crate that doesn't build, not only the
+/// first Cargo met.
 fn cargo_build_arguments(manifest: &Path, target: &str, profile: &str) -> Vec<OsString> {
     Vec::from([
         "--message-format".into(),
@@ -4461,6 +4464,7 @@ fn cargo_build_arguments(manifest: &Path, target: &str, profile: &str) -> Vec<Os
         target.into(),
         "--profile".into(),
         profile.into(),
+        "--keep-going".into(),
         "--locked".into(),
     ])
 }

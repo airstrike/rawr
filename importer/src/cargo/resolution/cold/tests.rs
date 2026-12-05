@@ -310,6 +310,7 @@ fn expected_reply(
                 request.target.as_ref().into(),
                 "--profile".into(),
                 request.profile.as_ref().into(),
+                "--keep-going".into(),
                 "--locked".into(),
             ],
         ),
