@@ -2398,7 +2398,10 @@ impl<'a> Resolver<'a> {
     /// module of this crate, when no declaration there does.
     fn path_import(&self, context: &Context, path: &[ImmutableString]) -> Option<&Export> {
         let (name, prefix) = path.split_last()?;
-        let modules = self.local_glob_module(context, prefix)?;
+        let modules = match self.own_crate_module(context, prefix) {
+            Some(own) => own?,
+            None => self.local_glob_module(context, prefix)?,
+        };
         let address = Address {
             package: context.namespace.package.clone(),
             modules: modules.into_boxed_slice(),
@@ -2491,11 +2494,40 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// The program module of its own crate a crate-source module's path
+    /// through `crate`, `super` or `self` names, `None` within when the
+    /// program holds no module of the crate there, as for a native one,
+    /// which the crate-source route reaches: a crate's code names
+    /// its own crate's modules, never the program root's names (D1167.6).
+    /// `None` for a path of any other module, or one that starts at the
+    /// program's crate-source module by its name.
+    fn own_crate_module(
+        &self,
+        context: &Context,
+        segments: &[ImmutableString],
+    ) -> Option<Option<Vec<ImmutableString>>> {
+        let [module] = context.namespace.modules.as_ref() else {
+            return None;
+        };
+        let first = segments.first()?;
+        let program_path = first == "crate"
+            && segments
+                .get(1)
+                .is_some_and(|next| crate::package::crate_source::is_name(next));
+        if !crate::package::crate_source::is_name(module) || program_path {
+            return None;
+        }
+        match first.as_str() {
+            "crate" | "super" => Some(self.crate_source_sibling(context, segments)),
+            // `self::a` is the child the crate module declares, or the
+            // program module itself.
+            "self" => self.crate_source_sibling(context, segments).map(Some),
+            _ => None,
+        }
+    }
+
     /// The modules of this crate a glob import's prefix names: `super`,
     /// `super::super`, `crate`, `crate::a`, `self::a` or a child module.
-    /// A crate-source module's `crate` and `super` are its own crate's
-    /// modules, which the program holds as the module's siblings, never
-    /// the program's root (D1167.6).
     fn local_glob_module(
         &self,
         context: &Context,
@@ -2508,23 +2540,6 @@ impl<'a> Resolver<'a> {
             .iter()
             .take_while(|segment| *segment == "super")
             .count();
-        let crate_source = matches!(
-            modules,
-            [module] if crate::package::crate_source::is_name(module)
-        );
-        let program_path = first == "crate"
-            && segments
-                .get(1)
-                .is_some_and(|next| crate::package::crate_source::is_name(next));
-        if crate_source && (supers > 0 || first == "crate") && !program_path {
-            return self.crate_source_sibling(context, segments);
-        }
-        if crate_source
-            && first == "self"
-            && let Some(sibling) = self.crate_source_sibling(context, segments)
-        {
-            return Some(sibling);
-        }
         let mut absolute = Vec::new();
         if supers > 0 {
             absolute.extend_from_slice(&modules[..modules.len().checked_sub(supers)?]);
