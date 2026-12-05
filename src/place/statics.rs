@@ -193,6 +193,38 @@ pub fn given<T: Any + crate::func::SendSync>(witness: Witness, value: &'static T
     })
 }
 
+/// A `&'static` a method of a static's place gave, offered to [`given`]
+/// where its type is `Send` and `Sync`, as a place must be: through
+/// [`OfferedPlace`] where the type is, else through [`OfferedNone`], so
+/// generated code that can't know the type's auto traits takes the place
+/// only where rustc proves them and goes on to its ordinary output
+/// elsewhere, as iced_tiny_skia's `Engine`, whose `RefCell` is no `Sync`,
+/// does (#2698).
+pub struct Offered<T: 'static>(pub &'static T);
+
+/// [`Offered`]'s place, where its type is `Send` and `Sync`.
+pub trait OfferedPlace {
+    /// The place [`given`] makes of the offered value.
+    fn offered(&self, witness: Witness) -> Option<Dynamic>;
+}
+
+impl<T: Any + crate::func::SendSync> OfferedPlace for Offered<T> {
+    fn offered(&self, witness: Witness) -> Option<Dynamic> {
+        Some(given(witness, self.0))
+    }
+}
+
+/// [`Offered`] of any other type: no place, which an autoref'd call
+/// selects where [`OfferedPlace`] doesn't hold.
+pub trait OfferedNone {
+    /// No place.
+    fn offered(&self, _witness: Witness) -> Option<Dynamic> {
+        None
+    }
+}
+
+impl<T: 'static> OfferedNone for &Offered<T> {}
+
 /// The static the lowering keys `key`, reserved when no generation made it
 /// yet.
 #[must_use]
@@ -439,4 +471,33 @@ fn taken(value: &Dynamic) -> RawrResultOf<(Box<dyn Any>, Option<Witness>)> {
     Err(failure(
         "a static declared in a body holds a native value only",
     ))
+}
+
+#[cfg(test)]
+mod offered_tests {
+    use super::{OfferedNone as _, OfferedPlace as _};
+    use crate::host::runtime::{type_ref::Type, Registry};
+    use crate::Shared;
+    use std::any::TypeId;
+
+    /// A `&'static` whose type is `Send` and `Sync` is offered as a place,
+    /// and one whose type isn't, as a value holding a `RefCell` (iced_
+    /// tiny_skia's `Engine`), is not: the generated adapter goes on to
+    /// its ordinary output, where rustc refused the whole runner (#2698).
+    #[test]
+    // The borrow is the pick: generated code writes `(&Offered(..))` so a
+    // type without `Send` and `Sync` falls through to `OfferedNone`, and
+    // the test calls it as the generated code does.
+    #[allow(clippy::needless_borrow)]
+    fn a_static_is_offered_as_a_place_only_where_it_is_send_and_sync() {
+        static SHARED: i64 = 7;
+        struct Cached(std::cell::RefCell<i64>);
+        // A `Cached` lives for the program: leaked, as a static's is.
+        let cached: &'static Cached = Box::leak(Box::new(Cached(std::cell::RefCell::new(1))));
+        let runtime = Shared::new(Registry::new());
+        let witness = || runtime.witness_for(&Type::builtin("i64", TypeId::of::<i64>()));
+        assert!((&super::Offered(&SHARED)).offered(witness()).is_some());
+        assert!((&super::Offered(cached)).offered(witness()).is_none());
+        assert_eq!(*cached.0.borrow(), 1);
+    }
 }

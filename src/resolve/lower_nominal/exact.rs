@@ -1181,7 +1181,7 @@ impl Parser<'_> {
     /// `ty`, with its own bounds, as rustc proves an impl's where-clause.
     /// A trait no facade has an impl of, as std's, and a type still open
     /// are taken to hold: rustc proves those when the runner builds.
-    fn bound_holds(
+    pub(super) fn bound_holds(
         &mut self,
         ty: &Ty,
         identity: [u8; 32],

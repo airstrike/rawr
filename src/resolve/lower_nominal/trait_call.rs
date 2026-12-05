@@ -1082,10 +1082,31 @@ impl<'a> Parser<'a> {
                 // that defines the impl, whichever path of the type the
                 // call spells. A type whose impl of the trait no facade
                 // holds yet asks for the trait's member.
-                let trait_identity = crate::host::path::Path::parse(trait_path)
+                let header = crate::host::path::Path::parse(trait_path)
                     .ok()
                     .and_then(|path| self.models.host.trait_header(&path))
-                    .map(|header| header.identity);
+                    .map(|header| (header.identity, header.parameters.len()));
+                let trait_identity = header.map(|(identity, _)| identity);
+                // The impl's where-clause holds at `Self`, as rustc proves
+                // it before it selects the impl's member: fallback's
+                // `svg::Renderer` impl needs `A: svg::Renderer`, which no
+                // impl gives wgpu's renderer in a configuration without
+                // svg, so neither its `draw_svg` nor its `measure_svg` is
+                // bound there (D1159.1).
+                if let Some((identity, parameters)) = header {
+                    let arguments = (0..parameters)
+                        .map(|_| self.inference.fresh())
+                        .collect::<Vec<_>>();
+                    let owner = self.models.host.type_owner(trait_path).cloned();
+                    let checkpoint = self.inference.checkpoint();
+                    let holds = self.bound_holds(&self_ty, identity, &arguments, owner.as_ref(), 0);
+                    self.inference.rollback(checkpoint);
+                    if !holds {
+                        return Some(CrateTraitFunction::Unproven {
+                            trait_path: trait_path.into(),
+                        });
+                    }
+                }
                 let of_trait = |items: &[crate::host::item::Definition]| {
                     items
                         .iter()
@@ -1209,6 +1230,15 @@ impl<'a> Parser<'a> {
                 self_ty,
                 definition,
             } => self.parse_owner_function(self_ty, *definition, owner_span, member, member_span),
+            CrateTraitFunction::Unproven { trait_path } => Err(Error::InvalidHostOperation {
+                item: format!("{trait_path}::{member}").into(),
+                reason: format!(
+                    "the impl of `{trait_path}` for this type doesn't hold here: its where-clause \
+                     isn't met (E0599)"
+                )
+                .into(),
+                operation: member_span,
+            }),
             CrateTraitFunction::Method { trait_path } => {
                 let tokens = self
                     .path_method_call(&member, member_span, Some(trait_path))
@@ -2808,4 +2838,7 @@ pub(super) enum CrateTraitFunction {
     /// A crate type's method of its impl of the trait at `trait_path`,
     /// called on the first argument through that trait.
     Method { trait_path: ImmutableString },
+    /// A crate type whose impl of the trait at `trait_path` doesn't hold:
+    /// its where-clause isn't met at the type.
+    Unproven { trait_path: ImmutableString },
 }
