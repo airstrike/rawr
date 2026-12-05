@@ -901,11 +901,19 @@ impl Graph {
         // `cargo metadata` unifies each package's features over every
         // platform and enables a weak `dep?/feature` of a dependency that
         // isn't on: euclid's `std` through kurbo's `euclid?/std` where
-        // kurbo's `euclid` is off. The build's unit graph says what rustc
-        // compiles each package with.
+        // kurbo's `euclid` is off, and it keeps that dependency as a node
+        // and an edge, as palette is ratatui-core's through
+        // `palette?/std`. The build's unit graph says which packages Cargo
+        // builds and what rustc compiles each with: a package it never
+        // builds is no part of the program.
         if let Some(built) = built_features(manifest) {
+            let root = json["resolve"]["root"].as_str();
+            nodes
+                .retain(|node| Some(node.id.as_str()) == root || built.packages.contains(&node.id));
             for node in &mut nodes {
-                if let Some(features) = built.get(&node.id) {
+                node.dependencies
+                    .retain(|edge| built.packages.contains(&edge.package));
+                if let Some(features) = built.features.get(&node.id) {
                     node.features.clone_from(features);
                 }
             }
@@ -1659,7 +1667,15 @@ fn platform(manifest: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn built_features(manifest: &Path) -> Option<BTreeMap<String, Vec<String>>> {
+/// What the build's unit graph builds: every package it builds a unit
+/// of, a build script's and a proc macro's too, and the features each
+/// package's library is compiled with.
+struct Built {
+    packages: std::collections::BTreeSet<String>,
+    features: BTreeMap<String, Vec<String>>,
+}
+
+fn built_features(manifest: &Path) -> Option<Built> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(cargo)
         // The unit graph is a nightly feature of any Cargo.
@@ -1681,7 +1697,10 @@ fn built_features(manifest: &Path) -> Option<BTreeMap<String, Vec<String>>> {
     }
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
     let units = json["units"].as_array()?;
-    let mut built = BTreeMap::<String, Vec<String>>::new();
+    let mut built = Built {
+        packages: std::collections::BTreeSet::new(),
+        features: BTreeMap::new(),
+    };
     let mut seen = vec![false; units.len()];
     let mut pending = json["roots"]
         .as_array()?
@@ -1695,13 +1714,16 @@ fn built_features(manifest: &Path) -> Option<BTreeMap<String, Vec<String>>> {
         if std::mem::replace(&mut seen[index], true) {
             continue;
         }
+        if let Some(id) = unit["pkg_id"].as_str() {
+            built.packages.insert(id.to_owned());
+        }
         let kinds = unit["target"]["kind"].as_array();
         let kind = |name: &str| kinds.is_some_and(|kinds| kinds.iter().any(|kind| kind == name));
         if unit["mode"].as_str() != Some("build") || kind("custom-build") || kind("proc-macro") {
             continue;
         }
         if let Some(id) = unit["pkg_id"].as_str() {
-            let features = built.entry(id.to_owned()).or_default();
+            let features = built.features.entry(id.to_owned()).or_default();
             features.extend(
                 unit["features"]
                     .as_array()
@@ -1910,6 +1932,61 @@ mod tests {
         };
         assert_eq!(features("inner"), Vec::<String>::new());
         assert_eq!(features("outer"), ["default", "std"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A dependency Cargo never builds, as an optional one only a weak
+    /// `dep?/feature` names (ratatui-core's `palette?/std`), is no node or
+    /// edge of the program's graph, though `cargo metadata` keeps both, so
+    /// the program takes no hidden dependency on it.
+    #[test]
+    fn an_optional_dependency_only_a_weak_feature_names_is_not_in_the_graph() {
+        let root = std::env::temp_dir().join(format!("rawr-weak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |path: &str, text: &str| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let package = |name: &str| {
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+        };
+        write(
+            "Cargo.toml",
+            &format!(
+                "{}[dependencies]\nouter = {{ path = \"outer\" }}\n[workspace]\n",
+                package("program")
+            ),
+        );
+        write("src/main.rs", "fn main() {}\n");
+        write(
+            "outer/Cargo.toml",
+            &format!(
+                "{}[dependencies]\nextra = {{ path = \"../extra\", optional = true }}\n\
+                 [features]\ndefault = [\"std\"]\nstd = [\"extra?/std\"]\n",
+                package("outer")
+            ),
+        );
+        write("outer/src/lib.rs", "");
+        write(
+            "extra/Cargo.toml",
+            &format!("{}[features]\nstd = []\n", package("extra")),
+        );
+        write("extra/src/lib.rs", "");
+        let graph = super::Graph::read(&root.join("Cargo.toml")).unwrap();
+        let index = |name: &str| {
+            graph
+                .packages
+                .iter()
+                .position(|package| package.name == name)
+                .unwrap()
+        };
+        let outer = index("outer");
+        assert_eq!(graph.dependencies_of(outer).count(), 0);
+        assert!(graph.node(index("extra")).is_none());
+        assert!(graph.node(outer).is_some());
+        let (_, hidden) = graph.externs_of(&graph.packages[outer].id);
+        assert!(hidden.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 
