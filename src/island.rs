@@ -1713,17 +1713,50 @@ fn layouts<'a>(
         .collect()
 }
 
-/// Whether two generations' closures of one function are the same: the
-/// same keys, each with the same signature and captures (D553.5). A
-/// closure inserted before another renumbers it, and the other's body
-/// would run a sibling's.
+/// Whether two generations' closures of one function are numbered alike:
+/// the same keys, in order (D553.5). A closure inserted before another
+/// renumbers it, and the other's body would run a sibling's. A sibling
+/// whose own signature or captures changed under the same key is no
+/// concern of a held closure's: native code holds only the held one, whose
+/// own item is compared apart, and the sibling takes its new body with the
+/// generation, as `run#1{closure#3}` of iced's from-source `run` does once
+/// a save settles its types differently (#2698).
 fn same_closures(one: Option<&[item::Value]>, other: Option<&[item::Value]>) -> bool {
     match (one, other) {
         (Some(one), Some(other)) => {
-            one.len() == other.len() && one.iter().zip(other).all(|(a, b)| a.same_item(b))
+            one.len() == other.len() && one.iter().zip(other).all(|(a, b)| a.key() == b.key())
         }
         _ => false,
     }
+}
+
+/// The first part in which two generations' items `was` and `now` differ
+/// as [`item::Value::same_item`] compares them, and both parts' text, for
+/// a verbose report of why a held closure's function changed (#2698).
+/// `None` when they are the same item.
+fn difference(was: &item::Value, now: &item::Value) -> Option<(&'static str, String, String)> {
+    let part = |name, left: &dyn std::fmt::Debug, right: &dyn std::fmt::Debug| {
+        Some((name, format!("{left:?}"), format!("{right:?}")))
+    };
+    if was.key() != now.key() {
+        return part("key", was.key(), now.key());
+    }
+    if was.kind() != now.kind() {
+        return part("kind", &was.kind(), &now.kind());
+    }
+    if was.owner() != now.owner() {
+        return part("owner", &was.owner(), &now.owner());
+    }
+    if was.receiver() != now.receiver() {
+        return part("receiver", &was.receiver(), &now.receiver());
+    }
+    if was.signature() != now.signature() {
+        return part("signature", was.signature(), now.signature());
+    }
+    if was.capabilities() != now.capabilities() {
+        return part("capabilities", was.capabilities(), now.capabilities());
+    }
+    None
 }
 
 /// The crate root's `fn main`, from `fn` to its closing brace, without its
@@ -1895,6 +1928,47 @@ pub fn refusal(
                 )
             });
         if !same {
+            // Under `RAWR_VERBOSE`, which part differs (#2698).
+            if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                let next = items.get(key);
+                let enclosing = enclosing(key);
+                let (before, after) = (
+                    program.closures(key).map_or(0, <[_]>::len),
+                    enclosing
+                        .as_ref()
+                        .and_then(|enclosing| closures.get(enclosing))
+                        .map_or(0, |closures| closures.len()),
+                );
+                // The first of the function's closures that differs, and how.
+                if let (Some(held), Some(next)) = (
+                    program.closures(key),
+                    enclosing
+                        .as_ref()
+                        .and_then(|enclosing| closures.get(enclosing)),
+                ) {
+                    for (was, now) in held.iter().zip(next.iter()) {
+                        if let Some((part, left, right)) = difference(was, now) {
+                            eprintln!(
+                                "rawr: held `{}`'s sibling `{}` differs in its {part}: {left} then {right}",
+                                key.name(),
+                                was.key().name()
+                            );
+                            break;
+                        }
+                    }
+                }
+                eprintln!(
+                    "rawr: held `{}`: {}; its function's closures {before} then {after}",
+                    key.name(),
+                    match next {
+                        None => "the new generation has no item of its key",
+                        Some(next) if !next.same_item(&function) => {
+                            "its signature, owner or captures changed"
+                        }
+                        Some(_) => "the item is the same",
+                    },
+                );
+            }
             let name = key.name();
             return Some(match name.find("{closure#") {
                 Some(at) => format!("a closure `{}` gave native code changed", &name[..at]),
@@ -3279,9 +3353,54 @@ fn restore(held: &[(usize, u64, Borrow)], values: &mut [Dynamic]) {
 mod tests {
     use crate::{host, Dynamic, Engine, Shared};
 
-    /// What native code borrowed of a marked value through anchored results
-    /// goes when the value drops or moves out (#1492), and a drop while the
-    /// kept values are busy, inside a change of them, waits for nothing.
+    /// A held closure's function keeps its closures numbered alike when a
+    /// sibling's own signature changes, as `run#1{closure#3}` of iced's
+    /// from-source `run` did once a save settled its types: the held one
+    /// stays held and the sibling takes its new body (#2698). One closure
+    /// more renumbers them, which a held closure can't survive (D553.5).
+    #[test]
+    fn a_siblings_new_signature_keeps_a_held_closures_numbering() {
+        let engine = Shared::new(Engine::new());
+        // Two signatures, of a function taking nothing and of one taking a
+        // number, which each closure below takes on.
+        let signature = |source: &str| {
+            let authority = engine.compile_authority(source).unwrap();
+            authority.items().next().unwrap().clone()
+        };
+        let (nothing, number) = (
+            signature("fn run() -> i64 { 1 }"),
+            signature("fn run(x: i64) -> i64 { x }"),
+        );
+        let closures = |of: &[&crate::item::Value]| {
+            of.iter()
+                .enumerate()
+                .map(|(index, like)| {
+                    crate::item::Value::new(
+                        crate::item::Key::closure(nothing.key(), index),
+                        like.kind(),
+                        like.owner().cloned(),
+                        like.receiver(),
+                        like.signature().clone(),
+                        like.capabilities().clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let base = closures(&[&nothing, &nothing]);
+        let resigned = closures(&[&nothing, &number]);
+        let grown = closures(&[&nothing, &nothing, &nothing]);
+        assert!(
+            base[0].same_item(&resigned[0]),
+            "the held closure is the same"
+        );
+        assert!(
+            super::difference(&base[1], &resigned[1]).is_some(),
+            "the sibling changed"
+        );
+        assert!(super::same_closures(Some(&base), Some(&resigned)));
+        assert!(!super::same_closures(Some(&base), Some(&grown)));
+    }
+
     #[test]
     fn a_dropped_anchor_lets_go_of_what_was_borrowed_of_it() {
         let anchor = super::Anchor {
