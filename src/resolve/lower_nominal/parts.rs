@@ -70,6 +70,10 @@ pub(super) enum Input {
     /// The declarations and impls of the program's types among a demand
     /// read's fixed types.
     FixedTypeDeclarations,
+    /// The declarations and impls of the program's types a crate-source
+    /// module's templates are instanced at, or a reading's instance's
+    /// types name.
+    InstanceTypeDeclarations,
 }
 
 impl fmt::Display for Input {
@@ -103,6 +107,7 @@ impl fmt::Display for Input {
             Self::Marks => "the marked crate types",
             Self::Selections => "the template's selections",
             Self::FixedTypeDeclarations => "its fixed types' declarations",
+            Self::InstanceTypeDeclarations => "its instances' types' declarations",
         })
     }
 }

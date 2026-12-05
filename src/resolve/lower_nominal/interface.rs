@@ -73,7 +73,7 @@ use crate::tokenizer::Token;
 use crate::types::position::Places;
 use crate::{Engine, ImmutableString, Position, Span};
 use sha2::{Digest as _, Sha256};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 /// What each source's lowering reads of the program, the other sources'
@@ -92,39 +92,52 @@ pub(super) struct Interface {
     /// another module's struct, which its bodies can't name
     /// (`Declaration::outside`).
     revealed: BTreeMap<source::Id, Parts>,
-    /// What reveal's reading of each crate-source module's bodies reads of
+    /// What a demand read of each crate-source module's templates reads of
     /// the crate-source modules, `every_revealed` among it (`opened`).
     opened: BTreeMap<source::Id, Parts>,
     /// Each name a program type has, the crate-source modules' aside, with
     /// what reveal reads of the declarations of that name, the type and
     /// its impls among them (`types`).
     types: BTreeMap<Box<str>, [u8; 32]>,
+    /// What each instance of a crate-source module's template reads of the
+    /// program's types its types name, by the instance's key (`instance`).
+    instances: BTreeMap<crate::item::Key, [u8; 32]>,
 }
 
 impl Interface {
-    /// What `source`'s lowering reads of the program.
+    /// What `source`'s lowering reads of the program. A crate-source
+    /// module's reads none of the program's own declarations but those of
+    /// the program's types its templates are instanced at, whose bodies it
+    /// lowers (D1167.2).
     pub(super) fn of(&self, source: source::Id) -> &Parts {
         self.sources.get(&source).unwrap_or(&self.every)
     }
 
     /// What reveal's reading of a body of `source` reads of the program,
-    /// but for the instances its calls take (`Calls`).
+    /// but for the instances its calls take (`Calls`). A crate-source
+    /// module's reads none of the program's own declarations: a crate's
+    /// text names its own modules alone, and a reading of an instance
+    /// reads the program's types its types name (`instance`, D1167.2).
     pub(super) fn revealed(&self, source: source::Id) -> &Parts {
         self.revealed.get(&source).unwrap_or(&self.every_revealed)
     }
 
-    /// What reveal's reading of a body of the crate-source module `source`
-    /// reads of the program, as `revealed` but for the declarations of the
-    /// program's own sources and of its crates' facades: a crate's text
-    /// names its own modules alone, which the program holds as
-    /// crate-source modules, and the program's types reach its generic
-    /// items only through their parameters (D1166.3). A path a module's
-    /// text starts with `crate` may lead to any module's declaration of a
-    /// name, as the program's `use` of `row`, which `revealed` reads.
+    /// What a demand read of a template of the crate-source module
+    /// `source` reads of the program, as `revealed` but for the entries of
+    /// its crates' facades: a demand read reads the program's types among
+    /// its own fixed types alone (D1166.3).
     pub(super) fn opened(&self, source: source::Id) -> &Parts {
         self.opened
             .get(&source)
             .unwrap_or_else(|| self.revealed(source))
+    }
+
+    /// What a reading of the instance `key` of a crate-source module's
+    /// template reads of the program's types its types name: their
+    /// declarations and impls. `None` for any other body, and for an
+    /// instance whose types name none.
+    pub(super) fn instance(&self, key: &crate::item::Key) -> Option<[u8; 32]> {
+        self.instances.get(key).copied()
     }
 
     /// What reveal reads of the declarations of the program type's name
@@ -223,6 +236,8 @@ impl Interface {
             .filter(|script| opened(&script.namespace))
             .map(|script| script.source)
             .collect::<HashSet<_>>();
+        let types = declarations.types(program, &opened_sources);
+        let instanced = Instanced::new(program, &opened_sources, &types);
         let mut sources = BTreeMap::new();
         let mut revealed = BTreeMap::new();
         let mut opened = BTreeMap::new();
@@ -258,13 +273,19 @@ impl Interface {
                 Some(_) => Input::ProgramDeclarations,
             };
             let lowering = declarations.read(lowering_walk, Reader::Lowering, kind);
+            let lowering = every
+                .clone()
+                .and(&lowering)
+                .with(Input::Resolved, resolved)
+                .with(Input::Calls, *calls.get(&Some(source)).unwrap_or(&[0; 32]));
+            // A crate-source module lowers its templates' instances, which
+            // read the program's types their types name.
             sources.insert(
                 source,
-                every
-                    .clone()
-                    .and(&lowering)
-                    .with(Input::Resolved, resolved)
-                    .with(Input::Calls, *calls.get(&Some(source)).unwrap_or(&[0; 32])),
+                match instanced.sources.get(&source) {
+                    Some(digest) => lowering.with(Input::InstanceTypeDeclarations, *digest),
+                    None => lowering,
+                },
             );
             let reading = declarations.read(reveal_walk, Reader::Reveal, kind);
             revealed.insert(
@@ -285,7 +306,6 @@ impl Interface {
                 );
             }
         }
-        let types = declarations.types(program, &opened_sources);
         Some(Self {
             every,
             every_revealed,
@@ -293,8 +313,80 @@ impl Interface {
             revealed,
             opened,
             types,
+            instances: instanced.instances,
         })
     }
+}
+
+/// What the instances of crate-source modules' templates read of the
+/// program's types their types name: each program type's declarations and
+/// impls (`Declarations::types`).
+struct Instanced {
+    /// By the module whose template it is, for each of its instances.
+    sources: BTreeMap<source::Id, [u8; 32]>,
+    /// By the instance's key, for each instance whose types name one.
+    instances: BTreeMap<crate::item::Key, [u8; 32]>,
+}
+
+impl Instanced {
+    /// What the instances of the templates of `opened`, `program`'s
+    /// crate-source modules, read of `types`, the program's types.
+    fn new(
+        program: &Program,
+        opened: &HashSet<source::Id>,
+        types: &BTreeMap<Box<str>, [u8; 32]>,
+    ) -> Self {
+        let functions = program
+            .items
+            .iter()
+            .filter_map(|shell| Some((shell.key.as_ref()?, shell.source)));
+        let methods = program
+            .methods
+            .iter()
+            .chain(&program.builtin_methods)
+            .map(|definition| (definition.key(), definition.source()));
+        let at = functions
+            .chain(methods)
+            .filter(|(_, source)| opened.contains(source))
+            .collect::<HashMap<_, _>>();
+        let mut sources = BTreeMap::<source::Id, BTreeSet<&str>>::new();
+        let mut instances = BTreeMap::new();
+        for (template, each) in &program.instances.templates {
+            let Some(source) = at.get(template) else {
+                continue;
+            };
+            for (names, key) in each {
+                let named = names
+                    .iter()
+                    .flat_map(|ty| ty.split(|c: char| !(c.is_alphanumeric() || c == '_')))
+                    .filter_map(|word| types.get_key_value(word).map(|(name, _)| &**name))
+                    .collect::<BTreeSet<_>>();
+                if named.is_empty() {
+                    continue;
+                }
+                instances.insert(key.clone(), declared(&named, types));
+                sources.entry(*source).or_default().extend(named);
+            }
+        }
+        Self {
+            sources: sources
+                .into_iter()
+                .map(|(source, named)| (source, declared(&named, types)))
+                .collect(),
+            instances,
+        }
+    }
+}
+
+/// The digest of the declarations of each of `named`, program types of
+/// `types`.
+fn declared(named: &BTreeSet<&str>, types: &BTreeMap<Box<str>, [u8; 32]>) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    for name in named {
+        framed(&mut digest, name);
+        digest.update(types.get(*name).copied().unwrap_or_default());
+    }
+    digest.finalize().into()
 }
 
 /// Whether `namespace` is a program module that holds a crate module's
@@ -1117,7 +1209,11 @@ impl<'p> Declarations<'p> {
     /// what its bodies' reveal reaches, of the declarations its outline's
     /// names reach. `namespaces` holds each source's module, which sees
     /// the private fields of its own structs and those of the modules
-    /// above it; with `drops`, a lowering reads every struct whole.
+    /// above it; with `drops`, a lowering reads every struct whole. A
+    /// crate-source module's walk reaches no declaration of the program's
+    /// own sources: a crate's text names its own modules alone, and the
+    /// program's types reach it only through the types its templates are
+    /// instanced at (`Interface::of`, D1167.2).
     fn walked(
         &self,
         outlines: &Outlines,
@@ -1143,10 +1239,18 @@ impl<'p> Declarations<'p> {
                             .zip(namespaces.get(&declared))
                             .is_some_and(|(here, declared)| here.sees_private(declared))
                 };
+                let crate_source = |declared: source::Id| {
+                    namespaces
+                        .get(&declared)
+                        .is_some_and(|namespace| opened(namespace))
+                };
                 let start = Start {
                     source,
                     scopes,
                     mentioned: &outline.mentioned,
+                    within: here
+                        .is_some_and(|here| opened(here))
+                        .then_some(&crate_source),
                 };
                 let lowering = self.reached(start, &mut walk, (!drops).then_some(&outside));
                 let reveal = self.reached(start, &mut walk, Some(&outside));
@@ -1173,7 +1277,7 @@ impl<'p> Declarations<'p> {
         drops: bool,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.walks/v2");
+        written.0.update(b"rawr.lowering.walks/v3");
         written.0.update([u8::from(drops)]);
         written.0.update(outlines.sources.len().to_le_bytes());
         for (outline, names) in outlines.sources.iter().zip(&scopes.sources) {
@@ -1227,6 +1331,7 @@ impl<'p> Declarations<'p> {
             source,
             scopes,
             mentioned,
+            within,
         } = start;
         let mut found = Vec::new();
         for (name, head) in mentioned {
@@ -1241,9 +1346,14 @@ impl<'p> Declarations<'p> {
                 {
                     continue;
                 }
+                let declaration = &self.declarations[index];
+                if let (Some(within), Some(declared)) = (within, declaration.source)
+                    && !within(declared)
+                {
+                    continue;
+                }
                 walk.reached[index] = true;
                 walk.found.push(index);
-                let declaration = &self.declarations[index];
                 let unseen = outside.is_some_and(|outside| declaration.source.is_some_and(outside));
                 found.push(Reached::entry(index, unseen));
                 for &(written, by) in &declaration.writes {
@@ -1345,12 +1455,14 @@ impl<'p> Declarations<'p> {
 }
 
 /// A text a walk starts from (`Declarations::reached`): the source that
-/// writes it, what each name it writes can name, and those names.
+/// writes it, what each name it writes can name, those names, and, for a
+/// crate-source module's, the sources whose declarations it may reach.
 #[derive(Clone, Copy)]
 struct Start<'s, 'p> {
     source: source::Id,
     scopes: &'s Scopes<'p>,
     mentioned: &'s [(Box<str>, Head)],
+    within: Option<&'s dyn Fn(source::Id) -> bool>,
 }
 
 /// What one walk reached: each declaration by its number, doubled, plus

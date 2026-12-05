@@ -212,12 +212,24 @@ fn opened_snapshot(root: &str) -> package::snapshot::Snapshot {
     .unwrap()
 }
 
-/// What a demand read of a template of `w` reads of `snapshot`'s program
-/// (`Interface::opened`), what its bodies' reveal reads (`Interface::
-/// revealed`), and what it reads of the program type `Message`
-/// (`Interface::types`), its modules `v` and `w` held as crate-source
-/// modules.
-fn demand_reads(snapshot: &package::snapshot::Snapshot) -> ([u8; 32], [u8; 32], Option<[u8; 32]>) {
+/// What `w`'s results read of a program whose modules `v` and `w` are held
+/// as crate-source modules (`demand_reads`).
+#[derive(Debug, PartialEq)]
+struct Reads {
+    /// A demand read of a template of `w` (`Interface::opened`).
+    demand: [u8; 32],
+    /// Its bodies' reveal (`Interface::revealed`).
+    reveal: [u8; 32],
+    /// Its lowering (`Interface::of`).
+    lowering: [u8; 32],
+    /// What a demand read reads of the program type `Message`
+    /// (`Interface::types`).
+    message: Option<[u8; 32]>,
+}
+
+/// What `w`'s results read of `snapshot`'s program, its modules `v` and
+/// `w` held as crate-source modules.
+fn demand_reads(snapshot: &package::snapshot::Snapshot) -> Reads {
     let engine = compiler();
     let mut allocation = host::TestImportAllocation::default();
     let graph = package::Graph::load_snapshot(
@@ -254,35 +266,45 @@ fn demand_reads(snapshot: &package::snapshot::Snapshot) -> ([u8; 32], [u8; 32], 
         &native,
     )
     .unwrap();
-    (
-        interface.opened(held).key(b""),
-        interface.revealed(held).key(b""),
-        interface.types("Message"),
-    )
+    Reads {
+        demand: interface.opened(held).key(b""),
+        reveal: interface.revealed(held).key(b""),
+        lowering: interface.of(held).key(b""),
+        message: interface.types("Message"),
+    }
 }
 
 /// A save that changes a declaration of the program's own, a `row` as a
-/// `use` of iced's `row` is, keeps what a demand read of a crate-source
-/// module's template reads, though the module's path from `crate` may
-/// lead to the program's `row` too and its bodies' reveal reads it: a
-/// crate's text names its own modules alone (D1166.3, #2698). What it
-/// reads of the program's `Message`, among its fixed types, is kept too,
-/// and a change to `Message` changes it.
+/// `use` of iced's `row` is, keeps what a crate-source module's demand
+/// reads, its bodies' reveal and its lowering read, though the module's
+/// path from `crate` may lead to the program's `row` too: a crate's text
+/// names its own modules alone (D1166.3, D1167.2, #2698). What a demand
+/// read reads of the program's `Message`, among its fixed types, is kept
+/// too, and a change to `Message` changes it.
 #[test]
 fn a_demand_read_keeps_what_it_reads_across_a_save_to_the_programs_other_declarations() {
     let first = demand_reads(&opened_snapshot("pub fn row() -> i64 { 1 }"));
-    assert!(first.2.is_some(), "Message is a program type");
+    assert!(first.message.is_some(), "Message is a program type");
     let saved = demand_reads(&opened_snapshot("pub fn row() -> i32 { 1 }"));
-    assert_ne!(saved.1, first.1, "the module's reveal reads the root's row");
-    assert_eq!(saved.0, first.0, "the demand read doesn't");
-    assert_eq!(saved.2, first.2, "nor does Message's");
+    assert_eq!(saved, first);
     let message = demand_reads(&opened_snapshot(
         "pub fn row() -> i64 { 1 }\nimpl Message { pub fn new() -> Self { Self } }",
     ));
     assert_ne!(
-        message.2, first.2,
+        message.message, first.message,
         "an impl of Message changes what it reads of it"
     );
+}
+
+/// A save that edits the program's `use` of a name a crate-source
+/// module's text names too, `row`, as row's `use iced::widget::{row}`
+/// does, keeps what the module's readings, demand reads and lowering read
+/// (D1167.2, #2698).
+#[test]
+fn a_crate_source_reading_keeps_what_it_reads_across_a_save_to_a_use_of_its_name() {
+    let first = demand_reads(&opened_snapshot("use v::row;"));
+    let saved = demand_reads(&opened_snapshot("use crate::v::{row};"));
+    assert_eq!(saved, first);
 }
 
 /// What `engine` lowers `snapshot`'s program to, lent `cache`.

@@ -960,7 +960,13 @@ impl Pass {
                 }]);
             })
             .written(Input::Item, |digest| framed(digest, &format!("{key:?}")));
-        (parts.key(b"rawr.reveal.source/v5"), parts)
+        // An instance of a crate-source module's template reads the
+        // program's types its types name (D1167.2).
+        let parts = match interface.instance(key) {
+            Some(digest) => parts.with(Input::InstanceTypeDeclarations, digest),
+            None => parts,
+        };
+        (parts.key(b"rawr.reveal.source/v6"), parts)
     }
 
     /// What `body`'s reading reads of the program beyond its key and the
