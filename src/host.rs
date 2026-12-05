@@ -2485,10 +2485,6 @@ mod tests {
         assert_eq!(byte_short.usage(), (0, 0));
     }
 
-    /// A macro's `$crate::name!`, a path through its crate's hidden
-    /// segment, names the macro the facade holds at its public path when
-    /// the macro's `$crate` reads as that segment, and no other (#2173).
-    #[cfg(feature = "rust-import")]
     /// A function the runner binds at its crate's hidden path is found
     /// through every other path a program names its module by, and the
     /// path's own entries stay its own (D1123.1).
@@ -2536,6 +2532,10 @@ mod tests {
         assert!(registry.overloads("outer::widget::rounded_box").is_none());
     }
 
+    /// A macro's `$crate::name!`, a path through its crate's hidden
+    /// segment, names the macro the facade holds at its public path when
+    /// the macro's `$crate` reads as that segment, and no other (#2173).
+    #[cfg(feature = "rust-import")]
     #[test]
     fn a_crate_macro_resolves_through_its_hidden_segment() {
         const OWN: &str = "tasks::__rawr_crate_tasks_00000000000000ab";
