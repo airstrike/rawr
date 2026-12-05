@@ -739,7 +739,7 @@ impl crate::Engine {
             }
         };
         took("lowering");
-        // Each prepared binding that bound nothing is kept with the
+        // Each prepared binding that bound nothing is kept beside the
         // configuration's refusals, with why (#2698): its item is in no
         // runner, and a save that misses it can say so.
         #[cfg(not(target_arch = "wasm32"))]

@@ -1011,12 +1011,14 @@ pub(crate) fn refuse(refusals: &Path, module: &[ImmutableString], names: &[&str]
             .is_ok()
 }
 
-/// Keep in `refusals` the item `name` of the prepared module at `module`,
-/// whose binding the check lowered without a native use because rawr
-/// can't hold what it gives (#2698), with `reason`, the lowering's error:
-/// the configuration's next check binds it no more, as it binds no other
-/// refused item, and the line that says why lets a save that misses the
-/// item name the cause. Whether it wasn't kept already.
+/// Keep beside `refusals`, in its `.dropped` sibling, the item `name` of
+/// the prepared module at `module`, whose binding the check lowered
+/// without a native use because rawr can't hold what it gives (#2698),
+/// with `reason`, the lowering's error, so a save that misses the item can
+/// name the cause. The binding bound nothing, so the check's inputs stay
+/// as they were: a write to the refusals themselves, which the start
+/// reads, prepared the program again for no change. Whether it wasn't
+/// kept already.
 pub(crate) fn refuse_dropped(
     refusals: &Path,
     module: &[ImmutableString],
@@ -1024,21 +1026,32 @@ pub(crate) fn refuse_dropped(
     reason: &str,
 ) -> bool {
     use std::io::Write as _;
-    if !refuse(refusals, module, &[name]) {
-        return false;
-    }
+    let file = dropped_of(refusals);
     let module = module
         .iter()
         .map(ImmutableString::as_str)
         .collect::<Vec<_>>()
         .join("::");
+    let key = format!("{module}\t{name}\t");
+    if std::fs::read_to_string(&file)
+        .is_ok_and(|text| text.lines().any(|line| line.starts_with(&key)))
+    {
+        return false;
+    }
     // One line, whatever the error's text holds.
     let reason = reason.replace(['\n', '\t'], " ");
     std::fs::OpenOptions::new()
+        .create(true)
         .append(true)
-        .open(refusals)
-        .and_then(|mut file| writeln!(file, "{REASON}{module}\t{name}\t{reason}"))
+        .open(&file)
+        .and_then(|mut file| writeln!(file, "{key}{reason}"))
         .is_ok()
+}
+
+/// The file beside `refusals` that keeps why each dropped binding bound
+/// nothing (`refuse_dropped`): no input of the check.
+fn dropped_of(refusals: &Path) -> std::path::PathBuf {
+    refusals.with_extension("dropped")
 }
 
 /// The program's path to the fixed type `fixed`, with its arguments, as
@@ -1628,11 +1641,6 @@ const SPELLED: char = '=';
 /// a re-export, and the path it is bound at, apart by a tab (D1152.5).
 const ROUTE: char = '%';
 
-/// What starts the line of why a refused item's binding bound nothing:
-/// its module, its name and the check's error, apart by tabs
-/// (`refuse_dropped`).
-const REASON: char = '?';
-
 /// What starts the line of a route whose item runs from source: its
 /// program path, the item's module and its name, apart by tabs
 /// (`Prepared::sourced`).
@@ -1642,10 +1650,6 @@ const SOURCED: char = '*';
 fn read(text: &str) -> Prepared {
     let mut prepared = Prepared::default();
     for line in text.lines() {
-        // Why a refused item bound nothing, which only a report reads.
-        if line.starts_with(REASON) {
-            continue;
-        }
         if let Some(rest) = line.strip_prefix(SOURCED) {
             let mut fields = rest.split('\t');
             if let (Some(spelled), Some(module), Some(name)) =
@@ -2042,46 +2046,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    /// A binding the check lowered without its uses is refused as any
-    /// other is, with why on a line of its own that no read takes for an
-    /// item, as the floor's `Layout::iter_mut` consumer was dropped with
-    /// no word (#2698).
+    /// A binding the check lowered without its uses is kept beside the
+    /// refusals with why, as the floor's `Layout::iter_mut` consumer and
+    /// container's `Catalog::default` were dropped with no word, and the
+    /// refusals, an input of the check, are left as they were (#2698).
     #[test]
-    fn a_dropped_binding_is_refused_with_why() {
+    fn a_dropped_binding_is_kept_with_why_beside_the_refusals() {
         let directory =
             std::env::temp_dir().join(format!("rawr-prepared-dropped-{}", std::process::id()));
         let refusals = directory.join("set.refused");
-        let _ = std::fs::remove_file(&refusals);
-        let module = ["iced_core".into(), "layout".into()];
-        let prepared =
-            super::read("iced_core::layout\timpl#0::iter_mut\niced_core::layout\tLayout\n");
-        let reason = "a `let` that binds a value borrowing\na `&mut` buffer";
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let module = ["iced_widget".into(), "container".into()];
+        let reason = "mismatched types: expected `Box<dyn Fn(&Theme)\n-> Style>`";
         assert!(super::refuse_dropped(
             &refusals,
             &module,
-            "impl#0::iter_mut",
+            "impl#9::default",
             reason
         ));
         assert!(!super::refuse_dropped(
             &refusals,
             &module,
-            "impl#0::iter_mut",
+            "impl#9::default",
             reason
         ));
-        let text = std::fs::read_to_string(&refusals).unwrap();
-        assert!(text.contains(
-            "?iced_core::layout\timpl#0::iter_mut\ta `let` that binds a value borrowing a `&mut` buffer"
-        ), "{text}");
-        let prepared = super::without_refused(prepared, refusals.clone());
+        let text = std::fs::read_to_string(super::dropped_of(&refusals)).unwrap();
         assert_eq!(
-            prepared.modules[&module[..]].iter().collect::<Vec<_>>(),
-            ["Layout"]
+            text,
+            "iced_widget::container\timpl#9::default\tmismatched types: expected `Box<dyn Fn(&Theme) -> Style>`\n"
         );
-        assert!(prepared.refused(&module, "impl#0::iter_mut"));
-        assert!(!super::read(&text)
-            .modules
-            .keys()
-            .any(|module| module[0].starts_with('?')));
+        // The check's own input, the refusals, is untouched.
+        assert!(!refusals.exists());
         let _ = std::fs::remove_dir_all(&directory);
     }
 
