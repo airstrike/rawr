@@ -2162,7 +2162,6 @@ fn departure(
 pub const REFUSED: i32 = 75;
 
 /// What [`admit`] did with a generation committed beside the running one.
-#[derive(Debug, PartialEq, Eq)]
 #[must_use]
 pub enum Admission {
     /// It runs now. `Some` says how the live values of the types it
@@ -2171,6 +2170,30 @@ pub enum Admission {
     /// It can't replace the running generation, which stays, for this
     /// reason.
     Refused(String),
+    /// It can't replace the running generation yet, for this reason: a
+    /// call on another thread has a live value its migration rewrites
+    /// (D1164). The caller admits the generation it gives back at the next
+    /// admission point ([`crate::future::defer`]), with the program's state
+    /// kept.
+    Waiting(String, Bootstrap),
+}
+
+impl std::fmt::Debug for Admission {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Admitted(report) => formatter.debug_tuple("Admitted").field(report).finish(),
+            Self::Refused(reason) => formatter.debug_tuple("Refused").field(reason).finish(),
+            Self::Waiting(reason, _) => formatter.debug_tuple("Waiting").field(reason).finish(),
+        }
+    }
+}
+
+/// Why a generation can't replace the running one ([`admission`]).
+enum Blocked {
+    /// Not in this process.
+    Refuses(String),
+    /// Not yet: the next admission point may find it can.
+    Waits(String),
 }
 
 /// Admit `bootstrap`, a generation committed beside the running one, at
@@ -2199,7 +2222,8 @@ pub fn admit(bootstrap: Bootstrap) -> Admission {
         );
         match admitted {
             Ok(report) => migrated = report,
-            Err(reason) => return Admission::Refused(reason),
+            Err(Blocked::Refuses(reason)) => return Admission::Refused(reason),
+            Err(Blocked::Waits(reason)) => return Admission::Waiting(reason, next.bootstrap),
         }
         replaced(&running, &next);
     }
@@ -2210,8 +2234,8 @@ pub fn admit(bootstrap: Bootstrap) -> Admission {
 
 /// Whether `next` may replace `running`: `Ok` with what the migration of
 /// the live values of a type whose fields changed did, or `Err` with why
-/// it can't replace it.
-fn admission(running: &Current, next: &Current) -> Result<Option<String>, String> {
+/// it can't replace it, now or in this process.
+fn admission(running: &Current, next: &Current) -> Result<Option<String>, Blocked> {
     let kept = crate::future::kept();
     let mut changed = Vec::new();
     let old = running.bootstrap.generation().schemas();
@@ -2237,27 +2261,27 @@ fn admission(running: &Current, next: &Current) -> Result<Option<String>, String
         },
     );
     if let Some(reason) = reason {
-        return Err(reason);
+        return Err(Blocked::Refuses(reason));
     }
     let authority = next.bootstrap.catalog().authority();
     if let Some(reason) = suspension(
         |key| authority.machine_body(key),
         |key| authority.in_async_fn(key),
     ) {
-        return Err(reason);
+        return Err(Blocked::Refuses(reason));
     }
     let [from, _] = running.bootstrap.catalog().authority().libraries();
     let [to, _] = authority.libraries();
     if let Some(reason) = crate_frame_changed(&crate::future::crate_frames(), from, to) {
-        return Err(reason);
+        return Err(Blocked::Refuses(reason));
     }
     // A crate frame on another thread that outlived the last save is a
     // long-lived loop: it can't run on in its own generation (D1141.4).
     if let Some(name) = crate::future::outliving_other() {
-        return Err(format!(
+        return Err(Blocked::Refuses(format!(
             "`{}`, which a crate runs from source on another thread, outlived a save",
             crate::resolve::lower_nominal::function_display_name(&name)
-        ));
+        )));
     }
     if changed.is_empty() {
         return Ok(None);
@@ -2362,12 +2386,13 @@ pub(crate) fn followed(
 /// the fields or variants of, to `next`'s types (#2026): the values native
 /// code holds by their handle and those in the cells a runner's proxies
 /// hold, every one the census counts. `Ok` says what it did, `Err` why it
-/// can't, and nothing is rewritten then.
+/// can't, and nothing is rewritten then. A value a call has now, on
+/// another thread, waits for the next admission point (D1164).
 fn migrate(
     running: &Current,
     next: &Current,
     changed: &[type_def::Identity],
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Blocked> {
     let old = running.bootstrap.generation().schemas();
     let model = next.shared.authority.model();
     let migration = model.migration(
@@ -2389,12 +2414,17 @@ fn migrate(
         .any(|item| item.key().name() == crate::resolve::lower_nominal::GLUE);
     // The values native code holds by their handle, taken from the table
     // while the walk runs, so a `Default` the program makes, or a value
-    // that drops, finds it free.
+    // that drops, finds it free. One a call has now is busy.
     let mut handles = Vec::new();
+    let mut busy = 0;
     let mut roots = kept(|kept| {
         kept.values
             .iter_mut()
             .filter_map(|(handle, held)| {
+                if held.readers > 0 || held.value.is_none() {
+                    busy += 1;
+                    return None;
+                }
                 let value = held.value.take()?;
                 handles.push(*handle);
                 Some(value)
@@ -2422,10 +2452,13 @@ fn migrate(
         Some(made.map_err(|error| crate::future::message(&error)))
     };
     let rewritten = migration
-        .survey(&mut roots, drops)
+        .survey(&mut roots, drops, busy)
         .and_then(|survey| migration.defaults(&survey, &made))
         .and_then(|defaults| migration.rewrite(&mut roots, defaults))
-        .map_err(|refusal| refusal.to_string());
+        .map_err(|refusal| match refusal {
+            program::model::migration::Refusal::Busy { .. } => Blocked::Waits(refusal.to_string()),
+            refusal => Blocked::Refuses(refusal.to_string()),
+        });
     roots.truncate(held);
     kept(|kept| {
         for (handle, value) in handles.into_iter().zip(roots) {

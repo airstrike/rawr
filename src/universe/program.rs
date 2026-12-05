@@ -339,14 +339,14 @@ impl Reloader {
         future::offer(move || {
             #[cfg(feature = "browser-debugger")]
             let candidate = placed(state.inspector.as_ref(), candidate);
-            let outcome = match swap(&state.engine, candidate) {
-                Ok(None) => Outcome::Swapped,
-                Ok(Some(reason)) => Outcome::Restarting { reason },
-                Err(error) => Outcome::Failed {
-                    message: error.to_string(),
-                },
-            };
-            state.said(outcome);
+            match swap(&state.engine, candidate) {
+                Ok(admission) => admitted(state, admission),
+                Err(error) => {
+                    state.said(Outcome::Failed {
+                        message: error.to_string(),
+                    });
+                }
+            }
         });
         self.state.said(Outcome::Queued)
     }
@@ -425,15 +425,29 @@ fn bind(
 
 /// Bind `candidate` to a next generation of the running program's runtime,
 /// evaluate its top level there and admit it: its next calls from native
-/// code run in it. `Some` says why it can't replace the running program
-/// now, which keeps running (#1746).
-fn swap(engine: &Shared<Engine>, candidate: reload::Candidate) -> Result<Option<String>, Error> {
+/// code run in it, unless the admission refuses it (#1746) or waits.
+fn swap(engine: &Shared<Engine>, candidate: reload::Candidate) -> Result<island::Admission, Error> {
     let bootstrap = bind(engine, candidate, None)?;
     bootstrap.evaluate_top_level().map_err(Error::Evaluate)?;
-    Ok(match island::admit(bootstrap) {
-        island::Admission::Admitted(_) => None,
-        island::Admission::Refused(reason) => Some(reason),
-    })
+    Ok(island::admit(bootstrap))
+}
+
+/// Tell `state`'s listeners what `admission` did. One that waits for a
+/// call on another thread to end (D1164) is admitted at the next point
+/// that admits one, and they hear then.
+fn admitted(state: Arc<State>, admission: island::Admission) {
+    let outcome = match admission {
+        island::Admission::Admitted(_) => Outcome::Swapped,
+        island::Admission::Refused(reason) => Outcome::Restarting { reason },
+        island::Admission::Waiting(_, bootstrap) => {
+            future::defer(move || {
+                let admission = island::admit(bootstrap);
+                admitted(state, admission);
+            });
+            return;
+        }
+    };
+    state.said(outcome);
 }
 
 /// Run the published program's `main` to its status, as a generated runner

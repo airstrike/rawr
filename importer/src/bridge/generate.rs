@@ -6543,23 +6543,43 @@ mod __rawr_profile {
     /// code native code still holds, depend on the old types of ends the
     /// runner, saying why, and `rawr run` starts the program again (#1746).
     pub fn admit(mut program: super::Program) -> Result<(), String> {
-        let admitted = __rawr_internal::island::admit(bind(&mut program)?);
-        if let __rawr_internal::island::Admission::Admitted(Some(report)) = &admitted {
-            eprintln!("rawr: {report}");
-        }
-        if let __rawr_internal::island::Admission::Refused(reason) = admitted {
-            eprintln!("rawr: {reason}; restarting the program");
-            // An owner restarts it; a runner with no owner, as a
-            // browser's, only ends.
-            #[cfg(unix)]
-            __rawr_internal::process::leave(__rawr_internal::island::REFUSED);
-            #[cfg(not(unix))]
-            std::process::exit(__rawr_internal::island::REFUSED);
-        }
-        ADMITTED.set(Some(program));
-        super::admitted();
-        __rawr_internal::hot::taken();
+        let bootstrap = bind(&mut program)?;
+        admit_bound(program, bootstrap);
         Ok(())
+    }
+
+    /// [`admit`] `program`, bound as `bootstrap`. One whose migration waits
+    /// for a call on another thread to end (D1164) is admitted at the next
+    /// point that admits one, with the program's state kept.
+    fn admit_bound(
+        program: super::Program,
+        bootstrap: __rawr_internal::reload::installation::Bootstrap,
+    ) {
+        match __rawr_internal::island::admit(bootstrap) {
+            __rawr_internal::island::Admission::Admitted(report) => {
+                if let Some(report) = report {
+                    eprintln!("rawr: {report}");
+                }
+                ADMITTED.set(Some(program));
+                super::admitted();
+                __rawr_internal::hot::taken();
+            }
+            __rawr_internal::island::Admission::Waiting(reason, bootstrap) => {
+                if std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0") {
+                    eprintln!("rawr runner: {reason}; the save waits for the next call");
+                }
+                __rawr_internal::future::defer(move || admit_bound(program, bootstrap));
+            }
+            __rawr_internal::island::Admission::Refused(reason) => {
+                eprintln!("rawr: {reason}; restarting the program");
+                // An owner restarts it; a runner with no owner, as a
+                // browser's, only ends.
+                #[cfg(unix)]
+                __rawr_internal::process::leave(__rawr_internal::island::REFUSED);
+                #[cfg(not(unix))]
+                std::process::exit(__rawr_internal::island::REFUSED);
+            }
+        }
     }
 
     /// Run the program's `fn main` once, as Rust runs it, bound to the

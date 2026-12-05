@@ -91,6 +91,9 @@ struct Dropped {
 pub(crate) enum Refusal {
     /// A live value is where the walk can't reach it.
     Unreached { path: String },
+    /// A live value the walk missed may be one a call has now, which the
+    /// next admission point finds free.
+    Busy { path: String },
     /// A new field, or one whose type changed, has no `Default`.
     Undefaulted {
         path: String,
@@ -125,6 +128,10 @@ impl fmt::Display for Refusal {
                     "`{path}` changed its fields, but a live value holds it"
                 )
             }
+            Self::Busy { path } => write!(
+                formatter,
+                "`{path}` changed its fields, and a call has a live value of it"
+            ),
             Self::Undefaulted {
                 path,
                 field,
@@ -339,14 +346,25 @@ impl Migration<'_> {
     /// each can take its type's new shape: every one the census counts,
     /// and none in a variant the save removed or changed. `drops`, whether
     /// the running program has a `Drop`, refuses a field dropped whose
-    /// type may run it.
-    pub(crate) fn survey(&self, roots: &mut [Dynamic], drops: bool) -> Result<Survey, Refusal> {
+    /// type may run it. `busy` counts the roots a call has now, as a value
+    /// native code holds by its handle that a call on another thread
+    /// takes: when one is, or a cell the walk meets is borrowed, the values
+    /// it missed wait for the next admission point (D1164).
+    pub(crate) fn survey(
+        &self,
+        roots: &mut [Dynamic],
+        drops: bool,
+        busy: usize,
+    ) -> Result<Survey, Refusal> {
         let mut found = HashMap::new();
         let mut old = HashMap::new();
         let mut failure = None;
-        let mut seen = HashSet::new();
+        let mut walk = Walk {
+            busy,
+            ..Walk::default()
+        };
         for root in roots.iter_mut() {
-            visit(root, &mut seen, &mut |value| {
+            visit(root, &mut walk, &mut |value| {
                 let Some((identity, schema, variant)) = nominal_of(value) else {
                     return;
                 };
@@ -372,8 +390,11 @@ impl Migration<'_> {
                 continue;
             }
             if found.get(identity).copied().unwrap_or(0) != live {
-                return Err(Refusal::Unreached {
-                    path: plan.path.clone(),
+                let path = plan.path.clone();
+                return Err(if walk.busy > 0 {
+                    Refusal::Busy { path }
+                } else {
+                    Refusal::Unreached { path }
                 });
             }
             if let Layout::Struct { dropped, .. } = &plan.layout
@@ -458,9 +479,9 @@ impl Migration<'_> {
     ) -> Result<Rewritten, Refusal> {
         let mut dropped = Vec::new();
         let mut failure = None;
-        let mut seen = HashSet::new();
+        let mut walk = Walk::default();
         for root in roots.iter_mut() {
-            visit(root, &mut seen, &mut |value| {
+            visit(root, &mut walk, &mut |value| {
                 if failure.is_none()
                     && let Err(refusal) = self.migrate(value, &mut defaults, &mut dropped)
                 {
@@ -676,7 +697,7 @@ fn nominal_of(
 /// Count in `counts` each value of a script type `value` holds, itself
 /// among them, as the census counts them, by the walk a survey takes.
 pub(crate) fn tally(value: &mut Dynamic, counts: &mut HashMap<type_def::Identity, usize>) {
-    visit(value, &mut HashSet::new(), &mut |value| {
+    visit(value, &mut Walk::default(), &mut |value| {
         if let Some((identity, ..)) = nominal_of(value) {
             *counts.entry(identity.clone()).or_insert(0) += 1;
         }
@@ -688,51 +709,63 @@ fn mem_take(value: &mut Dynamic) -> Union {
     std::mem::take(value).0
 }
 
+/// Where a walk of live values has been: the shared cells it went into,
+/// and how many it passed over as borrowed elsewhere.
+#[derive(Default)]
+struct Walk {
+    seen: HashSet<usize>,
+    busy: usize,
+}
+
 /// Call `each` on `value` and every value inside it, the inner ones first:
 /// a struct's fields, an enum's payload, an array's or a map's members,
 /// an `Option`'s or a `Result`'s value, and a shared cell's value once
 /// however many handles reach it. A cell borrowed elsewhere is passed
-/// over, and so is a native value, whose insides the walk can't see: the
-/// census count then says a value was missed.
-fn visit(value: &mut Dynamic, seen: &mut HashSet<usize>, each: &mut dyn FnMut(&mut Dynamic)) {
+/// over, which `walk` counts, and so is a native value, whose insides the
+/// walk can't see: the census count then says a value was missed.
+fn visit(value: &mut Dynamic, walk: &mut Walk, each: &mut dyn FnMut(&mut Dynamic)) {
     match &mut value.0 {
         Union::Shared(cell, ..) => {
-            if !seen.insert(crate::Shared::as_ptr(cell).cast::<()>() as usize) {
+            if !walk
+                .seen
+                .insert(crate::Shared::as_ptr(cell).cast::<()>() as usize)
+            {
                 return;
             }
             let cell = cell.clone();
-            if let Some(mut inner) = crate::func::locked_write(&cell) {
-                visit(&mut inner, seen, each);
+            match crate::func::locked_write(&cell) {
+                Some(mut inner) => visit(&mut inner, walk, each),
+                None => walk.busy += 1,
             }
             return;
         }
         Union::Struct(structure, ..) => {
             for field in structure.fields_mut() {
-                visit(field, seen, each);
+                visit(field, walk, each);
             }
         }
         Union::Enum(enumeration, ..) => {
             for field in enumeration.payload_mut() {
-                visit(field, seen, each);
+                visit(field, walk, each);
             }
         }
         Union::Array(array, ..) => {
             for member in array.iter_mut() {
-                visit(member, seen, each);
+                visit(member, walk, each);
             }
         }
         Union::Map(map, ..) => {
             for member in map.values_mut() {
-                visit(member, seen, each);
+                visit(member, walk, each);
             }
         }
         Union::Variant(..) => {
             if let Some(Some(inner)) = value.downcast_mut::<crate::option::Value>() {
-                visit(inner, seen, each);
+                visit(inner, walk, each);
             } else if let Some(Ok(inner) | Err(inner)) =
                 value.downcast_mut::<crate::result::Value>()
             {
-                visit(inner, seen, each);
+                visit(inner, walk, each);
             }
             return;
         }
@@ -780,7 +813,7 @@ mod tests {
             nominal::Struct::construct(&running, &identity, definition.schema(), proof).unwrap(),
         )];
         let migration = next.migration(&running, [(&identity, definition.schema())]);
-        let survey = migration.survey(&mut roots, false).unwrap();
+        let survey = migration.survey(&mut roots, false, 0).unwrap();
         let defaults = migration.defaults(&survey, &|_| None).unwrap();
         let report = migration.rewrite(&mut roots, defaults).unwrap().report;
         let [value] = roots;
@@ -819,6 +852,39 @@ mod tests {
         );
         assert_eq!(fields[0].as_int(), Ok(4));
         assert_eq!(fields[1].as_int(), Ok(0));
+    }
+
+    /// A live value the walk misses refuses the save, unless a call may
+    /// have it now: then the save waits for the next admission point
+    /// (D1164).
+    #[test]
+    fn a_missed_value_waits_while_a_call_has_one_and_refuses_otherwise() {
+        let old = resolved("struct Held2698 { level: i64 }\nfn main() {}\n");
+        let new = resolved("struct Held2698 { level: i64, step: i64 }\nfn main() {}\n");
+        let (running, next) = (
+            Model::new(GenerationId::issue(), &old),
+            Model::new(GenerationId::issue(), &new),
+        );
+        let definition = definition(&old, "Held2698");
+        let identity = type_def::Identity::Script(definition.key().clone());
+        let proof = running
+            .prove_struct(
+                &identity,
+                definition.schema(),
+                [Dynamic::from(1_i64)].into_iter().collect(),
+            )
+            .unwrap();
+        let _missed =
+            nominal::Struct::construct(&running, &identity, definition.schema(), proof).unwrap();
+        let migration = next.migration(&running, [(&identity, definition.schema())]);
+        assert!(matches!(
+            migration.survey(&mut [], false, 1),
+            Err(super::Refusal::Busy { .. })
+        ));
+        assert!(matches!(
+            migration.survey(&mut [], false, 0),
+            Err(super::Refusal::Unreached { .. })
+        ));
     }
 
     /// A new field is the renamed old one only at the old one's place,
