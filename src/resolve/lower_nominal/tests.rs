@@ -826,6 +826,69 @@ fn a_qualified_trait_call_takes_the_written_traits_member() {
         }),
         "{selectors:?}"
     );
+    // Both impls in one crate give `default` at one path of the type with
+    // the same inputs, which wait as a family: the written trait picks.
+    let gallery = host::type_def::import::Identity::new([0x65; 32]);
+    let mut builder = facade::Builder::new("gallery", facade::Abi::new(1).unwrap()).unwrap();
+    builder
+        .imported_type(
+            "Theme",
+            gallery,
+            &[],
+            Box::default(),
+            Box::default(),
+            Shared::new(host::type_def::Shape::Opaque),
+            &mut host::TestImportAllocation::default(),
+        )
+        .unwrap();
+    for (module, trait_identity, id) in [("text", [0x66; 32], 6_u8), ("container", [0x67; 32], 7)] {
+        builder.module(module).unwrap();
+        builder.module(format!("{module}::Catalog")).unwrap();
+        builder
+            .trait_header(
+                &format!("{module}::Catalog"),
+                trait_identity,
+                Box::default(),
+                Box::default(),
+                None,
+                None,
+                Box::default(),
+                Box::default(),
+            )
+            .unwrap();
+        let mut default = signature::Builder::new();
+        default.output(type_ref::Type::builtin(type_ref::Builtin::I64));
+        builder
+            .item(
+                item::Definition::associated_function("Theme::default", default.finish())
+                    .unwrap()
+                    .imported(identity::Selector::AssociatedFunction {
+                        item: identity::Definition::authenticated([id; 32]),
+                    })
+                    .implementing(Some(trait_identity)),
+            )
+            .unwrap();
+    }
+    let (facade, families) = builder
+        .finish_imported(Box::default(), &mut host::TestImportAllocation::default())
+        .unwrap();
+    engine
+        .register_host_facade(facade)
+        .expect("the facade installs");
+    engine.host_registry.defer_imported(families).unwrap();
+    let program = imported_program(
+        &engine,
+        "use gallery::container::Catalog; use gallery::Theme; \
+         pub fn class() -> i64 { <Theme as Catalog>::default() }",
+    );
+    let uses = symbolic_imported(&engine, &program)
+        .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
+    let selectors = uses.iter().map(|used| &used.selector).collect::<Vec<_>>();
+    let default = |id: u8| identity::Selector::AssociatedFunction {
+        item: identity::Definition::authenticated([id; 32]),
+    };
+    assert!(selectors.contains(&&default(7)), "{selectors:?}");
+    assert!(!selectors.contains(&&default(6)), "{selectors:?}");
     let program = imported_program(
         &engine,
         "use widgets::rule::Catalog; use shapes::Theme; \
