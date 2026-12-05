@@ -1151,28 +1151,45 @@ pub(crate) struct CarriedInstance {
     types: Box<[Ty]>,
 }
 
-/// Whether `program` still has each script type and named function `ty`
-/// holds: a carried instance at a type a save removed is no instance of
-/// the new generation's (D1165.1).
+/// The script types and the functions and methods a program has, by
+/// their identities, which a carried instance's types must all name: a
+/// carried instance at a type a save removed is no instance of the new
+/// generation's (D1165.1). Made once a round, as each carried instance's
+/// types ask it.
 #[cfg(feature = "rust-import")]
-fn held_by(ty: &Ty, program: &Program) -> bool {
-    !super::ty::contains(ty, &|leaf| match leaf {
-        Ty::Script(id, _) => !program
-            .types()
-            .iter()
-            .any(|definition| definition.id() == *id),
-        Ty::FnItem { key, .. } => {
-            !program
+struct Held<'p> {
+    types: BTreeSet<type_def::Id>,
+    functions: BTreeSet<&'p crate::item::Key>,
+}
+
+#[cfg(feature = "rust-import")]
+impl<'p> Held<'p> {
+    /// What `program` has.
+    fn of(program: &'p Program) -> Self {
+        Self {
+            types: program
+                .types()
+                .iter()
+                .map(type_def::Definition::id)
+                .collect(),
+            functions: program
                 .items
                 .iter()
-                .any(|shell| shell.key.as_ref() == Some(key.as_ref()))
-                && !program
-                    .methods
-                    .iter()
-                    .any(|definition| definition.key() == key.as_ref())
+                .filter_map(|shell| shell.key.as_ref())
+                .chain(program.methods.iter().map(method::Definition::key))
+                .collect(),
         }
-        _ => false,
-    })
+    }
+
+    /// Whether the program still has each script type and named function
+    /// `ty` holds.
+    fn holds(&self, ty: &Ty) -> bool {
+        !super::ty::contains(ty, &|leaf| match leaf {
+            Ty::Script(id, _) => !self.types.contains(id),
+            Ty::FnItem { key, .. } => !self.functions.contains(key.as_ref()),
+            _ => false,
+        })
+    }
 }
 
 /// The names of `types`, which key an instance, when each is a type a
@@ -2278,12 +2295,13 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         }
         // The opened bodies the runner's fixed arguments settle, read for
         // their native uses alone (decision 3), each once per check.
-        crate::package::compile::steps::next("reveal › instance round: adding instances");
+        crate::package::compile::steps::next("reveal › instance round: demanded instances");
         let mut done = std::mem::take(&mut program.instances.demanded);
         let mut demanded =
             super::demand::read(engine, program, &models, allocation, &seeds, &mut done);
         program.instances.demanded = done;
         program.instances.ahead.append(&mut demanded);
+        crate::package::compile::steps::next("reveal › instance round: natives' instances");
         let mut added = Adding::default();
         // Each instance native code calls a template at, named by the key
         // its trampoline calls it by, ahead of marked callers', which then
@@ -2340,6 +2358,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         }
         // Two calls a macro gives one span may take two instances: neither
         // is known by its span.
+        crate::package::compile::steps::next("reveal › instance round: calls' instances");
         let mut calls = BTreeMap::<(crate::item::Key, Span), Option<Box<[ImmutableString]>>>::new();
         for (caller, template, types, call) in found {
             let Some(names) = instance_names(&types, &models) else {
@@ -2425,11 +2444,13 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         // and types the program still has, at the types the generation that
         // added it lowered it at (D1165.1, D1152.2), after the round's own
         // uses, which come first.
+        crate::package::compile::steps::next("reveal › instance round: carried instances");
+        let held = Held::of(program);
         for carried in &program.instances.carried {
             let Some(instances) = program.instances.templates.get(&carried.template) else {
                 continue;
             };
-            if !carried.types.iter().all(|ty| held_by(ty, program)) {
+            if !carried.types.iter().all(|ty| held.holds(ty)) {
                 continue;
             }
             let Some(names) = instance_names(&carried.types, &models) else {
@@ -2446,6 +2467,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         // One instance is added once, however many uses reach it, in this
         // round or an earlier one: a carried impl function and the impl's
         // use alike, as its name is its identity (D1141.3).
+        crate::package::compile::steps::next("reveal › instance round: inserting instances");
         let mut once = BTreeSet::new();
         let mut added = added.list;
         added.retain(|(template, names, _)| {
@@ -3276,5 +3298,31 @@ mod tests {
         assert!(!added.holds(&get, &names), "another template's instance");
         assert!(!added.holds(&pick, &[crate::ImmutableString::from("f64")]));
         assert_eq!(added.list.len(), 1);
+    }
+
+    /// A round asks whether the program still has a carried instance's
+    /// types from what it made of the program once, its script types and
+    /// its functions by identity.
+    #[test]
+    fn a_round_asks_whether_a_carried_instances_types_are_held_from_one_index() {
+        use super::super::ty::Ty;
+        let engine = crate::Engine::new();
+        let program = crate::resolve::resolve(
+            engine
+                .parse_unit("struct S;\nfn pick() {}\nfn main() {}\n")
+                .unwrap(),
+            &engine.host_registry,
+        )
+        .unwrap();
+        let held = super::Held::of(&program);
+        let id = program.types()[0].id();
+        assert!(held.holds(&Ty::Script(id, Box::default())));
+        let mut taken = std::collections::BTreeSet::from([id]);
+        let removed = crate::type_def::Id::keyed(program.types()[0].key(), &mut taken);
+        assert!(
+            !held.holds(&Ty::Script(removed, Box::default())),
+            "a type the program no longer declares"
+        );
+        assert!(held.holds(&Ty::Unit));
     }
 }
