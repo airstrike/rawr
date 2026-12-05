@@ -2019,13 +2019,14 @@ impl<'a> Generator<'a> {
                         }
                     }
                 }
-                item::Parsed::Struct(declared)
-                    if self
-                        .handles
-                        .contains(&path_of(file.modules, &declared.name.text)) =>
+                item::Parsed::Struct(item::Struct { name, .. })
+                | item::Parsed::Enum(item::Enum { name, .. })
+                    if self.handles.contains(&path_of(file.modules, &name.text)) =>
                 {
-                    let path = path_of(file.modules, &declared.name.text);
-                    let handle = self.handle(file, declared, &path);
+                    let path = path_of(file.modules, &name.text);
+                    let declared =
+                        handle::Declared::of(item).expect("the arm matched a struct or an enum");
+                    let handle = self.handle(file, &declared, &path);
                     items.push_str(&handle.items);
                     shape.insert(
                         path,
@@ -8180,6 +8181,40 @@ mod tests {
             handled(&shown, &all),
             ["physics::Pane", "physics::Shown", "physics::State"]
         );
+    }
+
+    /// An enum native code holds and never builds or matches is the
+    /// handle of the program value too, its payloads' types in the marker,
+    /// unless it is `Copy` (D1164).
+    #[test]
+    fn a_held_enum_native_code_never_matches_is_the_handle_of_the_program_value() {
+        let modes = |derives: &str| {
+            format!(
+                "// rawr\n{derives}pub enum Mode {{\n    Edit(String, u32),\n    View,\n}}\n\
+                 impl Mode {{\n    pub fn new() -> Self {{ todo!() }}\n}}\n"
+            )
+        };
+        let opaque = BTreeSet::from(["physics::Mode".to_owned()]);
+        let handled = generate_with(&modes("#[derive(Clone, Debug)]\n"), None, Some(&opaque));
+        assert_eq!(handled.handles, ["physics::Mode"]);
+        let [(_, text)] = handled.files.as_slice() else {
+            panic!("{:?}", handled.files);
+        };
+        for expected in [
+            "struct __RawrFieldsMode(String, u32);\n",
+            "pub struct Mode(crate::__rawr_island::Object, \
+             ::std::marker::PhantomData<__RawrFieldsMode>);\n",
+            "impl ::std::clone::Clone for crate::physics::Mode {",
+        ] {
+            assert!(text.contains(expected), "{expected}\n{text}");
+        }
+        assert!(!text.contains("enum Mode"), "{text}");
+        let copied = generate_with(
+            &modes("#[derive(Clone, Copy)]\n").replace("String, ", ""),
+            None,
+            Some(&opaque),
+        );
+        assert!(copied.handles.is_empty(), "{:?}", copied.files);
     }
 
     #[test]

@@ -25,8 +25,8 @@ use std::fmt::Write as _;
 use super::{item, path_of, slice, type_ref, Generator, Owner, Shape, Source, Std, MODULE};
 
 impl Generator<'_> {
-    /// The marked structs among `sources` native code holds by their
-    /// handle, by their paths from the crate root: of `opaque`, the types
+    /// The marked structs and enums among `sources` native code holds by
+    /// their handle, by their paths from the crate root: of `opaque`, the types
     /// the last check found native code holding but never opening, those
     /// it can't open, and of those, each no other marked type holds but by
     /// a handle of its own (D1164).
@@ -38,14 +38,14 @@ impl Generator<'_> {
         let mut handled = BTreeSet::new();
         for source in sources {
             for item in source.items {
-                let item::Parsed::Struct(declared) = item else {
+                let Some(declared) = Declared::of(item) else {
                     continue;
                 };
-                let path = path_of(source.modules, &declared.name.text);
-                if source.shows(&declared.header, &declared.name.text)
+                let path = path_of(source.modules, declared.name);
+                if source.shows(declared.header, declared.name)
                     && opaque.contains(&path)
                     && self.crossing.contains(&path)
-                    && closed(source, declared)
+                    && closed(source, &declared)
                 {
                     handled.insert(path);
                 }
@@ -87,15 +87,15 @@ impl Generator<'_> {
         })
     }
 
-    /// The struct `declared` at `path`, held by its handle, as rawr's copy
+    /// The struct or enum `declared` at `path`, held by its handle, as rawr's copy
     /// of the crate declares it, and its shape's text: its derives as
     /// written, which the shape keeps apart, and the rest, which names no
     /// field. Beside the handle, a marker of the fields' types makes it
     /// `Send`, `Sync`, `Unpin` and unwind-safe as they are, as cargo's
     /// build of the struct is (`PhantomData` has no layout); the shape
     /// keeps those types apart too ([`Shape::autos`]).
-    pub(super) fn handle(&self, file: &Source<'_>, declared: &item::Struct, path: &str) -> Handle {
-        let name = declared.name.text.as_str();
+    pub(super) fn handle(&self, file: &Source<'_>, declared: &Declared<'_>, path: &str) -> Handle {
+        let name = declared.name;
         let island = format!("crate::{MODULE}");
         let visibility = declared
             .header
@@ -109,9 +109,9 @@ impl Generator<'_> {
             }
         }
         let fields = declared
-            .fields
+            .types
             .iter()
-            .map(|field| slice(file.text, field.ty.span()).trim())
+            .map(|ty| slice(file.text, ty.span()).trim())
             .collect::<Vec<_>>();
         let marker = format!("__RawrFields{name}");
         let phantom = "::std::marker::PhantomData";
@@ -175,7 +175,7 @@ impl Generator<'_> {
 
     /// The std traits `declared` derives, each of which its handle
     /// implements by the program's own derived impl.
-    fn derived(&self, declared: &item::Struct) -> BTreeSet<Std> {
+    fn derived(&self, declared: &Declared<'_>) -> BTreeSet<Std> {
         declared
             .header
             .attributes
@@ -267,13 +267,51 @@ pub(super) struct Handle {
     pub(super) shape: String,
 }
 
+/// A marked struct or enum, as its handle needs it: its name, its header,
+/// whether it has fields or variants, whether it has type parameters or
+/// lifetimes, and the types its fields or variants' payloads have.
+pub(super) struct Declared<'d> {
+    pub(super) name: &'d str,
+    header: &'d item::Header,
+    members: bool,
+    generic: bool,
+    types: Vec<&'d type_ref::Type>,
+}
+
+impl<'d> Declared<'d> {
+    /// `item`, when it is a struct or an enum.
+    pub(super) fn of(item: &'d item::Parsed) -> Option<Self> {
+        Some(match item {
+            item::Parsed::Struct(declared) => Self {
+                name: &declared.name.text,
+                header: &declared.header,
+                members: !declared.fields.is_empty(),
+                generic: !declared.generics.is_empty() || !declared.lifetimes.params.is_empty(),
+                types: declared.fields.iter().map(|field| &field.ty).collect(),
+            },
+            item::Parsed::Enum(declared) => Self {
+                name: &declared.name.text,
+                header: &declared.header,
+                members: !declared.variants.is_empty(),
+                generic: !declared.generics.is_empty() || !declared.lifetimes.params.is_empty(),
+                types: declared
+                    .variants
+                    .iter()
+                    .flat_map(|variant| variant.payload.iter())
+                    .collect(),
+            },
+            _ => return None,
+        })
+    }
+}
+
 /// Whether native code can't open `declared`, whose fields the last check
-/// found it never reads (D1164): it has fields, no type parameters or
-/// lifetimes, no `repr`, no `Copy`, derived or written, and derives only
-/// std's other traits, each of which its handle implements by asking the
-/// program.
-fn closed(file: &Source<'_>, declared: &item::Struct) -> bool {
-    let name = declared.name.text.as_str();
+/// found it never reads and whose variants it never builds or matches
+/// (D1164): it has fields or variants, no type parameters or lifetimes, no
+/// `repr`, no `Copy`, derived or written, and derives only std's other
+/// traits, each of which its handle implements by asking the program.
+fn closed(file: &Source<'_>, declared: &Declared<'_>) -> bool {
+    let name = declared.name;
     let attributes = declared.header.attributes.iter().all(|attribute| {
         let named = |wanted: &str| {
             matches!(attribute.path.segments.as_ref(), [only] if only.name.text == wanted)
@@ -296,11 +334,7 @@ fn closed(file: &Source<'_>, declared: &item::Struct) -> bool {
                 && matches!(&declared.owner, type_ref::Type::Path(owner)
                     if owner.segments.last().is_some_and(|last| last.name.text == name)))
     });
-    !declared.fields.is_empty()
-        && declared.generics.is_empty()
-        && declared.lifetimes.params.is_empty()
-        && attributes
-        && !copied
+    declared.members && !declared.generic && attributes && !copied
 }
 
 /// Whether `attribute` is a `derive`.
