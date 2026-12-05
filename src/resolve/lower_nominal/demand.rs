@@ -101,6 +101,7 @@ pub(super) fn read(
     // The trait instances' cells the pass replayed, each once (D1166.1).
     let mut given = BTreeSet::new();
     let marks = marks(models);
+    let templates = Templates::new(program);
     while let Some((key, fixed)) = pending.pop() {
         let names = fixed
             .iter()
@@ -109,7 +110,7 @@ pub(super) fn read(
         if !done.insert((key.clone(), names.clone())) {
             continue;
         }
-        let Some(template) = template(program, &key) else {
+        let Some(template) = templates.get(&key) else {
             continue;
         };
         let node = Node::new((program, models), &key, &fixed, &names, marks);
@@ -119,7 +120,7 @@ pub(super) fn read(
                 engine,
                 (program, models),
                 (allocation, reads),
-                (&key, template),
+                (&templates, &key),
                 &fixed,
             )
         };
@@ -174,17 +175,48 @@ impl Template<'_> {
     }
 }
 
-/// The template `key` in `program`.
-fn template<'p>(program: &'p Program, key: &crate::item::Key) -> Option<Template<'p>> {
-    if let Some(definition) = method_of(program, key) {
-        return Some(Template::Method(definition));
-    }
-    program.items.iter().find_map(|shell| match &shell.kind {
-        item::Kind::Function(definition) if shell.key.as_ref() == Some(key) => {
-            Some(Template::Function(shell, definition))
+/// The program's templates by their keys, found in one walk of it per
+/// pass (D1166.4): a read looks up each template it calls, rather than
+/// walking the program for it.
+pub(super) struct Templates<'p>(BTreeMap<&'p crate::item::Key, Template<'p>>);
+
+impl<'p> Templates<'p> {
+    pub(super) fn new(program: &'p Program) -> Self {
+        let templates = &program.instances.templates;
+        let mut by = BTreeMap::new();
+        // A method's key is its own before a function's of the same key.
+        for definition in program.methods.iter().chain(program.builtin_methods.iter()) {
+            if templates.contains_key(definition.key()) {
+                by.entry(definition.key())
+                    .or_insert(Template::Method(definition));
+            }
         }
-        _ => None,
-    })
+        for shell in program.items.iter() {
+            if let (item::Kind::Function(definition), Some(key)) = (&shell.kind, &shell.key)
+                && templates.contains_key(key)
+            {
+                by.entry(key)
+                    .or_insert(Template::Function(shell, definition));
+            }
+        }
+        Self(by)
+    }
+
+    /// The template `key`.
+    fn get(&self, key: &crate::item::Key) -> Option<Template<'p>> {
+        self.0.get(key).copied()
+    }
+
+    /// The names of the generic parameters of the template `key`, in order.
+    fn generics(&self, key: &crate::item::Key) -> Option<Vec<ImmutableString>> {
+        let names = self
+            .get(key)?
+            .generics()
+            .iter()
+            .map(|generic| generic.name.text.clone())
+            .collect();
+        Some(names)
+    }
 }
 
 /// A demand read's node: a template at fixed types, kept across saves
@@ -292,12 +324,13 @@ pub(super) struct Read {
 /// place in the program.
 fn next(
     (program, models): (&Program, &Models),
+    templates: &Templates<'_>,
     calls: Vec<(crate::item::Key, Vec<Ty>, Span)>,
     impl_uses: Vec<super::imported::ImplUse>,
 ) -> Vec<(crate::item::Key, Vec<(ImmutableString, Ty)>)> {
     let mut next = Vec::new();
     for (called, types, _) in calls {
-        let Some(generics) = template_generics(program, &called) else {
+        let Some(generics) = templates.generics(&called) else {
             continue;
         };
         let fixed = generics
@@ -586,27 +619,6 @@ fn opened(key: &crate::item::Key) -> bool {
         .is_some_and(|module| crate::package::crate_source::is_name(module))
 }
 
-/// The names of the generic parameters of the template `key`, in order.
-fn template_generics(program: &Program, key: &crate::item::Key) -> Option<Vec<ImmutableString>> {
-    if !program.instances.templates.contains_key(key) {
-        return None;
-    }
-    let names = template(program, key)?
-        .generics()
-        .iter()
-        .map(|generic| generic.name.text.clone())
-        .collect();
-    Some(names)
-}
-
-fn method_of<'p>(program: &'p Program, key: &crate::item::Key) -> Option<&'p method::Definition> {
-    program
-        .methods
-        .iter()
-        .chain(program.builtin_methods.iter())
-        .find(|definition| definition.key() == key)
-}
-
 /// Whether `ty` is settled and a signature can name it.
 fn settled(ty: &Ty, models: &Models) -> bool {
     !super::ty::contains_inference(ty)
@@ -671,16 +683,19 @@ fn kept_generics(
         .collect()
 }
 
-/// The demand read of the template `template`, whose key is `key`, with
+/// The demand read of the template `key` among `templates`, with
 /// the parameters `fixed` gives at their types: an empty read when it
 /// can't be read, and the allocation's failure when that stopped it.
 fn read_one(
     engine: &Engine,
     (program, models): (&Program, &Models),
     (allocation, reads): (&mut dyn crate::host::ImportAllocation, &mut Vec<kept::Read>),
-    (key, template): (&crate::item::Key, Template<'_>),
+    (templates, key): (&Templates<'_>, &crate::item::Key),
     fixed: &[(ImmutableString, Ty)],
 ) -> Result<kept::Found, rawr_import::surface::Error> {
+    let Some(template) = templates.get(key) else {
+        return Ok(kept::Found::default());
+    };
     let Some(substituted) = fixed
         .iter()
         .map(|(name, ty)| Some((name.clone(), named_type(ty, models, Span::NONE)?)))
@@ -724,7 +739,7 @@ fn read_one(
             demand: Some(Read {
                 uses: parser.demanded_uses(),
                 cells: std::mem::take(&mut parser.demand_cells),
-                next: next((program, models), calls, impl_uses),
+                next: next((program, models), templates, calls, impl_uses),
             }),
             ..kept::Found::default()
         }
@@ -905,6 +920,38 @@ mod tests {
             .map(|using| (using.types.clone(), using.source.index()))
             .collect::<Vec<_>>();
         assert_eq!(places, [(float.into(), 3), (int.into(), 5)]);
+    }
+
+    /// A pass finds each template and its generics in its one walk of the
+    /// program, and a generic item that isn't a template isn't one
+    /// (D1166.4).
+    #[test]
+    fn a_pass_finds_its_templates_in_one_walk_of_the_program() {
+        let engine = crate::Engine::new();
+        let mut program = crate::resolve::resolve(
+            engine
+                .parse_unit(
+                    "fn pair<A, B>(a: A, b: B) -> (A, B) { (a, b) }\n\
+                     fn other<T>(t: T) -> T { t }\n\
+                     fn main() {}\n",
+                )
+                .unwrap(),
+            &engine.host_registry,
+        )
+        .unwrap();
+        let key = |name: &str| {
+            program
+                .items
+                .iter()
+                .find_map(|shell| shell.key.clone().filter(|key| key.name() == name))
+                .unwrap()
+        };
+        let (pair, other) = (key("pair"), key("other"));
+        program.instances.templates.insert(pair.clone(), Vec::new());
+        let templates = super::Templates::new(&program);
+        let names = templates.generics(&pair).unwrap();
+        assert_eq!(names, [ImmutableString::from("A"), "B".into()]);
+        assert!(templates.get(&other).is_none(), "`other` is no template");
     }
 
     /// An inherent impl of a struct with a defaulted parameter is a seed
