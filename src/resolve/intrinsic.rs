@@ -118,10 +118,6 @@ impl Proof {
         &self.operands
     }
 
-    pub(super) const fn span(&self) -> Span {
-        self.span
-    }
-
     pub(super) fn path(&self) -> &str {
         &self.path
     }
@@ -235,9 +231,15 @@ impl Proof {
             model,
             None,
             None,
+            crate::Position::NONE,
         )
     }
 
+    /// Call the native target with `args`, made at `at`. Calls that differ
+    /// only by where they are share one registered op, since its name
+    /// leaves spans out (`symbol_id`), so the op's own span is only the
+    /// first call's: each error names `at`, the call that raised it.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn invoke_prepared(
         &self,
         runtime: &host::runtime::Registry,
@@ -247,6 +249,7 @@ impl Proof {
         model: &crate::program::model::Model,
         equal: Option<&host::runtime::Equal<'_>>,
         engine: Option<&crate::Engine>,
+        at: crate::Position,
     ) -> RawrResult {
         if args.len() != self.operands.len() {
             return Err(EvalAltResult::ErrorRuntime(
@@ -257,7 +260,7 @@ impl Proof {
                     self.operands.len()
                 )
                 .into(),
-                self.span.start(),
+                at,
             )
             .into());
         }
@@ -275,7 +278,7 @@ impl Proof {
                         self.path, operand.ty
                     )
                     .into(),
-                    operand.span.start(),
+                    at,
                 )
                 .into());
             }
@@ -304,7 +307,7 @@ impl Proof {
                             self.path, operand.ty
                         )
                         .into(),
-                        operand.span.start(),
+                        at,
                     )
                     .into());
             }
@@ -343,7 +346,7 @@ impl Proof {
                     self.output
                 )
                 .into(),
-                self.span.start(),
+                at,
             )
             .into())
         };
@@ -444,6 +447,44 @@ mod tests {
         );
 
         assert_ne!(first.symbol_id(), second.symbol_id());
+    }
+
+    /// Calls that differ only by where they are share one registered op,
+    /// whose span is the first call's. Each error names the call that
+    /// raised it (#2698).
+    #[test]
+    fn a_shared_operation_reports_each_calls_own_site() {
+        let facade = list_facade(1);
+        let item = facade.items().next().unwrap().clone();
+        let integer = || Type::builtin("i64", TypeId::of::<crate::INT>());
+        let first = Span::new(crate::Position::new(3, 5), crate::Position::new(3, 9));
+        let proof = Proof::new(
+            facade.fingerprint().clone(),
+            crate::host::facade::Dependency::new(facade.root_path(), facade.fingerprint().clone()),
+            &item,
+            vec![Operand::new(integer(), first, false)].into_boxed_slice(),
+            integer(),
+            first,
+        );
+        let registry = host::runtime::Registry::new();
+        let requirement = proof.runtime_requirement();
+        let raised_at = |line| {
+            proof
+                .invoke_prepared(
+                    &registry,
+                    &requirement,
+                    None,
+                    &mut [],
+                    &empty_model(),
+                    None,
+                    None,
+                    crate::Position::new(line, 1),
+                )
+                .unwrap_err()
+                .position()
+        };
+        assert_eq!(raised_at(3), crate::Position::new(3, 1));
+        assert_eq!(raised_at(40), crate::Position::new(40, 1));
     }
 
     /// A save that registers more of a crate's items changes its facade's
@@ -757,6 +798,7 @@ mod tests {
                     &empty_model(),
                     None,
                     None,
+                    crate::Position::NONE,
                 )
                 .unwrap()
                 .as_int()
