@@ -1101,6 +1101,17 @@ fn generic_struct_fields_and_a_borrowed_field_store_match_rust() {
     assert_eq!(rawr, "Shrink/Shrink\n13\n7\n7\n7\n13x14");
 }
 
+/// iced_core's `layout::positioned`: `let child = &mut node.children[0]`
+/// of a node native code lent `&mut` lives past `node.size = ..`, and
+/// `child.translation = ..` comes after, as rustc allows, since each
+/// borrows its own field (D1161). The output is `cargo run`'s.
+#[test]
+fn a_child_borrowed_from_a_lent_node_lives_past_a_store_into_another_field() {
+    let (rawr, cargo) = both_printed("positioned.rs", "");
+    assert_eq!(rawr, cargo);
+    assert_eq!(rawr, "3x4 child 2x3 at 5");
+}
+
 /// iced's tooltip: a derived `Default` builds a field of a crate enum by the
 /// crate's own `Default`, a `match` reads it, and a box of a string hint
 /// takes a crate function `fn(&Theme) -> Style` as its style. The output

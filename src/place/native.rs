@@ -7,7 +7,6 @@ use crate::{Dynamic, RawrResult, RawrResultOf, Shared};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::marker::PhantomData;
 
 thread_local! {
     // A read already holding an owned value's mutex on this thread lends
@@ -24,11 +23,9 @@ impl Drop for Reading {
     }
 }
 
-struct Family<P>(PhantomData<P>);
-
-impl<P: Policy> crate::scope::Family for Family<P> {
-    type Of<'a> = P::Value;
-}
+/// The scope family a place's storage is lent under: its value's own, so
+/// a field's frame of that type ([`crate::scope::field`]) is a place too.
+type Family<P> = crate::scope::Fixed<<P as Policy>::Value>;
 
 enum Source<P: Policy> {
     Borrowed(crate::scope::Nonce),
@@ -183,6 +180,13 @@ pub fn borrow<P: Policy, R>(
         let place = checked(Source::<P>::Borrowed(nonce), witness, true)?;
         Ok(rest(Dynamic::from(place)))
     })
+}
+
+/// The place of a field's frame, `nonce`, of the type `P` lends, which
+/// [`crate::scope::field`] made: each operation claims the field alone for
+/// its length (D1161), so the value's other fields stay free meanwhile.
+pub fn field<P: Policy>(nonce: crate::scope::Nonce, witness: &Witness) -> RawrResult {
+    checked(Source::<P>::Borrowed(nonce), witness, true).map(Dynamic::from)
 }
 
 /// Lend native storage shared for exactly one continuation.

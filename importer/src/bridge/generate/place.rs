@@ -243,10 +243,10 @@ pub(super) fn policy(ty: &convert::Type) -> Result<String, request::Error> {
         format!(
             "
     fn lend(value: &mut {rust}, _witness: &__rawr_internal::host::runtime::Witness, rest: &mut __rawr_internal::scope::Rest<'_>) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {{
-        __rawr_internal::scope::lend::<Self, _>(value, |nonce| rest(Dynamic::from(__rawr_internal::scope::Lent::new(nonce, {rust:?}, Some(&Self::MUTABLE), Some(&Self::SHARED)))))
+        __rawr_internal::scope::lend::<__rawr_internal::scope::Fixed<{rust}>, _>(value, |nonce| rest(Dynamic::from(__rawr_internal::scope::Lent::new(nonce, {rust:?}, Some(&Self::MUTABLE), Some(&Self::SHARED)))))
     }}
     fn lend_ref(value: &{rust}, _witness: &__rawr_internal::host::runtime::Witness, rest: &mut __rawr_internal::scope::Rest<'_>) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {{
-        __rawr_internal::scope::lend_ref::<Self, _>(value, |nonce| rest(Dynamic::from(__rawr_internal::scope::Lent::new(nonce, {rust:?}, None, Some(&Self::SHARED)))))
+        __rawr_internal::scope::lend_ref::<__rawr_internal::scope::Fixed<{rust}>, _>(value, |nonce| rest(Dynamic::from(__rawr_internal::scope::Lent::new(nonce, {rust:?}, None, Some(&Self::SHARED)))))
     }}
 "
         )
@@ -258,8 +258,8 @@ pub(super) fn policy(ty: &convert::Type) -> Result<String, request::Error> {
             "
 impl __rawr_internal::scope::Family for {name} {{ type Of<'a> = {rust}; }}
 impl {name} {{
-    pub const SHARED: fn(u64, &mut dyn FnMut(&{rust})) -> Result<(), u8> = |nonce, visit| __rawr_internal::scope::with_ref::<Self, _>(__rawr_internal::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_internal::scope::Error::code);
-    pub const MUTABLE: fn(u64, &mut dyn FnMut(&mut {rust})) -> Result<(), u8> = |nonce, visit| __rawr_internal::scope::with::<Self, _>(__rawr_internal::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_internal::scope::Error::code);
+    pub const SHARED: fn(u64, &mut dyn FnMut(&{rust})) -> Result<(), u8> = |nonce, visit| __rawr_internal::scope::with_ref::<__rawr_internal::scope::Fixed<{rust}>, _>(__rawr_internal::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_internal::scope::Error::code);
+    pub const MUTABLE: fn(u64, &mut dyn FnMut(&mut {rust})) -> Result<(), u8> = |nonce, visit| __rawr_internal::scope::with::<__rawr_internal::scope::Fixed<{rust}>, _>(__rawr_internal::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_internal::scope::Error::code);
 }}
 "
         )

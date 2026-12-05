@@ -170,8 +170,8 @@ impl std::fmt::Display for Error {
             }
             Self::Mismatch => "the lent value is not of the type this call takes",
             Self::Busy => {
-                "cannot borrow this value: a call that borrows it mutably is still running \
-                 (E0499, E0502)"
+                "cannot borrow this value: a borrow of it, or of a place that overlaps it, is \
+                 still live, and the two conflict (E0499, E0502)"
             }
             Self::ReadOnly => {
                 "cannot borrow this value as mutable: native code lent it shared (E0596)"
@@ -431,6 +431,55 @@ struct Frame {
     exclusive: bool,
     /// How many shared accesses are running on it.
     shared: usize,
+    /// The frame whose value this frame's value is a field of, and which
+    /// field (D1161). Such a frame sits above its parent on the stack and
+    /// pops with it.
+    parent: Option<Parent>,
+    /// The accesses running on the frames of its fields, and of theirs.
+    below: Below,
+}
+
+impl Frame {
+    const fn new(nonce: Nonce, key: TypeId, place: *mut (), writable: bool) -> Self {
+        Self {
+            nonce,
+            key,
+            place,
+            writable,
+            exclusive: false,
+            shared: 0,
+            parent: None,
+            below: Below {
+                exclusive: 0,
+                shared: 0,
+            },
+        }
+    }
+}
+
+/// The parent of a field's frame: its nonce, and the field's identity in
+/// it, its offset and its type, never the token's crate, site, name or
+/// generation (D1163.3). No two fields of a struct that hold bytes share an
+/// offset, so the pair names one field. The field's size bounds its span.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Parent {
+    nonce: Nonce,
+    field: (usize, TypeId),
+    size: usize,
+}
+
+impl Parent {
+    /// The field's bytes in its parent's value.
+    const fn span(&self) -> std::ops::Range<usize> {
+        self.field.0..self.field.0 + self.size
+    }
+}
+
+/// How many accesses run on the frames below one.
+#[derive(Clone, Copy)]
+struct Below {
+    exclusive: usize,
+    shared: usize,
 }
 
 thread_local! {
@@ -475,15 +524,123 @@ impl Drop for Pop {
 
 /// Ends one access of a frame.
 fn release(nonce: Nonce, shared: bool) {
-    frame_of(nonce, |frame| {
-        if let Some(frame) = frame {
-            if shared {
-                frame.shared = frame.shared.saturating_sub(1);
-            } else {
-                frame.exclusive = false;
-            }
+    let released = |frames: &mut Vec<Frame>| {
+        let at = frames.iter().rposition(|frame| frame.nonce == nonce)?;
+        let frame = &frames[at];
+        // An access ended twice ends once.
+        if (shared && frame.shared > 0) || (!shared && frame.exclusive) {
+            count(frames, at, shared, false);
+        }
+        Some(())
+    };
+    FRAMES.with_borrow_mut(|frames| {
+        if released(frames).is_none() {
+            KEPT.with_borrow_mut(released);
         }
     });
+}
+
+/// Where the parent of the frame at `at` is, when it is a field's frame.
+fn parent_of(frames: &[Frame], at: usize) -> Option<usize> {
+    let parent = frames[at].parent?.nonce;
+    frames[..at].iter().rposition(|frame| frame.nonce == parent)
+}
+
+/// Whether an access, `shared` or not, of the frame at `at` conflicts
+/// with one running on it, on a field of it, or on a value it is a field
+/// of (D1161.1): a mutable access conflicts with every other, and shared
+/// ones with mutable ones alone.
+fn conflicts(frames: &[Frame], at: usize, shared: bool) -> bool {
+    let frame = &frames[at];
+    let held = |exclusive: bool, count: usize| exclusive || (!shared && count > 0);
+    if held(frame.exclusive, frame.shared) || held(frame.below.exclusive > 0, frame.below.shared) {
+        return true;
+    }
+    let mut up = parent_of(frames, at);
+    while let Some(ancestor) = up {
+        if held(frames[ancestor].exclusive, frames[ancestor].shared) {
+            return true;
+        }
+        up = parent_of(frames, ancestor);
+    }
+    false
+}
+
+/// Count an access of the frame at `at` begun, when `begun`, or ended, on
+/// the frame and below every frame it is a field of.
+fn count(frames: &mut [Frame], at: usize, shared: bool, begun: bool) {
+    let step = |count: &mut usize| {
+        *count = if begun {
+            *count + 1
+        } else {
+            count.saturating_sub(1)
+        };
+    };
+    if shared {
+        step(&mut frames[at].shared);
+    } else {
+        frames[at].exclusive = begun;
+    }
+    let mut up = parent_of(frames, at);
+    while let Some(ancestor) = up {
+        let below = &mut frames[ancestor].below;
+        step(if shared {
+            &mut below.shared
+        } else {
+            &mut below.exclusive
+        });
+        up = parent_of(frames, ancestor);
+    }
+}
+
+/// Claim the frame at `at` for one access, `shared` or mutable, under
+/// `key` when one is given, and give its place.
+fn claim_in(
+    frames: &mut [Frame],
+    at: usize,
+    key: Option<TypeId>,
+    shared: bool,
+) -> Result<*mut (), Error> {
+    let frame = &frames[at];
+    if key.is_some_and(|key| key != frame.key) {
+        return Err(Error::Mismatch);
+    }
+    if frame.parent.is_some_and(|parent| parent.size == 0) {
+        // A zero-sized field holds no bytes, so no borrow of it aliases
+        // another: it takes no claim (D1163.3).
+        return if !shared && !frame.writable {
+            Err(Error::ReadOnly)
+        } else {
+            Ok(frame.place)
+        };
+    }
+    if frame.exclusive {
+        return Err(Error::Busy);
+    }
+    if !shared && !frame.writable {
+        return Err(Error::ReadOnly);
+    }
+    if conflicts(frames, at, shared) {
+        return Err(Error::Busy);
+    }
+    count(frames, at, shared, true);
+    Ok(frames[at].place)
+}
+
+/// [`claim_in`] of the frame `nonce` names, on the stack or kept.
+fn claim_place(nonce: Nonce, key: Option<TypeId>, shared: bool) -> Result<*mut (), Error> {
+    FRAMES.with_borrow_mut(|frames| {
+        if let Some(at) = frames.iter().rposition(|frame| frame.nonce == nonce) {
+            return claim_in(frames, at, key, shared);
+        }
+        KEPT.with_borrow_mut(|kept| {
+            let at = kept
+                .iter()
+                .position(|frame| frame.nonce == nonce)
+                .ok_or(Error::Expired)?;
+            claim_in(kept, at, key, shared)
+        })
+    })
 }
 
 /// A nonce no lend has had, and none will.
@@ -504,14 +661,9 @@ fn push_as<R>(
     body: impl FnOnce(Nonce) -> R,
 ) -> R {
     FRAMES.with(|frames| {
-        frames.borrow_mut().push(Frame {
-            nonce,
-            key,
-            place,
-            writable,
-            exclusive: false,
-            shared: 0,
-        });
+        frames
+            .borrow_mut()
+            .push(Frame::new(nonce, key, place, writable));
     });
     let _pop = Pop(nonce);
     body(nonce)
@@ -598,31 +750,14 @@ impl Drop for Claim {
 
 /// Claim the lend `nonce` names, under `key`, for one access: shared, or
 /// mutable when not `shared`.
+/// A field's own frame, or one a field of its value has, is claimed
+/// apart from the frames of the value's other fields (D1161).
 pub fn claim(nonce: Nonce, key: TypeId, shared: bool) -> Result<Claim, Error> {
-    frame_of(nonce, |frame| {
-        let frame = frame.ok_or(Error::Expired)?;
-        if frame.key != key {
-            return Err(Error::Mismatch);
-        }
-        if frame.exclusive {
-            return Err(Error::Busy);
-        }
-        if shared {
-            frame.shared += 1;
-        } else {
-            if !frame.writable {
-                return Err(Error::ReadOnly);
-            }
-            if frame.shared > 0 {
-                return Err(Error::Busy);
-            }
-            frame.exclusive = true;
-        }
-        Ok(Claim {
-            nonce,
-            place: frame.place,
-            shared,
-        })
+    let place = claim_place(nonce, Some(key), shared)?;
+    Ok(Claim {
+        nonce,
+        place,
+        shared,
     })
 }
 
@@ -648,12 +783,18 @@ pub fn with<F: Family, R>(
     // SAFETY: the frame is on this thread's stack, so the lend that pushed
     // it is still running and holds the `&mut F::Of<'a>` this pointer came
     // from: only `lend::<F>` pushes a frame under `F`'s key, and the claim
-    // isn't shared, so the frame was lent `&mut`. It is now claimed
-    // exclusively, so no other reference made from this pointer is live,
-    // and none is made until the claim drops. The reference lives only for
-    // `f`. `f` is generic over its lifetime, so it can only keep the value
-    // inside, and can write in only values that outlive every `'x`, hence
-    // `'a`.
+    // isn't shared, so the frame was lent `&mut`. Or `F` is `Fixed<T>` and
+    // `field` pushed it for a `T` field of a value its parent frame lends
+    // under `Fixed` of that value's type, at the offset of the field a
+    // `field!` token names, writable only when the parent is, and it pops
+    // with the parent. It is now claimed
+    // exclusively, and so is no frame of a value it is a field of, nor of
+    // a field of its own (`conflicts`), so no other reference made from
+    // this pointer, or from one it was moved from, that overlaps it is
+    // live, and none is made until the claim drops. The reference lives
+    // only for `f`. `f` is generic over its lifetime, so it can only keep
+    // the value inside, and can write in only values that outlive every
+    // `'x`, hence `'a`.
     let value = unsafe { &mut *claim.place().cast::<F::Of<'_>>() };
     Ok(f(value))
 }
@@ -667,13 +808,200 @@ pub fn with_ref<F: Family, R>(
     f: impl for<'x> FnOnce(&F::Of<'x>) -> R,
 ) -> Result<R, Error> {
     let claim = claim(nonce, TypeId::of::<F>(), true)?;
-    // SAFETY: as in `with`, the lend is running and only `lend::<F>` or
-    // `lend_ref::<F>` used this key. No mutable access runs on the frame,
-    // and none starts until the count this claim added drops, so every
-    // reference made from this pointer meanwhile is shared and nothing
+    // SAFETY: as in `with`, the lend is running and only `lend::<F>`,
+    // `lend_ref::<F>` or `field` used this key. No mutable access runs on
+    // the frame, on a value it is a field of or on a field of its own, and
+    // none starts until the count this claim added drops, so every
+    // reference made meanwhile that overlaps it is shared and nothing
     // writes through it. `f` is generic over `'x`.
     let value = unsafe { &*claim.place().cast_const().cast::<F::Of<'_>>() };
     Ok(f(value))
+}
+
+/// The family of a type that carries no lifetime: `T` at every `'x`. A
+/// field's frame is lent under it ([`field`]).
+pub struct Fixed<T>(PhantomData<fn() -> T>);
+
+impl<T: 'static> Family for Fixed<T> {
+    type Of<'x> = T;
+}
+
+/// A field of the struct `P`, of the type `F`, as a structural adapter
+/// names it (D1161.2): where it sits in a `P`, the field reached from a
+/// `&P`, and the place's name for messages, as `Tree.size`. Only
+/// [`field!`](crate::field) makes one, from the compiler's `offset_of!`
+/// and the field's own place, so a token always names one direct field of
+/// `P` (D1163.1).
+pub struct Field<P, F> {
+    offset: usize,
+    of: fn(&P) -> &F,
+    name: &'static str,
+}
+
+impl<P, F> Clone for Field<P, F> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P, F> Copy for Field<P, F> {}
+
+impl<P, F> Field<P, F> {
+    /// The token of the field `of` reaches from a `P`, at `offset` in it,
+    /// named `name`. Called by [`field!`](crate::field) alone.
+    ///
+    /// # Safety
+    ///
+    /// `of` is `|value| &value.field` of one direct field of `P`, a struct,
+    /// neither a union's field, an enum's payload, a nested path nor one
+    /// reached through `Deref`, and `offset` is `offset_of!(P, field)`, so
+    /// the `F` at `offset` in a `P` is that field and its place is aligned.
+    #[doc(hidden)]
+    #[must_use]
+    pub const unsafe fn mint(offset: usize, name: &'static str, of: fn(&P) -> &F) -> Self {
+        Self { offset, of, name }
+    }
+
+    /// The place's name, as `Tree.size`.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The field of `value`.
+    pub fn of<'v>(&self, value: &'v P) -> &'v F {
+        (self.of)(value)
+    }
+}
+
+/// The token of the field `$field` of the struct `$parent`, a
+/// [`scope::Field`](crate::scope::Field) (D1163.1). The compiler proves it
+/// one direct field: the field's place, `|value| &value.$field`, is bound
+/// outside any unsafe block, and `offset_of!` takes one field name. So a
+/// union's field, an enum's payload, a misaligned packed field, a nested
+/// path and a field behind `Deref` don't compile.
+///
+/// ```
+/// struct Tree { children: Vec<Tree>, size: u32 }
+/// let size: rawr::scope::Field<Tree, u32> = rawr::field!(Tree, size);
+/// assert_eq!(size.name(), "Tree.size");
+/// ```
+///
+/// A union's field:
+/// ```compile_fail,E0133
+/// union Bits { whole: u32, half: u16 }
+/// let _ = rawr::field!(Bits, whole);
+/// ```
+///
+/// An enum's payload:
+/// ```compile_fail,E0609
+/// enum Shape { Square(u32) }
+/// let _ = rawr::field!(Shape, 0);
+/// ```
+///
+/// A misaligned field of a packed struct:
+/// ```compile_fail,E0793
+/// #[repr(C, packed)]
+/// struct Packed { tag: u8, size: u32 }
+/// let _ = rawr::field!(Packed, size);
+/// ```
+///
+/// A nested path:
+/// ```compile_fail
+/// struct Inner { size: u32 }
+/// struct Outer { inner: Inner }
+/// let _ = rawr::field!(Outer, inner.size);
+/// ```
+///
+/// A field behind `Deref`:
+/// ```compile_fail,E0609
+/// struct Inner { size: u32 }
+/// let _ = rawr::field!(Box<Inner>, size);
+/// ```
+#[macro_export]
+macro_rules! field {
+    ($parent:ty, $field:tt) => {{
+        let of: fn(&$parent) -> &_ = |value| &value.$field;
+        let offset = ::core::mem::offset_of!($parent, $field);
+        let name = ::core::concat!(::core::stringify!($parent), ".", ::core::stringify!($field));
+        // SAFETY: `of` is the place of `$field` of `$parent`, which the
+        // compiler accepted outside this block, so it is one direct field,
+        // and `offset_of!` gives that field's offset.
+        unsafe { $crate::scope::Field::mint(offset, name, of) }
+    }};
+}
+
+/// The frame of `field` of the value `parent` lends, a `P`, under
+/// [`Fixed<F>`]: found by the parent's frame and the field's offset and
+/// type, or made above the parent's frame, so it pops with it (D1161.2,
+/// D1163.3). It is claimed apart from the frames of the value's other
+/// fields, and conflicts with any access of the whole value, of the
+/// field's own fields, or of the field again (D1161.1). Making it claims
+/// nothing.
+///
+/// Its place is the parent's moved by the field's offset, never reached
+/// through a `&mut P`. The parent's frame proves its place a `P` by its key
+/// alone, `Fixed<P>`, which only rawr pushes, by a lend of a `P` or by this
+/// function (D1163.2).
+///
+/// `None` when this thread has no frame of `parent`'s lend, as when it was
+/// lent on another thread, or its frame has another key: the caller then
+/// reaches the whole value. [`Error::Mismatch`] when the field's bytes
+/// overlap a sibling field's frame without being the same bytes.
+pub fn field<P: 'static, F: 'static>(
+    parent: &Lent,
+    field: Field<P, F>,
+) -> Result<Option<Nonce>, Error> {
+    let own = Parent {
+        nonce: parent.nonce,
+        field: (field.offset, TypeId::of::<F>()),
+        size: size_of::<F>(),
+    };
+    FRAMES.with_borrow_mut(|frames| {
+        let Some(at) = frames.iter().rposition(|frame| frame.nonce == parent.nonce) else {
+            return Ok(None);
+        };
+        if frames[at].key != TypeId::of::<Fixed<P>>() {
+            return Ok(None);
+        }
+        let siblings = || {
+            frames[at..].iter().filter_map(|frame| {
+                frame
+                    .parent
+                    .filter(|of| of.nonce == parent.nonce)
+                    .map(|of| (frame, of))
+            })
+        };
+        if let Some((child, _)) = siblings().find(|(_, of)| *of == own) {
+            return Ok(Some(child.nonce));
+        }
+        let span = own.span();
+        let overlaps = siblings().any(|(_, of)| {
+            let other = of.span();
+            !span.is_empty()
+                && !other.is_empty()
+                && other != span
+                && span.start < other.end
+                && other.start < span.end
+        });
+        if overlaps {
+            return Err(Error::Mismatch);
+        }
+        let place = frames[at].place.wrapping_byte_add(field.offset);
+        debug_assert!(
+            field.offset + size_of::<F>() <= size_of::<P>(),
+            "`field!` gives the offset of a field inside its struct"
+        );
+        debug_assert!(
+            place.cast::<F>().is_aligned(),
+            "`field!` refuses a misaligned field, and a `P` is aligned"
+        );
+        let nonce = fresh();
+        let mut child = Frame::new(nonce, TypeId::of::<Fixed<F>>(), place, frames[at].writable);
+        child.parent = Some(own);
+        frames.insert(at + 1, child);
+        Ok(Some(nonce))
+    })
 }
 
 /// Run `f` on the value `scoped` names, of the family `F`, mutably, with
@@ -1065,18 +1393,8 @@ impl<'r> Region<'r> {
         }
         // The lender made this accessor for a `T`'s place.
         lent.accessor::<fn(u64, &mut dyn FnMut(&mut T)) -> Result<(), u8>>(true)?;
-        let place = frame_of(lent.nonce, |frame| {
-            let frame = frame.ok_or(Error::Expired)?;
-            if !frame.writable {
-                return Err(Error::ReadOnly);
-            }
-            if frame.exclusive || frame.shared > 0 {
-                return Err(Error::Busy);
-            }
-            // Claimed for good: the frame pops when the lend ends.
-            frame.exclusive = true;
-            Ok(frame.place)
-        })?;
+        // Claimed for good: the frame pops when the lend ends.
+        let place = claim_place(lent.nonce, None, false)?;
         // SAFETY: the accessor proves the place a `T`'s, lent `&mut`, and
         // the claim just made is exclusive till the lend ends, so no other
         // reference is made from it. Native code lent it as a `&'r mut` its
@@ -1270,17 +1588,7 @@ impl<'r> Region<'r> {
                 .rposition(|frame| frame.nonce == self.nonce)
                 .ok_or(Error::Expired)?;
             let nonce = fresh();
-            frames.insert(
-                at + 1,
-                Frame {
-                    nonce,
-                    key,
-                    place,
-                    writable,
-                    exclusive: false,
-                    shared: 0,
-                },
-            );
+            frames.insert(at + 1, Frame::new(nonce, key, place, writable));
             Ok(nonce)
         })
     }
@@ -1817,14 +2125,7 @@ impl KeptRegion {
         let region = std::ptr::NonNull::from(Box::leak(Box::new(region)));
         let place = region.as_ptr().cast();
         KEPT.with_borrow_mut(|kept| {
-            kept.push(Frame {
-                nonce,
-                key: TypeId::of::<RegionF>(),
-                place,
-                writable: true,
-                exclusive: false,
-                shared: 0,
-            });
+            kept.push(Frame::new(nonce, TypeId::of::<RegionF>(), place, true));
         });
         Self {
             thread: std::thread::current().id(),
@@ -2816,7 +3117,7 @@ mod tests {
     use std::any::TypeId;
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
-    use super::{Error, Family, Lent, Nonce};
+    use super::{Error, Family, Field, Fixed, Lent, Nonce};
 
     /// A borrowing parser: words of its source, each a slice of it.
     struct Parser<'a> {
@@ -3658,5 +3959,327 @@ mod tests {
         let plain = Lent::new(super::nonce(0), "usize", None, None);
         assert_eq!(plain.display(), Ok(None));
         assert_eq!(plain.to_string(), "<usize>");
+    }
+
+    /// The shape of iced's `Tree`: a value with children, a size and a
+    /// translation, each its own field.
+    #[derive(Debug, Default, PartialEq)]
+    struct Tree {
+        children: Vec<Tree>,
+        size: u32,
+        translation: (u32, u32),
+    }
+
+    /// A `Tree` is lent under its `Fixed` family, as rawr lends a value of
+    /// a type without lifetimes, so its frame proves it a `Tree` (D1163.2).
+    type TreeF = Fixed<Tree>;
+
+    type TreeShared = fn(u64, &mut dyn FnMut(&Tree)) -> Result<(), u8>;
+    type TreeMutable = fn(u64, &mut dyn FnMut(&mut Tree)) -> Result<(), u8>;
+
+    /// What a lend site makes for a `Tree` it lends, as a trampoline does.
+    static TREE_SHARED: TreeShared = |nonce, visit| {
+        super::with_ref::<TreeF, _>(super::nonce(nonce), |tree| visit(tree)).map_err(Error::code)
+    };
+    static TREE_MUTABLE: TreeMutable = |nonce, visit| {
+        super::with::<TreeF, _>(super::nonce(nonce), |tree| visit(tree)).map_err(Error::code)
+    };
+
+    fn lent_tree(nonce: Nonce) -> Lent {
+        Lent::new(nonce, "Tree", Some(&TREE_MUTABLE), Some(&TREE_SHARED))
+    }
+
+    const CHILDREN: Field<Tree, Vec<Tree>> = crate::field!(Tree, children);
+    const SIZE: Field<Tree, u32> = crate::field!(Tree, size);
+    const TRANSLATION: Field<Tree, (u32, u32)> = crate::field!(Tree, translation);
+
+    fn leaf() -> Tree {
+        Tree::default()
+    }
+
+    /// Two fields of one lent value are borrowed `&mut` at once, as rustc
+    /// lets `&mut tree.children` and `&mut tree.size` live together
+    /// (D1161.1).
+    #[test]
+    fn disjoint_fields_of_a_lent_value_are_borrowed_together() {
+        let mut tree = Tree {
+            children: vec![leaf()],
+            ..Tree::default()
+        };
+        super::lend::<TreeF, _>(&mut tree, |n| {
+            let lent = lent_tree(n);
+            let children = super::field(&lent, CHILDREN).unwrap().unwrap();
+            let size = super::field(&lent, SIZE).unwrap().unwrap();
+            super::with::<Fixed<Vec<Tree>>, _>(children, |children| {
+                children.push(leaf());
+                super::with::<Fixed<u32>, _>(size, |size| {
+                    *size = u32::try_from(children.len()).unwrap();
+                })
+                .unwrap();
+            })
+            .unwrap();
+        });
+        assert_eq!(tree.children.len(), 2);
+        assert_eq!(tree.size, 2);
+        assert_eq!(depth(), 0);
+    }
+
+    /// One field is one frame, found again by its parent and identity, and
+    /// two borrows of it conflict as rustc's do (E0499, E0502).
+    #[test]
+    fn the_same_field_twice_is_busy() {
+        let mut tree = Tree::default();
+        super::lend::<TreeF, _>(&mut tree, |n| {
+            let lent = lent_tree(n);
+            let size = super::field(&lent, SIZE).unwrap().unwrap();
+            assert_eq!(super::field(&lent, SIZE), Ok(Some(size)));
+            assert_eq!(depth(), 2);
+            super::with::<Fixed<u32>, _>(size, |_| {
+                assert_eq!(super::with::<Fixed<u32>, _>(size, |_| ()), Err(Error::Busy));
+                assert_eq!(
+                    super::with_ref::<Fixed<u32>, _>(size, |_| ()),
+                    Err(Error::Busy)
+                );
+            })
+            .unwrap();
+            super::with_ref::<Fixed<u32>, _>(size, |_| {
+                assert_eq!(super::with_ref::<Fixed<u32>, _>(size, |&size| size), Ok(0));
+                assert_eq!(super::with::<Fixed<u32>, _>(size, |_| ()), Err(Error::Busy));
+            })
+            .unwrap();
+        });
+        assert_eq!(depth(), 0);
+    }
+
+    /// The whole value conflicts with a live borrow of any of its fields,
+    /// and a field with a live borrow of the whole (D1161.1).
+    #[test]
+    fn a_whole_value_against_a_live_field_borrow_is_busy() {
+        let mut tree = Tree::default();
+        super::lend::<TreeF, _>(&mut tree, |n| {
+            let lent = lent_tree(n);
+            let size = super::field(&lent, SIZE).unwrap().unwrap();
+            super::with::<Fixed<u32>, _>(size, |_| {
+                assert_eq!(super::with::<TreeF, _>(n, |_| ()), Err(Error::Busy));
+                assert_eq!(super::with_ref::<TreeF, _>(n, |_| ()), Err(Error::Busy));
+                // The value is proven a `Tree`, so another field is
+                // projected while this one is borrowed.
+                let translation = super::field(&lent, TRANSLATION).unwrap().unwrap();
+                assert_eq!(
+                    super::with::<Fixed<(u32, u32)>, _>(translation, |_| ()),
+                    Ok(())
+                );
+            })
+            .unwrap();
+            super::with_ref::<Fixed<u32>, _>(size, |_| {
+                assert_eq!(super::with::<TreeF, _>(n, |_| ()), Err(Error::Busy));
+                assert_eq!(super::with_ref::<TreeF, _>(n, |_| ()), Ok(()));
+            })
+            .unwrap();
+            super::with_ref::<TreeF, _>(n, |_| {
+                assert_eq!(super::with_ref::<Fixed<u32>, _>(size, |_| ()), Ok(()));
+                assert_eq!(super::with::<Fixed<u32>, _>(size, |_| ()), Err(Error::Busy));
+            })
+            .unwrap();
+            super::with::<TreeF, _>(n, |_| {
+                assert_eq!(
+                    super::with_ref::<Fixed<u32>, _>(size, |_| ()),
+                    Err(Error::Busy)
+                );
+            })
+            .unwrap();
+            super::with::<TreeF, _>(n, |tree| tree.size = 3).unwrap();
+            assert_eq!(super::with_ref::<Fixed<u32>, _>(size, |&size| size), Ok(3));
+        });
+    }
+
+    /// A value holding a `Tree`, so a field of a field has a frame of its
+    /// own under its parent's.
+    #[derive(Default)]
+    struct Outer {
+        inner: Tree,
+        count: u32,
+    }
+
+    type OuterF = Fixed<Outer>;
+
+    type OuterShared = fn(u64, &mut dyn FnMut(&Outer)) -> Result<(), u8>;
+
+    static OUTER_SHARED: OuterShared = |nonce, visit| {
+        super::with_ref::<OuterF, _>(super::nonce(nonce), |outer| visit(outer)).map_err(Error::code)
+    };
+
+    const INNER: Field<Outer, Tree> = crate::field!(Outer, inner);
+    const COUNT: Field<Outer, u32> = crate::field!(Outer, count);
+
+    /// A field reborrowed from a field's frame conflicts with every value
+    /// it is a field of and leaves their other fields free, and every
+    /// field's frame pops with its root's lend.
+    #[test]
+    fn a_field_of_a_field_is_reborrowed_under_its_parent() {
+        let mut outer = Outer::default();
+        let mut kept = None;
+        super::lend::<OuterF, _>(&mut outer, |n| {
+            let lent = Lent::new(n, "Outer", None, Some(&OUTER_SHARED));
+            let inner = super::field(&lent, INNER).unwrap().unwrap();
+            let count = super::field(&lent, COUNT).unwrap().unwrap();
+            // The inner frame's own family proves it a `Tree`.
+            let inner_lent = Lent::new(inner, "Tree", None, None);
+            let size = super::field(&inner_lent, SIZE).unwrap().unwrap();
+            let children = super::field(&inner_lent, CHILDREN).unwrap().unwrap();
+            super::with::<Fixed<u32>, _>(size, |size| {
+                *size = 5;
+                assert_eq!(
+                    super::with::<Fixed<Tree>, _>(inner, |_| ()),
+                    Err(Error::Busy)
+                );
+                assert_eq!(super::with_ref::<OuterF, _>(n, |_| ()), Err(Error::Busy));
+                assert_eq!(
+                    super::with::<Fixed<u32>, _>(count, |count| *count = 1),
+                    Ok(())
+                );
+                assert_eq!(
+                    super::with::<Fixed<Vec<Tree>>, _>(children, |children| children.push(leaf())),
+                    Ok(())
+                );
+            })
+            .unwrap();
+            super::with::<Fixed<Tree>, _>(inner, |_| {
+                assert_eq!(
+                    super::with_ref::<Fixed<u32>, _>(size, |_| ()),
+                    Err(Error::Busy)
+                );
+            })
+            .unwrap();
+            kept = Some(size);
+        });
+        assert_eq!(depth(), 0);
+        assert_eq!(
+            super::with::<Fixed<u32>, _>(kept.unwrap(), |_| ()),
+            Err(Error::Expired)
+        );
+        assert_eq!(outer.inner.size, 5);
+        assert_eq!(outer.inner.children.len(), 1);
+        assert_eq!(outer.count, 1);
+    }
+
+    /// iced's `layout::positioned` (`core/src/layout.rs:183`): `let child =
+    /// &mut tree.children[0]` is held, as a crate call's output that keeps
+    /// it borrowed is, while `tree.size` is stored, and the child is
+    /// changed after. rustc accepts it, and so does the run (D1161).
+    #[test]
+    fn positioned_stores_a_size_while_a_child_is_held() {
+        let mut tree = Tree {
+            children: vec![leaf()],
+            ..Tree::default()
+        };
+        super::lend::<TreeF, _>(&mut tree, |n| {
+            let lent = lent_tree(n);
+            let children = super::field(&lent, CHILDREN).unwrap().unwrap();
+            // `IndexMut::index_mut` of the children gives `&mut children[0]`,
+            // which its native output holds: the claim lasts as long.
+            let held = super::claim(children, TypeId::of::<Fixed<Vec<Tree>>>(), false).unwrap();
+            let children_place = held.keep().cast::<Vec<Tree>>();
+            // SAFETY: the claim just kept is exclusive on the children's
+            // frame till `end_claim`, so this is the one reference to them.
+            let child = &mut unsafe { &mut *children_place }[0];
+            child.size = 1;
+            let size = super::field(&lent, SIZE).unwrap().unwrap();
+            super::with::<Fixed<u32>, _>(size, |size| *size = 7).unwrap();
+            child.translation = (2, 3);
+            assert_eq!(super::with_ref::<TreeF, _>(n, |_| ()), Err(Error::Busy));
+            super::end_claim(children, false);
+            assert_eq!(super::with_ref::<TreeF, _>(n, |tree| tree.size), Ok(7));
+        });
+        assert_eq!(tree.size, 7);
+        assert_eq!(tree.children[0].translation, (2, 3));
+        assert_eq!(tree.children[0].size, 1);
+    }
+
+    /// A field's claim ends when its access unwinds, so its value and the
+    /// whole are free again after.
+    #[test]
+    fn a_panic_in_a_field_access_frees_the_field_and_its_parent() {
+        let mut tree = Tree::default();
+        super::lend::<TreeF, _>(&mut tree, |n| {
+            let lent = lent_tree(n);
+            let size = super::field(&lent, SIZE).unwrap().unwrap();
+            let caught = catch_unwind(AssertUnwindSafe(|| {
+                super::with::<Fixed<u32>, _>(size, |_| panic!("in a field's access"))
+            }));
+            assert!(caught.is_err());
+            assert_eq!(super::with::<TreeF, _>(n, |tree| tree.size = 4), Ok(()));
+            assert_eq!(super::with::<Fixed<u32>, _>(size, |size| *size), Ok(4));
+        });
+    }
+
+    /// A value lent under another key than its type's `Fixed`, as a
+    /// trampoline lends one, isn't proven a `Tree`, and a lend this thread
+    /// has no frame of is reached whole: neither projects a field.
+    #[test]
+    fn a_value_not_proven_by_its_key_projects_nothing() {
+        struct Other;
+        impl Family for Other {
+            type Of<'x> = Tree;
+        }
+        let mut tree = Tree::default();
+        super::lend::<Other, _>(&mut tree, |n| {
+            assert_eq!(super::field(&lent_tree(n), SIZE), Ok(None));
+            assert_eq!(depth(), 1);
+        });
+        let elsewhere = lent_tree(super::nonce(u64::MAX));
+        assert_eq!(super::field(&elsewhere, SIZE), Ok(None));
+    }
+
+    /// A token whose bytes overlap a sibling field's frame without being
+    /// the same bytes is refused before it projects anything (D1163.3).
+    /// `field!` never makes one; this test mints it by hand.
+    #[test]
+    fn a_token_overlapping_a_sibling_field_is_refused() {
+        let inside = std::mem::offset_of!(Tree, translation) + 1;
+        // SAFETY: never sound to project, which the test shows `field`
+        // refuses before it makes a frame.
+        let wrong: Field<Tree, u8> = unsafe { Field::mint(inside, "Tree.wrong", |_| &0) };
+        let mut tree = Tree::default();
+        super::lend::<TreeF, _>(&mut tree, |n| {
+            let lent = lent_tree(n);
+            super::field(&lent, TRANSLATION).unwrap().unwrap();
+            assert_eq!(super::field(&lent, wrong), Err(Error::Mismatch));
+            assert_eq!(depth(), 2);
+        });
+    }
+
+    /// A zero-sized field holds no bytes, so a borrow of it takes no claim:
+    /// it is borrowed while the whole value is, and twice at once.
+    #[test]
+    fn a_zero_sized_field_takes_no_claim() {
+        #[derive(Default)]
+        struct Marked {
+            size: u32,
+            marker: std::marker::PhantomData<u8>,
+        }
+        type MarkedF = Fixed<Marked>;
+        type MarkedShared = fn(u64, &mut dyn FnMut(&Marked)) -> Result<(), u8>;
+        static MARKED_SHARED: MarkedShared = |nonce, visit| {
+            super::with_ref::<MarkedF, _>(super::nonce(nonce), |value| visit(value))
+                .map_err(Error::code)
+        };
+        const MARKER: Field<Marked, std::marker::PhantomData<u8>> = crate::field!(Marked, marker);
+        let mut marked = Marked::default();
+        super::lend::<MarkedF, _>(&mut marked, |n| {
+            let lent = Lent::new(n, "Marked", None, Some(&MARKED_SHARED));
+            let marker = super::field(&lent, MARKER).unwrap().unwrap();
+            super::with::<MarkedF, _>(n, |marked| {
+                marked.size = 1;
+                type MarkerF = Fixed<std::marker::PhantomData<u8>>;
+                assert_eq!(super::with::<MarkerF, _>(marker, |_| ()), Ok(()));
+                super::with::<MarkerF, _>(marker, |_| {
+                    assert_eq!(super::with::<MarkerF, _>(marker, |_| ()), Ok(()));
+                })
+                .unwrap();
+            })
+            .unwrap();
+        });
+        assert_eq!(marked.size, 1);
     }
 }

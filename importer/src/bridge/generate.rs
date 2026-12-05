@@ -3937,12 +3937,10 @@ pub fn unreached(error: Box<__rawr_internal::EvalAltResult>) -> Error {
     }
 }
 
+/// A receiver's family: its `Fixed` one, so its frame proves its type to a
+/// field's projection (D1163.2).
 #[allow(dead_code)]
-pub struct LenderF<T>(pub std::marker::PhantomData<fn() -> T>);
-
-impl<T: 'static> __rawr_internal::scope::Family for LenderF<T> {
-    type Of<'a> = T;
-}
+pub type LenderF<T> = __rawr_internal::scope::Fixed<T>;
 
 thread_local! {
     /// The arena slots a lent slice's operation has claimed on this
@@ -4159,6 +4157,20 @@ pub fn store_field<T: 'static, V>(
     store: fn(&mut T, V),
 ) -> Result<Dynamic, Error> {
     let mut value = Some(value);
+    // An element of a native place, as `child` of `let child = &mut
+    // tree.children[0]` (#2698): changed where it is, inside one claim of
+    // the place, with the arena lent so the claim can reach its owner.
+    if let Some(place) = arguments.values.first().and_then(|value| __rawr_internal::place::get(value)) {
+        let value = value.take().ok_or(Error::TypeMismatch)?;
+        lend(arguments.arena, || {
+            __rawr_internal::place::reach_as::<T, _>(&place, true, |mut receiver| {
+                store(receiver.write()?, value);
+                Ok(())
+            })
+        })
+        .map_err(|error| Error::Value(error.to_string()))?;
+        return Ok(Dynamic::UNIT);
+    }
     match lent_value(arguments, 0) {
         Some(lent) => {
             let failed = |error| Error::Lent(lent.name(), error);
@@ -4181,6 +4193,68 @@ pub fn store_field<T: 'static, V>(
         }
     }
     Ok(Dynamic::UNIT)
+}
+
+/// The frame of `field` of the value `lent` lends, which each access of
+/// the field claims alone (D1161), or `None` where this thread can't
+/// project it, and the field is reached through the whole value.
+#[allow(dead_code)]
+pub fn field_frame<T: 'static, F: 'static>(
+    lent: &__rawr_internal::scope::Lent,
+    field: __rawr_internal::scope::Field<T, F>,
+) -> Result<Option<__rawr_internal::scope::Nonce>, Error> {
+    __rawr_internal::scope::field(lent, field).map_err(|error| Error::Lent(field.name(), error))
+}
+
+/// Read `field` of the value `lent` lends, shared, by `read`: through the
+/// field's own frame, so a live borrow of another field of the value
+/// leaves it free, as rustc does (D1161), or through the whole value where
+/// this thread can't project the field. Every field's reader of a lent
+/// value reads through this one body.
+#[allow(dead_code)]
+pub fn read_lent_field<T: 'static, F: 'static>(
+    lent: &__rawr_internal::scope::Lent,
+    field: __rawr_internal::scope::Field<T, F>,
+    read: &mut dyn FnMut(&F),
+) -> Result<(), Error> {
+    if let Some(nonce) = field_frame(lent, field)? {
+        return __rawr_internal::scope::with_ref::<__rawr_internal::scope::Fixed<F>, _>(nonce, |value| read(value))
+            .map_err(|error| Error::Lent(field.name(), error));
+    }
+    let failed = |error| Error::Lent(lent.name(), error);
+    let access: fn(u64, &mut dyn FnMut(&T)) -> Result<(), u8> = lent.accessor(false).map_err(failed)?;
+    let mut reached = false;
+    access(lent.nonce().bits(), &mut |value| {
+        read(field.of(value));
+        reached = true;
+    })
+    .map_err(|code| failed(__rawr_internal::scope::Error::from_code(code)))?;
+    if reached {
+        Ok(())
+    } else {
+        Err(failed(__rawr_internal::scope::Error::Busy))
+    }
+}
+
+/// [`store_field`] of `field`: in a value native code lent, the field's own
+/// frame is claimed for the store, never the whole value, so a live
+/// borrow of another of its fields stays, as `tree.size = ..` leaves
+/// `let child = &mut tree.children[0]` live (D1161).
+#[allow(dead_code)]
+pub fn store_lent_field<T: 'static, V: 'static>(
+    arguments: &mut Arguments<'_, '_, '_>,
+    value: V,
+    field: __rawr_internal::scope::Field<T, V>,
+    store: fn(&mut T, V),
+) -> Result<Dynamic, Error> {
+    if let Some(lent) = lent_value(arguments, 0) {
+        if let Some(nonce) = field_frame(&lent, field)? {
+            __rawr_internal::scope::with::<__rawr_internal::scope::Fixed<V>, _>(nonce, move |slot| *slot = value)
+                .map_err(|error| Error::Lent(field.name(), error))?;
+            return Ok(Dynamic::UNIT);
+        }
+    }
+    store_field(arguments, value, store)
 }
 
 /// A variant's test: `Some(())` when the value the first argument holds is
@@ -12185,27 +12259,73 @@ fn render_projection(
         .and_then(|field| concrete_type(field.ty()))
         .ok_or_else(|| request::drift("a lent field's concrete type"))?;
     let pattern = field_pattern(&path, name, form, fields, index);
-    render_projection_of(index, &ty, &rust, &pattern, output)
+    render_projection_of(index, &ty, &rust, &pattern, None, output)
 }
 
 /// The projection `PROJECTION_{index}` of the field `field_0` that
 /// `pattern` binds of a value of the type `ty`, a `rust`: a variant's field
-/// (`render_projection`), or a struct's (`render_field_lender`).
+/// (`render_projection`), or a struct's (`render_field_lender`), which
+/// gives its `token` (`field_token`). A struct's field of a value native
+/// code lent is reached through its own frame, so a live borrow of another
+/// field of the value leaves it free (D1161).
 fn render_projection_of(
     index: usize,
     ty: &str,
     rust: &str,
     pattern: &str,
+    token: Option<&str>,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
-    render_field_family(index, rust, false, output)?;
+    // The value is copied out first, so its lock is let go before the
+    // field is reached.
+    let lent = "let lent = parent.read_lock::<__rawr_internal::scope::Lent>().map(|lent| *lent);
+        if let Some(lent) = lent";
+    let (open_lent, text_lent, clone_lent) = match token {
+        Some(token) => {
+            render_fixed_family(index, rust, false, output)?;
+            (
+                format!(
+                    "{lent} {{
+            if let Some(nonce) = field_frame(&lent, {token}).map_err(place_error)? {{
+                return body(__rawr_internal::scope::Lent::new(nonce, {rust:?}, None, Some(&SHARED_{index} as __rawr_internal::scope::Accessor)));
+            }}
+        }}
+        "
+                ),
+                format!(
+                    "{lent} {{
+            read_lent_field(&lent, {token}, &mut |field_0| {{
+                let format = if display {{
+                    (&debug_probe(field_0)).native_display()
+                }} else {{
+                    (&debug_probe(field_0)).native_debug()
+                }};
+                text = format.and_then(|format| format(field_0));
+            }})
+            .ok()?;
+            return text;
+        }}
+        "
+                ),
+                format!(
+                    "{lent} {{
+            read_lent_field(&lent, {token}, &mut |field_0| copied = Some(guard_copy!(field_0))).map_err(place_error)?;
+        }} else "
+                ),
+            )
+        }
+        None => {
+            render_field_family(index, rust, false, output)?;
+            (String::new(), String::new(), String::new())
+        }
+    };
     writeln!(
         output,
         "    fn open_{index}(
         parent: &Dynamic,
         body: &mut dyn FnMut(__rawr_internal::scope::Lent) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>>,
     ) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {{
-        reach_lender::<{ty}>(&Lender::of(parent).map_err(place_error)?, &mut |input| {{
+        {open_lent}reach_lender::<{ty}>(&Lender::of(parent).map_err(place_error)?, &mut |input| {{
             #[allow(irrefutable_let_patterns)]
             let {pattern} = input else {{ return Err(place_error(Error::TypeMismatch)); }};
             __rawr_internal::scope::lend_ref::<Field{index}, _>(field_0, |nonce| {{
@@ -12217,7 +12337,7 @@ fn render_projection_of(
         #[allow(unused_imports)]
         use crate::__rawr_runner::{{ViaDebug as _, ViaDisplay as _, WithoutDebug as _, WithoutDisplay as _}};
         let mut text = None;
-        let _ = reach_lender::<{ty}>(&Lender::of(parent).ok()?, &mut |input| {{
+        {text_lent}let _ = reach_lender::<{ty}>(&Lender::of(parent).ok()?, &mut |input| {{
             #[allow(irrefutable_let_patterns)]
             let {pattern} = input else {{ return Ok(Dynamic::UNIT); }};
             let format = if display {{
@@ -12236,12 +12356,14 @@ fn render_projection_of(
         witness: Option<&__rawr_internal::host::runtime::Witness>,
     ) -> Result<Dynamic, Box<__rawr_internal::EvalAltResult>> {{
         let mut copied = None;
-        let _ = reach_lender::<{ty}>(&Lender::of(parent).map_err(place_error)?, &mut |input| {{
-            #[allow(irrefutable_let_patterns)]
-            let {pattern} = input else {{ return Err(place_error(Error::TypeMismatch)); }};
-            copied = Some(guard_copy!(field_0));
-            Ok(Dynamic::UNIT)
-        }})?;
+        {clone_lent}{{
+            let _ = reach_lender::<{ty}>(&Lender::of(parent).map_err(place_error)?, &mut |input| {{
+                #[allow(irrefutable_let_patterns)]
+                let {pattern} = input else {{ return Err(place_error(Error::TypeMismatch)); }};
+                copied = Some(guard_copy!(field_0));
+                Ok(Dynamic::UNIT)
+            }})?;
+        }}
         let copied = copied.ok_or_else(|| place_error(Error::TypeMismatch))?.map_err(place_error)?;
         with_arena(|arena| {{
             let handle = insert_native!(arena, copied)?;
@@ -12286,11 +12408,48 @@ fn render_field_family(
     mutable: bool,
     output: &mut Vec<u8>,
 ) -> Result<(), request::Error> {
+    // A type that names no lifetime is lent under its `Fixed` family, so its
+    // frame proves its type to a field's projection (D1163.2).
+    if !rust.contains('\'') {
+        return render_fixed_family(index, rust, mutable, output);
+    }
     writeln!(
         output,
         "    struct Field{index};
-    impl __rawr_internal::scope::Family for Field{index} {{ type Of<'a> = {rust}; }}
-    const SHARED_{index}: fn(u64, &mut dyn FnMut(&{rust})) -> Result<(), u8> = |nonce, visit| __rawr_internal::scope::with_ref::<Field{index}, _>(__rawr_internal::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_internal::scope::Error::code);"
+    impl __rawr_internal::scope::Family for Field{index} {{ type Of<'a> = {rust}; }}"
+    )
+    .map_err(request::unwritable)?;
+    render_field_accessors(index, rust, mutable, output)
+}
+
+/// [`render_field_family`] of a struct's field, `rust`, which carries no
+/// lifetime: the family is `scope::Fixed`, the one a field's own frame is
+/// lent under (D1161), so the accessors reach a frame `scope::field` made.
+fn render_fixed_family(
+    index: usize,
+    rust: &str,
+    mutable: bool,
+    output: &mut Vec<u8>,
+) -> Result<(), request::Error> {
+    writeln!(
+        output,
+        "    type Field{index} = __rawr_internal::scope::Fixed<{rust}>;"
+    )
+    .map_err(request::unwritable)?;
+    render_field_accessors(index, rust, mutable, output)
+}
+
+/// The accessors a `Lent` of the family `Field{index}` reaches its field
+/// by: shared, and, when it is lent `mutable`, mutable.
+fn render_field_accessors(
+    index: usize,
+    rust: &str,
+    mutable: bool,
+    output: &mut Vec<u8>,
+) -> Result<(), request::Error> {
+    writeln!(
+        output,
+        "    const SHARED_{index}: fn(u64, &mut dyn FnMut(&{rust})) -> Result<(), u8> = |nonce, visit| __rawr_internal::scope::with_ref::<Field{index}, _>(__rawr_internal::scope::nonce(nonce), |value| visit(value)).map_err(__rawr_internal::scope::Error::code);"
     )
     .map_err(request::unwritable)?;
     if mutable {
@@ -12301,6 +12460,32 @@ fn render_field_family(
         .map_err(request::unwritable)?;
     }
     Ok(())
+}
+
+/// The read of the field `name` of `lent`, a lent `path`, by `read`, a
+/// closure body over `field`, the field borrowed: through the field's own
+/// frame (`read_lent_field`) where `path` carries no lifetime (D1161), and
+/// through the whole value's accessor otherwise.
+fn lent_field_read(path: &str, name: &str, read: &str) -> String {
+    if carries_lifetimes(path) {
+        format!(
+            "let access: fn(u64, &mut dyn FnMut(&{path})) -> Result<(), u8> = lent
+            .accessor(false).map_err(|error| Error::Lent(lent.name(), error))?;
+        access(lent.nonce().bits(), &mut |receiver| {{ let field = &receiver.{name}; {read} }})
+            .map_err(|code| Error::Lent(lent.name(), __rawr_internal::scope::Error::from_code(code)))?;"
+        )
+    } else {
+        format!(
+            "read_lent_field(&lent, {}, &mut |field| {{ {read} }})?;",
+            field_token(path, name)
+        )
+    }
+}
+
+/// The token of the field `name` of the struct `path`, which only
+/// `rawr::field!` mints (D1161.2, D1163.1).
+fn field_token(path: &str, name: &str) -> String {
+    format!("__rawr_internal::field!({path}, {name})")
 }
 
 /// The start of the lend of `field_{index}`, up to its body's opening
@@ -12537,7 +12722,7 @@ fn render_field_lender_mut(plan: &Plan, output: &mut Vec<u8>) -> Result<(), requ
     }
     let rust =
         concrete_type(field.ty()).ok_or_else(|| request::drift("a lent field's concrete type"))?;
-    render_field_family(0, &rust, true, output)?;
+    render_fixed_family(0, &rust, true, output)?;
     let lent = format!(
         "{} rest({}))",
         lend_field(0, true),
@@ -12551,17 +12736,43 @@ fn render_field_lender_mut(plan: &Plan, output: &mut Vec<u8>) -> Result<(), requ
     // the field's type proves the place; with none, the field is lent as
     // its type.
     let placed = lendable_sequence(field.ty()) && place::available(field.ty());
-    let lent = if placed {
+    let fielded = lent_field(0, &rust, true);
+    let (lent, fielded) = if placed {
         let policy = place::policy(field.ty())?;
-        format!(
-            "match witness.as_ref().filter(|witness| <{policy} as __rawr_internal::place::Policy>::accepts(witness)) {{
+        (
+            format!(
+                "match witness.as_ref().filter(|witness| <{policy} as __rawr_internal::place::Policy>::accepts(witness)) {{
                 Some(witness) => __rawr_internal::place::lend::<{policy}>(field_0, witness, rest),
                 None => {lent},
             }}"
+            ),
+            format!(
+                "match witness.as_ref().filter(|witness| <{policy} as __rawr_internal::place::Policy>::accepts(witness)) {{
+                Some(witness) => __rawr_internal::place::field::<{policy}>(nonce, witness).map_err(|error| Error::Value(error.to_string()))?,
+                None => {fielded},
+            }}"
+            ),
         )
     } else {
-        lent
+        (lent, fielded)
     };
+    // A field of a value native code lent `&mut` has a frame of its own
+    // under the value's, which each operation on it claims alone, and
+    // nothing holds between operations (D1161.2, D1161.3): a store into
+    // another field of the value, or a borrow of one, runs meanwhile, as
+    // rustc lets it.
+    let fielded = format!(
+        "
+    if let Lender::Lent(parent) = &lender {{
+        if parent.writable() {{
+            if let Some(nonce) = field_frame(parent, {})? {{
+                let value = {fielded};
+                return Ok(Dynamic::from(__rawr_internal::scope::Opening::new({path:?}, move |rest| rest(value))));
+            }}
+        }}
+    }}",
+        field_token(&path, field.name())
+    );
     // In a stand-in's lending region, the field of a value native code lent
     // the stand-in kept there is lent there too, for as long as the region
     // lasts, as `&mut tree.children` of the `tree: &'b mut Tree` iced's
@@ -12592,7 +12803,7 @@ fn render_field_lender_mut(plan: &Plan, output: &mut Vec<u8>) -> Result<(), requ
     );
     writeln!(
         output,
-        "    let lender = Lender::of(&**arguments.values.first().ok_or(Error::MissingArgument)?)?;{witness}{anchored}
+        "    let lender = Lender::of(&**arguments.values.first().ok_or(Error::MissingArgument)?)?;{witness}{anchored}{fielded}
     Ok(Dynamic::from(__rawr_internal::scope::Opening::new({path:?}, move |rest| {{
         reach_lender_mut::<{path}>(&lender, &mut |input| {{
             let field_0 = &mut input.{};
@@ -12648,7 +12859,8 @@ fn render_field_lender(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request:
     )
     .map_err(request::unwritable)?;
     let pattern = format!("{path} {{ {}: field_0, .. }}", field.name());
-    render_projection_of(0, &path, &rust, &pattern, output)?;
+    let token = field_token(&path, field.name());
+    render_projection_of(0, &path, &rust, &pattern, Some(&token), output)?;
     // A field of a value native code lent, or of a field borrowed of one,
     // is borrowed for as long as that value is, past the scope that
     // borrows it, as Rust's `&theme.colors` of a `theme: &Theme` is: a
@@ -12698,12 +12910,24 @@ fn render_store(plan: &Plan, output: &mut Vec<u8>) -> Result<(), request::Error>
     )
     .map_err(request::unwritable)?;
     render_take(0, 1, field.ty(), output)?;
-    writeln!(
-        output,
-        "    store_field::<{path}, _>(arguments, argument_0, |receiver, value| receiver.{name} = value)
+    // A field of a struct that carries no lifetime is stored through its
+    // own frame in a value native code lent (D1161).
+    if carries_lifetimes(&path) {
+        writeln!(
+            output,
+            "    store_field::<{path}, _>(arguments, argument_0, |receiver, value| receiver.{name} = value)
 }}
 "
-    )
+        )
+    } else {
+        writeln!(
+            output,
+            "    store_lent_field::<{path}, _>(arguments, argument_0, {}, |receiver, value| receiver.{name} = value)
+}}
+",
+            field_token(&path, name)
+        )
+    }
     .map_err(request::unwritable)
 }
 
@@ -14875,12 +15099,14 @@ fn render_adapter_steps(
                     )
                     .map_err(request::unwritable)?;
                 }
+                let read = lent_field_read(
+                    &path,
+                    field.name(),
+                    &format!("let output = *field; copied = Some({converted});"),
+                );
                 writeln!(output, "    if let Some(lent) = lent_value(arguments, 0) {{
-        let access: fn(u64, &mut dyn FnMut(&{path})) -> Result<(), u8> = lent
-            .accessor(false).map_err(|error| Error::Lent(lent.name(), error))?;
         let mut copied = None;
-        access(lent.nonce().bits(), &mut |receiver| {{ let output = receiver.{name}; copied = Some({converted}); }})
-            .map_err(|code| Error::Lent(lent.name(), __rawr_internal::scope::Error::from_code(code)))?;
+        {read}
         return copied.ok_or(Error::Lent(lent.name(), __rawr_internal::scope::Error::Busy))?;
     }}
     let handle = native_handle(arguments, 0, false)?;
@@ -14896,15 +15122,17 @@ fn render_adapter_steps(
                 // accessor's call, so it can't be given out of it, and one
                 // in a scope frame's region gives it into the region.
                 if !carries_lifetime(field.ty()) {
-                    writeln!(output, "    if let Some(lent) = lent_value(arguments, 0) {{
-        let access: fn(u64, &mut dyn FnMut(&{path})) -> Result<(), u8> = lent
-            .accessor(false).map_err(|error| Error::Lent(lent.name(), error))?;
+                    let read = lent_field_read(&path, field.name(), "output = Some(*field);");
+                    writeln!(
+                        output,
+                        "    if let Some(lent) = lent_value(arguments, 0) {{
         let mut output = None;
-        access(lent.nonce().bits(), &mut |receiver| output = Some(receiver.{}))
-            .map_err(|code| Error::Lent(lent.name(), __rawr_internal::scope::Error::from_code(code)))?;
+        {read}
         let output = output.ok_or(Error::Lent(lent.name(), __rawr_internal::scope::Error::Busy))?;
         return {converted};
-    }}", field.name()).map_err(request::unwritable)?;
+    }}"
+                    )
+                    .map_err(request::unwritable)?;
                 }
                 output
                     .write_all(b"    let handle = native_handle(arguments, 0, false)?;\n")
@@ -14926,14 +15154,17 @@ fn render_adapter_steps(
                 // a type with lifetimes, as quick-xml's `Attribute<'a>`,
                 // lends its fields only for the accessor's call.
                 if !carries_lifetimes(&path) {
-                    writeln!(output, "    if let Some(lent) = lent_value(arguments, 0) {{
-        let access: fn(u64, &mut dyn FnMut(&{path})) -> Result<(), u8> = lent
-            .accessor(false).map_err(|error| Error::Lent(lent.name(), error))?;
+                    let read =
+                        lent_field_read(&path, field.name(), "output = Some(Clone::clone(field));");
+                    writeln!(
+                        output,
+                        "    if let Some(lent) = lent_value(arguments, 0) {{
         let mut output = None;
-        access(lent.nonce().bits(), &mut |receiver| output = Some(Clone::clone(&receiver.{name})))
-            .map_err(|code| Error::Lent(lent.name(), __rawr_internal::scope::Error::from_code(code)))?;
+        {read}
         let output = output.ok_or(Error::Lent(lent.name(), __rawr_internal::scope::Error::Busy))?;
-        return {{", name = field.name()).map_err(request::unwritable)?;
+        return {{"
+                    )
+                    .map_err(request::unwritable)?;
                     render_give(field.ty(), "output", output)?;
                     writeln!(output, "    }};\n    }}").map_err(request::unwritable)?;
                 }
@@ -14962,12 +15193,11 @@ fn render_adapter_steps(
                 // where it is, as only a `Clone` field can be read out of a
                 // borrow.
                 if !carries_lifetimes(&path) {
+                    let read =
+                        lent_field_read(&path, field.name(), "copied = Some(field_copy!(field));");
                     writeln!(output, "    if let Some(lent) = lent_value(arguments, 0) {{
-        let access: fn(u64, &mut dyn FnMut(&{path})) -> Result<(), u8> = lent
-            .accessor(false).map_err(|error| Error::Lent(lent.name(), error))?;
         let mut copied = None;
-        access(lent.nonce().bits(), &mut |receiver| copied = Some(field_copy!(&receiver.{name})))
-            .map_err(|code| Error::Lent(lent.name(), __rawr_internal::scope::Error::from_code(code)))?;
+        {read}
         let output = copied
             .ok_or(Error::Lent(lent.name(), __rawr_internal::scope::Error::Busy))?
             .ok_or_else(|| Error::Value(format!(\"cannot move out of `{name}`, which is behind a shared reference to a `{{}}` (E0507)\", lent.name())))?;
@@ -30146,11 +30376,20 @@ fn lent_around(lends: &[LentInput], call: String) -> (String, String) {
         {call}
         }})"
         );
-        items.push_str(&format!(
-            "        struct Lend{position};
+        // A type that names no lifetime is lent under its `Fixed` family, so
+        // its frame proves its type to a field's projection (D1163.2).
+        let declared = if family.contains('\'') {
+            format!(
+                "struct Lend{position};
         impl __rawr_internal::scope::Family for Lend{position} {{
             type Of<'x> = {family};
-        }}
+        }}"
+            )
+        } else {
+            format!("type Lend{position} = __rawr_internal::scope::Fixed<{family}>;")
+        };
+        items.push_str(&format!(
+            "        {declared}
         fn reach_{position}(nonce: u64, visit: &mut dyn FnMut(&{target})) -> Result<(), u8> {{
             __rawr_internal::scope::with_ref::<Lend{position}, _>(__rawr_internal::scope::nonce(nonce), |value| visit(value))
                 .map_err(__rawr_internal::scope::Error::code)
