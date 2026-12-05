@@ -175,6 +175,113 @@ fn a_private_field_a_lowering_asks_about_changes_what_another_module_reads() {
     assert_ne!(reads(&snapshot(&referent), "reader.rs").0, reader);
 }
 
+/// A program whose module `w` calls `row` of another, `v`, through a path
+/// from `crate`, and whose root declares a `row` of its own, `root`, and
+/// the type `Message`. `demand_reads` holds `v` and `w` as crate-source
+/// modules, as the program holds a crate's modules of generic items.
+fn opened_snapshot(root: &str) -> package::snapshot::Snapshot {
+    let directory = std::path::Path::new("/opened-fixture");
+    let entry = directory.join("src/main.rs");
+    let main = format!(
+        "// rawr\nmod v;\nmod w;\n#[derive(Clone)] pub struct Message;\n{root}\n\
+         pub fn main() {{ let _ = w::shown(Message); let _ = row(); }}\n"
+    );
+    package::snapshot::Snapshot::new(
+        entry.clone(),
+        vec![
+            (
+                directory.join("Cargo.toml"),
+                "[package]\nname = \"opened\"\n".into(),
+            ),
+            (entry, main.into()),
+            (
+                directory.join("src/v.rs"),
+                "// rawr\npub fn row() -> i64 { 2 }\n".into(),
+            ),
+            (
+                directory.join("src/w.rs"),
+                "// rawr\npub fn shown<T: Clone>(value: T) -> i64 \
+                 { let _ = value.clone(); crate::v::row() }\n"
+                    .into(),
+            ),
+        ],
+    )
+    .unwrap()
+}
+
+/// What a demand read of a template of `w` reads of `snapshot`'s program
+/// (`Interface::opened`), what its bodies' reveal reads (`Interface::
+/// revealed`), and what it reads of the program type `Message`
+/// (`Interface::types`), its modules `v` and `w` held as crate-source
+/// modules.
+fn demand_reads(snapshot: &package::snapshot::Snapshot) -> ([u8; 32], [u8; 32], Option<[u8; 32]>) {
+    let engine = compiler();
+    let mut allocation = host::TestImportAllocation::default();
+    let graph = package::Graph::load_snapshot(
+        &engine,
+        snapshot,
+        &mut crate::project::cargo::Answers::new(),
+    )
+    .unwrap();
+    let native = resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
+    let mut program =
+        resolve::package::resolve_captured(graph, &engine.host_registry, native).unwrap();
+    let mut held = None;
+    for script in program.scripts.iter_mut() {
+        let modules = &mut script.namespace.modules;
+        if let [module] = &mut modules[..] {
+            if module.as_str() == "w" {
+                held = Some(script.source);
+            }
+            *module = format!("__rawr_crate__{module}").into();
+        }
+    }
+    let held = held.unwrap();
+    let runtime =
+        crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
+    let models =
+        super::models::Models::new(&program, runtime, engine.host_registry.share(), &engine);
+    let native = super::interface::Native::new(&program, &models.host);
+    let interface = super::interface::Interface::new(
+        &engine,
+        &program,
+        &models,
+        &mut super::interface::Remembered::new(),
+        None,
+        &native,
+    )
+    .unwrap();
+    (
+        interface.opened(held),
+        interface.revealed(held),
+        interface.types("Message"),
+    )
+}
+
+/// A save that changes a declaration of the program's own, a `row` as a
+/// `use` of iced's `row` is, keeps what a demand read of a crate-source
+/// module's template reads, though the module's path from `crate` may
+/// lead to the program's `row` too and its bodies' reveal reads it: a
+/// crate's text names its own modules alone (D1166.3, #2698). What it
+/// reads of the program's `Message`, among its fixed types, is kept too,
+/// and a change to `Message` changes it.
+#[test]
+fn a_demand_read_keeps_what_it_reads_across_a_save_to_the_programs_other_declarations() {
+    let first = demand_reads(&opened_snapshot("pub fn row() -> i64 { 1 }"));
+    assert!(first.2.is_some(), "Message is a program type");
+    let saved = demand_reads(&opened_snapshot("pub fn row() -> i32 { 1 }"));
+    assert_ne!(saved.1, first.1, "the module's reveal reads the root's row");
+    assert_eq!(saved.0, first.0, "the demand read doesn't");
+    assert_eq!(saved.2, first.2, "nor does Message's");
+    let message = demand_reads(&opened_snapshot(
+        "pub fn row() -> i64 { 1 }\nimpl Message { pub fn new() -> Self { Self } }",
+    ));
+    assert_ne!(
+        message.2, first.2,
+        "an impl of Message changes what it reads of it"
+    );
+}
+
 /// What `engine` lowers `snapshot`'s program to, lent `cache`.
 fn lowered(
     engine: &Engine,

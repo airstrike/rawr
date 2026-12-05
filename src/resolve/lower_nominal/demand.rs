@@ -228,10 +228,10 @@ pub(super) struct Node {
     /// The template's selections and the program's marks, which the read
     /// and the trait cells it binds read.
     reads: [u8; 32],
-    /// The sources declaring the program's types among the fixed types,
-    /// whose declarations and impls the read reads though the template's
-    /// text never names them.
-    declaring: Box<[crate::program::source::Id]>,
+    /// The names of the program's types among the fixed types, whose
+    /// declarations and impls the read reads though the template's text
+    /// never names them (D1166.3).
+    declaring: Box<[ImmutableString]>,
 }
 
 impl Node {
@@ -251,9 +251,11 @@ impl Node {
         for (_, ty) in fixed {
             super::ty::contains(ty, &|ty| {
                 if let Ty::Script(id, _) = ty
-                    && let Some(source) = models.declared_in.get(id)
+                    && let Some(nominal) = models.by_definition.get(id)
                 {
-                    found.borrow_mut().insert(*source);
+                    found
+                        .borrow_mut()
+                        .insert(ImmutableString::from(nominal.name()));
                 }
                 false
             });
@@ -273,7 +275,7 @@ impl Node {
         self.reads
     }
 
-    pub(super) fn declaring(&self) -> &[crate::program::source::Id] {
+    pub(super) fn declaring(&self) -> &[ImmutableString] {
         &self.declaring
     }
 }

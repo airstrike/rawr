@@ -91,6 +91,13 @@ pub(super) struct Interface {
     /// another module's struct, which its bodies can't name
     /// (`Declaration::outside`).
     revealed: BTreeMap<source::Id, [u8; 32]>,
+    /// What reveal's reading of each crate-source module's bodies reads of
+    /// the crate-source modules, `every_revealed` among it (`opened`).
+    opened: BTreeMap<source::Id, [u8; 32]>,
+    /// Each name a program type has, the crate-source modules' aside, with
+    /// what reveal reads of the declarations of that name, the type and
+    /// its impls among them (`types`).
+    types: BTreeMap<Box<str>, [u8; 32]>,
 }
 
 impl Interface {
@@ -106,6 +113,28 @@ impl Interface {
             .get(&source)
             .copied()
             .unwrap_or(self.every_revealed)
+    }
+
+    /// What reveal's reading of a body of the crate-source module `source`
+    /// reads of the program, as `revealed` but for the declarations of the
+    /// program's own sources and of its crates' facades: a crate's text
+    /// names its own modules alone, which the program holds as
+    /// crate-source modules, and the program's types reach its generic
+    /// items only through their parameters (D1166.3). A path a module's
+    /// text starts with `crate` may lead to any module's declaration of a
+    /// name, as the program's `use` of `row`, which `revealed` reads.
+    pub(super) fn opened(&self, source: source::Id) -> [u8; 32] {
+        self.opened
+            .get(&source)
+            .copied()
+            .unwrap_or_else(|| self.revealed(source))
+    }
+
+    /// What reveal reads of the declarations of the program type's name
+    /// `name`: the type's, and its impls'. `None` for a name no program
+    /// type has.
+    pub(super) fn types(&self, name: &str) -> Option<[u8; 32]> {
+        self.types.get(name).copied()
     }
 
     /// What each source's lowering reads of `program`; `None` when it
@@ -189,8 +218,15 @@ impl Interface {
             *walks += 1;
             Some(declarations.walked(&outlines, &scopes, &namespaces, drops))
         })?;
+        let opened_sources = program
+            .scripts
+            .iter()
+            .filter(|script| opened(&script.namespace))
+            .map(|script| script.source)
+            .collect::<HashSet<_>>();
         let mut sources = BTreeMap::new();
         let mut revealed = BTreeMap::new();
+        let mut opened = BTreeMap::new();
         for (index, outline) in outlines.sources.iter().enumerate() {
             let source = source::Id::from_index(index);
             let (lowering_walk, reveal_walk) = walked.get(index)?;
@@ -226,14 +262,35 @@ impl Interface {
             declarations.read(reveal_walk, Reader::Reveal, &mut reading);
             reading.update(resolved);
             revealed.insert(source, reading.finalize().into());
+            if opened_sources.contains(&source) {
+                let mut reading = Sha256::new();
+                reading.update(every_revealed);
+                declarations.read_of(reveal_walk, Reader::Reveal, &mut reading, |declared| {
+                    declared.is_some_and(|declared| opened_sources.contains(&declared))
+                });
+                reading.update(resolved);
+                opened.insert(source, reading.finalize().into());
+            }
         }
+        let types = declarations.types(program, &opened_sources);
         Some(Self {
             every,
             every_revealed,
             sources,
             revealed,
+            opened,
+            types,
         })
     }
+}
+
+/// Whether `namespace` is a program module that holds a crate module's
+/// generic items (`crate_source::is_name`).
+fn opened(namespace: &crate::resolve::Namespace) -> bool {
+    namespace
+        .modules
+        .first()
+        .is_some_and(|module| crate::package::crate_source::is_name(module))
 }
 
 /// What each template's instances are, by the template's key: each
@@ -1103,10 +1160,28 @@ impl<'p> Declarations<'p> {
     /// doesn't see the private items of reads as `Digest::outside` or, for
     /// `Reader::Lowering`, `Digest::lowered`.
     fn read(&self, reached: &Reached, reader: Reader, digest: &mut Sha256) {
+        self.read_of(reached, reader, digest, |_| true);
+    }
+
+    /// What `read` reads of the declarations whose source `keep` keeps,
+    /// `None` for a facade's entry or a mirror.
+    fn read_of(
+        &self,
+        reached: &Reached,
+        reader: Reader,
+        digest: &mut Sha256,
+        keep: impl Fn(Option<source::Id>) -> bool,
+    ) {
         let mut sum = [0_u64; 4];
+        let mut count = 0_u64;
         for &entry in reached.0.iter() {
             let (index, unseen) = Reached::split(entry);
-            let found = self.declarations[index].digest;
+            let declaration = &self.declarations[index];
+            if !keep(declaration.source) {
+                continue;
+            }
+            count += 1;
+            let found = declaration.digest;
             let read = match reader {
                 Reader::Lowering => found.lowered.filter(|_| unseen).unwrap_or(found.lowering),
                 Reader::Reveal => found
@@ -1120,10 +1195,41 @@ impl<'p> Declarations<'p> {
                 *lane = lane.wrapping_add(u64::from_le_bytes(*bytes));
             }
         }
-        digest.update((reached.0.len() as u64).to_le_bytes());
+        digest.update(count.to_le_bytes());
         for lane in sum {
             digest.update(lane.to_le_bytes());
         }
+    }
+
+    /// Each name a struct or an enum of a source outside `opened` has,
+    /// with what reveal reads of the declarations that declare it: the
+    /// type's, its impls', and any other of that name.
+    fn types(
+        &self,
+        program: &Program,
+        opened: &HashSet<source::Id>,
+    ) -> BTreeMap<Box<str>, [u8; 32]> {
+        let mut types = BTreeMap::new();
+        for shell in program.items.iter() {
+            let name = match &shell.kind {
+                item::Kind::Struct(declaration) => &declaration.name.text,
+                item::Kind::Enum(declaration) => &declaration.name.text,
+                _ => continue,
+            };
+            if opened.contains(&shell.source) || types.contains_key(name.as_str()) {
+                continue;
+            }
+            let Some(number) = self.names.get(name.as_str()) else {
+                continue;
+            };
+            let mut digest = Sha256::new();
+            for (index, _) in &self.declaring[*number] {
+                let found = self.declarations[*index].digest;
+                digest.update(found.revealed.unwrap_or(found.lowering));
+            }
+            types.insert(Box::from(name.as_str()), digest.finalize().into());
+        }
+        types
     }
 }
 

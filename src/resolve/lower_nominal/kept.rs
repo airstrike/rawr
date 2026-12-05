@@ -849,9 +849,12 @@ impl Pass {
 
     /// What `body`'s reading reads of the program beyond its key and the
     /// instances it binds. A demand read reads its template's source and
-    /// what its bodies read of the program, the declarations of the
-    /// program's types among its fixed types, through what their sources'
-    /// bodies read, and its node's other reads (`demand::Node`).
+    /// what its bodies read of the crate-source modules (`Interface::
+    /// opened`), the declarations and impls of the program's types among
+    /// its fixed types (`Interface::types`), and its node's other reads
+    /// (`demand::Node`): a save that changes another of the program's
+    /// declarations, as a `use` of `row` where one of `container` was,
+    /// keeps it.
     fn stamp(&mut self, body: Reading<'_>) -> [u8; 32] {
         let Purpose::Demand(node) = body.purpose else {
             return [0; 32];
@@ -862,7 +865,7 @@ impl Pass {
             *self.texts.entry(source).or_insert_with(|| {
                 let mut digest = Sha256::new();
                 digest.update(b"rawr.reveal.demand.source/v1");
-                digest.update(interface.revealed(source));
+                digest.update(interface.opened(source));
                 framed(&mut digest, program.source.text_at(source));
                 digest.finalize().into()
             })
@@ -871,8 +874,8 @@ impl Pass {
         digest.update(b"rawr.reveal.demand.stamp/v1");
         digest.update(text(body.source));
         digest.update(node.reads());
-        for declaring in node.declaring() {
-            digest.update(interface.revealed(*declaring));
+        for name in node.declaring() {
+            digest.update(interface.types(name).unwrap_or_default());
         }
         digest.finalize().into()
     }
