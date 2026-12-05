@@ -221,6 +221,11 @@ impl Product {
         let transform = |error: super::request::Error| {
             node::Error::Transform(error.to_string().into_boxed_str())
         };
+        // Under `RAWR_VERBOSE`, that no kept overlay had these sources
+        // (#2698).
+        if crate::progress::verbose() {
+            crate::process::say("rawr-import: no kept overlay; rendering the runner's sources");
+        }
         let signatures = super::Signatures::of(&key.request.plans).map_err(transform)?;
         let rendered = super::render(&key.request, &key.native, key.profile.value(), &signatures)
             .map_err(transform)?;
