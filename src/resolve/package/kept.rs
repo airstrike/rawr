@@ -4,9 +4,11 @@
 //! A unit's resolution is reused while the unit is as it was (its items,
 //! its module, the item keys and block items it declares) and each read
 //! it made of the crate's names ([`Tables`]) finds the same. Each one
-//! reads too what every unit's does: the registry as the engine last
-//! changed it, the program's package and entry, the native roots, and the
-//! names of the traits two modules declare (`Every`). A reused
+//! reads too what every unit's does: what the registry declares, the
+//! program's package and entry, the native roots, and the names of the
+//! traits two modules declare (`Every`). An adapter or an application
+//! the registry admits declares no name, so it keeps each unit's
+//! resolution (#2698). A reused
 //! resolution does again what the resolution did besides its output: the
 //! std traits it named by a path, the miss against native code it
 //! recorded. What it gives is what resolving the unit again gives; a
@@ -52,8 +54,8 @@ type Glob = (source::Id, Box<[ImmutableString]>, bool);
 /// What every kept resolution reads besides the tables.
 #[derive(PartialEq)]
 struct Every {
-    /// How many times the engine changed its registry.
-    registry: u64,
+    /// What the registry declares (`host::Registry::declared`).
+    registry: [u8; 32],
     package: ImmutableString,
     entry: source::Id,
     hosted: bool,
@@ -121,14 +123,14 @@ impl Resolutions {
         }
     }
 
-    /// Keep what `resolver` resolves: what every resolution reads, the
-    /// registry as it was after `registry` changes and the native roots
-    /// `roots`, and each unit. A unit that isn't as it was, and every unit
+    /// Keep what `resolver` resolves: what every resolution reads, what
+    /// the registry declares, `registry`, and the native roots `roots`,
+    /// and each unit. A unit that isn't as it was, and every unit
     /// when what every resolution reads isn't, is resolved again.
     pub(super) fn refresh(
         &mut self,
         resolver: &Resolver<'_>,
-        registry: u64,
+        registry: [u8; 32],
         roots: Option<Box<[ImmutableString]>>,
     ) {
         let every = Every {
@@ -516,5 +518,87 @@ pub fn outline(circle: &Circle) -> f64 {
             let (reused, fresh) = resolved(&engine, &mut kept, files);
             assert_eq!(reused, fresh, "save {save}");
         }
+    }
+
+    /// The name each kept resolution of a unit binds besides its own, so a
+    /// program resolved after shows which resolutions were reused.
+    const MARK: &str = "KeptMark";
+
+    /// Bind `MARK` in each kept resolution of a unit, as an alias it binds.
+    fn mark(kept: &mut Resolutions) {
+        let mut marked = false;
+        for unit in kept.units.values_mut() {
+            let Some(memo) = unit.resolved.as_mut() else {
+                continue;
+            };
+            let found = memo
+                .output
+                .aliases
+                .iter()
+                .next()
+                .map(|((source, _), alias)| (*source, alias.clone()));
+            if let Some((source, alias)) = found {
+                memo.output.aliases.insert((source, MARK.into()), alias);
+                marked = true;
+            }
+        }
+        assert!(marked, "some unit's resolution binds an alias");
+    }
+
+    /// An empty facade at `root`.
+    fn facade(root: &str) -> crate::host::facade::Definition {
+        crate::host::facade::Builder::new(root, crate::host::facade::Abi::new(1).unwrap())
+            .unwrap()
+            .finish()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_kept_resolution_reads_what_the_registry_declares_not_what_it_admits() {
+        use crate::host::{self, structural};
+        let structure = facade("structure");
+        let owner = host::facade::Dependency::new(
+            &host::path::Path::parse("structure").unwrap(),
+            structure.fingerprint().clone(),
+        );
+        let mut engine = Engine::new();
+        engine.register_host_facade(structure).unwrap();
+        let mut kept = Resolutions::new();
+        let shapes = SHAPES.replace(
+            "pub struct Circle",
+            "pub type Radius = f64;\n\npub struct Circle",
+        );
+        let files = (MAIN, shapes.as_str(), PAINT);
+        resolved(&engine, &mut kept, files);
+        // An adapter the registry admits declares no name a unit reads.
+        mark(&mut kept);
+        let adapter = structural::Definition::new(
+            owner,
+            "structure::Cell".into(),
+            [12; 32],
+            [13; 32],
+            [14; 32],
+            0,
+            [15; 32],
+            structural::Kind::Field { copy: true },
+        );
+        engine
+            .host_registry
+            .admit_structural(adapter, &mut host::TestImportAllocation::default())
+            .unwrap();
+        let (reused, _) = resolved(&engine, &mut kept, files);
+        assert!(
+            reused.contains(MARK),
+            "an admitted adapter keeps each unit's resolution"
+        );
+        // A facade it installs declares names a unit may read.
+        mark(&mut kept);
+        engine.register_host_facade(facade("other")).unwrap();
+        let (reused, fresh) = resolved(&engine, &mut kept, files);
+        assert!(
+            !reused.contains(MARK),
+            "an installed facade resolves each unit again"
+        );
+        assert_eq!(reused, fresh);
     }
 }

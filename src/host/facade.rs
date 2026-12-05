@@ -2535,7 +2535,6 @@ impl Fingerprint {
 
     /// The digest of the contract it proves: two proofs of one root and ABI
     /// are one contract when it is the same.
-    #[cfg(feature = "rust-import")]
     pub(crate) fn content(&self) -> &[u8; 32] {
         &self.content
     }

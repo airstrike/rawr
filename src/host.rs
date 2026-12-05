@@ -27,6 +27,7 @@ pub use error::Error;
 
 use crate::tokenizer::is_valid_identifier;
 use crate::ImmutableString;
+use sha2::{Digest as _, Sha256};
 use std::any::TypeId;
 
 /// The name an exported field's items take beside the type's methods:
@@ -202,6 +203,12 @@ pub struct Registry {
     /// how many held facades were installed before it.
     #[cfg(feature = "rust-import")]
     held: Vec<(image::Held, (usize, usize))>,
+    /// What it declares: a digest of each declaration in the order it
+    /// came, each facade installed by its proof, each Rust type
+    /// registered, each family deferred and each root marked exported. An
+    /// adapter or an application it admits declares no name, so it isn't
+    /// in it (#2698).
+    declared: [u8; 32],
 }
 
 /// One proof-backed application's host method, owned by its receiver's facade.
@@ -260,9 +267,6 @@ impl Default for Registry {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Current {
     held: std::sync::OnceLock<crate::Shared<Registry>>,
-    /// How many times the registry was changed: a resolution a compile
-    /// keeps reads the same registry while this is the same (#1876).
-    changes: u64,
 }
 
 impl Current {
@@ -270,19 +274,12 @@ impl Current {
     pub(crate) const fn new() -> Self {
         Self {
             held: std::sync::OnceLock::new(),
-            changes: 0,
         }
     }
 
     /// The registry as it stands, for a compile to keep.
     pub(crate) fn share(&self) -> crate::Shared<Registry> {
         crate::Shared::clone(self.held())
-    }
-
-    /// How many times the registry was changed so far.
-    #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
-    pub(crate) const fn changes(&self) -> u64 {
-        self.changes
     }
 
     fn held(&self) -> &crate::Shared<Registry> {
@@ -299,10 +296,30 @@ impl std::ops::Deref for Current {
     }
 }
 
+/// Write `bytes` into `digest` with its length before it, so two
+/// writes never read as one.
+fn framed(digest: &mut Sha256, bytes: &[u8]) {
+    digest.update(bytes.len().to_le_bytes());
+    digest.update(bytes);
+}
+
+/// A digest a value is written into by its `Hash`.
+struct Hashing<'d>(&'d mut Sha256);
+
+impl std::hash::Hasher for Hashing<'_> {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    /// Never read: the digest is what it wrote.
+    fn finish(&self) -> u64 {
+        0
+    }
+}
+
 impl std::ops::DerefMut for Current {
     fn deref_mut(&mut self) -> &mut Registry {
         self.held();
-        self.changes += 1;
         let held = self.held.get_mut().expect("the registry was just made");
         crate::Shared::make_mut(held)
     }
@@ -341,12 +358,38 @@ impl Registry {
             exported: Vec::new(),
             #[cfg(feature = "rust-import")]
             held: Vec::new(),
+            declared: [0; 32],
         }
     }
 
     /// Mark `root` as an app's exported items.
     pub(crate) fn mark_exported(&mut self, root: &str) {
+        self.declare(|digest| {
+            digest.update(b"exported");
+            framed(digest, root.as_bytes());
+        });
         self.exported.push(root.into());
+    }
+
+    /// What a resolution reads of the registry: what it declares, and the
+    /// other paths a program names its modules by (`Self::respell`). An
+    /// adapter or an application it admits leaves it as it was (#2698).
+    pub(crate) fn declared(&self) -> [u8; 32] {
+        let mut digest = Sha256::new();
+        digest.update(self.declared);
+        for (spelled, bound) in self.respelled.get().into_iter().flatten() {
+            framed(&mut digest, spelled.to_string().as_bytes());
+            framed(&mut digest, bound.to_string().as_bytes());
+        }
+        digest.finalize().into()
+    }
+
+    /// Add what `declaration` writes to what it declares.
+    fn declare(&mut self, declaration: impl FnOnce(&mut Sha256)) {
+        let mut digest = Sha256::new();
+        digest.update(self.declared);
+        declaration(&mut digest);
+        self.declared = digest.finalize().into();
     }
 
     /// Whether the type or item at `path` is an app's export, whose fields
@@ -574,6 +617,7 @@ impl Registry {
             clone.derives.push(path.try_clone()?);
         }
         clone.exported.clone_from(&self.exported);
+        clone.declared = self.declared;
         // A held facade's entries are built once and shared by every copy.
         clone.held.clone_from(&self.held);
         Ok(clone)
@@ -617,6 +661,11 @@ impl Registry {
             .binary_search_by(|definition| definition.path_ref().cmp(&canonical))
             .unwrap_or_else(|index| index);
         self.types.try_reserve(1).map_err(|_| Error::Allocation)?;
+        self.declare(|digest| {
+            digest.update(b"type");
+            framed(digest, canonical.to_string().as_bytes());
+            std::hash::Hash::hash(&TypeId::of::<T>(), &mut Hashing(digest));
+        });
         let definition = type_def::Definition::legacy(canonical.clone(), TypeId::of::<T>());
         if index < self.types.len() && self.types[index].path_ref() == &canonical {
             self.types[index] = definition;
@@ -673,6 +722,11 @@ impl Registry {
 
         let parts = definition.into_registry_parts();
         let dependency = facade::Dependency::try_new(&parts.root, parts.fingerprint)?;
+        self.declare(|digest| {
+            digest.update(b"facade");
+            framed(digest, dependency.root().as_bytes());
+            digest.update(dependency.fingerprint().content());
+        });
         // Merged into each sorted table: an entry already registered stays
         // ahead of an incoming one at its path, and only the incoming ones
         // are compared, so an install costs what its facade holds (#1755).
@@ -1322,6 +1376,17 @@ impl Registry {
         self.families
             .try_reserve_exact(families.len())
             .map_err(|_| Error::Allocation)?;
+        self.declare(|digest| {
+            for family in &families {
+                digest.update(b"family");
+                framed(digest, family.path().to_string().as_bytes());
+                for method in family.methods() {
+                    // A facade a signature names hashes as its proof's
+                    // digest, never its contract written out.
+                    std::hash::Hash::hash(&method.fingerprint(), &mut Hashing(digest));
+                }
+            }
+        });
         self.families.extend(families);
         self.families
             .sort_by(|left, right| left.path().cmp(right.path()));
@@ -2391,6 +2456,36 @@ mod tests {
     #[cfg(feature = "rust-import")]
     use super::facade;
     use super::{type_def, Error, Registry};
+
+    /// What the registry's digest writes of `value` (`Registry::declare`).
+    #[cfg(feature = "rust-import")]
+    fn declared(value: &impl std::hash::Hash) -> [u8; 32] {
+        use sha2::Digest as _;
+        let mut digest = sha2::Sha256::new();
+        value.hash(&mut super::Hashing(&mut digest));
+        digest.finalize().into()
+    }
+
+    /// A signature that names a facade has the registry's digest read the
+    /// facade as its proof's digest, never its contract written out: a
+    /// proof with the contract and one carried by its digest alone write
+    /// the same (#2698).
+    #[cfg(feature = "rust-import")]
+    #[test]
+    fn the_registry_digest_reads_a_facade_by_its_proof_s_digest_not_its_contract() {
+        let abi = facade::Abi::new(1).unwrap();
+        let mut builder = facade::Builder::new("contract", abi).unwrap();
+        builder.module("widget").unwrap();
+        let definition = builder.finish().unwrap();
+        let full = definition.fingerprint();
+        let carried = facade::Fingerprint::carried(
+            &super::path::Path::parse("contract").unwrap(),
+            abi,
+            *full.content(),
+        );
+        assert_ne!(format!("{full:?}"), format!("{carried:?}"));
+        assert_eq!(declared(full), declared(&carried));
+    }
 
     #[test]
     fn registration_accepts_qualified_type_paths() {
