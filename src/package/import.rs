@@ -248,6 +248,7 @@ impl crate::Engine {
             steps.push((name, step.elapsed()));
             step = crate::Instant::now();
         };
+        begin_step("checking › loading your program");
         snapshot
             .revalidate()
             .map_err(Error::from)
@@ -274,6 +275,7 @@ impl crate::Engine {
             return Err(super::Error::import(Error::RecordsChanged));
         }
         took("loading");
+        begin_step("checking › installing the crates' facades");
         // The program's own items as loaded, before any expansion, and what
         // each source's failures are kept by, whose records keep what its
         // rounds find (D1120.2, D1140).
@@ -310,6 +312,7 @@ impl crate::Engine {
             .installed(contract, applications, &mut allocation, kept.as_deref_mut())
             .map_err(super::Error::import)?;
         took("installing");
+        begin_step("checking › resolving your program");
         // A dependency's macro called where an item goes expands first,
         // its items laid out after their source's text.
         let expanded = graph.expand_crate_macros(&registry);
@@ -522,6 +525,7 @@ impl crate::Engine {
             }
         };
         took("resolving");
+        begin_step("checking › lowering your program");
         // rustc resolves each macro a `use` binds by name with the calls the
         // pass finds, in one driver run (#2155).
         let unresolved = program.unresolved_crate_macros(&project, &mut named);
@@ -739,6 +743,7 @@ impl crate::Engine {
             }
         };
         took("lowering");
+        begin_step("checking › requiring its crate uses");
         // Each prepared binding that bound nothing is kept beside the
         // configuration's refusals, with why (#2698): its item is in no
         // runner, and a save that misses it can say so.
@@ -1098,6 +1103,16 @@ impl crate::Engine {
         rawr_import::progress::checked_steps(&steps);
         Ok(CompiledImported { demand })
     }
+}
+
+/// Name `step` of the program's check as it begins, on a launch's line
+/// and in the round it is part of: the host's progress, which a wasm
+/// build has none of.
+fn begin_step(step: &'static str) {
+    #[cfg(not(target_arch = "wasm32"))]
+    rawr_import::progress::phase(step);
+    #[cfg(target_arch = "wasm32")]
+    let _ = step;
 }
 
 /// The core future facade's type a projected identity names, by its path

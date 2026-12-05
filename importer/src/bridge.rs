@@ -419,9 +419,9 @@ impl<B> GenerationRequestKey<B> {
     where
         B: crate::surface::Runner,
     {
-        // A launch is building its runner from here, a build hit included.
-        crate::progress::stage(3);
-        crate::progress::phase("building runner");
+        // A launch is building its runner from here, a build hit included:
+        // its sources are generated first.
+        crate::progress::stage(3, "generating your program's runner");
         let began = std::time::Instant::now();
         // Under `RAWR_VERBOSE`, what keys the runner's sources: the build
         // request key, the rendering key, the profile parent's read-set

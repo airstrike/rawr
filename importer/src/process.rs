@@ -583,12 +583,31 @@ impl CommandKind {
 }
 
 impl CommandKind {
-    /// The launch progress stage this command belongs to, if any.
-    const fn progress_stage(self) -> Option<usize> {
+    /// The launch progress stage this command belongs to, if any, with
+    /// the step it is: what the command does, in plain words.
+    const fn progress_stage(self) -> Option<(usize, &'static str)> {
         match self {
-            Self::Cargo(CargoAction::AuthoritativeBuild(_) | CargoAction::Clean) => Some(2),
-            Self::Cargo(CargoAction::RunnerBuild(_)) => Some(3),
-            Self::Cargo(_) => Some(1),
+            Self::Cargo(CargoAction::AuthoritativeBuild(_)) => {
+                Some((2, crate::progress::NIGHTLY_CHECK))
+            }
+            Self::Cargo(CargoAction::Clean) => Some((2, "cleaning the dependencies' build")),
+            Self::Cargo(CargoAction::RunnerBuild(_)) => Some((3, "building your program")),
+            Self::Cargo(CargoAction::Metadata) => Some((1, "resolving dependencies with Cargo")),
+            Self::Cargo(CargoAction::UnitBuild(_)) => Some((1, "planning the dependencies' build")),
+            _ => None,
+        }
+    }
+
+    /// The step of a launch this command is outside any stage's Cargo
+    /// child: a toolchain's discovery, the probe reading the dependencies'
+    /// API, rustc expanding a crate's macros.
+    const fn progress_step(self) -> Option<&'static str> {
+        match self {
+            Self::Preflight(_) => Some("identifying the toolchain"),
+            #[cfg(feature = "rustc-driver")]
+            Self::Probe => Some("probing the dependencies' API"),
+            #[cfg(feature = "rustc-driver")]
+            Self::Expand => Some("expanding crate macros with rustc"),
             _ => None,
         }
     }
@@ -1218,9 +1237,12 @@ fn execute<O: Observation>(
     };
     let stdout_limit = limits.stdout();
     let stderr_limit = limits.stderr();
-    let building = command.kind.progress_stage();
-    if let Some(stage) = building {
-        crate::progress::stage(stage);
+    let building = command.kind.progress_stage().map(|(stage, step)| {
+        crate::progress::stage(stage, step);
+        stage
+    });
+    if let Some(step) = command.kind.progress_step() {
+        crate::progress::phase(step);
     }
     // A resolution's stdout is one large document that says nothing of
     // progress; its stderr can still say Cargo waits for a lock.
@@ -1257,7 +1279,9 @@ fn execute<O: Observation>(
         }
         #[cfg(feature = "rustc-driver")]
         CommandKind::Probe => crate::progress::probe_ran(took),
-        CommandKind::Cargo(CargoAction::RunnerBuild(_)) => crate::progress::stage(4),
+        CommandKind::Cargo(CargoAction::RunnerBuild(_)) => {
+            crate::progress::stage(4, "starting your program");
+        }
         _ => {}
     }
     Ok(Output {

@@ -3,7 +3,7 @@
 //! The block's header names what the launch prepares and its whole time.
 //! Under it is one line per task, in the order each began, with the task's
 //! own time: each step of the launch's own sequence, in plain words, such
-//! as "reading the dependencies' API" or "checking your code" (#1763), and
+//! as "loading your program" or "checking your code" (#1763), and
 //! the work a thread does alongside it, such as compiling rawr's runtime
 //! ([`lane`], [`task`]). A step the launch enters again, as one that
 //! prepares again does, goes on on its own line. A task Cargo builds says
@@ -236,25 +236,23 @@ impl Task {
     }
 }
 
-/// What a launch's own sequence is doing, in plain words: the step of its
-/// stage it named last, else the stage.
-fn step_name(stage: usize, step: Option<&'static str>) -> &'static str {
+/// What a launch's own sequence is doing, in plain words: the step it
+/// named last. Every piece of work names its step as it begins (a stage
+/// is entered with one, [`stage`]), so no work is billed to another's
+/// name; a check's short phase names read as words here.
+fn step_name(step: &'static str) -> &'static str {
     match step {
-        Some("resolving") => "resolving dependencies",
-        Some("reading API") => "loading the dependencies' API",
-        Some("classifying") => "classifying the API",
-        Some("generating") => "generating bindings",
-        Some("checking") => "checking your code",
-        Some("building runner") => "building your program",
-        Some(other) => other,
-        None => match stage {
-            2 => "reading the dependencies' API",
-            3 => "building your program",
-            4 => "starting your program",
-            _ => "resolving dependencies",
-        },
+        "reading API" => "loading the dependencies' API",
+        "classifying" => "classifying the API",
+        "generating" => "generating bindings",
+        "checking" => "checking your code",
+        other => other,
     }
 }
+
+/// The step of a launch's own sequence that the nightly's check of the
+/// dependencies is, whose unit graph counts its total ([`plan`]).
+pub(crate) const NIGHTLY_CHECK: &str = "checking the dependencies with the nightly";
 
 /// The phase whose line counts Cargo's finished units.
 const EXTRACTING: &str = "extracting";
@@ -283,6 +281,7 @@ type Observer = fn(&str, &str);
 enum Event {
     Begin {
         at: Instant,
+        step: &'static str,
         project: String,
         file: PathBuf,
         previous: Option<[usize; 4]>,
@@ -299,10 +298,15 @@ enum Event {
     },
     Stage {
         stage: usize,
+        step: &'static str,
         at: Instant,
         mark: Option<Instant>,
     },
-    Again(Instant),
+    Again {
+        step: &'static str,
+        at: Instant,
+        mark: Option<Instant>,
+    },
     Plan(usize),
     /// A line of a Cargo child's, or a wait of rawr's own, heard `at` in
     /// `lane` ([`alongside`]).
@@ -418,8 +422,8 @@ fn write_here(line: &str) {
 }
 
 /// Start showing progress for one launch of the project at `project`, to
-/// its [`finish`].
-pub fn begin(project: &Path) {
+/// its [`finish`], with `step`, the work the launch begins with.
+pub fn begin(project: &Path, step: &'static str) {
     let file = crate::location::rawr_directory_here(project).join("cache/progress");
     let previous = std::fs::read_to_string(&file)
         .ok()
@@ -427,6 +431,7 @@ pub fn begin(project: &Path) {
     LAUNCHING.store(true, Ordering::Relaxed);
     let _ = send(Event::Begin {
         at: Instant::now(),
+        step,
         project: project
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
@@ -1341,22 +1346,30 @@ pub fn said() -> usize {
     SAID.load(Ordering::Relaxed)
 }
 
-/// Enter `stage` (1-based); stages only move forward.
-pub(crate) fn stage(stage: usize) {
+/// Enter `stage` (1-based) with `step`, the work that begins it: stages
+/// only move forward, and an earlier stage's work names its step in the
+/// stage the launch is in.
+pub(crate) fn stage(stage: usize, step: &'static str) {
     if LANE.get().is_some() {
         return;
     }
     let _ = send(Event::Stage {
         stage,
+        step,
         at: Instant::now(),
         mark: mark_here(),
     });
 }
 
-/// The launch prepares the program again, from its first stage: a save
-/// landed as it started (D531.9). Its later stages come again.
-pub fn again() {
-    let _ = send(Event::Again(Instant::now()));
+/// The launch prepares the program again, from its first stage, with
+/// `step`: a save landed as it started (D531.9). Its later stages come
+/// again.
+pub fn again(step: &'static str) {
+    let _ = send(Event::Again {
+        step,
+        at: Instant::now(),
+        mark: mark_here(),
+    });
 }
 
 /// Record the planned unit count from a `--unit-graph` listing.
@@ -1621,17 +1634,25 @@ impl State {
         }
     }
 
-    /// What the line says the launch is doing: its own task's name.
-    fn label(&self) -> &'static str {
-        step_name(self.stage, self.step)
+    /// What the line says the launch is doing: its own task's name, once
+    /// it began.
+    fn label(&self) -> Option<&'static str> {
+        self.own().map(|task| task.name)
     }
 
-    fn start(&mut self, now: Instant, file: Option<PathBuf>, previous: Option<[usize; 4]>) {
+    fn start(
+        &mut self,
+        now: Instant,
+        step: &'static str,
+        file: Option<PathBuf>,
+        previous: Option<[usize; 4]>,
+    ) {
         self.launch = Some(now);
         self.stage = 1;
+        self.step = Some(step);
         self.file = file;
         self.previous = previous;
-        self.switch(now);
+        self.switch(step, now);
     }
 
     /// The launch's own task, as it runs.
@@ -1651,10 +1672,10 @@ impl State {
         self.compiled |= counts.compiling > 0;
     }
 
-    /// Move the launch's own sequence to the task its stage and step name,
-    /// `now`: the task it ran is closed, and one it ran before runs again.
-    fn switch(&mut self, now: Instant) {
-        let name = self.label();
+    /// Move the launch's own sequence to the task `step` names, `now`: the
+    /// task it ran is closed, and one it ran before runs again.
+    fn switch(&mut self, step: &'static str, now: Instant) {
+        let name = step_name(step);
         if self
             .own()
             .is_some_and(|task| task.name == name && task.running.is_some())
@@ -1681,28 +1702,33 @@ impl State {
         });
     }
 
-    /// Enter `stage`, `now`: stages only move forward, but a stage's
-    /// work after a later step it named, as a round's next dependencies'
-    /// build after its check, is that stage again.
-    fn advance(&mut self, stage: usize, now: Instant) {
-        let again = stage == self.stage && self.step.is_some();
-        if self.launch.is_some() && (stage > self.stage || again) && stage <= STAGES.len() {
-            self.enter(stage, now);
+    /// Enter `stage` with `step`, `now`: stages only move forward, so
+    /// an earlier stage's work, as a round's next resolution after its
+    /// check, names its step in the stage the launch is in.
+    fn advance(&mut self, stage: usize, step: &'static str, now: Instant) {
+        if self.launch.is_none() {
+            return;
+        }
+        if stage >= self.stage && stage <= STAGES.len() {
+            self.enter(stage, step, now);
+        } else {
+            self.name_step(step, now);
         }
     }
 
-    /// Go back to the first stage, as a launch that prepares again does.
-    fn again(&mut self, now: Instant) {
+    /// Go back to the first stage with `step`, as a launch that prepares
+    /// again does.
+    fn again(&mut self, step: &'static str, now: Instant) {
         if self.launch.is_some() {
-            self.enter(1, now);
+            self.enter(1, step, now);
         }
     }
 
-    fn enter(&mut self, stage: usize, now: Instant) {
+    fn enter(&mut self, stage: usize, step: &'static str, now: Instant) {
         self.close();
         self.stage = stage;
-        self.step = None;
-        self.switch(now);
+        self.step = Some(step);
+        self.switch(step, now);
     }
 
     /// Name `step` the launch's current step, `now`.
@@ -1710,7 +1736,7 @@ impl State {
         if self.launch.is_some() && self.step != Some(step) {
             self.close();
             self.step = Some(step);
-            self.switch(now);
+            self.switch(step, now);
         }
     }
 
@@ -1764,7 +1790,11 @@ impl State {
     /// `clock` reads it: its task, the task's crates or wait, and the time
     /// since the launch began.
     fn status(&self, now: Instant, clock: Clock) -> Status {
-        let mut parts = vec![(self.label().to_owned(), Tone::Label)];
+        let mut parts = self
+            .label()
+            .map(|label| (label.to_owned(), Tone::Label))
+            .into_iter()
+            .collect::<Vec<_>>();
         let counts = self.own().map(|task| &task.counts);
         let since = match counts.and_then(|counts| counts.waiting.as_ref()) {
             Some(wait) => {
@@ -1808,7 +1838,7 @@ impl State {
     /// else about the previous launch's.
     fn crates(&self, finished: usize) -> String {
         let index = self.stage.clamp(1, STAGES.len()) - 1;
-        let planned = (self.stage == 2 && self.step.is_none())
+        let planned = (self.step == Some(NIGHTLY_CHECK))
             .then_some(self.units)
             .flatten();
         let previous = self.previous.map(|crates| crates[index]);
@@ -2029,6 +2059,7 @@ impl Printer {
         match event {
             Event::Begin {
                 at,
+                step,
                 project,
                 file,
                 previous,
@@ -2038,7 +2069,7 @@ impl Printer {
                 self.line = State::new();
                 self.line.notes = notes;
                 self.line.project = project;
-                self.line.start(at, Some(file), previous);
+                self.line.start(at, step, Some(file), previous);
                 self.next_draw = at + TICK;
             }
             Event::Finish { success, done } => {
@@ -2047,15 +2078,28 @@ impl Printer {
             }
             Event::BeginPhases => self.line.phases = true,
             Event::Phase { phase, mark } => self.phase(phase, mark),
-            Event::Stage { stage, at, mark } => {
-                self.line.advance(stage, at);
+            Event::Stage {
+                stage,
+                step,
+                at,
+                mark,
+            } => {
+                if let Some(began) = mark {
+                    self.mark(step, began);
+                }
+                self.line.advance(stage, step, at);
                 // The build that feeds extraction is a check's extracting
-                // phase; a launch's line names it by its stage.
+                // phase; a launch's line names it by its step.
                 if stage == 2 && self.line.launch.is_none() {
-                    self.phase(EXTRACTING, mark);
+                    self.show_phase(EXTRACTING);
                 }
             }
-            Event::Again(at) => self.line.again(at),
+            Event::Again { step, at, mark } => {
+                if let Some(began) = mark {
+                    self.mark(step, began);
+                }
+                self.line.again(step, at);
+            }
             Event::Plan(units) => self.line.units = Some(units),
             Event::Said { lane, said, at } => {
                 if self.line.launch.is_some() {
@@ -2137,6 +2181,11 @@ impl Printer {
         if let Some(at) = mark {
             self.mark(phase, at);
         }
+        self.show_phase(phase);
+    }
+
+    /// Show `phase` on the line: a launch's step, or a check's phase.
+    fn show_phase(&mut self, phase: &'static str) {
         if self.line.launch.is_some() {
             if self.line.step != Some(phase) {
                 self.line.name_step(phase, Instant::now());
@@ -2248,7 +2297,7 @@ impl Printer {
                 .line
                 .own()
                 .is_some_and(|task| task.counts.waiting.is_some());
-            let announced = Some((self.line.label(), waiting));
+            let announced = self.line.label().map(|label| (label, waiting));
             if self.line.announced != announced {
                 let line = render(&status, 0, &Style::PLAIN);
                 self.write(&format!("{line}\n"));
@@ -2724,10 +2773,15 @@ mod tests {
         }
     }
 
+    const LOADING: &str = "loading your program";
+    const RESOLVING: &str = "resolving dependencies with Cargo";
+    const BUILDING: &str = "building your program";
+    const STARTING: &str = "starting your program";
+
     fn launch(previous: Option<[usize; 4]>) -> (State, Instant) {
         let now = Instant::now();
         let mut state = State::new();
-        state.start(now, None, previous);
+        state.start(now, LOADING, None, previous);
         (state, now)
     }
 
@@ -2793,7 +2847,7 @@ mod tests {
     #[test]
     fn a_moving_build_says_its_count_the_crate_compiling_longest_and_the_clock() {
         let (mut state, now) = launch(Some([0, 0, 340, 0]));
-        state.advance(3, now);
+        state.advance(3, BUILDING, now);
         let at = now + Duration::from_secs(190);
         hear(
             &mut state,
@@ -2822,7 +2876,7 @@ mod tests {
 
         // The unit graph's count is the total, said as it is.
         let (mut state, now) = launch(None);
-        state.advance(2, now);
+        state.advance(2, NIGHTLY_CHECK, now);
         state.units = Some(340);
         state.tasks[state.main.unwrap()].counts.finished = 211;
         hear(&mut state, &[COMPILING_WGPU], &[SERDE], now);
@@ -2830,19 +2884,19 @@ mod tests {
             state
                 .status(now + Duration::from_secs(9), Clock::Seconds)
                 .plain(" · "),
-            "reading the dependencies' API · 212 of 340 crates · iced_wgpu · 9s"
+            "checking the dependencies with the nightly · 212 of 340 crates · iced_wgpu · 9s"
         );
         let plain = render(&state.status(now, Clock::Seconds), 0, &Style::PLAIN);
         assert_eq!(
             plain,
-            "rawr > reading the dependencies' API - 212 of 340 crates - iced_wgpu - 0s"
+            "rawr > checking the dependencies with the nightly - 212 of 340 crates - iced_wgpu - 0s"
         );
     }
 
     #[test]
     fn a_stalled_build_moves_only_its_clock() {
         let (mut state, now) = launch(Some([0, 0, 340, 0]));
-        state.advance(3, now);
+        state.advance(3, BUILDING, now);
         hear(
             &mut state,
             &[COMPILING_SERDE, COMPILING_WGPU],
@@ -2884,7 +2938,7 @@ mod tests {
     #[test]
     fn a_build_blocked_on_a_lock_says_it_waits_on_which_directory_and_since_when() {
         let (mut state, now) = launch(Some([0, 0, 340, 0]));
-        state.advance(3, now);
+        state.advance(3, BUILDING, now);
         let blocked = now + Duration::from_secs(30);
         hear(&mut state, &[BLOCKING], &[], blocked);
         // Cargo says it again for the same lock: the wait began when first
@@ -2965,7 +3019,7 @@ mod tests {
         state.project = "try".into();
         let at = |secs| now + Duration::from_secs(secs);
         state.begin_alongside(RUNTIME, RUNTIME, at(1));
-        state.advance(2, at(3));
+        state.advance(2, NIGHTLY_CHECK, at(3));
         hear(&mut state, &[COMPILING_SERDE], &[SERDE], at(10));
         state.hear_in(
             Some(RUNTIME),
@@ -2974,9 +3028,10 @@ mod tests {
         );
         // The check's step counts nothing the dependencies' build counted.
         state.name_step("checking", at(60));
-        // A round's next dependencies' build goes on with its own step.
-        state.name_step("resolving", at(61));
-        state.advance(2, at(62));
+        // A round's next resolution, an earlier stage's work, is a step
+        // of its own, and its dependencies' build goes on with its own.
+        state.advance(1, RESOLVING, at(61));
+        state.advance(2, NIGHTLY_CHECK, at(62));
         state.name_step("checking", at(63));
         let block = state.block(at(72));
         let lines = block
@@ -2984,18 +3039,16 @@ mod tests {
             .iter()
             .map(|(running, status)| (*running, status.plain(" · ")))
             .collect::<Vec<_>>();
-        let name = |name: &str| format!("{name:<29}");
+        let name = |name: &str| format!("{name:<42}");
         assert_eq!(block.header.plain(" · "), "preparing try · 1m12s");
         assert_eq!(
             lines,
             [
-                (false, format!("{} · 4.0s", name("resolving dependencies"))),
+                (false, format!("{} · 3.0s", name(LOADING))),
                 (true, format!("{} · 1m11s · 0 crates · wgpu", name(RUNTIME))),
-                (
-                    false,
-                    format!("{} · 58s · 1 crates", name("reading the dependencies' API"))
-                ),
+                (false, format!("{} · 58s · 1 crates", name(NIGHTLY_CHECK))),
                 (true, format!("{} · 10s", name("checking your code"))),
+                (false, format!("{} · 1.0s", name(RESOLVING))),
             ]
         );
         assert_eq!(
@@ -3004,34 +3057,55 @@ mod tests {
         );
         state.end_alongside(RUNTIME, at(80));
         // A launch that prepares again goes on with the steps it ran.
-        state.again(at(85));
-        state.advance(4, at(86));
+        state.again(LOADING, at(85));
+        state.advance(4, STARTING, at(86));
         assert_eq!(
             state.summary(at(90)),
-            "rawr: ready in 1m30s: resolving dependencies 5.0s, reading the dependencies' API 58s, \
-             checking your code 23s, starting your program 4.0s; alongside, compiling rawr's runtime 1m19s"
+            "rawr: ready in 1m30s: loading your program 4.0s, \
+             checking the dependencies with the nightly 58s, checking your code 23s, \
+             resolving dependencies with Cargo 1.0s, starting your program 4.0s; \
+             alongside, compiling rawr's runtime 1m19s"
         );
     }
 
     #[test]
-    fn a_launch_line_names_its_last_step_until_its_stage_moves() {
+    fn every_task_of_a_launch_is_named_by_the_step_its_work_began_with() {
         let (mut state, now) = launch(None);
-        assert_eq!(state.label(), "resolving dependencies");
+        assert_eq!(state.label(), Some(LOADING));
         state.name_step("reading API", now);
-        assert_eq!(state.label(), "loading the dependencies' API");
-        state.advance(3, now);
-        assert_eq!(state.label(), "building your program");
-        state.advance(4, now);
-        assert_eq!(state.label(), "starting your program");
+        assert_eq!(state.label(), Some("loading the dependencies' API"));
+        state.advance(3, BUILDING, now);
+        assert_eq!(state.label(), Some(BUILDING));
+        // An earlier stage's work names its own step in the stage the
+        // launch is in, never that stage's.
+        state.advance(1, RESOLVING, now);
+        assert_eq!((state.stage, state.label()), (3, Some(RESOLVING)));
+        state.advance(4, STARTING, now);
+        assert_eq!(state.label(), Some(STARTING));
+        let names = state.tasks.iter().map(|task| task.name).collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                LOADING,
+                "loading the dependencies' API",
+                BUILDING,
+                RESOLVING,
+                STARTING
+            ]
+        );
+        assert!(
+            names.iter().all(|name| !STAGES.contains(name)),
+            "no work is billed to a stage's catch-all name"
+        );
     }
 
     #[test]
     fn each_stage_records_its_count_for_the_next_launch() {
         assert_eq!(count(b"{\"pkg_id\":1}{\"pkg_id\":2}", b"\"pkg_id\""), 2);
         let (mut state, now) = launch(None);
-        state.advance(2, now);
+        state.advance(2, NIGHTLY_CHECK, now);
         hear(&mut state, &[COMPILING_SERDE], &[SERDE, DEP_ONE], now);
-        state.advance(3, now);
+        state.advance(3, BUILDING, now);
         assert!(state.compiled);
         assert_eq!(state.current, [0, 2, 0, 0]);
         let records = [0, 284, 120, 0];

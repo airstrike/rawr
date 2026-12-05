@@ -282,6 +282,7 @@ fn acquire(
     use crate::Error;
     use rawr_import::applicability::{inventory, store};
     use std::path::PathBuf;
+    rawr_import::progress::phase("acquiring the crates' facts");
     // A crate whose whole closure comes from registries and git commits has
     // a machine-wide key, so its entry lives in rawr's home (D608.4). Any
     // other crate is keyed by its native input witness, the project's view
@@ -434,6 +435,7 @@ fn prove(
     applications: &mut Vec<rawr_import::surface::application::Application>,
 ) -> Result<(), Proof> {
     use crate::Error;
+    rawr_import::progress::phase("proving a crate call's application");
     let catalog = rawr_import::applicability::Catalog::stored(&facts.entries, &facts.aliases)
         .map_err(Error::other)
         .map_err(Proof::Failed)?;
@@ -816,6 +818,10 @@ fn prepare_round(
     settlement: &mut rawr_import::bindings::Settlement,
 ) -> Result<Round, crate::Error> {
     use crate::Error;
+    // A round begins where it loads the program, so the load's time is
+    // this round's, named as it is.
+    rawr_import::progress::begin_round();
+    rawr_import::progress::phase("loading your program");
     // The program's parses, read from its cells and remembered: each round's
     // check loads the program again, and a demand changes none of its
     // sources, so no round parses one the check read already (#1618). An
@@ -869,6 +875,7 @@ fn prepare_round(
         }
         return Ok(Round::Again(resolve));
     }
+    rawr_import::progress::phase("reading what your program demands");
     let limits = graph.rust_limits();
     let source = rawr::reload::source::Graph::from_package(&graph);
     // Each round's check takes a clone, which shares the files.
@@ -957,9 +964,14 @@ fn prepare_round(
     let mut own_memos = rawr_import::cargo::resolution::Memos::default();
     // A cache entry that goes stale while this run uses it is `Error::Stale`,
     // and `Plain::prepare` starts the run again, whose lookup rebuilds it.
+    // Whether the round the top of this one began is the loop's first.
+    let mut first = true;
     let (demand, profile_contract, cached, native) = loop {
         ROUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        rawr_import::progress::begin_round();
+        if !std::mem::take(&mut first) {
+            rawr_import::progress::begin_round();
+        }
+        rawr_import::progress::phase("building the import request");
         let mut request_demand = crate_demand.clone();
         request_demand.extend(seed.iter().cloned());
         if let Some(last) = &last {
@@ -1052,7 +1064,6 @@ fn prepare_round(
             Some(kept) => request.kept_tables(kept.api()),
             None => request,
         };
-        rawr_import::progress::phase("resolving");
         let memos = match kept.as_deref_mut() {
             Some(kept) => kept.memos(),
             None => &mut own_memos,
@@ -1075,6 +1086,7 @@ fn prepare_round(
             }
             Err(error) => return Err(Error::import(error)),
         };
+        rawr_import::progress::phase("reading the resolution's records");
         if let Some(kept) = kept.as_deref_mut() {
             prepared.keep_tables(kept.api());
         }
@@ -1246,6 +1258,7 @@ fn prepare_round(
                     &limits,
                     |contract, _profile, facade| {
                         loop {
+                            rawr_import::progress::phase("checking");
                             let snapshot = snapshot.clone();
                             // Async code compiles against the core's future
                             // (D513.3), whose facade the runner installs
@@ -1303,6 +1316,7 @@ fn prepare_round(
                     // needs: the others are removed (#2152). A check the
                     // cache replayed read none, so it removes none.
                     Ok(completed) if passed => {
+                        rawr_import::progress::phase("pruning the kept expansions");
                         rawr_import::expand::kept::prune(&project, checked.named())
                             .map_err(Error::other)?;
                         completed
@@ -1486,6 +1500,7 @@ fn prepare_round(
                         return Err(Error::cache(error));
                     }
                 };
+                rawr_import::progress::phase("sealing the runner's request");
                 let rawr_import::composition::Completed {
                     contract,
                     profile: profile_contract,
