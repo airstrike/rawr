@@ -388,11 +388,16 @@ fn forwarder(
         let parameter = deeper(parameter);
         match binding.receiver {
             Some(borrow) if method && index == 0 => {
-                // A receiver whose lifetime the output names keeps it.
-                let named = match borrow.strip_prefix('&') {
-                    Some(rest) if parameter.contains(super::SELF_LIFETIME) => {
-                        format!("&{} {rest}", super::SELF_LIFETIME)
-                    }
+                // A receiver keeps the lifetime its binding takes it at:
+                // one the output names, or one the crate declares, as
+                // crossbeam's `SeqLock::write(&'static self)`, whose guard
+                // holds the `&'static` borrow.
+                let lifetime = parameter
+                    .split_once(": &'")
+                    .and_then(|(_, rest)| rest.split_once(' '))
+                    .map(|(name, _)| name);
+                let named = match (borrow.strip_prefix('&'), lifetime) {
+                    (Some(rest), Some(name)) => format!("&'{name} {rest}"),
                     _ => borrow.to_owned(),
                 };
                 parameters.push(format!("{named}self"));

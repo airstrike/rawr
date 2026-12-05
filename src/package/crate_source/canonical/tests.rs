@@ -277,3 +277,25 @@ fn a_copied_member_names_its_trees_workspace_root() {
     let _ = std::fs::remove_dir_all(&tree);
     let _ = std::fs::remove_dir_all(&copy);
 }
+
+/// A private type's method keeps its receiver's borrow as the crate
+/// declares it, as crossbeam-utils' `SeqLock::write(&'static self)` gives a
+/// guard that holds the `&'static` borrow, so its wrapper's method borrows
+/// its receiver for as long and the copy builds.
+#[test]
+fn a_wrappers_method_keeps_its_receivers_declared_lifetime() {
+    let text = "pub struct Cell { lock: SeqLock }\n\
+                struct SeqLock { state: usize }\n\
+                struct Guard { lock: &'static SeqLock }\n\
+                impl SeqLock {\n    \
+                    fn write(&'static self) -> Guard { Guard { lock: self } }\n    \
+                    fn read(&self) -> usize { self.state }\n}\n";
+    let file = super::file(text, true, &|_| None, &|_| false);
+    let generated = &file[file.find("pub(crate) mod __rawr").unwrap_or_default()..];
+    for expected in [
+        "pub fn write(&'static self) -> Guard { Guard(super::SeqLock::write(&self.0)) }",
+        "pub fn read(&self) -> usize { super::SeqLock::read(&self.0) }",
+    ] {
+        assert!(generated.contains(expected), "{expected}\n{file}");
+    }
+}
