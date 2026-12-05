@@ -397,3 +397,32 @@ fn the_unions_crate_shapes_copy_as_rustc_reads_them() {
     );
     assert!(!generated.contains("pub fn create("), "{file}");
 }
+
+/// A packed struct's field has no aligned place to borrow (E0793), so it is
+/// read by copy, as aho-corasick's `#[derive(Clone, Copy)] #[repr(packed)]
+/// struct Transition` is: a `Copy` field's accessor gives its value, and a
+/// field that is no `Copy` type, or a `&mut` accessor, has none.
+#[test]
+fn a_packed_structs_copy_field_is_read_by_value() {
+    let text = "pub struct Held { transition: Transition, named: Named }\n\
+                #[derive(Clone, Copy, Default)]\n#[repr(packed)]\n\
+                struct Transition { byte: u8, next: StateID }\n\
+                #[repr(C, packed(2))]\n\
+                struct Named { len: u32, name: String }\n";
+    let file = super::file(text, true, &|_| None, &|_| false);
+    let generated = &file[file.find("pub(crate) mod __rawr").unwrap_or_default()..];
+    for expected in [
+        "pub fn __rawr_field__next(&self) -> StateID { self.0.next }",
+        "pub fn __rawr_field__byte(&self) -> u8 { self.0.byte }",
+        "pub fn __rawr_field__len(&self) -> u32 { self.0.len }",
+    ] {
+        assert!(generated.contains(expected), "{expected}\n{file}");
+    }
+    for absent in [
+        "__rawr_field_mut__next",
+        "__rawr_field__name(",
+        "&self.0.next",
+    ] {
+        assert!(!generated.contains(absent), "{absent}\n{file}");
+    }
+}

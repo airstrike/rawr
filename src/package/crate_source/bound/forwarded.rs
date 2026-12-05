@@ -520,6 +520,11 @@ fn fields(
     if body.first().map(|(token, _)| *token) != Some(Token::Punct(b'{')) {
         return;
     }
+    // A packed struct's field has no aligned place a borrow can take, as
+    // aho-corasick's `#[repr(packed)] struct Transition`: rustc refuses
+    // `&self.next` (E0793), and reads a field by copy.
+    let packed = packed(text, tokens, item);
+    let copied = derives_copy(text, tokens, item);
     let wrapped = private.types.contains_key(name);
     let inner = if wrapped { ".0" } else { "" };
     let mut parameters = Vec::new();
@@ -580,6 +585,28 @@ fn fields(
     // child may write, as its crate's own.
     let mut methods = String::new();
     for (field_name, ty) in accessors {
+        // A packed struct's `Copy` field is read by value, and has no
+        // `&mut` accessor; another of its fields has none at all.
+        if packed {
+            let value = (copied || copy_type(&ty))
+                .then(|| private.output(&format!("self{inner}.{field_name}"), &ty))
+                .flatten();
+            let Some(value) = value else {
+                if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+                    eprintln!(
+                        "rawr: a binding is left out: the field `{field_name}` of the packed \
+                         struct `{name}` is no `Copy` type, so no accessor can read it"
+                    );
+                }
+                continue;
+            };
+            let _ = writeln!(
+                methods,
+                "{cfgs}pub fn {}(&self) -> {ty} {{ {value} }}",
+                crate::package::crate_source::field(field_name, false),
+            );
+            continue;
+        }
         let shared = private.output(&format!("&self{inner}.{field_name}"), &format!("&{ty}"));
         let mutable = private.output(
             &format!("&mut self{inner}.{field_name}"),
@@ -904,6 +931,67 @@ impl Variant {
             Fields::Named(named) => named.clone(),
         }
     }
+}
+
+/// Whether `item`'s attributes derive `Copy`, so each of its fields is one.
+fn derives_copy(text: &str, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool {
+    let start = first(tokens, item);
+    tokens[start..item.header.start].windows(3).any(|window| {
+        matches!(
+            window,
+            [(Token::Ident("derive", _), _), (Token::Punct(b'('), open), _]
+                if text[*open..].split(')').next().is_some_and(|inner| {
+                    inner.split([',', '(', ' ']).any(|word| word.trim().rsplit("::").next() == Some("Copy"))
+                })
+        )
+    })
+}
+
+/// Whether `ty`, as written, is a type every crate's `Copy`: a number,
+/// `bool`, `char` or a shared reference.
+fn copy_type(ty: &str) -> bool {
+    let ty = ty.trim();
+    matches!(
+        ty,
+        "u8" | "u16"
+            | "u32"
+            | "u64"
+            | "u128"
+            | "usize"
+            | "i8"
+            | "i16"
+            | "i32"
+            | "i64"
+            | "i128"
+            | "isize"
+            | "f32"
+            | "f64"
+            | "bool"
+            | "char"
+    ) || ty.strip_prefix('&').is_some_and(|rest| {
+        let rest = rest.trim_start();
+        // A lifetime, as `&'a T`.
+        let rest = match rest.strip_prefix('\'') {
+            Some(named) => named
+                .split_once(' ')
+                .map_or("", |(_, rest)| rest.trim_start()),
+            None => rest,
+        };
+        !rest.starts_with("mut ")
+    })
+}
+
+/// Whether `item`'s attributes make it `#[repr(packed)]`, alone or among
+/// other representations, as `#[repr(C, packed(2))]`.
+fn packed(text: &str, tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> bool {
+    let start = first(tokens, item);
+    tokens[start..item.header.start].windows(3).any(|window| {
+        matches!(
+            window,
+            [(Token::Ident("repr", _), _), (Token::Punct(b'('), open), _]
+                if text[*open..].split(')').next().is_some_and(|inner| inner.contains("packed"))
+        )
+    })
 }
 
 /// The parts of `written` apart by its top-level commas, each trimmed,
