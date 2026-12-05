@@ -302,7 +302,7 @@ fn an_uncovered_use_names_its_types_by_path() {
     };
 
     assert_eq!(
-        unbound.describe(&engine.host_registry),
+        unbound.describe(engine.host_registry()),
         "`crt::widget::draw` at types [app::Message (the program's), \
          crt::Frame<u32>, &mut <definition 7f7f7f7f>]"
     );

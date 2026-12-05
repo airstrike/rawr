@@ -57,10 +57,7 @@ fn reconstructed_native_preserves_decode_error_and_requires_original_ownership()
         engine.reconstruct_imported_native(b"invalid manifest"),
         Err(runner::Error::Manifest(_))
     ));
-    assert_eq!(
-        engine.imported_native.as_ref().unwrap().first_refusal(),
-        None
-    );
+    assert_eq!(engine.imported_native().unwrap().first_refusal(), None);
 }
 
 #[test]
@@ -178,7 +175,7 @@ fn runtime_fixture() -> (
     let mut native = Native::transform(carrier);
     let mut engine = Engine::new();
     let definitions = runner::install_retained(&mut engine, plan(), &[], &mut native).unwrap();
-    engine.imported_native = Some(native);
+    engine.set_imported_native(native);
     (
         engine,
         definitions,
@@ -223,7 +220,7 @@ fn a_path_through_a_reexported_module_finds_what_the_module_holds() {
     let mut engine = Engine::new();
     let plan = Box::leak(rawr_import::test_fixture::runner_reexported_facade_plan());
     runner::install(&mut engine, plan).unwrap();
-    let registry = &engine.host_registry;
+    let registry = engine.host_registry();
     let Some(host::Entry::Type(source)) = registry.entry("native::wgpu::Source") else {
         panic!("`wgpu::Source` is the re-exported module's type");
     };
@@ -308,8 +305,8 @@ fn runtime_scope_binds_authenticated_rows_and_refuses_a_duplicate_binding() {
 #[test]
 fn native_account_runtime_cannot_finish_incomplete_authentication() {
     let mut engine = Engine::new();
-    engine.imported_native = Some(Native::transform(carrier()));
-    let native = engine.imported_native.as_ref().unwrap();
+    engine.set_imported_native(Native::transform(carrier()));
+    let native = engine.imported_native().unwrap();
     let before = native.owners();
     let scope = engine.begin_imported_runtime().unwrap();
     assert!(scope.finish(host::runtime::Registry::new()).is_err());
@@ -319,7 +316,7 @@ fn native_account_runtime_cannot_finish_incomplete_authentication() {
 #[test]
 fn structural_row_outside_the_manifest_panics() {
     let (engine, definitions, structural) = runtime_fixture();
-    let native = engine.imported_native.as_ref().unwrap();
+    let native = engine.imported_native().unwrap();
     let mut attempt = native.attempt().unwrap();
     // A row the empty carrier lacks is a rawr bug, so it panics.
     let missing = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -385,8 +382,8 @@ fn arithmetic_refusal_suppresses_every_later_admission_and_keeps_the_first_cause
 #[test]
 fn native_account_runtime_scope_types_only_arithmetic_refusal() {
     let mut engine = Engine::new();
-    engine.imported_native = Some(Native::transform(carrier()));
-    let native = engine.imported_native.as_ref().unwrap();
+    engine.set_imported_native(Native::transform(carrier()));
+    let native = engine.imported_native().unwrap();
     let before = native.owners();
     let scope = engine.begin_imported_runtime().unwrap();
     assert_eq!(native.owners(), before + 1);

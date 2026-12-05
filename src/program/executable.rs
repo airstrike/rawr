@@ -263,7 +263,7 @@ impl Executable {
         resolve::lower_nominal::reveal(
             engine,
             &mut program,
-            &engine.host_registry.share(),
+            &engine.host_registry().share(),
             allocation,
             kept.as_deref_mut(),
         )?;
@@ -301,7 +301,7 @@ impl Executable {
         // A type that names a marked type's mirror names the marked type,
         // as the lowering's types do (#1484).
         #[cfg(feature = "rust-import")]
-        let model = model.mirroring(&program, &engine.host_registry.share());
+        let model = model.mirroring(&program, &engine.host_registry().share());
         let schemas = super::schema::Manifest::from_program(&program);
         let mut callables = collect_callables(&program);
         let (lowering, evidence) = lower(&program, &model)?;

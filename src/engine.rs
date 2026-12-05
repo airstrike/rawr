@@ -515,4 +515,51 @@ impl Engine {
     pub const fn test(&self) -> bool {
         self.test
     }
+
+    /// The host type paths the programs this engine compiles resolve
+    /// against.
+    #[must_use]
+    pub(crate) const fn host_registry(&self) -> &crate::host::Current {
+        &self.host_registry
+    }
+
+    /// The host type paths, to admit a crate's bindings into.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn host_registry_mut(&mut self) -> &mut crate::host::Current {
+        &mut self.host_registry
+    }
+
+    /// The modules loaded into this engine's global namespace.
+    #[must_use]
+    pub(crate) fn global_modules(&self) -> &[SharedModule] {
+        &self.global_modules
+    }
+
+    /// Write `text` where the program's `print!` writes. An engine with no
+    /// [`on_output`](Engine::on_output) callback writes nowhere.
+    pub(crate) fn write_output(&self, output: crate::Output, text: &str) {
+        if let Some(write) = &self.output {
+            write(output, text);
+        }
+    }
+
+    /// The native metadata this engine retains for the crates its programs
+    /// import, if it retains any.
+    #[cfg(feature = "rust-import")]
+    #[must_use]
+    pub(crate) const fn imported_native(
+        &self,
+    ) -> Option<&crate::package::import::runner::account::Native> {
+        self.imported_native.as_ref()
+    }
+
+    /// Retain `native` as the metadata of the crates this engine's programs
+    /// import.
+    #[cfg(feature = "rust-import")]
+    pub(crate) fn set_imported_native(
+        &mut self,
+        native: crate::package::import::runner::account::Native,
+    ) {
+        self.imported_native = Some(native);
+    }
 }

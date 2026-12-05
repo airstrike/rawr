@@ -457,11 +457,7 @@ fn admitted(state: Arc<State>, admission: island::Admission) {
 /// `main` ends goes to `engine`'s output, where the program's own
 /// `eprintln!` goes: a page shows it, as a terminal shows a process's.
 fn run_main(engine: &Engine) -> i32 {
-    let eprint = |text: &str| {
-        if let Some(write) = &engine.output {
-            write(crate::Output::Stderr, text);
-        }
-    };
+    let eprint = |text: &str| engine.write_output(crate::Output::Stderr, text);
     let mut result = island::invoke_main();
     if let Some(Ok(value)) = &result
         && value.is::<future::Future>()

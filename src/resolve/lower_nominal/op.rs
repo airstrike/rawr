@@ -2971,11 +2971,10 @@ impl ExecutableOp {
                 } else {
                     crate::Output::Stdout
                 };
-                if let Some(write) = context
-                    .as_ref()
-                    .and_then(|context| context.engine().output.as_ref())
-                {
-                    write(output, &args[0].clone_cast::<ImmutableString>());
+                if let Some(context) = &context {
+                    context
+                        .engine()
+                        .write_output(output, &args[0].clone_cast::<ImmutableString>());
                 }
                 Ok(Dynamic::UNIT)
             }

@@ -315,7 +315,7 @@ impl Script {
         let invalid = |error: host::Error| -> Box<EvalAltResult> {
             ERR::ErrorRuntime(error.to_string().into(), Position::NONE).into()
         };
-        let registry = &self.inner.engine.host_registry;
+        let registry = self.inner.engine.host_registry();
         let parameters = A::types(registry)
             .map_err(invalid)?
             .iter()
@@ -488,7 +488,7 @@ fn check(
             Position::NONE,
         ));
     };
-    if !signature.accepts(&want.parameters, &want.output, &engine.host_registry) {
+    if !signature.accepts(&want.parameters, &want.output, engine.host_registry()) {
         let (expected, found) = match signature.display(false) {
             // Two exports of one name: name each by its root, as rustc does.
             found if found == expected => (

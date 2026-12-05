@@ -64,8 +64,8 @@ fn revealed(
             .unwrap();
     let native = resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
     let mut program =
-        resolve::package::resolve_captured(graph, &engine.host_registry, native).unwrap();
-    let host = engine.host_registry.share();
+        resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
+    let host = engine.host_registry().share();
     super::reveal(engine, &mut program, &host, &mut allocation, kept)
         .unwrap_or_else(|_| panic!("the fixture reveals"));
     format!(
@@ -112,11 +112,12 @@ fn reads(snapshot: &package::snapshot::Snapshot, file: &str) -> ([u8; 32], [u8; 
     )
     .unwrap();
     let native = resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
-    let program = resolve::package::resolve_captured(graph, &engine.host_registry, native).unwrap();
+    let program =
+        resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
     let runtime =
         crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
     let models =
-        super::models::Models::new(&program, runtime, engine.host_registry.share(), &engine);
+        super::models::Models::new(&program, runtime, engine.host_registry().share(), &engine);
     let native = super::interface::Native::new(&program, &models.host);
     let interface = super::interface::Interface::new(
         &engine,
@@ -240,7 +241,7 @@ fn demand_reads(snapshot: &package::snapshot::Snapshot) -> Reads {
     .unwrap();
     let native = resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
     let mut program =
-        resolve::package::resolve_captured(graph, &engine.host_registry, native).unwrap();
+        resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
     let mut held = None;
     for script in program.scripts.iter_mut() {
         let modules = &mut script.namespace.modules;
@@ -255,7 +256,7 @@ fn demand_reads(snapshot: &package::snapshot::Snapshot) -> Reads {
     let runtime =
         crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
     let models =
-        super::models::Models::new(&program, runtime, engine.host_registry.share(), &engine);
+        super::models::Models::new(&program, runtime, engine.host_registry().share(), &engine);
     let native = super::interface::Native::new(&program, &models.host);
     let interface = super::interface::Interface::new(
         &engine,
@@ -383,8 +384,8 @@ fn instances(
             .unwrap();
     let native = resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
     let mut program =
-        resolve::package::resolve_captured(graph, &engine.host_registry, native).unwrap();
-    let host = engine.host_registry.share();
+        resolve::package::resolve_captured(graph, engine.host_registry(), native).unwrap();
+    let host = engine.host_registry().share();
     super::reveal(engine, &mut program, &host, &mut allocation, kept)
         .unwrap_or_else(|_| panic!("the fixture reveals"));
     program

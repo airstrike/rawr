@@ -53,7 +53,7 @@ impl Engine {
     #[inline]
     pub fn run_with_scope(&self, scope: &mut Scope, script: &str) -> RawrResultOf<()> {
         let ast =
-            self.compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level)?;
+            self.compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level())?;
         self.run_ast_with_scope(scope, &ast)
     }
     /// Evaluate an [`AST`].

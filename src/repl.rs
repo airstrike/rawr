@@ -154,7 +154,11 @@ impl Body {
     /// Compile the body, or its error as rustc reports it, rendered.
     fn compile(&self, engine: &Engine) -> Result<AST, String> {
         engine
-            .compile_scripts_with_scope_raw(None, [self.spliced.text()], engine.optimization_level)
+            .compile_scripts_with_scope_raw(
+                None,
+                [self.spliced.text()],
+                engine.optimization_level(),
+            )
             .map_err(|error| {
                 let report = Source::new(IDENTITY, self.spliced.text())
                     .ok()

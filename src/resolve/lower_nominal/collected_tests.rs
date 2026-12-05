@@ -92,7 +92,7 @@ fn call_facade() -> facade::Definition {
 }
 
 fn program(engine: &Engine, source: &str) -> resolve::Program {
-    resolve::resolve(engine.parse_unit(source).unwrap(), &engine.host_registry).unwrap()
+    resolve::resolve(engine.parse_unit(source).unwrap(), engine.host_registry()).unwrap()
 }
 
 fn lower(
@@ -116,7 +116,7 @@ fn parity(engine: &Engine, source: &str) -> (crate::program::Executable, Importe
     let symbolic = super::imported(
         engine,
         &program,
-        &engine.host_registry.share(),
+        &engine.host_registry().share(),
         &mut symbolic_allocation,
         None,
         &|_| false,
@@ -309,7 +309,7 @@ fn executable_use_collection_preserves_original_cumulative_allocation() {
     let mut wider = Engine::new();
     wider.register_host_facade(call_facade()).unwrap();
     wider
-        .host_registry
+        .host_registry_mut()
         .register_type::<std::time::Duration>("Unused")
         .unwrap();
     let mut wider_measured = host::TestImportAllocation::default();
@@ -477,7 +477,7 @@ fn executable_use_collection_requires_and_retains_exact_structural_adapters() {
     ] {
         let definition = host::structural::Definition::new(
             engine
-                .host_registry
+                .host_registry()
                 .type_owner("structure::Cell")
                 .unwrap()
                 .clone(),
@@ -490,7 +490,7 @@ fn executable_use_collection_requires_and_retains_exact_structural_adapters() {
             kind,
         );
         engine
-            .host_registry
+            .host_registry_mut()
             .admit_structural(definition, &mut host::TestImportAllocation::default())
             .unwrap();
     }
@@ -550,7 +550,7 @@ fn a_construction_through_a_reexport_is_recorded_at_the_held_rows_path() {
     }
     let definition = host::structural::Definition::new(
         engine
-            .host_registry
+            .host_registry()
             .type_owner("shapes::Shadow")
             .unwrap()
             .clone(),
@@ -563,7 +563,7 @@ fn a_construction_through_a_reexport_is_recorded_at_the_held_rows_path() {
         host::structural::Kind::Constructor,
     );
     engine
-        .host_registry
+        .host_registry_mut()
         .admit_structural(definition, &mut host::TestImportAllocation::default())
         .unwrap();
     let (_, collected) = parity(
@@ -672,7 +672,7 @@ fn collector_capacity_failures_remain_surface_allocation_errors() {
     for kind in 0..3 {
         let runtime =
             crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
-        let models = super::Models::new(&program, runtime, engine.host_registry.share(), &engine);
+        let models = super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
         let mut allocation = host::TestImportAllocation::default();
         let mut failure = None;
         let mut uses = Vec::new();
@@ -779,7 +779,7 @@ fn empty_models() -> super::Models {
     let program = program(&engine, "");
     let runtime =
         crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
-    super::Models::new(&program, runtime, engine.host_registry.share(), &engine)
+    super::Models::new(&program, runtime, engine.host_registry().share(), &engine)
 }
 
 #[test]
@@ -929,7 +929,7 @@ fn unsupported_type_arguments_name_the_program_type() {
 fn a_script_future_crosses_as_a_crate_type_argument_as_its_holder() {
     let engine = crate::future::facade::engine();
     let definition = engine
-        .host_registry
+        .host_registry()
         .type_(crate::future::facade::FUTURE)
         .expect("the core future facade declares its future")
         .clone();

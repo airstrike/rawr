@@ -585,9 +585,9 @@ pub fn outline(circle: &Circle) -> f64 {
             )
             .unwrap()
         };
-        let fresh = package::resolve(load(), &engine.host_registry)
+        let fresh = package::resolve(load(), engine.host_registry())
             .unwrap_or_else(|failure| panic!("fresh resolution: {:?}", failure.error));
-        let reused = package::resolve_kept(load(), &engine.host_registry, None, kept)
+        let reused = package::resolve_kept(load(), engine.host_registry(), None, kept)
             .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
         (written(&reused), written(&fresh))
     }
@@ -730,7 +730,7 @@ pub fn outline(circle: &Circle) -> f64 {
             let mut allocation = crate::host::TestImportAllocation::default();
             let native =
                 crate::resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
-            package::resolve_kept(graph, &engine.host_registry, Some(native), kept)
+            package::resolve_kept(graph, engine.host_registry(), Some(native), kept)
                 .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
         };
         resolve(&mut kept);
@@ -793,7 +793,7 @@ pub fn outline(circle: &Circle) -> f64 {
             structural::Kind::Field { copy: true },
         );
         engine
-            .host_registry
+            .host_registry_mut()
             .admit_structural(adapter, &mut host::TestImportAllocation::default())
             .unwrap();
         let (reused, _) = resolved(&engine, &mut kept, files);

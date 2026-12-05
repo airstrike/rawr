@@ -949,7 +949,7 @@ mod tests {
                      fn main() {}\n",
                 )
                 .unwrap(),
-            &engine.host_registry,
+            engine.host_registry(),
         )
         .unwrap();
         let key = |name: &str| {
@@ -982,7 +982,7 @@ mod tests {
                      fn main() {}\n",
                 )
                 .unwrap(),
-            &engine.host_registry,
+            engine.host_registry(),
         )
         .unwrap();
         let declared = super::struct_generics(&program);

@@ -41,7 +41,7 @@ pub(in crate::resolve) fn lower(
     let models = Models::new(
         program,
         runtime_model.clone(),
-        engine.host_registry.share(),
+        engine.host_registry().share(),
         engine,
     );
     lower_with_context(
@@ -72,7 +72,7 @@ pub(crate) fn with_uses<A: crate::host::ImportAllocation>(
     let mut models = Models::new(
         program,
         runtime_model.clone(),
-        engine.host_registry.share(),
+        engine.host_registry().share(),
         engine,
     );
     models._imported_owner = allocation.support_owner();

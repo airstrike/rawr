@@ -52,7 +52,7 @@ fn terminal_native_miss_preserves_the_original_resolution_diagnostic() {
         &mut crate::project::cargo::Answers::new(),
     )
     .unwrap();
-    assert!(resolve::package::resolve(graph, &engine.host_registry).is_ok());
+    assert!(resolve::package::resolve(graph, engine.host_registry()).is_ok());
     // Against the retained facades it is the import's own miss, which
     // preparation answers.
     let Error::NativeMiss(captured) = failure(&engine, source) else {
@@ -260,7 +260,7 @@ fn absent_structural_adapter_is_a_miss_but_wrong_adapter_kind_panics() {
     assert!(matches!(error, Error::ResidentMiss { .. }), "{error}");
     let definition = host::structural::Definition::new(
         engine
-            .host_registry
+            .host_registry()
             .type_owner("structure::Cell")
             .unwrap()
             .clone(),
@@ -273,7 +273,7 @@ fn absent_structural_adapter_is_a_miss_but_wrong_adapter_kind_panics() {
         host::structural::Kind::Field { copy: true },
     );
     engine
-        .host_registry
+        .host_registry_mut()
         .admit_structural(definition, &mut host::TestImportAllocation::default())
         .unwrap();
     failure(&engine, source);
@@ -330,26 +330,26 @@ fn an_unheld_crate_import_reported_anywhere_requests_preparation() {
     };
     assert!(super::unheld_import(
         &native,
-        &engine.host_registry,
+        engine.host_registry(),
         source,
         &import("native::new_function")
     ));
     // A module of the name is all the facades hold there.
     assert!(super::unheld_import(
         &native,
-        &engine.host_registry,
+        engine.host_registry(),
         source,
         &import("native::panel")
     ));
     assert!(!super::unheld_import(
         &native,
-        &engine.host_registry,
+        engine.host_registry(),
         source,
         &import("native::echo::missing")
     ));
     assert!(!super::unheld_import(
         &native,
-        &engine.host_registry,
+        engine.host_registry(),
         source,
         &import("undeclared::new_function")
     ));

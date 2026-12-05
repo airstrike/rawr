@@ -200,7 +200,7 @@ impl Interface {
         // which the facades below write whole, so another engine's
         // registration keeps every source's key (#1850).
         let registered = engine
-            .imported_native
+            .imported_native()
             .is_some()
             .then(Engine::registered_facades);
         let compiler = every(
@@ -2779,7 +2779,7 @@ mod tests {
         fn main() { let state = State { title: String::new() }; state.title(); }\n";
 
     fn program(engine: &Engine, text: &str) -> Program {
-        crate::resolve::resolve(engine.parse_unit(text).unwrap(), &engine.host_registry).unwrap()
+        crate::resolve::resolve(engine.parse_unit(text).unwrap(), engine.host_registry()).unwrap()
     }
 
     /// What each source's lowering reads of `text`'s program, what an
@@ -2794,7 +2794,7 @@ mod tests {
         let program = program(engine, text);
         let runtime =
             crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
-        let models = Models::new(&program, runtime, engine.host_registry.share(), engine);
+        let models = Models::new(&program, runtime, engine.host_registry().share(), engine);
         let native = Native::new(&program, &models.host);
         Interface::new(engine, &program, &models, remembered, disk, &native).unwrap()
     }

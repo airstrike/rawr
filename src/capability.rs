@@ -1222,7 +1222,7 @@ mod tests {
                  struct Root { leaf: Leaf, cycle: Cycle }",
             )
             .unwrap();
-        let program = resolve::resolve(unit, &engine.host_registry).unwrap();
+        let program = resolve::resolve(unit, engine.host_registry()).unwrap();
 
         for definition in program.types() {
             let capabilities = definition.capabilities();
@@ -1238,7 +1238,7 @@ mod tests {
         let unit = engine
             .parse_unit("struct Borrowed<'a> { value: &'a i64 }")
             .unwrap();
-        let program = resolve::resolve(unit, &engine.host_registry).unwrap();
+        let program = resolve::resolve(unit, engine.host_registry()).unwrap();
         let capabilities = program.types()[0].capabilities();
 
         assert!(!capabilities.contains(Kind::Send));
@@ -1283,7 +1283,7 @@ mod tests {
                 .unwrap();
             engine.register_host_facade(facade).unwrap();
             let unit = engine.parse_unit(source).unwrap();
-            resolve::resolve(unit, &engine.host_registry).map(|_| ())
+            resolve::resolve(unit, engine.host_registry()).map(|_| ())
         };
         for source in [
             "#[derive(Debug)] struct Shell<'a> { window: &'a dyn ui::Window }",
@@ -1306,13 +1306,13 @@ mod tests {
                  #[derive(Debug)] struct Shell<'a> { window: &'a dyn Window }",
             )
             .unwrap();
-        let program = resolve::resolve(unit, &engine.host_registry).unwrap();
+        let program = resolve::resolve(unit, engine.host_registry()).unwrap();
 
         assert!(program.types()[0].capabilities().contains(Kind::Debug));
         let unit = engine
             .parse_unit("trait Plain {} #[derive(Debug)] struct Shell<'a> { plain: &'a dyn Plain }")
             .unwrap();
-        assert!(resolve::resolve(unit, &engine.host_registry).is_err());
+        assert!(resolve::resolve(unit, engine.host_registry()).is_err());
     }
 
     #[test]
@@ -1364,7 +1364,7 @@ mod tests {
         let unit = engine
             .parse_unit("struct Plain; #[derive(Debug)] struct Shell { plain: Plain }")
             .unwrap();
-        let error = resolve::resolve(unit, &engine.host_registry)
+        let error = resolve::resolve(unit, engine.host_registry())
             .err()
             .unwrap()
             .to_string();
@@ -1388,7 +1388,7 @@ mod tests {
                  #[derive(Debug)] struct Shell { waker: Waker }",
             )
             .unwrap();
-        let program = resolve::resolve(unit, &engine.host_registry).unwrap();
+        let program = resolve::resolve(unit, engine.host_registry()).unwrap();
 
         assert!(program.types()[1].capabilities().contains(Kind::Debug));
     }
@@ -1407,7 +1407,7 @@ mod tests {
         let unit = engine
             .parse_unit("use host::Opaque; struct Wrapper { value: Opaque }")
             .unwrap();
-        let program = resolve::resolve(unit, &engine.host_registry).unwrap();
+        let program = resolve::resolve(unit, engine.host_registry()).unwrap();
         let capabilities = program.types()[0].capabilities();
 
         assert!(capabilities.contains(Kind::Send));
@@ -1444,7 +1444,7 @@ mod tests {
     /// The resolver's error for `source`, and the text its span covers.
     fn derive_error(engine: &Engine, source: &str) -> (resolve::Error, String) {
         let unit = engine.parse_unit(source).unwrap();
-        let Err(error) = resolve::resolve(unit, &engine.host_registry) else {
+        let Err(error) = resolve::resolve(unit, engine.host_registry()) else {
             panic!("expected `{source}` to be rejected");
         };
         let text = error.primary_span().text(source).to_owned();
@@ -1460,7 +1460,7 @@ mod tests {
                  #[derive(Debug, std::clone::Clone, core::cmp::PartialEq)] struct Value;",
             )
             .unwrap();
-        let program = resolve::resolve(unit, &engine.host_registry).unwrap();
+        let program = resolve::resolve(unit, engine.host_registry()).unwrap();
         let capabilities = program.types()[0].capabilities();
         assert!(capabilities.contains(Kind::Debug));
         assert!(capabilities.contains(Kind::Clone));

@@ -8622,7 +8622,7 @@ mod tests {
             &engine,
             source_order,
             None,
-            engine.optimization_level,
+            engine.optimization_level(),
         ) else {
             panic!("the program lowers");
         };
@@ -8630,7 +8630,7 @@ mod tests {
             &engine,
             reverse_order,
             None,
-            engine.optimization_level,
+            engine.optimization_level(),
         ) else {
             panic!("the program lowers");
         };

@@ -98,7 +98,7 @@ pub(crate) fn snapshot_with_positions(
     snapshot: &super::snapshot::Snapshot,
     parses: Option<&super::Parses>,
 ) -> Result<(crate::AST, program::Positions), Error> {
-    if let Some(native) = &engine.imported_native {
+    if let Some(native) = engine.imported_native() {
         return captured::positioned(engine, native, snapshot, parses);
     }
     let reuse = parses.map_or(Reuse::Fresh, Reuse::Read);
@@ -159,11 +159,11 @@ fn snapshot_program<T>(
             None,
         ),
     };
-    let expanded = graph.expand_crate_macros(&engine.host_registry);
+    let expanded = graph.expand_crate_macros(engine.host_registry());
     let sources = graph.diagnostic_sources();
     let read = read(&graph);
     let program = expanded
-        .and_then(|()| resolve::package::resolve(graph, &engine.host_registry))
+        .and_then(|()| resolve::package::resolve(graph, engine.host_registry()))
         .map_err(|failure| Error::resolution(sources.clone(), failure))?;
     let kept = cache.map(super::import::resident::Cache::lowerings);
     snapshot_executable(engine, kept, program, &sources).map(|executable| (executable, read))
@@ -179,7 +179,7 @@ fn snapshot_executable(
     // Initial, neutral and ordinary checked outputs overlap resident candidates
     // too. Their executable and captured support share this one contribution;
     // converting a neutral executable into its AST must retain live support.
-    if let Some(native) = &engine.imported_native {
+    if let Some(native) = engine.imported_native() {
         let resource = |error| Error::import(super::import::Error::Surface(error));
         let mut attempt = super::import::runner::account::support::Pending::transform(
             native.attempt().map_err(resource)?,
@@ -190,7 +190,7 @@ fn snapshot_executable(
             program,
             &mut attempt,
             Some(&Scope::new()),
-            engine.optimization_level,
+            engine.optimization_level(),
         )
         .map_err(|failure| match failure {
             resolve::ImportedFailure::Surface(error) => resource(error),
@@ -206,7 +206,7 @@ fn snapshot_executable(
         engine,
         program,
         Some(&Scope::new()),
-        engine.optimization_level,
+        engine.optimization_level(),
     )
     .map_err(|failure| {
         let (evidence, error) = failure.into_parts();
@@ -233,7 +233,7 @@ pub(crate) fn executable_from_graph(
         engine,
         graph,
         retain_source,
-        (Some(&Scope::new()), engine.optimization_level),
+        (Some(&Scope::new()), engine.optimization_level()),
     )
 }
 
@@ -248,7 +248,7 @@ fn lower_graph(
     let sources = graph.diagnostic_sources();
     let entry = graph.entry_source().id();
     let source = retain_source.then(|| crate::reload::source::Graph::from_package(&graph));
-    let program = resolve::package::resolve(graph, &engine.host_registry)
+    let program = resolve::package::resolve(graph, engine.host_registry())
         .map_err(|failure| Error::resolution(sources.clone(), failure))?;
     let executable = resolve::lower_package_with_engine(engine, program, scope, optimization_level)
         .map_err(|failure| {

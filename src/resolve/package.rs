@@ -6926,7 +6926,7 @@ mod tests {
             modules.contains(&source.index())
         };
         let Err(first) =
-            super::resolve_tolerating(graph, &engine.host_registry, &tolerated, &others)
+            super::resolve_tolerating(graph, engine.host_registry(), &tolerated, &others)
         else {
             panic!("both modules fail");
         };
@@ -6971,7 +6971,7 @@ mod tests {
         let tolerated =
             |source: super::source::Id, _: &super::Error, _: super::Passing| source.index() == left;
         let Err(first) =
-            super::resolve_tolerating(graph, &engine.host_registry, &tolerated, &others)
+            super::resolve_tolerating(graph, engine.host_registry(), &tolerated, &others)
         else {
             panic!("`left.rs` fails");
         };
@@ -7023,7 +7023,7 @@ mod tests {
             passing == super::Passing::Path
         };
         let Err(first) =
-            super::resolve_tolerating(graph, &engine.host_registry, &tolerated, &others)
+            super::resolve_tolerating(graph, engine.host_registry(), &tolerated, &others)
         else {
             panic!("both re-exports miss");
         };
@@ -7071,7 +7071,7 @@ mod tests {
             passing == super::Passing::Path
         };
         let Err(first) =
-            super::resolve_tolerating(graph, &engine.host_registry, &tolerated, &others)
+            super::resolve_tolerating(graph, engine.host_registry(), &tolerated, &others)
         else {
             panic!("both calls miss");
         };
@@ -7121,7 +7121,7 @@ mod tests {
             matches!(error, super::Error::UnknownMember { .. })
         };
         let Err(first) =
-            super::resolve_tolerating(graph, &engine.host_registry, &tolerated, &others)
+            super::resolve_tolerating(graph, engine.host_registry(), &tolerated, &others)
         else {
             panic!("each function misses `Prim`");
         };
@@ -7169,7 +7169,7 @@ mod tests {
             .iter()
             .position(|source| source.path().ends_with("b.rs"))
             .unwrap();
-        let Err(failure) = super::resolve(graph, &engine.host_registry) else {
+        let Err(failure) = super::resolve(graph, engine.host_registry()) else {
             panic!("`missing` is no module of `a`");
         };
         assert_eq!(failure.primary.index(), b, "{:?}", failure.error);
@@ -7222,7 +7222,7 @@ mod tests {
             &mut crate::project::cargo::Answers::new(),
         )
         .unwrap();
-        if let Err(failure) = super::resolve(graph, &engine.host_registry) {
+        if let Err(failure) = super::resolve(graph, engine.host_registry()) {
             panic!("{:?}", failure.error);
         }
     }

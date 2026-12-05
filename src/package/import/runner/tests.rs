@@ -198,7 +198,7 @@ fn a_held_facade_finds_what_a_built_one_does() {
         ),
     ] {
         let (built, held) = both(&plan, Box::leak(image));
-        same_lookups(&built.host_registry, &held.host_registry);
+        same_lookups(built.host_registry(), held.host_registry());
     }
 }
 
@@ -215,11 +215,11 @@ fn a_held_facade_builds_an_entry_when_a_lookup_reaches_it_and_once() {
         .unwrap();
     let held = native.held().unwrap();
     assert_eq!(held.built(), 0);
-    let Some(host::Entry::Type(source)) = engine.host_registry.entry("native::Source") else {
+    let Some(host::Entry::Type(source)) = engine.host_registry().entry("native::Source") else {
         panic!("`native::Source` is the facade's type");
     };
     assert_eq!(held.built(), 1);
-    let again = engine.host_registry.type_("native::Source").unwrap();
+    let again = engine.host_registry().type_("native::Source").unwrap();
     assert!(std::ptr::eq(source, again));
     assert_eq!(held.built(), 1);
 }

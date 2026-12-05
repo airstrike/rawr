@@ -154,8 +154,7 @@ impl crate::Engine {
     /// only the latch and grants no artifact or reuse authority.
     #[doc(hidden)]
     pub fn reconstruct_imported_native(&self, manifest: &[u8]) -> Result<Native, super::Error> {
-        self.imported_native
-            .as_ref()
+        self.imported_native()
             .ok_or(super::Error::NativeOwner)?
             .reconstruct(manifest)
     }

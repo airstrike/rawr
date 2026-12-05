@@ -82,10 +82,10 @@ impl Engine {
         mut self,
         native: account::Native,
     ) -> Result<Shared<Self>, Error> {
-        if self.imported_native.is_some() {
+        if self.imported_native().is_some() {
             return Err(Error::AlreadyRetained);
         }
-        self.imported_native = Some(native);
+        self.set_imported_native(native);
         Ok(Shared::new(self))
     }
 
@@ -115,7 +115,7 @@ impl Engine {
                 {
                     eprintln!(
                         "rawr runner: not covered: {}",
-                        unbound.describe(&self.host_registry)
+                        unbound.describe(self.host_registry())
                     );
                 }
                 Err(Error::Source(unbound.refused()))
@@ -151,7 +151,7 @@ impl Engine {
         mut cache: Option<&mut Cache>,
         rounds: bool,
     ) -> Result<Result<Compiled, captured::Unbound>, Error> {
-        let native = self.imported_native.as_ref().ok_or(Error::Unowned)?;
+        let native = self.imported_native().ok_or(Error::Unowned)?;
         // The snapshot with what the runner's rounds kept, once one grew
         // what runs from source: the next round reads those records.
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
@@ -174,7 +174,7 @@ impl Engine {
             #[cfg(not(target_arch = "wasm32"))]
             if rounds
                 && let Ok(output) = &output
-                && output.grew(native.carrier(), &self.host_registry)
+                && output.grew(native.carrier(), self.host_registry())
                 && let Ok(next) = output.grown(current)
             {
                 grown = Some(next);

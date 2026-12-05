@@ -112,7 +112,7 @@ impl Output {
             if settling == Settling::ByCheck {
                 return None;
             }
-            let count = rounds.grew_at(sources, source, error, &engine.host_registry)?;
+            let count = rounds.grew_at(sources, source, error, engine.host_registry())?;
             let (path, records) = rounds.kept();
             Some((path, records, count))
         };
@@ -314,7 +314,7 @@ fn lower<A: host::ImportAllocation, T>(
         }
     })?;
     super::steps::next("expand crate macros");
-    let expanded = graph.expand_crate_macros(&engine.host_registry);
+    let expanded = graph.expand_crate_macros(engine.host_registry());
     super::steps::next("capture native uses");
     let sources = graph.diagnostic_sources();
     let read = read(&graph);
@@ -344,7 +344,7 @@ fn lower<A: host::ImportAllocation, T>(
                 &failure.error,
             ) || unheld_import(
                 &native,
-                &engine.host_registry,
+                engine.host_registry(),
                 crate::program::source::Id::from_index(failure.primary.index()),
                 &failure.error,
             );
@@ -404,7 +404,7 @@ fn lower<A: host::ImportAllocation, T>(
         program,
         allocation,
         Some(&Scope::new()),
-        engine.optimization_level,
+        engine.optimization_level(),
     )
     .map_err(|failure| match failure {
         resolve::ImportedFailure::Surface(error) => Error::Resource(error),
@@ -457,7 +457,7 @@ fn lower<A: host::ImportAllocation, T>(
                         };
                     }
                     native.matches(*source, error)
-                        || unheld_import(&native, &engine.host_registry, *source, error)
+                        || unheld_import(&native, engine.host_registry(), *source, error)
                         || settled(source.index(), error)
                 }
                 _ => false,

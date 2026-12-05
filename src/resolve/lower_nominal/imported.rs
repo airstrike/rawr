@@ -3279,7 +3279,7 @@ mod tests {
                      fn main() {}\n",
                 )
                 .unwrap(),
-            &engine.host_registry,
+            engine.host_registry(),
         )
         .unwrap();
         let (function, pick) = program
@@ -3326,7 +3326,7 @@ mod tests {
             engine
                 .parse_unit("struct S;\nfn pick() {}\nfn main() {}\n")
                 .unwrap(),
-            &engine.host_registry,
+            engine.host_registry(),
         )
         .unwrap();
         let held = super::Held::of(&program);

@@ -146,7 +146,7 @@ impl Engine {
             self,
             unit,
             (source.identity(), source.text()),
-            (Some(&Scope::new()), self.optimization_level),
+            (Some(&Scope::new()), self.optimization_level()),
         )
         .map(program::Executable::into_hosted_ast)
     }
@@ -163,7 +163,7 @@ impl Engine {
             self,
             unit,
             (source.identity(), source.text()),
-            (Some(&Scope::new()), self.optimization_level),
+            (Some(&Scope::new()), self.optimization_level()),
         )
         .map(program::Executable::into_ast_with_positions)
     }
@@ -188,7 +188,7 @@ impl Engine {
             Some(scope),
             &[script],
             None,
-            self.optimization_level,
+            self.optimization_level(),
         )
     }
 
@@ -346,7 +346,7 @@ impl Engine {
         identity: &str,
     ) -> ParseResult<AST> {
         let compiled =
-            self.compile_scripts_with_scope_raw(Some(scope), &scripts, self.optimization_level);
+            self.compile_scripts_with_scope_raw(Some(scope), &scripts, self.optimization_level());
 
         compiled.map_err(|error| {
             let text: String = scripts.as_ref().iter().map(AsRef::as_ref).collect();
@@ -389,17 +389,22 @@ impl Engine {
         text: &str,
         identity: &str,
     ) -> ParseResult<(AST, program::signatures::Signatures)> {
-        self.compile_executable_scripts_with_scope_raw(None, [text], None, self.optimization_level)
-            .map(|executable| {
-                self.freeze_exports(executable.host_dependencies());
-                let positions = executable.positions();
-                let (mut ast, signatures) = executable.into_hosted_parts();
-                crate::resolve::lower_nominal::relocate(&mut ast, &mut |position| {
-                    positions.located(position)
-                });
-                (ast, signatures)
-            })
-            .map_err(|error| error.rendered(identity, text))
+        self.compile_executable_scripts_with_scope_raw(
+            None,
+            [text],
+            None,
+            self.optimization_level(),
+        )
+        .map(|executable| {
+            self.freeze_exports(executable.host_dependencies());
+            let positions = executable.positions();
+            let (mut ast, signatures) = executable.into_hosted_parts();
+            crate::resolve::lower_nominal::relocate(&mut ast, &mut |position| {
+                positions.located(position)
+            });
+            (ast, signatures)
+        })
+        .map_err(|error| error.rendered(identity, text))
     }
 
     fn compile_executable_scripts_with_scope_raw<S: AsRef<str>>(
@@ -531,7 +536,7 @@ impl Engine {
         script: impl AsRef<str>,
     ) -> ParseResult<AST> {
         self.expression_only(script.as_ref())?;
-        self.compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level)
+        self.compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level())
     }
 
     /// Refuse a script that is not one expression: a statement ends with

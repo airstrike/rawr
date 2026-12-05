@@ -22,7 +22,7 @@ impl crate::Engine {
     /// Begin binding one runtime against this engine's retained native metadata.
     #[doc(hidden)]
     pub fn begin_imported_runtime(&self) -> Result<Runtime<'_>, host::runtime::Error> {
-        let native = self.imported_native.as_ref().ok_or_else(|| {
+        let native = self.imported_native().ok_or_else(|| {
             host::runtime::Error::profile("generated runtime has no retained native owner")
         })?;
         let allocation = native
@@ -343,7 +343,7 @@ fn install_decoded(
             .register_host_facade(definition.clone())
             .map_err(|source| entry_error(facade.root(), "", source.into()))?;
         engine
-            .host_registry
+            .host_registry_mut()
             .defer_imported(families)
             .map_err(|source| entry_error(facade.root(), "", source.into()))?;
         built[index] = Some(definition);
@@ -416,7 +416,7 @@ pub fn admit_generated_structural(
     let mut allocation = account::Attempt::fresh();
     for adapter in adapters.iter() {
         engine
-            .host_registry
+            .host_registry_mut()
             .admit_structural(adapter.definition.clone(), &mut allocation)?;
     }
     Ok(())
@@ -441,7 +441,7 @@ pub fn admit_generated_applications(
     {
         return Err(Error::Surface(rawr_import::surface::Error::Canonical));
     }
-    super::admit_applications(&mut engine.host_registry, &applications).unwrap_or_else(|error| {
+    super::admit_applications(engine.host_registry_mut(), &applications).unwrap_or_else(|error| {
         panic!("each generated application admits into the runner's bindings: {error}")
     });
     Ok(())
@@ -459,7 +459,7 @@ pub fn admit_generated_structural_retained(
     let adapters = authenticate_structural(definitions, native.carrier(), rows, &mut scratch)?;
     for adapter in adapters {
         engine
-            .host_registry
+            .host_registry_mut()
             .admit_structural(adapter.definition, &mut native.allocation())?;
     }
     Ok(())

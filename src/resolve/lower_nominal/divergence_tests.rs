@@ -4389,14 +4389,14 @@ fn crate_lowered(source: &str) -> String {
     engine.register_host_facade(crate_facade()).unwrap();
     let program = crate::resolve::resolve(
         engine.parse_unit(source).expect("the program parses"),
-        &engine.host_registry,
+        engine.host_registry(),
     )
     .expect("the program's headers resolve");
     let mut allocation = crate::host::TestImportAllocation::default();
     match super::imported(
         &engine,
         &program,
-        &engine.host_registry.share(),
+        &engine.host_registry().share(),
         &mut allocation,
         None,
         &|_| false,

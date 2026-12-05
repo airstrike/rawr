@@ -146,11 +146,10 @@ impl Disk {
             return known.clone();
         }
         let known = Known::new(
-            super::ty::Ty::native_type_ids().chain(engine.host_registry.linked()),
-            engine.host_registry.facades(),
+            super::ty::Ty::native_type_ids().chain(engine.host_registry().linked()),
+            engine.host_registry().facades(),
             engine
-                .imported_native
-                .as_ref()
+                .imported_native()
                 .map(|native| *native.carrier().identity()),
         );
         self.known = Some((registered, known.clone()));

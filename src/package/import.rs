@@ -3424,7 +3424,7 @@ impl crate::Engine {
         allocation: &mut rawr_import::contract::Allocation,
         kept: Option<&mut Kept>,
     ) -> Result<crate::Shared<host::Registry>, Error> {
-        let own = self.host_registry.share();
+        let own = self.host_registry().share();
         let shared = match kept
             .as_deref()
             .and_then(|kept| kept.registry(&own, contract))

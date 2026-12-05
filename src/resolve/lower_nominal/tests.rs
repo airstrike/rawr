@@ -30,7 +30,7 @@ fn symbolic_imported(
     super::imported(
         engine,
         program,
-        &engine.host_registry.share(),
+        &engine.host_registry().share(),
         &mut allocation,
         None,
         &|_| false,
@@ -980,7 +980,7 @@ fn a_qualified_trait_call_takes_the_written_traits_member() {
     engine
         .register_host_facade(facade)
         .expect("the facade installs");
-    engine.host_registry.defer_imported(families).unwrap();
+    engine.host_registry_mut().defer_imported(families).unwrap();
     let program = imported_program(
         &engine,
         "use gallery::container::Catalog; use gallery::Theme; \
@@ -1068,7 +1068,7 @@ fn a_crate_traits_method_through_a_module_path_is_called_on_its_receiver() {
     engine
         .register_host_facade(facade)
         .expect("the facade installs");
-    engine.host_registry.defer_imported(families).unwrap();
+    engine.host_registry_mut().defer_imported(families).unwrap();
     let program = imported_program(
         &engine,
         "use widgets::core; use widgets::Renderer; \
@@ -1185,7 +1185,7 @@ fn a_trait_member_is_taken_only_where_its_impls_where_clause_holds() {
     engine
         .register_host_facade(facade)
         .expect("the facade installs");
-    engine.host_registry.defer_imported(families).unwrap();
+    engine.host_registry_mut().defer_imported(families).unwrap();
     let call = |backend: &str| {
         format!(
             "use shell::svg; use shell::{{Renderer, {backend}}}; \
@@ -1296,7 +1296,7 @@ fn derived_debug_takes_an_imported_field_whose_type_implements_debug() {
         engine
             .parse_unit("use imported::Pair; #[derive(Debug)] struct Panel { pair: Pair } 0")
             .expect("imported fixture parses"),
-        &engine.host_registry,
+        engine.host_registry(),
     ) else {
         panic!("an imported type without Debug");
     };
@@ -1338,7 +1338,7 @@ fn counted() -> imported::Choice {
         &mut crate::project::cargo::Answers::new(),
     )
     .unwrap();
-    let program = resolve::package::resolve(graph, &engine.host_registry)
+    let program = resolve::package::resolve(graph, engine.host_registry())
         .unwrap_or_else(|failure| panic!("re-exported variants: {:?}", failure.error));
     let uses = symbolic_imported(&engine, &program)
         .unwrap_or_else(|failure| panic!("symbolic imported source: {}", failure.into_error()));
@@ -1362,7 +1362,7 @@ fn an_imported_type_is_send_as_an_iced_message_needs() {
         .register_host_facade(imported_facade())
         .expect("symbolic imported facade installs");
     for path in ["imported::Choice", "imported::Pair"] {
-        let Some(host::Entry::Type(definition)) = engine.host_registry.entry(path) else {
+        let Some(host::Entry::Type(definition)) = engine.host_registry().entry(path) else {
             panic!("{path} is an imported type");
         };
         for capability in [
@@ -1391,7 +1391,7 @@ fn derived_clone_takes_an_imported_field_whose_type_implements_clone() {
                      fn again(message: &Message) -> Message { message.clone() } 0",
             )
             .expect("imported fixture parses"),
-        &engine.host_registry,
+        engine.host_registry(),
     )
     .unwrap_or_else(|error| panic!("imported Clone field: {error:?}"));
 
@@ -1399,7 +1399,7 @@ fn derived_clone_takes_an_imported_field_whose_type_implements_clone() {
         engine
             .parse_unit("use imported::Pair; #[derive(Clone)] struct Panel { pair: Pair } 0")
             .expect("imported fixture parses"),
-        &engine.host_registry,
+        engine.host_registry(),
     ) else {
         panic!("an imported type without Clone");
     };
@@ -1930,7 +1930,7 @@ fn usage_facade(
 fn imported_program(engine: &Engine, source: &str) -> resolve::Program {
     resolve::resolve(
         engine.parse_unit(source).expect("imported fixture parses"),
-        &engine.host_registry,
+        engine.host_registry(),
     )
     .expect("imported fixture headers resolve")
 }

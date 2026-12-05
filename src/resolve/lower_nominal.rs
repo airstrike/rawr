@@ -1332,7 +1332,7 @@ impl<'a> Parser<'a> {
             range_values: BTreeMap::new(),
             last_range: None,
             field_entries: Vec::new(),
-            native_modules: engine.global_modules.clone(),
+            native_modules: engine.global_modules().to_vec(),
             optional_subjects: BTreeMap::new(),
             lent_places: BTreeMap::new(),
             receiver_parts: BTreeSet::new(),

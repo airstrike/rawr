@@ -606,11 +606,11 @@ pub(crate) fn resolve(
     match kept {
         Some(kept) => crate::resolve::package::resolve_kept(
             graph,
-            &engine.host_registry,
+            engine.host_registry(),
             Some(native),
             &mut kept.resolutions,
         ),
-        None => crate::resolve::package::resolve_captured(graph, &engine.host_registry, native),
+        None => crate::resolve::package::resolve_captured(graph, engine.host_registry(), native),
     }
 }
 
@@ -2093,14 +2093,14 @@ mod tests {
         );
         let kept = witnessed(&adapter);
         assert!(
-            !kept.admitted(&engine.host_registry),
+            !kept.admitted(engine.host_registry()),
             "a runner that lacks the adapter lowers the part again"
         );
         engine
-            .host_registry
+            .host_registry_mut()
             .admit_structural(adapter, &mut host::TestImportAllocation::default())
             .unwrap();
-        assert!(kept.admitted(&engine.host_registry));
+        assert!(kept.admitted(engine.host_registry()));
     }
 
     /// A demand read is kept by its template and its fixed types (D1166.3):
@@ -2114,12 +2114,12 @@ mod tests {
         // fresh read finds `fresh`.
         let mut reveal = |text: &str, fresh: &str| {
             let program =
-                crate::resolve::resolve(engine.parse_unit(text).unwrap(), &engine.host_registry)
+                crate::resolve::resolve(engine.parse_unit(text).unwrap(), engine.host_registry())
                     .unwrap();
             let runtime =
                 crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
             let models =
-                super::Models::new(&program, runtime, engine.host_registry.share(), &engine);
+                super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
             let key = program
                 .items
                 .iter()
@@ -2187,10 +2187,11 @@ mod tests {
         }
         let engine = crate::Engine::new();
         let program =
-            crate::resolve::resolve(engine.parse_unit("").unwrap(), &engine.host_registry).unwrap();
+            crate::resolve::resolve(engine.parse_unit("").unwrap(), engine.host_registry())
+                .unwrap();
         let runtime =
             crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
-        let models = super::Models::new(&program, runtime, engine.host_registry.share(), &engine);
+        let models = super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
         let mut lowerings = super::Lowerings::new();
         let source = program.source.entry();
         // An earlier check lowered the source, reading `read`; this one
@@ -2226,10 +2227,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         let engine = crate::Engine::new();
         let program =
-            crate::resolve::resolve(engine.parse_unit("").unwrap(), &engine.host_registry).unwrap();
+            crate::resolve::resolve(engine.parse_unit("").unwrap(), engine.host_registry())
+                .unwrap();
         let runtime =
             crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
-        let models = super::Models::new(&program, runtime, engine.host_registry.share(), &engine);
+        let models = super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
         let source = program.source.entry();
         let identity = program.source.identity_at(source);
         let mut first = super::Lowerings::new();

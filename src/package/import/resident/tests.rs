@@ -12,7 +12,7 @@ fn retained() -> Shared<Engine> {
 
 /// How many scopes keep the engine's decoded native metadata alive.
 fn owners(engine: &Engine) -> usize {
-    engine.imported_native.as_ref().unwrap().owners()
+    engine.imported_native().unwrap().owners()
 }
 
 /// Whether `ast`'s support module holds the program's own support
@@ -133,12 +133,7 @@ fn resident_receipt_follows_executable_authority_after_generation_metadata_retir
     let (candidate, carrier, coverage) = compiled.into_parts();
     assert_eq!(
         carrier,
-        *engine
-            .imported_native
-            .as_ref()
-            .unwrap()
-            .carrier()
-            .identity()
+        *engine.imported_native().unwrap().carrier().identity()
     );
     assert_ne!(coverage, [0; 32]);
     let id = candidate.id();
@@ -587,12 +582,7 @@ fn resident_actual_snapshot_matches_checked_generated_inventory_and_misses_chang
         let (candidate, carrier, coverage) = compiled.into_parts();
         assert_eq!(
             carrier,
-            *engine
-                .imported_native
-                .as_ref()
-                .unwrap()
-                .carrier()
-                .identity()
+            *engine.imported_native().unwrap().carrier().identity()
         );
         assert_ne!(coverage, [0; 32]);
         assert_eq!(candidate.source().entry_source().text(), text);
