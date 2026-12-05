@@ -251,6 +251,16 @@ fn executable_ops_remain_send_and_sync() {
     assert_send_sync::<super::ExecutableOp>();
 }
 
+/// The kept lowerings cross threads, as the generated runner serves each
+/// save on its own: what a kept demand read holds, its trait instances'
+/// cells among it, is shared across threads too (D1166.3).
+#[cfg(feature = "rust-import")]
+#[test]
+fn kept_lowerings_cross_threads() {
+    const fn assert_send<T: Send>() {}
+    assert_send::<super::kept::Lowerings>();
+}
+
 #[cfg(feature = "rust-import")]
 #[test]
 fn imported_struct_fields_variants_and_methods_remain_symbolic() {

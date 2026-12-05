@@ -328,7 +328,7 @@ impl Parser<'_> {
                 context.uses.truncate(length);
             }
             let inherent = std::mem::replace(&mut self.demand_bound, before);
-            let cell = std::rc::Rc::new(Cell {
+            let cell = std::sync::Arc::new(Cell {
                 uses: uses.into_boxed_slice(),
                 inherent,
             });
@@ -1389,7 +1389,7 @@ impl Cell {
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(super) struct Given {
     key: Key,
-    cell: std::rc::Rc<Cell>,
+    cell: std::sync::Arc<Cell>,
     span: Span,
 }
 
@@ -1424,7 +1424,7 @@ struct Cells {
     registry: std::sync::Weak<crate::host::Registry>,
     /// The crate types the program marked, which it holds as its mirrors.
     mirrors: std::collections::BTreeSet<Box<[ImmutableString]>>,
-    by: BTreeMap<Key, std::rc::Rc<Cell>>,
+    by: BTreeMap<Key, std::sync::Arc<Cell>>,
     /// How many cells were made, rather than read.
     made: usize,
 }
