@@ -21,7 +21,7 @@ use super::imported::{
     take_instance_calls,
 };
 use super::models::Models;
-use super::ty::Ty;
+use super::ty::{Spelling, Ty};
 use super::{body_source, source_span, ImportedContext, ImportedUse, Parser};
 use crate::resolve::{item, type_ref, Program};
 use crate::{method, Engine, ImmutableString, Span};
@@ -35,12 +35,36 @@ pub(super) struct Seed {
     pub(super) fixed: Vec<(ImmutableString, Ty)>,
 }
 
-/// The exact native instances a pass of demand reads bound, each by its
-/// trait, the member a call through a bound names (none for the whole
-/// trait), and its types' names (`Parser::demand_bound`); and the types
-/// whose inherent members were bound (`exact.rs::bind_inherent_members`),
-/// each by its definition and its name, with no member.
-pub(super) type Bound = BTreeSet<([u8; 32], Option<ImmutableString>, Box<[ImmutableString]>)>;
+/// A binding a demand read asks for (`Parser::demand_bound`), each type
+/// written by what it is (`Spelling::Identity`), so two modules'
+/// `Message`s are two bindings and one type reached by two paths is one.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Asked {
+    /// Every native impl of the crate trait `identity` at the trait
+    /// arguments `arguments` (`exact.rs::bind_trait_cell`).
+    Trait {
+        identity: [u8; 32],
+        arguments: Box<[ImmutableString]>,
+    },
+    /// The trait's member `member` called through a bound at `arguments`,
+    /// with the call's other types by their parameters' names
+    /// (`exact.rs::bind_through_bound`), which each binding reads.
+    Through {
+        identity: [u8; 32],
+        member: ImmutableString,
+        arguments: Box<[ImmutableString]>,
+        types: Box<[(ImmutableString, ImmutableString)]>,
+    },
+    /// The inherent members of the crate type `definition` at the type
+    /// `ty` (`exact.rs::bind_inherent_members`).
+    Inherent {
+        definition: [u8; 32],
+        ty: ImmutableString,
+    },
+}
+
+/// The bindings one demand read asked for: each is bound once in the read.
+pub(super) type Bound = BTreeSet<Asked>;
 
 /// The templates read for demand, each once.
 pub(super) type Done = crate::resolve::Demanded;
@@ -71,32 +95,32 @@ pub(super) fn read(
     // Only an opened module's impls are seeds; the templates their bodies
     // call are read whoever declares them.
     pending.retain(|(template, _)| opened(template));
-    let mut demanded = Vec::new();
-    let mut bound = Bound::new();
+    let mut demanded = Uses::default();
+    // The trait instances' cells the pass replayed, each once (D1166.1).
+    let mut given = BTreeSet::new();
     while let Some((template, fixed)) = pending.pop() {
         let names = fixed
             .iter()
-            .map(|(name, ty)| {
-                (
-                    name.clone(),
-                    ImmutableString::from(ty.name(models).to_string()),
-                )
-            })
+            .map(|(name, ty)| (name.clone(), ty.spelled(models, Spelling::Identity)))
             .collect::<Box<[_]>>();
         if !done.insert((template.clone(), names)) {
             continue;
         }
-        let Some(read) = read_one(
-            engine,
-            program,
-            models,
-            allocation,
-            (&template, &fixed[..]),
-            &mut bound,
-        ) else {
+        let Some(read) = read_one(engine, program, models, allocation, (&template, &fixed[..]))
+        else {
             continue;
         };
         demanded.extend(read.uses);
+        for (key, span) in read.cells {
+            if given.contains(&key) {
+                continue;
+            }
+            let mut uses = Vec::new();
+            if super::exact::replay_cell(&key, &mut uses, read.source, span) {
+                demanded.extend(uses.into_iter().filter(super::collect::demanded));
+            }
+            given.insert(key);
+        }
         for (called, types, _) in read.calls {
             let Some(generics) = template_generics(program, &called) else {
                 continue;
@@ -121,13 +145,40 @@ pub(super) fn read(
             }
         }
     }
-    demanded
+    demanded.uses
 }
 
-/// What one demand read found: its settled native uses, and the
-/// templates and script impls it calls, at the types it gives them.
-struct Read {
+/// The native uses a pass of demand reads found, each once whichever
+/// reads found it: the first read's, at its place.
+#[derive(Default)]
+struct Uses {
     uses: Vec<ImportedUse>,
+    /// Each of `uses` with no place.
+    seen: BTreeSet<ImportedUse>,
+}
+
+impl Uses {
+    fn extend(&mut self, uses: impl IntoIterator<Item = ImportedUse>) {
+        for using in uses {
+            let mut bare = using.clone();
+            bare.source = crate::program::source::Id::ROOT;
+            bare.span = Span::NONE;
+            if self.seen.insert(bare) {
+                self.uses.push(using);
+            }
+        }
+    }
+}
+
+/// What one demand read found, read from an empty set of bindings
+/// (D1166.1): its settled native uses, the trait instances' cells it
+/// binds, each where it first asks for it, and the templates and script
+/// impls it calls, at the types it gives them.
+struct Read {
+    /// The template's source, whose uses the cells' are too.
+    source: crate::program::source::Id,
+    uses: Vec<ImportedUse>,
+    cells: Vec<(super::exact::Key, Span)>,
     calls: Vec<(crate::item::Key, Vec<Ty>, Span)>,
     impl_uses: Vec<super::imported::ImplUse>,
 }
@@ -498,7 +549,6 @@ fn read_one(
     models: &Models,
     allocation: &mut dyn crate::host::ImportAllocation,
     (template, fixed): (&crate::item::Key, &[(ImmutableString, Ty)]),
-    bound: &mut Bound,
 ) -> Option<Read> {
     let substituted = fixed
         .iter()
@@ -533,14 +583,12 @@ fn read_one(
                 })
                 .collect::<BTreeMap<_, _>>();
         };
-    let finish = |parser: &mut Parser<'_>, bound: &mut Bound| {
-        let read = Read {
-            uses: parser.demanded_uses(),
-            calls: take_instance_calls(parser),
-            impl_uses: take_impl_uses(parser),
-        };
-        *bound = std::mem::take(&mut parser.demand_bound);
-        read
+    let finish = |parser: &mut Parser<'_>, source| Read {
+        source,
+        uses: parser.demanded_uses(),
+        cells: std::mem::take(&mut parser.demand_cells),
+        calls: take_instance_calls(parser),
+        impl_uses: take_impl_uses(parser),
     };
     if let Some(definition) = method_of(program, template) {
         let instance = definition.demand_instance(
@@ -575,11 +623,10 @@ fn read_one(
         )
         .ok()?;
         setup(&mut parser, definition.generics(), definition.parameters());
-        parser.demand_bound = std::mem::take(bound);
         let _ = parser
             .expect_output(Some(instance.output()))
             .and_then(|()| parser.parse_method_body(&instance));
-        return Some(finish(&mut parser, bound));
+        return Some(finish(&mut parser, definition.source()));
     }
     let (shell, definition) = program.items.iter().find_map(|shell| match &shell.kind {
         item::Kind::Function(definition) if shell.key.as_ref() == Some(template) => {
@@ -636,11 +683,10 @@ fn read_one(
         Some(context),
     );
     setup(&mut parser, &definition.generics, &definition.parameters);
-    parser.demand_bound = std::mem::take(bound);
     let _ = parser
         .expect_output(instance.output.as_ref())
         .and_then(|()| parser.parse_function_body(&instance));
-    Some(finish(&mut parser, bound))
+    Some(finish(&mut parser, shell.source))
 }
 
 #[cfg(test)]
@@ -690,6 +736,45 @@ mod tests {
             Ty::from_resolved(&path("Vec", Target::Builtin, vec![int()]))
         );
     }
+    /// Reads that each start from no bindings find the same use, and the
+    /// pass keeps it once, at the first read's place (D1166.1); a use at
+    /// other types is another.
+    #[test]
+    fn the_pass_keeps_each_use_its_reads_find_once_at_the_first_place() {
+        use rawr_import::classify::representability::convert::{Builtin, Type};
+        use rawr_import::surface::identity::{Definition, Selector};
+        let used = |types: &[Type], at: usize| crate::resolve::lower_nominal::ImportedUse {
+            source: crate::program::source::Id::from_index(at),
+            path: "iced::widget::text".into(),
+            selector: Selector::Function {
+                item: Definition::authenticated([1; 32]),
+            },
+            types: types.into(),
+            open: false,
+            beyond_class: false,
+            unlent: false,
+            constants: Box::default(),
+            functions: Box::default(),
+            mappers: Box::default(),
+            callable: false,
+            slots: Box::default(),
+            fillers: Box::default(),
+            application: None,
+            span: Span::NONE,
+        };
+        let float = [Type::Builtin(Builtin::F32)];
+        let int = [Type::Builtin(Builtin::I64)];
+        let mut uses = super::Uses::default();
+        uses.extend([used(&float, 3)]);
+        uses.extend([used(&float, 5), used(&int, 5)]);
+        let places = uses
+            .uses
+            .iter()
+            .map(|using| (using.types.clone(), using.source.index()))
+            .collect::<Vec<_>>();
+        assert_eq!(places, [(float.into(), 3), (int.into(), 5)]);
+    }
+
     /// An inherent impl of a struct with a defaulted parameter is a seed
     /// at the default, its struct's generics found in one walk of the
     /// program rather than one per impl.

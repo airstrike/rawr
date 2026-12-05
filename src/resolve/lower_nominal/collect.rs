@@ -223,15 +223,7 @@ impl<'a> Parser<'a> {
     /// program's functions is the program's to make.
     #[cfg(feature = "rust-import")]
     pub(super) fn demanded_uses(&mut self) -> Vec<ImportedUse> {
-        self.reached_uses(|using| {
-            using
-                .types
-                .iter()
-                .all(rawr_import::classify::representability::convert::Type::settled)
-                && using.functions.is_empty()
-                && using.mappers.is_empty()
-                && using.slots.is_empty()
-        })
+        self.reached_uses(demanded)
     }
 
     /// The uses a read reached that `keep` keeps: its calls collected so
@@ -1257,4 +1249,16 @@ fn impl_parameters(
         parameters.insert(name.clone(), ty.clone());
     }
     unnamed.next().is_none().then_some(parameters)
+}
+
+/// Whether a demand read keeps `using` (`Parser::demanded_uses`).
+#[cfg(feature = "rust-import")]
+pub(super) fn demanded(using: &ImportedUse) -> bool {
+    using
+        .types
+        .iter()
+        .all(rawr_import::classify::representability::convert::Type::settled)
+        && using.functions.is_empty()
+        && using.mappers.is_empty()
+        && using.slots.is_empty()
 }

@@ -24,8 +24,9 @@
 //! `Row::with_children` and the `.spacing(..)` after it are (decision 5).
 //! This binds native items only and makes no instance of the program's.
 
+use super::demand::Asked;
 use super::surface::{fixed_parameter, fixed_surface_type, imported_surface_type, ImportedUse};
-use super::ty::{contains_inference, reaches_param, Ty};
+use super::ty::{contains_inference, reaches_param, Spelling, Ty};
 use super::Parser;
 use crate::host::defined::crate_item;
 use crate::host::facade::{Dependency, ImplHeader};
@@ -93,24 +94,26 @@ impl Parser<'_> {
             self.seed_demand(identity, &given);
         }
         if self.demand.is_some() {
-            // A pass of demand reads binds each instance once.
-            let names = given
+            // A demand read binds each instance once.
+            let arguments = given
                 .iter()
-                .map(|ty| ImmutableString::from(ty.name(&self.models).to_string()))
+                .map(|ty| ty.spelled(&self.models, Spelling::Identity))
                 .collect::<Box<[_]>>();
-            if self.demand_bound.insert((identity, None, names.clone())) {
+            let whole = Asked::Trait {
+                identity,
+                arguments: arguments.clone(),
+            };
+            if self.demand_bound.insert(whole) {
                 self.bind_trait_cell(identity, &given, span);
             }
-            let member = Some(ImmutableString::from(path.as_str()));
-            if !self
-                .demand_bound
-                .contains(&(identity, member.clone(), names.clone()))
-            {
-                let bound = self.bind_through_bound(item, requirements, identity, &given, span);
-                if bound {
-                    self.demand_bound.insert((identity, member, names));
-                }
-            }
+            let member = ImmutableString::from(path.as_str());
+            self.bind_through_bound(
+                item,
+                requirements,
+                (identity, &given),
+                (member, arguments),
+                span,
+            );
         } else if !self.collecting_instances {
             // Another call at the same arguments, as each child `column!`
             // boxes, binds what the first bound: once is enough. The
@@ -131,15 +134,17 @@ impl Parser<'_> {
     /// with the call's other types, as rustc compiles it for each `W` the
     /// runner holds. The call gives what the trait's members alone don't,
     /// as the object `dyn Operation<()>` the `&mut dyn Operation` input is.
-    /// Whether the call was such a call.
+    /// Each call at one set of types binds once in a read, keyed by the
+    /// trait, the member, `arguments`, the identities of `given`, and the
+    /// call's other types, which the binding reads.
     fn bind_through_bound(
         &mut self,
         item: &crate::host::item::Definition,
         requirements: &[(ImmutableString, Ty, crate::capability::Set)],
-        identity: [u8; 32],
-        given: &[Ty],
+        (identity, given): ([u8; 32], &[Ty]),
+        (member, arguments): (ImmutableString, Box<[ImmutableString]>),
         span: Span,
-    ) -> bool {
+    ) {
         use rawr_import::classify::representability::signature::argument_impl_name;
         let own = argument_impl_name(0);
         let mut receiver = None;
@@ -151,11 +156,23 @@ impl Parser<'_> {
             } else if settled(&ty) {
                 types.push((name.clone(), ty));
             } else {
-                return false;
+                return;
             }
         }
         if !matches!(receiver, Some(Ty::Param(..))) {
-            return false;
+            return;
+        }
+        let asked = Asked::Through {
+            identity,
+            member,
+            arguments,
+            types: types
+                .iter()
+                .map(|(name, ty)| (name.clone(), ty.spelled(&self.models, Spelling::Identity)))
+                .collect(),
+        };
+        if !self.demand_bound.insert(asked) {
+            return;
         }
         let host = self.models.host.clone();
         let mut headers = Vec::<(&ImplHeader, Option<&Dependency>)>::new();
@@ -189,7 +206,6 @@ impl Parser<'_> {
                 self.bind_member(item, Some(at), None, span);
             }
         }
-        true
     }
 
     /// Each script impl of the crate trait `identity` from an opened
@@ -302,9 +318,15 @@ impl Parser<'_> {
         });
         let cell = kept.unwrap_or_else(|| {
             let before = std::mem::take(&mut self.demand_bound);
+            // The cell's uses go where it is replayed, and nowhere else:
+            // a read that makes the cell gives what one that reuses it does.
+            let length = self.imported.as_ref().map(|context| context.uses.len());
             self.binding = Some(Vec::new());
             self.bind_trait_instance(identity, given, None, span, true);
             let uses = self.binding.take().unwrap_or_default();
+            if let (Some(context), Some(length)) = (self.imported.as_mut(), length) {
+                context.uses.truncate(length);
+            }
             let inherent = std::mem::replace(&mut self.demand_bound, before);
             let cell = std::rc::Rc::new(Cell {
                 uses: uses.into_boxed_slice(),
@@ -312,24 +334,21 @@ impl Parser<'_> {
             });
             CELLS.with_borrow_mut(|cells| {
                 cells.made += 1;
-                cells.by.insert(key, cell.clone());
+                cells.by.insert(key.clone(), cell.clone());
             });
             cell
         });
         self.demand_bound.extend(cell.inherent.iter().cloned());
+        // A demand read names the cell, which its pass replays once
+        // whichever reads ask for it (D1166.1).
+        if self.demand.is_some() {
+            self.demand_cells.push((key, span));
+            return;
+        }
         let Some(context) = self.imported.as_mut() else {
             return;
         };
-        for binding in &cell.uses {
-            use_member(
-                context,
-                binding.path.clone(),
-                binding.selector.clone(),
-                binding.types.clone(),
-                binding.application,
-                span,
-            );
-        }
+        cell.replay(context.uses, context.source, span);
     }
 
     /// The key of the instance of the crate trait `identity` at `given`:
@@ -541,11 +560,11 @@ impl Parser<'_> {
         let Some(identity) = proof.definition.identity().imported() else {
             return;
         };
-        let name = ImmutableString::from(self_type.name(&self.models).to_string());
-        if !self
-            .demand_bound
-            .insert((*identity.as_bytes(), None, Box::new([name])))
-        {
+        let asked = Asked::Inherent {
+            definition: *identity.as_bytes(),
+            ty: self_type.spelled(&self.models, Spelling::Identity),
+        };
+        if !self.demand_bound.insert(asked) {
             return;
         }
         let host = self.models.host.clone();
@@ -1274,30 +1293,43 @@ impl Parser<'_> {
                 application,
             });
         }
-        use_member(context, path, selector, surface, application, span);
+        use_member(
+            context.uses,
+            context.source,
+            Binding {
+                path,
+                selector,
+                types: surface,
+                application,
+            },
+            span,
+        );
     }
 }
 
-/// The use of the member at `path` that `selector` calls at the surface
-/// `types` among the body's uses once: a use of the item it defines at the
-/// same types is that use, whichever path spells either.
+/// The use `binding` of `source` among `uses` once: a use of the item it
+/// defines at the same types is that use, whichever path spells either.
 fn use_member(
-    context: &mut super::host_call::ImportedContext<'_>,
-    path: ImmutableString,
-    selector: rawr_import::surface::identity::Selector,
-    types: Box<[rawr_import::classify::representability::convert::Type]>,
-    application: Option<[u8; 32]>,
+    uses: &mut Vec<ImportedUse>,
+    source: crate::program::source::Id,
+    binding: Binding,
     span: Span,
 ) {
-    if context.uses.iter().any(|used| {
+    let Binding {
+        path,
+        selector,
+        types,
+        application,
+    } = binding;
+    if uses.iter().any(|used| {
         used.selector == selector
             && used.types == types
             && (used.path == path || crate_item(&selector).is_some())
     }) {
         return;
     }
-    context.uses.push(ImportedUse {
-        source: context.source,
+    uses.push(ImportedUse {
+        source,
         path,
         selector,
         types,
@@ -1326,6 +1358,7 @@ pub(super) type Fillings = BTreeMap<([u8; 32], Box<[ImmutableString]>), std::rc:
 
 /// One use of a native member a trait instance binds (`bind_member`),
 /// without the body and the place that first asked for it.
+#[derive(Clone)]
 pub(super) struct Binding {
     path: ImmutableString,
     selector: rawr_import::surface::identity::Selector,
@@ -1340,9 +1373,35 @@ struct Cell {
     inherent: super::demand::Bound,
 }
 
+impl Cell {
+    /// Each of the cell's uses among `uses`, as uses of `source` at `span`.
+    fn replay(&self, uses: &mut Vec<ImportedUse>, source: crate::program::source::Id, span: Span) {
+        for binding in &self.uses {
+            use_member(uses, source, binding.clone(), span);
+        }
+    }
+}
+
+/// Each use of the trait instance's cell under `key` among `uses`, as a
+/// use of `source` at `span`, while the thread holds the cell: `false`
+/// once it was dropped, as a change of the registry or the marks drops
+/// each.
+pub(super) fn replay_cell(
+    key: &Key,
+    uses: &mut Vec<ImportedUse>,
+    source: crate::program::source::Id,
+    span: Span,
+) -> bool {
+    let Some(cell) = CELLS.with_borrow(|cells| cells.by.get(key).cloned()) else {
+        return false;
+    };
+    cell.replay(uses, source, span);
+    true
+}
+
 /// A cell's key (`Parser::trait_cell_key`).
-#[derive(Eq, Ord, PartialEq, PartialOrd)]
-struct Key {
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct Key {
     /// The trait's identity.
     identity: [u8; 32],
     /// Its arguments as the runner holds them.

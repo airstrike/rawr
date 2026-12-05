@@ -969,11 +969,14 @@ struct Parser<'a> {
     /// (`exact.rs::seed_demand`): a demand read's seed.
     #[cfg(feature = "rust-import")]
     demand_seeds: Vec<demand::Seed>,
-    /// The exact native instances the demand reads bound so far, each by
-    /// its trait, member or `None` for the whole trait, and types' names:
-    /// each is bound once in a pass of reads (`demand::read`).
+    /// The bindings a demand read asked for so far: each is bound once in
+    /// the read (`demand::Asked`).
     #[cfg(feature = "rust-import")]
     demand_bound: demand::Bound,
+    /// The trait instances' cells a demand read binds, each where it first
+    /// asks for it, which its pass replays once (D1166.1).
+    #[cfg(feature = "rust-import")]
+    demand_cells: Vec<(exact::Key, Span)>,
     /// The crate traits whose exact native instances this body's calls
     /// bound so far, each by its identity and its arguments: a trait is
     /// bound once at one set of arguments (`exact.rs`).
@@ -1434,6 +1437,8 @@ impl<'a> Parser<'a> {
             demand_seeds: Vec::new(),
             #[cfg(feature = "rust-import")]
             demand_bound: demand::Bound::new(),
+            #[cfg(feature = "rust-import")]
+            demand_cells: Vec::new(),
             #[cfg(feature = "rust-import")]
             exact_bound: Vec::new(),
             #[cfg(feature = "rust-import")]
