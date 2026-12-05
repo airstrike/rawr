@@ -23,6 +23,14 @@ fn edit(path: &Path, from: &str, to: &str) {
     fs::write(path, text.replace(from, to)).unwrap();
 }
 
+/// Whether `text` holds the word `error`, as a diagnostic writes it: the
+/// progress lines name crates such as `thiserror`, which is none.
+fn names_error(text: &str) -> bool {
+    let ident = |character: char| character.is_ascii_alphanumeric() || character == '_';
+    text.match_indices("error")
+        .any(|(at, _)| !text[..at].ends_with(ident))
+}
+
 const DRAW: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tui-draw");
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/tui/src");
 
@@ -543,9 +551,9 @@ fn a_terminal_program_repaints_on_a_save_and_leaves_the_terminal_as_it_found_it(
     {
         let screen = terminal.screen.lock().unwrap();
         assert!(screen.alternate);
-        assert!(!screen.main.contains("error"), "{}", screen.main);
+        assert!(!names_error(&screen.main), "{}", screen.main);
         assert!(
-            !screen.rows().iter().any(|row| row.contains("error")),
+            !screen.rows().iter().any(|row| names_error(row)),
             "{:#?}",
             screen.rows()
         );
