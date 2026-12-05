@@ -24,7 +24,7 @@ use crate::package::polyglot::{self, Token};
 
 /// The copy's format: a change to the text it generates takes a new one,
 /// so a copy of an older format is never shared.
-pub(crate) const FORMAT: u32 = 25;
+pub(crate) const FORMAT: u32 = 26;
 
 /// The generated child of each module.
 const CHILD: &str = "__rawr";
@@ -259,8 +259,74 @@ pub(crate) fn instrumented(directory: &Path) -> BTreeMap<PathBuf, String> {
             module.file.clone(),
             file(&text, index == 0, &children, &unnamed),
         );
+        // A file a `cfg_attr` of the module's declaration names in place of
+        // the one the index read is the module where that `cfg` holds, so
+        // it gains the same child, which its parent's names.
+        for alternate in alternates(&package, index) {
+            if instrumented.contains_key(&alternate) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&alternate) else {
+                continue;
+            };
+            instrumented.insert(alternate, file(&text, false, &children, &unnamed));
+        }
     }
     instrumented
+}
+
+/// Each file but its own that a `cfg_attr(.., path = "..")` of the
+/// declaration of the module at `index` of `package` names, as time's
+/// `#[cfg_attr(target_family = "unix", path = "unix.rs")] mod imp;` names
+/// the file rustc reads on unix. A path is read from its declaring file's
+/// directory, as a `#[path]`'s is.
+fn alternates(package: &Package, index: usize) -> Vec<PathBuf> {
+    let module = &package.modules[index];
+    let Some(parent) = module.parent.map(|parent| &package.modules[parent]) else {
+        return Vec::new();
+    };
+    let Some(declaration) = parent
+        .items
+        .iter()
+        .find(|item| item.kind == Kind::Module && item.module == Some(index))
+    else {
+        return Vec::new();
+    };
+    let Some(text) = std::fs::read_to_string(&parent.file)
+        .ok()
+        .and_then(|text| text.get(declaration.bytes.clone()).map(str::to_owned))
+    else {
+        return Vec::new();
+    };
+    let base = parent.file.parent().unwrap_or(Path::new(""));
+    let tokens = polyglot::placed(&text);
+    let mut files = Vec::new();
+    let mut depth = 0_usize;
+    let mut within = None;
+    for (at, (token, _)) in tokens.iter().enumerate() {
+        match token {
+            Token::Ident("cfg_attr", _) if within.is_none() => within = Some(depth),
+            Token::Punct(b'(') => depth += 1,
+            Token::Punct(b')') => {
+                depth = depth.saturating_sub(1);
+                if within == Some(depth) {
+                    within = None;
+                }
+            }
+            Token::Ident("path", _) if within.is_some_and(|outer| depth == outer + 1) => {
+                if let (Some((Token::Punct(b'='), _)), Some((Token::Str(written), _))) =
+                    (tokens.get(at + 1), tokens.get(at + 2))
+                {
+                    let file = base.join(written);
+                    if file != module.file && file.is_file() && !files.contains(&file) {
+                        files.push(file);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    files
 }
 
 /// The path of each module of `package` another crate can't name, as

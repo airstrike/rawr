@@ -426,3 +426,53 @@ fn a_packed_structs_copy_field_is_read_by_value() {
         assert!(!generated.contains(absent), "{absent}\n{file}");
     }
 }
+
+/// A module whose declaration picks its file by `cfg_attr(.., path =
+/// "..")`, as time's `sys::local_offset_at::imp` does, has each file it
+/// may pick instrumented with its child, so the parent's child names one
+/// whichever file rustc reads.
+#[test]
+fn each_file_a_cfg_attr_path_picks_for_a_module_gains_its_child() {
+    let tree = std::env::temp_dir().join(format!("rawr-canonical-picked-{}", std::process::id()));
+    let sys = tree.join("src/sys");
+    std::fs::create_dir_all(&sys).unwrap();
+    std::fs::write(
+        tree.join("Cargo.toml"),
+        "[package]\nname = \"picked\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tree.join("src/lib.rs"),
+        "mod sys;\npub fn at() -> u8 { sys::at() }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys.join("mod.rs"),
+        "#[cfg_attr(target_family = \"windows\", path = \"windows.rs\")]\n\
+         #[cfg_attr(all(target_family = \"unix\", not(miri)), path = \"unix.rs\")]\n\
+         mod imp;\npub(crate) fn at() -> u8 { imp::at() }\n",
+    )
+    .unwrap();
+    for (name, value) in [("imp", 0), ("unix", 1), ("windows", 2)] {
+        std::fs::write(
+            sys.join(format!("{name}.rs")),
+            format!("pub(super) fn at() -> u8 {{ helper() }}\nfn helper() -> u8 {{ {value} }}\n"),
+        )
+        .unwrap();
+    }
+    let instrumented = super::instrumented(&tree);
+    std::fs::remove_dir_all(&tree).unwrap();
+    for name in ["imp", "unix", "windows"] {
+        let file = instrumented
+            .get(&sys.join(format!("{name}.rs")))
+            .unwrap_or_else(|| panic!("{name}.rs: {:?}", instrumented.keys()));
+        assert!(
+            file.contains("pub(super) mod __rawr {"),
+            "{name}.rs\n{file}"
+        );
+        assert!(
+            file.contains("pub fn helper() -> u8 { super::helper() }"),
+            "{name}.rs\n{file}"
+        );
+    }
+}
