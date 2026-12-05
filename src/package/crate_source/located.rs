@@ -109,6 +109,9 @@ struct Library {
     name: String,
     /// Its root module's file.
     root: PathBuf,
+    /// Whether it is a proc-macro crate, which gives another crate its
+    /// macros and no module.
+    proc_macro: bool,
 }
 
 /// The program's package graph.
@@ -1132,8 +1135,16 @@ impl Graph {
         Some(text)
     }
 
+    /// The root module of `package`'s library. A proc-macro crate has
+    /// none another crate reaches: rustc gives a crate that depends on it
+    /// only its macros, which run where that crate is compiled, so
+    /// instability's `lib.rs` is no module of a ratatui program.
     fn root_module(&self, package: usize) -> Option<Module> {
-        let file = self.packages[package].library.as_ref()?.root.clone();
+        let library = self.packages[package].library.as_ref()?;
+        if library.proc_macro {
+            return None;
+        }
+        let file = library.root.clone();
         Some(Module {
             package,
             path: Vec::new(),
@@ -1611,15 +1622,15 @@ fn package(package: &serde_json::Value) -> Option<Package> {
     let manifest = PathBuf::from(package["manifest_path"].as_str()?);
     let library = package["targets"].as_array()?.iter().find_map(|target| {
         let kinds = target["kind"].as_array()?;
-        let library = kinds
-            .iter()
-            .any(|kind| matches!(kind.as_str(), Some("lib" | "rlib" | "proc-macro")));
-        if !library {
+        let kind = |name: &str| kinds.iter().any(|kind| kind.as_str() == Some(name));
+        let proc_macro = kind("proc-macro");
+        if !(kind("lib") || kind("rlib") || proc_macro) {
             return None;
         }
         Some(Library {
             name: target["name"].as_str()?.replace('-', "_"),
             root: PathBuf::from(target["src_path"].as_str()?),
+            proc_macro,
         })
     });
     Some(Package {
@@ -2048,6 +2059,57 @@ mod tests {
         assert_eq!(named, [("shared", "__rawr_source_shared")]);
         assert_eq!(hidden.len(), 1);
         assert_eq!(hidden[0].alias.as_str(), "__rawr_source_shared");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A proc-macro crate gives the crates that depend on it its macros and
+    /// no module: `outer`'s `#[marks::tag]` names `marks`, as ratatui's
+    /// `#[instability::unstable(..)]` names instability, and the program
+    /// opens no module of it, while `shared`'s root stays one.
+    #[test]
+    fn a_proc_macro_crate_is_no_module_of_the_program() {
+        let root = std::env::temp_dir().join(format!("rawr-proc-macro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |path: &str, text: &str| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let package = |name: &str| {
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+        };
+        write(
+            "Cargo.toml",
+            &format!(
+                "{}[dependencies]\nouter = {{ path = \"outer\" }}\n[workspace]\n",
+                package("program")
+            ),
+        );
+        write("src/main.rs", "fn main() {}\n");
+        write(
+            "outer/Cargo.toml",
+            &format!(
+                "{}[dependencies]\nmarks = {{ path = \"../marks\" }}\n\
+                 shared = {{ path = \"../shared\" }}\n",
+                package("outer")
+            ),
+        );
+        write("outer/src/lib.rs", "#[marks::tag]\npub fn tagged() {}\n");
+        write(
+            "marks/Cargo.toml",
+            &format!("{}[lib]\nproc-macro = true\n", package("marks")),
+        );
+        write(
+            "marks/src/lib.rs",
+            "extern crate proc_macro;\nuse proc_macro::TokenStream;\n\
+             #[proc_macro_attribute]\n\
+             pub fn tag(_: TokenStream, item: TokenStream) -> TokenStream { item }\n",
+        );
+        write("shared/Cargo.toml", &package("shared"));
+        write("shared/src/lib.rs", "pub mod deep {}\n");
+        let graph = super::Graph::read(&root.join("Cargo.toml")).unwrap();
+        assert!(graph.locate(&["marks".into()]).is_none());
+        assert!(graph.locate(&["shared".into(), "deep".into()]).is_some());
         let _ = std::fs::remove_dir_all(&root);
     }
 
