@@ -183,8 +183,6 @@ pub enum ParseErrorType {
     /// The never type `!` written where only a function's output may name
     /// it on stable Rust, rustc's E0658, at the `!`.
     ExperimentalNever(Span),
-    /// A parsed Rawr unit failed semantic resolution or lowering.
-    Resolution(crate::resolve::Error),
     /// Missing a property name for custom types and maps.
     PropertyExpected,
     /// Missing a variable name after the `let`, `const`, `for` or `catch` keywords.
@@ -314,7 +312,6 @@ impl fmt::Display for ParseErrorType {
             ),
             Self::Unexpected { message, .. } => f.write_str(message),
             Self::ExperimentalNever(_) => f.write_str(super::never::MESSAGE),
-            Self::Resolution(error) => resolution(error, f),
             Self::PropertyExpected => f.write_str("Expecting name of a property"),
             Self::VariableExpected => f.write_str("Expecting name of a variable"),
             Self::ForbiddenVariable(s) => write!(f, "Forbidden variable name: {s}"),
@@ -341,7 +338,7 @@ impl fmt::Display for ParseErrorType {
     }
 }
 
-/// A resolution error's message, as a [`ParseError`] carrying it prints it.
+/// A resolution error's message, as [`crate::resolve::compile::Kind`] prints it.
 pub(crate) fn resolution(error: &crate::resolve::Error, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     use std::fmt::Display;
 
@@ -773,18 +770,7 @@ impl ParseError {
             | ParseErrorType::MalformedTypeTuple(_, span)
             | ParseErrorType::Unexpected { span, .. }
             | ParseErrorType::ExperimentalNever(span) => *span,
-            ParseErrorType::Resolution(error) => error.primary_span(),
             _ => Span::new(self.1, self.1),
-        }
-    }
-    /// Return the related declaration span supplied by semantic analysis.
-    #[cold]
-    #[inline(never)]
-    #[must_use]
-    pub const fn secondary_span(&self) -> Option<Span> {
-        match self.err_type() {
-            ParseErrorType::Resolution(error) => error.secondary_span(),
-            _ => None,
         }
     }
 }

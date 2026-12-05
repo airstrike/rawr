@@ -2333,7 +2333,7 @@ fn imported_resolution_report(
             .and_then(|source| sources.get(source.index()))
             .cloned();
         let report =
-            diagnostic::Report::from_resolution(primary.clone(), secondary, &failure.error)?;
+            diagnostic::resolution_report_with_sources(primary.clone(), secondary, &failure.error)?;
         return augment_external(report, outcomes, paths, project);
     };
     let outcomes = paths.outcomes(path.as_str());

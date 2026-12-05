@@ -591,7 +591,7 @@ impl Error {
                 primary,
                 secondary,
                 error,
-            } => diagnostic::Report::from_resolution(
+            } => diagnostic::resolution_report_with_sources(
                 self.sources[*primary].clone(),
                 secondary.map(|source| self.sources[source].clone()),
                 error,

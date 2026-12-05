@@ -137,7 +137,7 @@ impl Error {
     #[must_use]
     pub fn secondary_span(&self) -> Option<Span> {
         match &*self.kind {
-            Kind::Parse(error) => error.secondary_span(),
+            Kind::Parse(_) => None,
             Kind::Resolution(error) => error.secondary_span(),
         }
     }

@@ -14,7 +14,6 @@ impl Report {
     /// exact source snapshot.
     pub fn from_parse(source: Source, error: &ParseError) -> Result<Self, Error> {
         match error.err_type() {
-            ParseErrorType::Resolution(error) => resolution_report(source, error),
             ParseErrorType::Unexpected { .. } => unexpected_report(source, error.err_type(), None),
             ParseErrorType::ExperimentalNever(span) => Ok(experimental_never()
                 .source(source.clone())
@@ -39,7 +38,6 @@ impl Report {
         span: Span,
     ) -> Result<Self, Error> {
         match error.err_type() {
-            ParseErrorType::Resolution(error) => resolution_report_at(source, error, span),
             ParseErrorType::Unexpected { .. } => {
                 unexpected_report(source, error.err_type(), Some(span))
             }
@@ -65,7 +63,6 @@ impl Report {
         reason: impl Into<crate::ImmutableString>,
     ) -> Self {
         let builder = match error.err_type() {
-            ParseErrorType::Resolution(error) => resolution_builder(error),
             ParseErrorType::Unexpected {
                 message,
                 note,
@@ -83,15 +80,6 @@ impl Report {
             }
         };
         builder.note(reason).finish()
-    }
-
-    /// Transform a source-qualified aggregate resolution failure.
-    pub(crate) fn from_resolution(
-        primary: Source,
-        secondary: Option<Source>,
-        error: &resolve::Error,
-    ) -> Result<Self, Error> {
-        resolution_report_with_sources(primary, secondary, error)
     }
 
     /// Transform an evaluator error, recursively retaining its deepest source
@@ -317,7 +305,6 @@ fn parse_code(error: &ParseErrorType) -> (code::Code, Option<&'static str>) {
         | ParseErrorType::WrongEnumVariantArity(..) => (code::RESOLVE_ENUM_PATTERN, None),
         ParseErrorType::MalformedReceiver(..) => (code::RESOLVE_RECEIVER, None),
         ParseErrorType::MalformedTypeTuple(..) => (code::RESOLVE_TYPE_SHAPE, None),
-        ParseErrorType::Resolution(..) => unreachable!(),
         // rustc reports a syntax error without a code.
         _ => (code::PARSE_SYNTAX, None),
     }
@@ -836,7 +823,7 @@ fn member_kind(source: &Source, at: Span, member: &str) -> Option<Member> {
     })
 }
 
-fn resolution_report_with_sources(
+pub(crate) fn resolution_report_with_sources(
     source: Source,
     secondary_source: Option<Source>,
     error: &resolve::Error,
@@ -3223,20 +3210,16 @@ mod tests {
     fn translated_resolution_uses_only_proven_primary_evidence() {
         let generated_declaration = Span::new(Position::new(91, 3), Position::new(91, 9));
         let generated_previous = Span::new(Position::new(12, 3), Position::new(12, 9));
-        let error = ParseError(
-            Box::new(ParseErrorType::Resolution(resolve::Error::DuplicateItem {
-                name: "view".into(),
-                declaration: generated_declaration,
-                previous_declaration: generated_previous,
-            })),
-            generated_declaration.start(),
-            Default::default(),
-        );
+        let error = resolve::Error::DuplicateItem {
+            name: "view".into(),
+            declaration: generated_declaration,
+            previous_declaration: generated_previous,
+        };
         let translated = Span::new(Position::new(2, 8), Position::new(2, 12));
         let source = Source::new("src/lib.rs", "fn one() {}\nfn view() {}\n")
             .expect("test source has a stable identity");
 
-        let report = Report::from_parse_at(source, &error, translated)
+        let report = super::resolution_report_at(source, &error, translated)
             .expect("translated primary evidence belongs to the source");
 
         assert_eq!(report.code(), code::RESOLVE_DUPLICATE_ITEM);
@@ -3269,17 +3252,13 @@ mod tests {
                 "Missing",
             ),
         ] {
-            let error = ParseError(
-                Box::new(ParseErrorType::Resolution(resolve::Error::UnknownType {
-                    name: format!("model::extension::registry::{item}").into(),
-                    reference: span,
-                    path: false,
-                    imports: Box::default(),
-                })),
-                span.start(),
-                Default::default(),
-            );
-            let report = Report::from_parse_at(source.clone(), &error, span)
+            let error = resolve::Error::UnknownType {
+                name: format!("model::extension::registry::{item}").into(),
+                reference: span,
+                path: false,
+                imports: Box::default(),
+            };
+            let report = super::resolution_report_at(source.clone(), &error, span)
                 .expect("the error's span belongs to the source");
             assert_eq!(
                 report.message(),
@@ -3304,18 +3283,12 @@ mod tests {
         .expect("test source has a stable identity");
         let at = Span::new(Position::new(2, 12), Position::new(2, 15));
         let report = |construct: resolve::Unsupported| {
-            let error = ParseError(
-                Box::new(ParseErrorType::Resolution(
-                    resolve::Error::UnsupportedNominalSyntax {
-                        construct,
-                        source: at,
-                    },
-                )),
-                at.start(),
-                Default::default(),
-            );
+            let error = resolve::Error::UnsupportedNominalSyntax {
+                construct,
+                source: at,
+            };
             crate::diagnostic::render(
-                &Report::from_parse(source.clone(), &error)
+                &super::resolution_report(source.clone(), &error)
                     .expect("the error's span belongs to the source"),
             )
         };
@@ -3385,8 +3358,9 @@ mod tests {
             chain: crate::resolve::Chain::default(),
         };
 
-        let report = Report::from_resolution(source.clone(), None, &missing("FromStr", true))
-            .expect("the span is in the source");
+        let report =
+            super::resolution_report_with_sources(source.clone(), None, &missing("FromStr", true))
+                .expect("the span is in the source");
         assert_eq!(report.code(), code::RESOLVE_CAPABILITY);
         assert_eq!(report.code().as_str(), "E0277");
         assert_eq!(
@@ -3395,15 +3369,16 @@ mod tests {
         );
         assert_eq!(report.help(), None);
 
-        let report = Report::from_resolution(source.clone(), None, &missing("Debug", true))
-            .expect("the span is in the source");
+        let report =
+            super::resolution_report_with_sources(source.clone(), None, &missing("Debug", true))
+                .expect("the span is in the source");
         assert_eq!(report.message(), "`Point` doesn't implement `Debug`");
         assert_eq!(
             report.help(),
             Some("consider annotating `Point` with `#[derive(Debug)]`")
         );
 
-        let report = Report::from_resolution(source, None, &missing("Clone", false))
+        let report = super::resolution_report_with_sources(source, None, &missing("Clone", false))
             .expect("the span is in the source");
         assert_eq!(report.help(), None);
     }
