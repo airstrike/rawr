@@ -1272,6 +1272,36 @@ fn readable(written: &str) -> (String, LeftOut) {
     (kept, left_out)
 }
 
+/// `declared` without its comments, line and block, doc comments among
+/// them, each a space: a declaration's fields hold no string a comment's
+/// marks could be part of.
+fn uncommented(declared: &str) -> String {
+    let mut kept = String::with_capacity(declared.len());
+    let mut rest = declared;
+    loop {
+        let line = rest.find("//");
+        let block = rest.find("/*");
+        match (line, block) {
+            (Some(at), block) if block.is_none_or(|block| at < block) => {
+                kept.push_str(&rest[..at]);
+                kept.push(' ');
+                rest = rest[at..].find('\n').map_or("", |end| &rest[at + end..]);
+            }
+            (_, Some(at)) => {
+                kept.push_str(&rest[..at]);
+                kept.push(' ');
+                rest = rest[at + 2..]
+                    .find("*/")
+                    .map_or("", |end| &rest[at + 2 + end + 2..]);
+            }
+            _ => {
+                kept.push_str(rest);
+                return kept;
+            }
+        }
+    }
+}
+
 /// The index of `item`'s first token in `tokens`.
 pub(super) fn first(tokens: &[(Token<'_>, usize)], item: &ModuleItem<'_>) -> usize {
     tokens.partition_point(|(_, at)| *at < item.bytes.start)
@@ -1452,7 +1482,9 @@ impl Bound<'_> {
     /// `type Class<'a> = StyleFn<'a, Self>` is `&StyleFn<'_, Self>`. A
     /// `Self::` the impl gives no value of is left as it is.
     fn normalized(&self, range: Range<usize>, owner: Option<&Owner>) -> String {
-        let mut written = self.text[range].to_owned();
+        // A comment is no part of what it is written beside, as exr's
+        // `-> Result<(usize, usize)> // return frequency max min range`.
+        let mut written = uncommented(&self.text[range]);
         let Some(owner) = owner else {
             return written;
         };

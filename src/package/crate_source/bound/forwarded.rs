@@ -36,6 +36,11 @@ struct Private<'t> {
     wrapped: BTreeSet<String>,
     /// The wrapper's methods of each private type, its own methods'.
     methods: BTreeMap<String, String>,
+    /// Each type name the module declares more than once, under `cfg`s
+    /// that choose one, as pulldown-cmark's `struct LookupTable` beside
+    /// `type LookupTable = [bool; 256]`: a copy every configuration shares
+    /// can't spell its value, so no forwarder takes or gives one.
+    unsettled: BTreeSet<&'t str>,
 }
 
 /// How a forwarder's value of a private type crosses as its wrapper.
@@ -63,10 +68,18 @@ impl<'t> Private<'t> {
                 Some((name, cfgs(text, tokens, item)))
             })
             .collect();
+        let mut declared = BTreeSet::new();
+        let unsettled = items
+            .iter()
+            .filter(|item| matches!(item.keyword, "struct" | "enum" | "union" | "type"))
+            .filter_map(|item| item.name)
+            .filter(|name| !declared.insert(*name))
+            .collect();
         Self {
             types,
             wrapped: BTreeSet::new(),
             methods: BTreeMap::new(),
+            unsettled,
         }
     }
 
@@ -94,6 +107,12 @@ impl<'t> Private<'t> {
             }
             None => (Crossing::Owned, ty),
         };
+        if ty
+            .split(|character: char| !(character.is_alphanumeric() || character == '_'))
+            .any(|word| self.unsettled.contains(word))
+        {
+            return None;
+        }
         if self.types.contains_key(rest) {
             return Some(Some((crossing, rest)));
         }
@@ -651,6 +670,11 @@ fn variants(
         };
         declared.push(variant);
     }
+    // An enum of no variants, as chrono's `Void`, has no value to match,
+    // and `match &self.0 {}` is no exhaustive match of a reference to it.
+    if declared.is_empty() {
+        return;
+    }
     let mut surface = String::new();
     let mut methods = String::new();
     for variant in &declared {
@@ -806,7 +830,7 @@ impl Variant {
     /// it, an attribute on a field, or it can't be read. Its comments, as
     /// a field's doc, are no part of it.
     fn of(declared: &str, owner: &str) -> Option<Self> {
-        let uncommented = uncommented(declared);
+        let uncommented = super::uncommented(declared);
         let mut declared = uncommented.trim();
         // Its attributes, as `#[default]`, whose `#` the split leaves out;
         // a `cfg` among them, or one on a field, leaves the surface unsure.
@@ -878,36 +902,6 @@ impl Variant {
                 .map(|(index, ty)| (index.to_string(), ty.clone()))
                 .collect(),
             Fields::Named(named) => named.clone(),
-        }
-    }
-}
-
-/// `declared` without its comments, line and block, doc comments among
-/// them, each a space: a declaration's fields hold no string a comment's
-/// marks could be part of.
-fn uncommented(declared: &str) -> String {
-    let mut kept = String::with_capacity(declared.len());
-    let mut rest = declared;
-    loop {
-        let line = rest.find("//");
-        let block = rest.find("/*");
-        match (line, block) {
-            (Some(at), block) if block.is_none_or(|block| at < block) => {
-                kept.push_str(&rest[..at]);
-                kept.push(' ');
-                rest = rest[at..].find('\n').map_or("", |end| &rest[at + end..]);
-            }
-            (_, Some(at)) => {
-                kept.push_str(&rest[..at]);
-                kept.push(' ');
-                rest = rest[at + 2..]
-                    .find("*/")
-                    .map_or("", |end| &rest[at + 2 + end + 2..]);
-            }
-            _ => {
-                kept.push_str(rest);
-                return kept;
-            }
         }
     }
 }

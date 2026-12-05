@@ -364,3 +364,36 @@ fn a_shift_in_an_array_length_ends_no_field_but_its_own() {
         assert!(generated.contains(expected), "{expected}\n{file}");
     }
 }
+
+/// The shapes one start's keep-going build found in the union of iced's
+/// examples' crates, each read as rustc reads it: an enum of no variants
+/// (chrono's `Void`) gets no surface, a lint level under `cfg_attr`
+/// (pulldown-cmark's `forbid(unsafe_code)`) warns as a plain one does, an
+/// output a comment follows (exr's `-> Result<(usize, usize)> // ..`) ends
+/// before it, and a type the module declares once per `cfg` (pulldown-
+/// cmark's `struct LookupTable` beside `type LookupTable`) crosses no
+/// forwarder, which a copy every configuration shares can't spell.
+#[test]
+fn the_unions_crate_shapes_copy_as_rustc_reads_them() {
+    let text = "#![cfg_attr(not(feature = \"simd\"), forbid(unsafe_code))]\n\
+                pub struct Held { void: Void }\n\
+                enum Void {}\n\
+                fn range(__a0: &mut [u64]) -> Result<(usize, usize), ()> // max and min\n{ Ok((0, 0)) }\n\
+                #[cfg(feature = \"simd\")]\nstruct Table { simd: [u8; 16] }\n\
+                #[cfg(not(feature = \"simd\"))]\ntype Table = [bool; 256];\n\
+                fn create() -> Table { todo!() }\n";
+    let file = super::file(text, true, &|_| None, &|_| false);
+    assert!(
+        file.starts_with("#![cfg_attr(not(feature = \"simd\"), warn  (unsafe_code))]"),
+        "{file}"
+    );
+    let generated = &file[file.find("pub(crate) mod __rawr").unwrap_or_default()..];
+    assert!(!generated.contains("__rawr_discriminant"), "{file}");
+    assert!(
+        generated.contains(
+            "pub fn range(__a0: &mut [u64]) -> Result<(usize, usize), ()> { super::range(__a0) }"
+        ),
+        "{file}"
+    );
+    assert!(!generated.contains("pub fn create("), "{file}");
+}
