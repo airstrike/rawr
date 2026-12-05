@@ -25,6 +25,7 @@ pub(super) fn error(source: &source::Map, disabled: Vec<Span>) -> Option<ParseEr
         PERR::Unexpected {
             message: message.clone(),
             label: message,
+            note: None,
             help: None,
             span: Span::new(start, end),
         }

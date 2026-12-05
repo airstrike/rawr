@@ -1570,14 +1570,13 @@ fn parse_macro_rules(
         end = expect(input, Token::SemiColon, "after a macro definition")?;
     }
     let rules = crate::macro_rules::Rules::from_tokens(&tokens).map_err(|malformed| {
-        PERR::Resolution(crate::resolve::Error::Macro {
+        PERR::Unexpected {
             message: malformed.message().into(),
             label: malformed.label().into(),
             note: malformed.note().map(Into::into),
             help: malformed.help().map(Into::into),
-            at: Span::new(malformed.at(), after(malformed.at(), 1)),
-            fragment: None,
-        })
+            span: Span::new(malformed.at(), after(malformed.at(), 1)),
+        }
         .into_err(malformed.at())
     })?;
     // A call where an item goes expands with it from here on.
@@ -1902,6 +1901,7 @@ fn parse_anonymous_const(
         return Err(PERR::Unexpected {
             message: "a statement in the block of `const _` is not supported yet".into(),
             label: "only items are supported here".into(),
+            note: None,
             help: None,
             span: token.span(),
         }
@@ -2069,6 +2069,7 @@ fn parse_visibility(
             message: "relative paths are not supported in visibilities in 2018 edition or later"
                 .into(),
             label: format!("help: try: `crate::{written}`"),
+            note: None,
             help: None,
             span: Span::new(first.span.start(), last.span.end()),
         }
@@ -4215,6 +4216,7 @@ fn parse_bounds_with(
                 return Err(PERR::Unexpected {
                     message: "bound modifier `?` can only be applied to `Sized`".into(),
                     label: String::new(),
+                    note: None,
                     help: None,
                     span: Span::new(position, relaxed.span.end()),
                 }
@@ -5393,6 +5395,7 @@ fn missing_const_type(name: &crate::item::Name) -> crate::ParseError {
     PERR::Unexpected {
         message: "missing type for `const` item".into(),
         label: "provide a type for the constant".into(),
+        note: None,
         help: None,
         span: name.span,
     }
@@ -5707,9 +5710,8 @@ fn parse_type_split(
 
     // `!` outside a function's output is unstable in Rust.
     if let Some((Token::Bang, position)) = input.peek() {
-        return Err(
-            crate::resolve::std_path::experimental_never(token_span(*position, "!")).into(),
-        );
+        let position = *position;
+        return Err(PERR::ExperimentalNever(token_span(position, "!")).into_err(position));
     }
 
     if let Some((Token::LeftParen, position)) = input.peek() {
@@ -8249,6 +8251,7 @@ pub(crate) fn unexpected(
     PERR::Unexpected {
         message,
         label: label.into(),
+        note: None,
         help: help.map(Into::into),
         span: Span::new(position, after(position, width)),
     }

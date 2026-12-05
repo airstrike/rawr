@@ -9,6 +9,7 @@ pub mod float;
 pub mod fn_ptr;
 pub mod immutable_string;
 pub mod interner;
+pub(crate) mod never;
 #[allow(dead_code)]
 pub(crate) mod nominal;
 pub mod parse_error;

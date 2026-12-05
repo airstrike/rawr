@@ -177,11 +177,16 @@ pub enum ParseErrorType {
         message: String,
         /// The label under the token.
         label: String,
+        /// rustc's note, when it gives one.
+        note: Option<String>,
         /// rustc's help, when it gives one.
         help: Option<String>,
         /// The token's span.
         span: Span,
     },
+    /// The never type `!` written where only a function's output may name
+    /// it on stable Rust, rustc's E0658, at the `!`.
+    ExperimentalNever(Span),
     /// A parsed Rawr unit failed semantic resolution or lowering.
     Resolution(crate::resolve::Error),
     /// Missing a property name for custom types and maps.
@@ -312,6 +317,7 @@ impl fmt::Display for ParseErrorType {
                 "Invalid tuple type with {actual} member(s); expected at least 2"
             ),
             Self::Unexpected { message, .. } => f.write_str(message),
+            Self::ExperimentalNever(_) => f.write_str(super::never::MESSAGE),
             Self::Resolution(error) => match error {
                 crate::resolve::Error::DuplicateItem {
                     name,
@@ -765,7 +771,8 @@ impl ParseError {
         match self.err_type() {
             ParseErrorType::MalformedReceiver(_, span)
             | ParseErrorType::MalformedTypeTuple(_, span)
-            | ParseErrorType::Unexpected { span, .. } => *span,
+            | ParseErrorType::Unexpected { span, .. }
+            | ParseErrorType::ExperimentalNever(span) => *span,
             ParseErrorType::Resolution(error) => error.primary_span(),
             _ => Span::new(self.1, self.1),
         }

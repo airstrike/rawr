@@ -9,6 +9,7 @@
 
 use super::Error;
 use crate::std_table::{self, Missing, Namespace, Resolved, Stability};
+use crate::types::never;
 use crate::{ImmutableString, Span};
 
 /// The edition whose prelude a program sees.
@@ -303,13 +304,10 @@ pub(crate) fn unstable(stability: Stability, reference: Span) -> Option<Error> {
 /// field's or a type argument.
 pub(crate) fn experimental_never(reference: Span) -> Error {
     Error::StdPath {
-        code: "E0658",
-        message: "the `!` type is experimental".into(),
+        code: never::CODE,
+        message: never::MESSAGE.into(),
         label: None,
-        note: Some(
-            "see issue #35121 <https://github.com/rust-lang/rust/issues/35121> for more information"
-                .into(),
-        ),
+        note: Some(never::NOTE.into()),
         reference,
     }
 }

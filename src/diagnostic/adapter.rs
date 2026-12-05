@@ -16,6 +16,10 @@ impl Report {
         match error.err_type() {
             ParseErrorType::Resolution(error) => resolution_report(source, error),
             ParseErrorType::Unexpected { .. } => unexpected_report(source, error.err_type(), None),
+            ParseErrorType::ExperimentalNever(span) => Ok(experimental_never()
+                .source(source.clone())
+                .primary(source, *span, None)?
+                .finish()),
             error_type => {
                 let (stable_code, help) = parse_code(error_type);
                 let mut builder = Report::error(stable_code, error_type.to_string());
@@ -39,6 +43,10 @@ impl Report {
             ParseErrorType::Unexpected { .. } => {
                 unexpected_report(source, error.err_type(), Some(span))
             }
+            ParseErrorType::ExperimentalNever(_) => Ok(experimental_never()
+                .source(source.clone())
+                .primary(source, span, None)?
+                .finish()),
             error_type => {
                 let (stable_code, help) = parse_code(error_type);
                 let mut builder = Report::error(stable_code, error_type.to_string());
@@ -58,6 +66,13 @@ impl Report {
     ) -> Self {
         let builder = match error.err_type() {
             ParseErrorType::Resolution(error) => resolution_builder(error),
+            ParseErrorType::Unexpected {
+                message,
+                note,
+                help,
+                ..
+            } => unexpected_builder(message, note.as_deref(), help.as_deref()),
+            ParseErrorType::ExperimentalNever(_) => experimental_never(),
             error_type => {
                 let (stable_code, help) = parse_code(error_type);
                 let builder = Report::error(stable_code, error_type.to_string());
@@ -238,8 +253,8 @@ impl Report {
     }
 }
 
-/// Syntax Rust does not have, with rustc's label under the token and its
-/// help, at `span` when the token's position was mapped there.
+/// Syntax Rust does not have, with rustc's label under the token, its note
+/// and its help, at `span` when the token's position was mapped there.
 fn unexpected_report(
     source: Source,
     error: &ParseErrorType,
@@ -248,22 +263,47 @@ fn unexpected_report(
     let ParseErrorType::Unexpected {
         message,
         label,
+        note,
         help,
         span: own,
     } = error
     else {
         unreachable!("only syntax Rust does not have is reported here");
     };
-    let mut builder = Report::error(code::PARSE_SYNTAX, message.clone());
-    if let Some(help) = help {
-        builder = builder.help(help.clone());
-    }
+    let mut builder = unexpected_builder(message, note.as_deref(), help.as_deref());
     let span = span.unwrap_or(*own);
     builder = builder.source(source.clone());
     if !span.is_none() {
-        builder = builder.primary(source, span, Some(label.clone().into()))?;
+        let label = Some(label).filter(|label| !label.is_empty());
+        builder = builder.primary(source, span, label.map(|label| label.clone().into()))?;
     }
     Ok(builder.finish())
+}
+
+/// The report for syntax Rust does not have, with rustc's note and help and
+/// no label yet. Names Rawr keeps under another spelling read as Rust's.
+fn unexpected_builder(message: &str, note: Option<&str>, help: Option<&str>) -> Builder {
+    let mut builder = Report::error(
+        code::PARSE_SYNTAX,
+        crate::tokenizer::raw_names(message).into_owned(),
+    );
+    if let Some(note) = note {
+        builder = builder.note(note.to_owned());
+    }
+    if let Some(help) = help {
+        builder = builder.help(help.to_owned());
+    }
+    builder
+}
+
+/// rustc's E0658 for the never type `!` where only a function's output may
+/// name it, with its note and no label yet.
+fn experimental_never() -> Builder {
+    Report::error(
+        code::std_path(crate::types::never::CODE),
+        crate::types::never::MESSAGE,
+    )
+    .note(crate::types::never::NOTE)
 }
 
 fn parse_code(error: &ParseErrorType) -> (code::Code, Option<&'static str>) {
