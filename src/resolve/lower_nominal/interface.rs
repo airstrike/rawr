@@ -633,9 +633,12 @@ enum Reader {
 }
 
 /// Write each of `held` into `written`; for reveal, a
-/// template's key alone, its instances aside, and no instance method or
+/// template's key alone, its instances aside, an impl's instances aside,
+/// whose functions' instances are templates', and no instance method or
 /// instance's types, which a reading of a body checks against the
-/// templates its own calls bind (`Instances`).
+/// templates its own calls bind (`Instances`). A save that adds an
+/// instance of `impl From<Row> for Element` keeps what each reading of a
+/// body that names `Element` reads (D1166.3, #2698).
 fn write_held(
     held: &[Held<'_>],
     reader: Reader,
@@ -647,6 +650,7 @@ fn write_held(
             Held::Template(key, _) if reader == Reader::Reveal => {
                 write!(written, "Template({key:?})|")?;
             }
+            Held::Impl(_) if reader == Reader::Reveal => write!(written, "Impl|")?,
             held if reader == Reader::Reveal && held.instanced(instances) => {}
             held => write!(written, "{held:?}|")?,
         }
@@ -1427,11 +1431,11 @@ enum Held<'p> {
 
 impl Held<'_> {
     /// Whether reveal reads it otherwise than a lowering does
-    /// (`write_held`): a template's instances, an instance method, or an
-    /// instance's types.
+    /// (`write_held`): a template's or an impl's instances, an instance
+    /// method, or an instance's types.
     fn instanced(self, instances: &crate::resolve::Instances) -> bool {
         match self {
-            Self::Template(..) | Self::Instance(..) => true,
+            Self::Template(..) | Self::Instance(..) | Self::Impl(..) => true,
             Self::Method(definition) => instances.types.contains_key(definition.key()),
             _ => false,
         }
@@ -2640,11 +2644,12 @@ struct Outlines {
 #[cfg(test)]
 mod tests {
     use super::{disk, outlines, Disk, Interface, Models, Native, Outline, Outlined};
-    use super::{Instances, Remembered, Text};
+    use super::{write_held, Held, Instances, Reader, Remembered, Text, Written};
     use crate::program::source;
     use crate::resolve::Program;
     use crate::Engine;
     use crate::ImmutableString;
+    use sha2::{Digest as _, Sha256};
     use std::collections::{BTreeMap, BTreeSet};
 
     const SOURCE: &str = "struct State { title: String }\n\
@@ -2858,5 +2863,34 @@ mod tests {
         assert!(!changed.holds(&looked), "a change to one it found misses");
         let appeared = instances(&[("Text", 1), ("Row", 2)]);
         assert!(!appeared.holds(&looked), "one it found missing misses");
+    }
+
+    /// Reveal reads an impl's instances through its functions' instances,
+    /// which a reading checks against the templates its calls bind, so an
+    /// instance a save adds to an impl, as `impl From<Row> for Element`
+    /// gains one at a new row, keeps what each body that names the impl's
+    /// types reads; a lowering still reads them (D1166.3, #2698).
+    #[test]
+    fn an_impl_s_new_instance_keeps_what_reveal_reads_of_it() {
+        let written = |reader: Reader, impls: &[crate::resolve::ImplInstance]| {
+            let mut written = Written(Sha256::new());
+            let instances = crate::resolve::Instances::default();
+            write_held(&[Held::Impl(impls)], reader, &instances, &mut written).unwrap();
+            <[u8; 32]>::from(written.0.finalize())
+        };
+        let instance = crate::resolve::ImplInstance {
+            names: Box::from([ImmutableString::from("Message")]),
+            types: Box::default(),
+            arguments: Box::default(),
+        };
+        let gained = [instance];
+        assert_eq!(
+            written(Reader::Reveal, &gained),
+            written(Reader::Reveal, &[])
+        );
+        assert_ne!(
+            written(Reader::Lowering, &gained),
+            written(Reader::Lowering, &[])
+        );
     }
 }
