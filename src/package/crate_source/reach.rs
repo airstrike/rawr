@@ -95,6 +95,10 @@ pub(crate) struct Reached {
     /// the types in its header were reached: no text, record or seed
     /// names it (D1158.2).
     pub(crate) joined: bool,
+    /// Whether the impl it is a member of writes its trait through a
+    /// path, as `impl core::Renderer for Renderer<A, B>` does, which a
+    /// binding of a method calls through that path (#2698).
+    pub(crate) pathed_trait: bool,
 }
 
 /// The trait of a trait impl a [`Reached`] member is of.
@@ -1329,6 +1333,7 @@ impl Walk<'_> {
                         trait_impl: None,
                         self_type: None,
                         joined: false,
+                        pathed_trait: false,
                     });
                 }
                 Node::Member(impl_, index) => {
@@ -1347,6 +1352,10 @@ impl Walk<'_> {
                         ),
                         self_type: self.self_type(impl_),
                         joined: !self.named.contains(node),
+                        pathed_trait: module.impls[impl_.impl_]
+                            .trait_path
+                            .as_deref()
+                            .is_some_and(|path| path.len() > 1),
                     });
                 }
                 Node::Provided(trait_item, index) => {
@@ -1363,6 +1372,7 @@ impl Walk<'_> {
                         trait_impl: None,
                         self_type: None,
                         joined: false,
+                        pathed_trait: false,
                     });
                 }
                 Node::Impl(_) | Node::Header(_) => {}
