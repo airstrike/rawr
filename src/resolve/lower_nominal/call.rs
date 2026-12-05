@@ -1128,9 +1128,11 @@ impl<'a> Parser<'a> {
                 .collect(),
             output: output.clone(),
         }
-        .name(&self.models);
+        .spelled(&self.models, Spelling::Identity);
         // Each capture's name and type, read where the closure is written,
-        // as its captures are.
+        // as its captures are. Each crate type is written by what it is,
+        // not by the path this generation reaches it through, so a held
+        // closure whose types are unchanged keeps its signature (#2698).
         let closure = &self.lifted[index];
         let captured = closure.parameters[..closure.captures.len()]
             .iter()
@@ -1146,7 +1148,7 @@ impl<'a> Parser<'a> {
                     .map_or_else(String::new, |binding| {
                         self.inference
                             .resolve(&binding.ty)
-                            .name(&self.models)
+                            .spelled(&self.models, Spelling::Identity)
                             .to_string()
                     });
                 (name.as_str(), ty)

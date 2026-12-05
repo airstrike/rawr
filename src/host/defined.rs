@@ -73,6 +73,27 @@ impl Defined {
         }
     }
 
+    /// The key as text, for a fingerprint that compares types by what
+    /// they are: equal keys give equal text, and unequal ones unequal.
+    pub(crate) fn written(&self) -> String {
+        match &self.0 {
+            Key::Crate(digest) => {
+                let hex = digest
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>();
+                format!("crate {hex}")
+            }
+            Key::Registered {
+                identity,
+                path,
+                owner,
+            } => format!("registered {path} {identity:?} {owner:?}"),
+            #[cfg(feature = "rust-import")]
+            Key::Declared { path, owner } => format!("declared {path} {owner:?}"),
+        }
+    }
+
     /// A digest of the key, for an id that must fit a number: equal keys
     /// give equal digests.
     pub(crate) fn digest(&self) -> u64 {

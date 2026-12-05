@@ -1751,7 +1751,11 @@ fn difference(was: &item::Value, now: &item::Value) -> Option<(&'static str, Str
         return part("receiver", &was.receiver(), &now.receiver());
     }
     if was.signature() != now.signature() {
-        return part("signature", was.signature(), now.signature());
+        return Some((
+            "signature",
+            was.signature().written(),
+            now.signature().written(),
+        ));
     }
     if was.capabilities() != now.capabilities() {
         return part("capabilities", was.capabilities(), now.capabilities());
@@ -1939,6 +1943,14 @@ pub fn refusal(
                         .and_then(|enclosing| closures.get(enclosing))
                         .map_or(0, |closures| closures.len()),
                 );
+                // The held item's own part that differs, and how.
+                if let Some((part, left, right)) = next.and_then(|next| difference(&function, next))
+                {
+                    eprintln!(
+                        "rawr: held `{}` differs in its {part}: {left} then {right}",
+                        key.name()
+                    );
+                }
                 // The first of the function's closures that differs, and how.
                 if let (Some(held), Some(next)) = (
                     program.closures(key),

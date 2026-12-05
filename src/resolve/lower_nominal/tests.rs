@@ -150,6 +150,68 @@ fn two_functions_crate_opaque_outputs_are_two_types() {
     );
 }
 
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_type_spelled_through_two_paths_is_written_alike_by_identity() {
+    // `iced::Theme` and `__rawr_source_iced_widget::Theme` are one type,
+    // which a save reaches through the second once iced_widget's modules
+    // run from source. A held closure's signature writes it alike either
+    // way, so the closure stays held (#2698). Another type is another.
+    let theme = host::type_def::import::Identity::new([0x51; 32]);
+    let color = host::type_def::import::Identity::new([0x52; 32]);
+    let mut registry = host::Registry::new();
+    for (root, types) in [
+        ("iced", &[("Theme", theme), ("Color", color)][..]),
+        ("__rawr_source_iced_widget", &[("Theme", theme)][..]),
+    ] {
+        let mut allocation = host::TestImportAllocation::default();
+        let mut builder =
+            facade::Builder::new_imported(root, facade::Abi::new(1).unwrap(), &mut allocation)
+                .unwrap();
+        for (path, identity) in types {
+            builder
+                .imported_type(
+                    path,
+                    *identity,
+                    &[],
+                    Box::default(),
+                    Box::default(),
+                    host::type_def::Shape::Opaque.into(),
+                    &mut allocation,
+                )
+                .unwrap();
+        }
+        registry.install(builder.finish().unwrap()).unwrap();
+    }
+    let host = |path: &str| Ty::Host {
+        proof: HostTyProof::new(
+            registry.type_(path).unwrap().clone(),
+            None,
+            registry.type_owner(path).cloned(),
+        ),
+        arguments: Box::default(),
+    };
+    let view = |path: &str| Ty::Fn {
+        inputs: Box::new([Ty::Unit]),
+        output: Box::new(host(path)),
+    };
+    let (public, source, other) = (
+        view("iced::Theme"),
+        view("__rawr_source_iced_widget::Theme"),
+        view("iced::Color"),
+    );
+    let engine = Engine::new_raw();
+    let program = resolve::resolve(engine.parse_unit("").unwrap(), &registry).unwrap();
+    let runtime =
+        crate::program::model::Model::new(crate::program::GenerationId::issue(), &program);
+    let models = Models::new(&program, runtime, Shared::new(registry), &engine);
+    let written = |ty: &Ty| ty.spelled(&models, super::Spelling::Identity);
+    // The paths it is shown by differ.
+    assert_ne!(public.name(&models), source.name(&models));
+    assert_eq!(written(&public), written(&source));
+    assert_ne!(written(&public), written(&other));
+}
+
 #[test]
 fn executable_ops_remain_send_and_sync() {
     const fn assert_send_sync<T: Send + Sync>() {}
