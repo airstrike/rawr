@@ -40,7 +40,7 @@ use std::sync::Arc;
 use std::marker::PhantomData;
 
 use serde::de::{self, DeserializeOwned, DeserializeSeed};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 use super::items::Items;
@@ -140,8 +140,9 @@ struct Stored<C> {
 
 /// What an entry holds, as layers of it join.
 trait Layer: Serialize + DeserializeOwned {
-    /// These with `later`'s beside them, `later`'s first.
-    fn with(&self, later: &Self) -> Self;
+    /// These with `later`'s beside them, `later`'s first, each moved in
+    /// rather than copied: an entry's layers join as they are read.
+    fn with(self, later: Self) -> Self;
 
     /// The contents `deserializer` holds that a classification of a graph
     /// whose items are `wanted` may take.
@@ -152,7 +153,7 @@ trait Layer: Serialize + DeserializeOwned {
 }
 
 impl Layer for Items {
-    fn with(&self, later: &Self) -> Self {
+    fn with(self, later: Self) -> Self {
         Self::with(self, later)
     }
 
@@ -166,17 +167,22 @@ impl Layer for Items {
 }
 
 impl Layer for Contributions {
-    fn with(&self, later: &Self) -> Self {
+    fn with(self, later: Self) -> Self {
         Self::with(self, later)
     }
 
-    /// Every contribution: each is kept by its outcome's digest, not by
-    /// an item.
+    /// The contributions of `wanted`'s items alone, by what each belongs
+    /// to: the definition its path reaches, or the path that reaches none.
     fn read_for<'de, D: de::Deserializer<'de>>(
         deserializer: D,
-        _: &Wanted,
+        wanted: &Wanted,
     ) -> Result<Self, D::Error> {
-        Self::deserialize(deserializer)
+        crate::surface::facade::contribution::Read(
+            |target: Option<&crate::surface::identity::Definition>, unnamed: Option<&str>| {
+                wanted.holds_contribution(target, unnamed)
+            },
+        )
+        .deserialize(deserializer)
     }
 }
 
@@ -672,7 +678,7 @@ impl Sources {
         let mut pending = std::mem::take(&mut kept.pending);
         for (entry, part) in parts {
             let part = match pending.remove(&entry) {
-                Some(waiting) => waiting.with(&part),
+                Some(waiting) => waiting.with(part),
                 None => part,
             };
             self.keep_one(entry, part, kind, kept);
@@ -851,7 +857,7 @@ fn read<T: Layer>(directory: &Path, key: &str, kind: Kind, wanted: &Wanted) -> O
             continue;
         };
         joined = Some(match joined {
-            Some(earlier) => earlier.with(&layer),
+            Some(earlier) => earlier.with(layer),
             None => layer,
         });
     }
@@ -871,6 +877,21 @@ fn read_layer<T: Layer>(path: &Path, kind: Kind, wanted: Option<&Wanted>) -> Opt
         },
     };
     crate::extract::sidecar::read_seeded_from(io::BufReader::new(file), reading)
+        .ok()
+        .flatten()
+}
+
+/// The contents of the layer of `kind` whose bytes are `bytes`, all of
+/// them.
+fn decode<T: Layer>(kind: Kind, bytes: &[u8]) -> Option<T> {
+    let reading = Reading {
+        kind,
+        contents: Contents {
+            wanted: None,
+            layer: PhantomData,
+        },
+    };
+    crate::extract::sidecar::read_seeded_from(io::Cursor::new(bytes), reading)
         .ok()
         .flatten()
 }
@@ -919,8 +940,13 @@ fn publish<T: Layer>(directory: &Path, key: &str, kind: Kind, part: &T) -> io::R
         while let Some((_, name, length)) = layers.last()
             && *length <= FANOUT * bytes.len() as u64
         {
-            if let Some(earlier) = read_layer::<T>(&entry.join(name), kind, None) {
-                let both = earlier.with(joined.as_ref().unwrap_or(part));
+            // The part as the joins so far left it, read back from its
+            // bytes the first time: each join moves both sides in.
+            let later = joined.take().or_else(|| decode::<T>(kind, &bytes));
+            if let (Some(earlier), Some(later)) =
+                (read_layer::<T>(&entry.join(name), kind, None), later)
+            {
+                let both = earlier.with(later);
                 bytes = encode(kind, &both)?;
                 joined = Some(both);
             }
@@ -1090,10 +1116,10 @@ mod tests {
     struct Named(BTreeMap<String, String>);
 
     impl Layer for Named {
-        fn with(&self, later: &Self) -> Self {
-            let mut joined = later.0.clone();
-            for (name, value) in &self.0 {
-                joined.entry(name.clone()).or_insert_with(|| value.clone());
+        fn with(self, later: Self) -> Self {
+            let mut joined = later.0;
+            for (name, value) in self.0 {
+                joined.entry(name).or_insert(value);
             }
             Self(joined)
         }
