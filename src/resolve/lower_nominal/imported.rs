@@ -473,6 +473,7 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
     allocation: &mut A,
     kept: Option<&mut kept::Lowerings>,
 ) -> Result<(), crate::resolve::ImportedFailure> {
+    crate::package::compile::steps::next("reveal › instance templates");
     instance_templates(program);
     // The instances the runner's earlier compiles added, which its rounds
     // add again (D1165.1).
@@ -561,6 +562,7 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
             }
             continue;
         }
+        crate::package::compile::steps::next("reveal › opaque outputs");
         let runtime =
             crate::program::model::Model::new(crate::program::GenerationId::issue(), program)
                 .mirroring(program, host);
@@ -1149,28 +1151,45 @@ pub(crate) struct CarriedInstance {
     types: Box<[Ty]>,
 }
 
-/// Whether `program` still has each script type and named function `ty`
-/// holds: a carried instance at a type a save removed is no instance of
-/// the new generation's (D1165.1).
+/// The script types and the functions and methods a program has, by
+/// their identities, which a carried instance's types must all name: a
+/// carried instance at a type a save removed is no instance of the new
+/// generation's (D1165.1). Made once a round, as each carried instance's
+/// types ask it.
 #[cfg(feature = "rust-import")]
-fn held_by(ty: &Ty, program: &Program) -> bool {
-    !super::ty::contains(ty, &|leaf| match leaf {
-        Ty::Script(id, _) => !program
-            .types()
-            .iter()
-            .any(|definition| definition.id() == *id),
-        Ty::FnItem { key, .. } => {
-            !program
+struct Held<'p> {
+    types: BTreeSet<type_def::Id>,
+    functions: BTreeSet<&'p crate::item::Key>,
+}
+
+#[cfg(feature = "rust-import")]
+impl<'p> Held<'p> {
+    /// What `program` has.
+    fn of(program: &'p Program) -> Self {
+        Self {
+            types: program
+                .types()
+                .iter()
+                .map(type_def::Definition::id)
+                .collect(),
+            functions: program
                 .items
                 .iter()
-                .any(|shell| shell.key.as_ref() == Some(key.as_ref()))
-                && !program
-                    .methods
-                    .iter()
-                    .any(|definition| definition.key() == key.as_ref())
+                .filter_map(|shell| shell.key.as_ref())
+                .chain(program.methods.iter().map(method::Definition::key))
+                .collect(),
         }
-        _ => false,
-    })
+    }
+
+    /// Whether the program still has each script type and named function
+    /// `ty` holds.
+    fn holds(&self, ty: &Ty) -> bool {
+        !super::ty::contains(ty, &|leaf| match leaf {
+            Ty::Script(id, _) => !self.types.contains(id),
+            Ty::FnItem { key, .. } => !self.functions.contains(key.as_ref()),
+            _ => false,
+        })
+    }
 }
 
 /// The names of `types`, which key an instance, when each is a type a
@@ -1485,6 +1504,7 @@ pub(super) fn body_templates<A: crate::host::ImportAllocation>(
         if candidates.is_empty() {
             break;
         }
+        crate::package::compile::steps::next("reveal › erased bodies round");
         let runtime =
             crate::program::model::Model::new(crate::program::GenerationId::issue(), program)
                 .mirroring(program, host);
@@ -2007,6 +2027,82 @@ fn given_types(
     (!given.is_empty()).then_some(given)
 }
 
+/// The instances one round adds, in the order it found them, and the
+/// names each template's are added at, so a use asks whether its instance
+/// is added already without walking each one added before it.
+#[cfg(feature = "rust-import")]
+#[derive(Default)]
+struct Adding {
+    list: Vec<(crate::item::Key, Vec<ImmutableString>, Vec<Ty>)>,
+    named: BTreeMap<crate::item::Key, BTreeSet<Vec<ImmutableString>>>,
+}
+
+#[cfg(feature = "rust-import")]
+impl Adding {
+    /// Whether the instance of `template` at `names` is added already.
+    fn holds(&self, template: &crate::item::Key, names: &[ImmutableString]) -> bool {
+        self.named
+            .get(template)
+            .is_some_and(|added| added.contains(names))
+    }
+
+    /// Add the instance of `template` at `names`, whose types are `types`.
+    fn push(&mut self, template: crate::item::Key, names: Vec<ImmutableString>, types: Vec<Ty>) {
+        self.named
+            .entry(template.clone())
+            .or_default()
+            .insert(names.clone());
+        self.list.push((template, names, types));
+    }
+}
+
+/// Where a template is declared, among a program's builtin methods, its
+/// methods or its function items, by its index there.
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Placed {
+    Builtin(usize),
+    Method(usize),
+    Function(usize),
+}
+
+/// Where `program` declares each of `templates`: its first builtin method
+/// of the key, else its first method, else its first function item, as an
+/// instance is placed beside its template. One walk of the program finds
+/// them all.
+#[cfg(feature = "rust-import")]
+fn placed<'k>(
+    program: &Program,
+    templates: impl Iterator<Item = &'k crate::item::Key>,
+) -> BTreeMap<crate::item::Key, Placed> {
+    let wanted = templates.collect::<BTreeSet<_>>();
+    let mut placed = BTreeMap::new();
+    if wanted.is_empty() {
+        return placed;
+    }
+    let builtin = program
+        .builtin_methods
+        .iter()
+        .enumerate()
+        .map(|(at, definition)| (definition.key(), Placed::Builtin(at)));
+    let methods = program
+        .methods
+        .iter()
+        .enumerate()
+        .map(|(at, definition)| (definition.key(), Placed::Method(at)));
+    let functions = program
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(at, shell)| Some((shell.key.as_ref()?, Placed::Function(at))));
+    for (key, at) in builtin.chain(methods).chain(functions) {
+        if wanted.contains(key) {
+            placed.entry(key.clone()).or_insert(at);
+        }
+    }
+    placed
+}
+
 /// Polymorphic recursion would make instances without end.
 #[cfg(feature = "rust-import")]
 pub(super) const MAX_INSTANCE_ROUNDS: usize = 32;
@@ -2027,6 +2123,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         .cloned()
         .collect::<BTreeSet<_>>();
     {
+        crate::package::compile::steps::next("reveal › instance round: models and interface");
         let runtime =
             crate::program::model::Model::new(crate::program::GenerationId::issue(), program)
                 .mirroring(program, host);
@@ -2034,6 +2131,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         if let Some(readings) = readings.as_deref_mut() {
             readings.begin(program, &models);
         }
+        crate::package::compile::steps::next("reveal › instance round: selecting templates");
         let mut ahead = Vec::new();
         let selections =
             select_templates(engine, program, &models, &templates, allocation, &mut ahead);
@@ -2043,6 +2141,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         let mut found = Vec::<(crate::item::Key, crate::item::Key, Vec<Ty>, Span)>::new();
         let mut impl_uses = Vec::new();
         let mut seeds = Vec::new();
+        crate::package::compile::steps::next("reveal › instance round: reading bodies");
         for shell in program.items.iter() {
             let item::Kind::Function(definition) = &shell.kind else {
                 continue;
@@ -2196,12 +2295,14 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         }
         // The opened bodies the runner's fixed arguments settle, read for
         // their native uses alone (decision 3), each once per check.
+        crate::package::compile::steps::next("reveal › instance round: demanded instances");
         let mut done = std::mem::take(&mut program.instances.demanded);
         let mut demanded =
             super::demand::read(engine, program, &models, allocation, &seeds, &mut done);
         program.instances.demanded = done;
         program.instances.ahead.append(&mut demanded);
-        let mut added = Vec::<(crate::item::Key, Vec<ImmutableString>, Vec<Ty>)>::new();
+        crate::package::compile::steps::next("reveal › instance round: natives' instances");
+        let mut added = Adding::default();
         // Each instance native code calls a template at, named by the key
         // its trampoline calls it by, ahead of marked callers', which then
         // share it (D869).
@@ -2245,20 +2346,19 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
                 let known = instances
                     .iter()
                     .any(|(written, _)| written.as_ref() == names.as_slice())
-                    || added
-                        .iter()
-                        .any(|(key, written, _)| *key == template && *written == names);
+                    || added.holds(&template, &names);
                 if !known {
                     keyed.insert(
                         (template.clone(), names.clone()),
                         format!("{}{given}", native.key).into(),
                     );
-                    added.push((template.clone(), names, types));
+                    added.push(template.clone(), names, types);
                 }
             }
         }
         // Two calls a macro gives one span may take two instances: neither
         // is known by its span.
+        crate::package::compile::steps::next("reveal › instance round: calls' instances");
         let mut calls = BTreeMap::<(crate::item::Key, Span), Option<Box<[ImmutableString]>>>::new();
         for (caller, template, types, call) in found {
             let Some(names) = instance_names(&types, &models) else {
@@ -2278,11 +2378,9 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
             let known = instances
                 .iter()
                 .any(|(written, _)| written.as_ref() == names.as_slice())
-                || added
-                    .iter()
-                    .any(|(key, written, _)| *key == template && *written == names);
+                || added.holds(&template, &names);
             if !known {
-                added.push((template, names, types));
+                added.push(template, names, types);
             }
         }
         program.instances.calls = calls
@@ -2328,7 +2426,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
                 if let item::Lowering::NominalMethod(id) = function.body.lowering
                     && let Some(definition) = program.methods.get(id.index())
                 {
-                    added.push((definition.key().clone(), names.clone(), tys.clone()));
+                    added.push(definition.key().clone(), names.clone(), tys.clone());
                 }
             }
             program
@@ -2346,11 +2444,13 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         // and types the program still has, at the types the generation that
         // added it lowered it at (D1165.1, D1152.2), after the round's own
         // uses, which come first.
+        crate::package::compile::steps::next("reveal › instance round: carried instances");
+        let held = Held::of(program);
         for carried in &program.instances.carried {
             let Some(instances) = program.instances.templates.get(&carried.template) else {
                 continue;
             };
-            if !carried.types.iter().all(|ty| held_by(ty, program)) {
+            if !carried.types.iter().all(|ty| held.holds(ty)) {
                 continue;
             }
             let Some(names) = instance_names(&carried.types, &models) else {
@@ -2359,17 +2459,17 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
             let known = instances
                 .iter()
                 .any(|(written, _)| written.as_ref() == names.as_slice())
-                || added
-                    .iter()
-                    .any(|(key, written, _)| *key == carried.template && *written == names);
+                || added.holds(&carried.template, &names);
             if !known {
-                added.push((carried.template.clone(), names, carried.types.to_vec()));
+                added.push(carried.template.clone(), names, carried.types.to_vec());
             }
         }
         // One instance is added once, however many uses reach it, in this
         // round or an earlier one: a carried impl function and the impl's
         // use alike, as its name is its identity (D1141.3).
+        crate::package::compile::steps::next("reveal › instance round: inserting instances");
         let mut once = BTreeSet::new();
+        let mut added = added.list;
         added.retain(|(template, names, _)| {
             let listed = program
                 .instances
@@ -2385,32 +2485,31 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         if added.is_empty() {
             return Ok(Vec::new());
         }
-        // What a runner whose compile succeeds carries (D1165.1).
-        for (template, _, types) in &added {
-            let carried = CarriedInstance {
+        // What a runner whose compile succeeds carries (D1165.1). None is
+        // carried yet: each instance this compile added is listed with its
+        // template, and the round adds only those not listed.
+        program
+            .instances
+            .added
+            .extend(added.iter().map(|(template, _, types)| CarriedInstance {
                 template: template.clone(),
                 types: types.clone().into_boxed_slice(),
-            };
-            if !program.instances.added.contains(&carried) {
-                program.instances.added.push(carried);
-            }
-        }
+            }));
+        // Where each template is, found in one walk of the program rather
+        // than one per instance.
+        let placed = placed(program, added.iter().map(|(template, ..)| template));
         // A function of an impl for a crate's type has its instances beside
         // it, named as such impls' functions are.
-        let (added_builtin, added): (Vec<_>, Vec<_>) = added.into_iter().partition(|(key, ..)| {
-            program
-                .builtin_methods
-                .iter()
-                .any(|definition| definition.key() == key)
-        });
+        let (added_builtin, added): (Vec<_>, Vec<_>) = added
+            .into_iter()
+            .partition(|(key, ..)| matches!(placed.get(key), Some(Placed::Builtin(_))));
         let mut builtin_methods = std::mem::take(&mut program.builtin_methods).into_vec();
         let mut added_builtin_methods = Vec::with_capacity(added_builtin.len());
         for (template, names, types) in added_builtin {
-            let definition = builtin_methods
-                .iter()
-                .find(|definition| *definition.key() == template)
-                .expect("a builtin template is an impl's function")
-                .clone();
+            let Some(&Placed::Builtin(at)) = placed.get(&template) else {
+                unreachable!("a builtin template is an impl's function");
+            };
+            let definition = builtin_methods[at].clone();
             let id =
                 method::Id::from_index(crate::resolve::BUILTIN_METHOD_IDS + builtin_methods.len());
             added_builtin_methods.push(Added::Method(id.index()));
@@ -2427,20 +2526,16 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
         }
         program.builtin_methods = builtin_methods.into_boxed_slice();
         // A method's instance is a method of its owner, beside the others.
-        let (added_methods, added): (Vec<_>, Vec<_>) = added.into_iter().partition(|(key, ..)| {
-            program
-                .methods
-                .iter()
-                .any(|definition| definition.key() == key)
-        });
+        let (added_methods, added): (Vec<_>, Vec<_>) = added
+            .into_iter()
+            .partition(|(key, ..)| matches!(placed.get(key), Some(Placed::Method(_))));
         let mut methods = std::mem::take(&mut program.methods).into_vec();
         let first_method = methods.len();
         for (template, names, types) in added_methods {
-            let definition = methods
-                .iter()
-                .find(|definition| *definition.key() == template)
-                .expect("a method template is a method")
-                .clone();
+            let Some(&Placed::Method(at)) = placed.get(&template) else {
+                unreachable!("a method template is a method");
+            };
+            let definition = methods[at].clone();
             let id = method::Id::from_index(methods.len());
             let key = keyed.get(&(template.clone(), names.clone())).cloned();
             methods.push(method_instance(
@@ -2463,11 +2558,10 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
             .max()
             .map_or(0, |index| index + 1);
         for (offset, (template, names, types)) in added.into_iter().enumerate() {
-            let shell = items
-                .iter()
-                .find(|shell| shell.key.as_ref() == Some(&template))
-                .expect("a template is a function item")
-                .clone();
+            let Some(&Placed::Function(at)) = placed.get(&template) else {
+                unreachable!("a template is a function item");
+            };
+            let shell = items[at].clone();
             let item::Kind::Function(definition) = &shell.kind else {
                 unreachable!("templates are function items");
             };
@@ -3147,5 +3241,88 @@ pub(super) fn native_impl(
         )
         .with_lifetimes(u32::try_from(lifetimes).unwrap_or(u32::MAX))
         .with_lifetime_names(lifetime_names.iter().map(lifetime_text).collect()))
+    }
+}
+
+#[cfg(all(test, feature = "rust-import"))]
+mod tests {
+    use super::{Adding, Placed};
+    use crate::resolve::item;
+
+    /// A round finds where each template of the instances it adds is in
+    /// one walk of the program, and whether an instance is added already
+    /// by its template and names, not by walking those added before it.
+    #[test]
+    fn a_round_finds_each_templates_place_and_each_added_instance_by_key() {
+        let engine = crate::Engine::new();
+        let program = crate::resolve::resolve(
+            engine
+                .parse_unit(
+                    "fn pick<T>(value: T) -> T { value }\n\
+                     struct S;\n\
+                     impl S { fn get<T>(&self, value: T) -> T { value } }\n\
+                     fn main() {}\n",
+                )
+                .unwrap(),
+            &engine.host_registry,
+        )
+        .unwrap();
+        let (function, pick) = program
+            .items
+            .iter()
+            .enumerate()
+            .find_map(|(at, shell)| match &shell.kind {
+                item::Kind::Function(definition) if definition.name.text.as_str() == "pick" => {
+                    Some((at, shell.key.clone().unwrap()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let (method, get) = program
+            .methods
+            .iter()
+            .enumerate()
+            .find(|(_, definition)| definition.name() == "get")
+            .map(|(at, definition)| (at, definition.key().clone()))
+            .unwrap();
+        let placed = super::placed(&program, [&pick, &get, &pick].into_iter());
+        assert_eq!(placed.get(&pick), Some(&Placed::Function(function)));
+        assert_eq!(placed.get(&get), Some(&Placed::Method(method)));
+        assert_eq!(placed.len(), 2, "only the templates asked for are placed");
+
+        let mut added = Adding::default();
+        let names = vec![crate::ImmutableString::from("i64")];
+        assert!(!added.holds(&pick, &names));
+        added.push(pick.clone(), names.clone(), Vec::new());
+        assert!(added.holds(&pick, &names));
+        assert!(!added.holds(&get, &names), "another template's instance");
+        assert!(!added.holds(&pick, &[crate::ImmutableString::from("f64")]));
+        assert_eq!(added.list.len(), 1);
+    }
+
+    /// A round asks whether the program still has a carried instance's
+    /// types from what it made of the program once, its script types and
+    /// its functions by identity.
+    #[test]
+    fn a_round_asks_whether_a_carried_instances_types_are_held_from_one_index() {
+        use super::super::ty::Ty;
+        let engine = crate::Engine::new();
+        let program = crate::resolve::resolve(
+            engine
+                .parse_unit("struct S;\nfn pick() {}\nfn main() {}\n")
+                .unwrap(),
+            &engine.host_registry,
+        )
+        .unwrap();
+        let held = super::Held::of(&program);
+        let id = program.types()[0].id();
+        assert!(held.holds(&Ty::Script(id, Box::default())));
+        let mut taken = std::collections::BTreeSet::from([id]);
+        let removed = crate::type_def::Id::keyed(program.types()[0].key(), &mut taken);
+        assert!(
+            !held.holds(&Ty::Script(removed, Box::default())),
+            "a type the program no longer declares"
+        );
+        assert!(held.holds(&Ty::Unit));
     }
 }

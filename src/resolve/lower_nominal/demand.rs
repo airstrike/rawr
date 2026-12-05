@@ -159,6 +159,7 @@ fn impl_templates(
 /// Container<'a, W, Theme>` is `crate::Theme`: the runner's fixed argument
 /// there.
 fn defaulted(program: &Program) -> Vec<Seed> {
+    let declared = struct_generics(program);
     let mut seeds = Vec::new();
     for (index, shell) in program.items.iter().enumerate() {
         let item::Kind::Impl(implementation) = &shell.kind else {
@@ -184,12 +185,7 @@ fn defaulted(program: &Program) -> Vec<Seed> {
         else {
             continue;
         };
-        let Some(declared) = program.items.iter().find_map(|shell| match &shell.kind {
-            item::Kind::Struct(declared) if declared.definition == *definition => {
-                Some(&declared.generics)
-            }
-            _ => None,
-        }) else {
+        let Some(declared) = declared.get(definition) else {
             continue;
         };
         let written = arguments.iter().filter_map(|argument| match argument {
@@ -230,15 +226,23 @@ fn defaulted(program: &Program) -> Vec<Seed> {
 /// parameter is read through its bounds, as the runner's stand-in for it
 /// is. Each template is one instance, which its read keeps
 /// failure-tolerant (`statement.rs::tolerant`).
+/// The generics each of `program`'s structs declares, by its definition:
+/// one walk of the program, where each impl or signature looks its struct
+/// up. The first struct of a definition is its own.
+fn struct_generics(program: &Program) -> BTreeMap<crate::type_def::Id, &[item::Generic]> {
+    let mut declared = BTreeMap::new();
+    for shell in program.items.iter() {
+        if let item::Kind::Struct(struct_) = &shell.kind {
+            declared
+                .entry(struct_.definition)
+                .or_insert(&struct_.generics[..]);
+        }
+    }
+    declared
+}
+
 fn defaulted_templates(program: &Program) -> Vec<(crate::item::Key, Vec<(ImmutableString, Ty)>)> {
-    let declared = program
-        .items
-        .iter()
-        .filter_map(|shell| match &shell.kind {
-            item::Kind::Struct(declared) => Some((declared.definition, &declared.generics[..])),
-            _ => None,
-        })
-        .collect::<BTreeMap<_, _>>();
+    let declared = struct_generics(program);
     let functions = program.items.iter().filter_map(|shell| match &shell.kind {
         item::Kind::Function(definition) => Some((
             shell.key.as_ref()?,
@@ -685,5 +689,34 @@ mod tests {
             fixed["B"],
             Ty::from_resolved(&path("Vec", Target::Builtin, vec![int()]))
         );
+    }
+    /// An inherent impl of a struct with a defaulted parameter is a seed
+    /// at the default, its struct's generics found in one walk of the
+    /// program rather than one per impl.
+    #[test]
+    fn an_inherent_impl_seeds_its_structs_default_from_one_walk_of_the_program() {
+        let engine = crate::Engine::new();
+        let program = crate::resolve::resolve(
+            engine
+                .parse_unit(
+                    "struct Wrap<T = i64> { value: T }\n\
+                     impl<T> Wrap<T> { fn get(&self) -> &T { &self.value } }\n\
+                     struct Plain;\n\
+                     fn main() {}\n",
+                )
+                .unwrap(),
+            &engine.host_registry,
+        )
+        .unwrap();
+        let declared = super::struct_generics(&program);
+        assert_eq!(declared.len(), 2, "each struct, by its definition");
+        let seeds = super::defaulted(&program);
+        assert_eq!(seeds.len(), 1, "{seeds:?}");
+        let names = seeds[0]
+            .fixed
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["T"]);
     }
 }
