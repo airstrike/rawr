@@ -17,7 +17,9 @@
 //! handle too, as another type's value crosses whole. A bare `&mut` of it
 //! crosses as its handle, whose value the call changes in place, and a
 //! `&mut` of it inside another type crosses as a copy taken back, whose
-//! handles are new ones of the same values.
+//! handles are new ones of the same values. An enum native code holds and
+//! never builds or matches is held by its handle on the same terms, unless
+//! it is `Copy`.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
