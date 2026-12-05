@@ -152,7 +152,7 @@ impl Error {
     pub fn report(&self, source: Source) -> Result<Report, diagnostic::Error> {
         match &*self.kind {
             Kind::Parse(error) => Report::from_parse(source, error),
-            Kind::Resolution(error) => diagnostic::resolution_report(source, error),
+            Kind::Resolution(error) => crate::resolve::report::resolution_report(source, error),
         }
     }
 
@@ -165,7 +165,9 @@ impl Error {
     ) -> Result<Report, diagnostic::Error> {
         match &*self.kind {
             Kind::Parse(error) => Report::from_parse_at(source, error, span),
-            Kind::Resolution(error) => diagnostic::resolution_report_at(source, error, span),
+            Kind::Resolution(error) => {
+                crate::resolve::report::resolution_report_at(source, error, span)
+            }
         }
     }
 
@@ -174,7 +176,9 @@ impl Error {
     pub(crate) fn report_unpositioned(&self, reason: impl Into<ImmutableString>) -> Report {
         match &*self.kind {
             Kind::Parse(error) => Report::from_parse_unpositioned(error, reason),
-            Kind::Resolution(error) => diagnostic::resolution_builder(error).note(reason).finish(),
+            Kind::Resolution(error) => crate::resolve::report::resolution_builder(error)
+                .note(reason)
+                .finish(),
         }
     }
 

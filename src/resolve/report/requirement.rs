@@ -6,7 +6,7 @@
 
 use crate::{resolve, Position, Span};
 
-use super::{Section, Source};
+use crate::diagnostic::{Section, Source};
 
 /// One note of a chain: at the program's impl, or a line of its own.
 enum Entry<'a> {

@@ -4,7 +4,7 @@
 
 use crate::{Position, Span};
 
-use super::Source;
+use crate::diagnostic::Source;
 
 /// The keywords that introduce an item the program names.
 const ITEMS: [&str; 7] = ["fn", "struct", "enum", "union", "mod", "trait", "type"];

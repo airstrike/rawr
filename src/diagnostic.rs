@@ -1,15 +1,10 @@
 //! Presentation-independent structured diagnostics.
 
 mod adapter;
-mod arguments;
-mod arm;
 pub mod code;
-mod definition;
-mod implemented;
 mod panic;
 mod render;
 mod report;
-mod requirement;
 pub mod section;
 pub(crate) mod source;
 pub mod suggestion;
@@ -18,9 +13,6 @@ mod view;
 pub mod wire;
 
 pub use crate::types::Rendered;
-pub(crate) use adapter::{
-    resolution_builder, resolution_report, resolution_report_at, resolution_report_with_sources,
-};
 pub(crate) use panic::{call_position, located};
 pub use panic::{
     hook_text, hooked, locate_panics_with, note, panic, panic_message, panicked, BACKTRACE_NOTE,

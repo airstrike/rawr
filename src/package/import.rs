@@ -2332,8 +2332,11 @@ fn imported_resolution_report(
             .secondary
             .and_then(|source| sources.get(source.index()))
             .cloned();
-        let report =
-            diagnostic::resolution_report_with_sources(primary.clone(), secondary, &failure.error)?;
+        let report = crate::resolve::report::resolution_report_with_sources(
+            primary.clone(),
+            secondary,
+            &failure.error,
+        )?;
         return augment_external(report, outcomes, paths, project);
     };
     let outcomes = paths.outcomes(path.as_str());

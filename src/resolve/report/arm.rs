@@ -6,8 +6,8 @@
 use crate::resolve::Arms;
 use crate::{Position, Span};
 
-use super::suggestion::{Edit, Style};
-use super::{Error, Source, Suggestion};
+use crate::diagnostic::suggestion::{Edit, Style};
+use crate::diagnostic::{Error, Source, Suggestion};
 
 /// rustc's suggestion of the arm `pattern => todo!()` after `arms`, in
 /// `source`, under `message`.
@@ -85,5 +85,5 @@ fn indentation(text: &str, at: Position) -> &str {
 
 /// The byte offset of `at` in `text`.
 fn byte(text: &str, at: Position) -> usize {
-    super::render::offset(text, at.line().unwrap_or(1), at.position().unwrap_or(1))
+    crate::diagnostic::offset(text, at.line().unwrap_or(1), at.position().unwrap_or(1))
 }

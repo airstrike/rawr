@@ -6,8 +6,8 @@
 use crate::resolve::{Arguments, Missing};
 use crate::{ImmutableString, Position, Span};
 
-use super::suggestion::{Edit, Style};
-use super::{Error, Source, Suggestion};
+use crate::diagnostic::suggestion::{Edit, Style};
+use crate::diagnostic::{Error, Source, Suggestion};
 
 /// The labels rustc puts beside the callee: one at each unexpected
 /// argument, and one at each run of adjacent missing parameters.

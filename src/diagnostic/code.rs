@@ -277,15 +277,6 @@ pub(crate) fn borrow(rustc: &str) -> Code {
     }
 }
 
-/// The code of a private item's error: E0624 for an inherent impl's
-/// function, E0603 for an item a path names.
-pub(crate) fn private(item: crate::resolve::Private) -> Code {
-    match item.code() {
-        "E0624" => RESOLVE_PRIVATE_FUNCTION,
-        _ => RESOLVE_PRIVATE_ITEM,
-    }
-}
-
 /// The code of a local whose type is unknown where rustc needs it.
 pub(crate) fn type_needed(rustc: &str) -> Code {
     match rustc {

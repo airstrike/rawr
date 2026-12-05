@@ -21,6 +21,7 @@ pub mod outlives;
 pub(crate) mod package;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 pub(crate) mod record;
+pub(crate) mod report;
 pub(crate) mod similar;
 mod std_hash;
 pub(crate) mod std_path;
