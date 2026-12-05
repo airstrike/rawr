@@ -295,6 +295,8 @@ pub fn run_program(
     // Shells attach to the run here (D1053.2).
     let _session =
         rawr_cli::events::session::open(&rawr_cli::events::session::root(target), handed);
+    // A run's human lines stay above its status line.
+    rawr_cli::events::say_with(|line| rawr_import::process::say(line));
     // The program hears its reload outcomes on this stream (#1166). A
     // program runs without it when it can't be made.
     let reload = rawr_cli::events::reload::Stream::open()
@@ -734,6 +736,8 @@ fn session(
                     .map_err(|error| framework(error, source.clone()))?;
             }
             if let Some(watch_request) = adapter.start(now) {
+                // The program taking the save says how long it took.
+                rawr_cli::events::saved(now);
                 let revision = match lane.revision() {
                     Ok(revision) => revision,
                     Err(error) => {
