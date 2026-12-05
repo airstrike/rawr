@@ -6694,15 +6694,8 @@ impl<'a> In<'a> {
             }
             return;
         }
-        let mut bytes = [0; 8];
-        match self.bytes.get(1..9) {
-            Some(handle) => bytes.copy_from_slice(handle),
-            None => self.fail("it ended early"),
-        }
-        if pulled_handle(&**place) == Some(u64::from_le_bytes(bytes)) {
-            self.take(9);
-            return;
-        }
+        // The program's iterator under a handle of its own, which keeps the
+        // value the old one lent where it is.
         *place = self.pulled(item);
     }
     /// A native value the interpreter moved, as the `iced::Error` of an
@@ -8003,11 +7996,10 @@ mod tests {
     /// value, its derived `Debug` asks the program's, a marker of its
     /// fields' types makes it `Send` and `Sync` as they are, and a new
     /// private field of a plain type leaves its shape as it was, though one
-    /// of a type it didn't hold needs a native build. With no record, or with a field
-    /// native code sees, a derive the handle can't stand for, a marked
-    /// type that holds it, or a function that takes `&mut` of it inside
-    /// another type beside a receiver, it keeps its real layout. A bare
-    /// `&mut` of it crosses as its handle.
+    /// of a type it didn't hold needs a native build. With no record, a
+    /// derive the handle can't stand for, a `repr`, or a marked type that
+    /// holds it and isn't a handle, it keeps its real layout. A bare `&mut`
+    /// of it crosses as its handle.
     #[test]
     fn a_struct_native_code_holds_but_never_opens_is_the_handle_of_the_program_value() {
         let state = |fields: &str, derives: &str| {
@@ -8088,22 +8080,16 @@ mod tests {
         for kept in [
             generate_with(&state(fields, "#[derive(Debug)]\n"), None, None),
             generate_with(
-                &state("    pub content: ui::Content,\n", ""),
+                &state(fields, "#[derive(Clone, Copy)]\n"),
                 None,
                 Some(&opaque),
             ),
-            generate_with(&state(fields, "#[derive(Hash)]\n"), None, Some(&opaque)),
-            generate_with(&state(fields, "#[repr(C)]\n"), None, Some(&opaque)),
-            // A `&mut` of it inside another type crosses as a copy taken
-            // back, which can't replace the program's value.
             generate_with(
-                &format!(
-                    "{}impl State {{\n    pub fn swap(&self, other: &mut Vec<Self>) {{}}\n}}\n",
-                    state(fields, "")
-                ),
+                &state(fields, "#[derive(serde::Serialize)]\n"),
                 None,
                 Some(&opaque),
             ),
+            generate_with(&state(fields, "#[repr(C)]\n"), None, Some(&opaque)),
             generate_with(
                 &format!(
                     "{}pub struct Pane {{\n    state: State,\n}}\n",
@@ -8115,6 +8101,85 @@ mod tests {
         ] {
             assert!(kept.handles.is_empty(), "{:?}", kept.files);
         }
+    }
+
+    /// The handle stands for more than D961's first cut (D1164): `pub`
+    /// fields native code never reads, every std derive but `Copy`, each
+    /// forwarded to the program's impl, a type a handle holds, and one a
+    /// marked function takes `&mut` of inside another type, whose copy
+    /// comes back as new handles of the same values.
+    #[test]
+    fn a_held_struct_with_pub_fields_std_derives_or_a_handle_holder_is_a_handle() {
+        let state = |fields: &str, derives: &str| {
+            format!(
+                "// rawr\nuse crate::ui;\n{derives}pub struct State {{\n{fields}}}\n\
+                 impl State {{\n    pub fn new() -> Self {{ todo!() }}\n}}\n"
+            )
+        };
+        let opaque = BTreeSet::from(["physics::State".to_owned()]);
+        let fields = "    content: ui::Content,\n    title: String,\n";
+        let handled =
+            |text: &str, opaque: &BTreeSet<String>| generate_with(text, None, Some(opaque)).handles;
+        assert_eq!(
+            handled(&state("    pub content: ui::Content,\n", ""), &opaque),
+            ["physics::State"]
+        );
+        let derived = generate_with(
+            &state(
+                fields,
+                "#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]\n",
+            ),
+            None,
+            Some(&opaque),
+        );
+        assert_eq!(derived.handles, ["physics::State"]);
+        let [(_, text)] = derived.files.as_slice() else {
+            panic!("{:?}", derived.files);
+        };
+        for expected in [
+            "impl ::std::cmp::PartialEq for crate::physics::State {",
+            "self.0.equal(&other.0, \"physics::State\")",
+            "impl ::std::cmp::Eq for crate::physics::State {",
+            "state.write_u64(self.0.hash(\"physics::State\"))",
+            "self.0.compare(&other.0, \"physics::State\", false)",
+            "self.0.compare(&other.0, \"physics::State\", true)",
+            "Self(crate::__rawr_island::Object::default_of(\"physics::State\"), ::std::marker::PhantomData)",
+        ] {
+            assert!(text.contains(expected), "{expected}\n{text}");
+        }
+        assert!(!text.contains("title: String"), "{text}");
+        // A `&mut` of it inside another type.
+        assert_eq!(
+            handled(
+                &format!(
+                    "{}impl State {{\n    pub fn swap(&self, other: &mut Vec<Self>) {{}}\n}}\n",
+                    state(fields, "")
+                ),
+                &opaque
+            ),
+            ["physics::State"]
+        );
+        // A type a handle holds is one, and so is that handle, while
+        // native code opens neither. One a mirror holds isn't, nor is what
+        // it holds in turn.
+        let pane = format!(
+            "{}pub struct Pane {{\n    state: State,\n    other: Option<Box<Pane>>,\n}}\n",
+            state(fields, "")
+        );
+        let both = BTreeSet::from(["physics::State".to_owned(), "physics::Pane".to_owned()]);
+        assert_eq!(handled(&pane, &both), ["physics::Pane", "physics::State"]);
+        assert!(handled(&pane, &opaque).is_empty());
+        let shown = format!("{pane}pub struct Shown {{\n    pub pane: Pane,\n}}\n");
+        assert!(handled(&shown, &both).is_empty());
+        let all = BTreeSet::from([
+            "physics::State".to_owned(),
+            "physics::Pane".to_owned(),
+            "physics::Shown".to_owned(),
+        ]);
+        assert_eq!(
+            handled(&shown, &all),
+            ["physics::Pane", "physics::Shown", "physics::State"]
+        );
     }
 
     #[test]

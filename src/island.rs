@@ -559,26 +559,12 @@ pub(crate) fn native(value: &Dynamic) -> bool {
 }
 
 /// The handle native code holds the program value `value` by, as std's
-/// trait object (#1600): the one it is kept under already, when native code
-/// lent it where it is ([`kept_shared`]), and else a handle of its own.
+/// trait object (#1600) or a struct's handle (D961): always a handle of its
+/// own. A value native code lent where it is ([`kept_shared`]) is the cell
+/// its handle keeps, and the new handle keeps that cell too, as native code
+/// that takes the value back, as a `&mut Vec<State>`'s copy, drops the
+/// object of the lent handle, which lets that one go (D1164).
 pub(crate) fn kept_handle(value: &Dynamic) -> u64 {
-    if let crate::types::dynamic::Union::Shared(cell, ..) = &value.0 {
-        let known = kept(|kept| {
-            kept.values
-                .iter()
-                .find_map(|(handle, held)| match held.value.as_ref() {
-                    Some(Dynamic(crate::types::dynamic::Union::Shared(kept, ..)))
-                        if crate::Shared::ptr_eq(kept, cell) =>
-                    {
-                        Some(*handle)
-                    }
-                    _ => None,
-                })
-        });
-        if let Some(handle) = known {
-            return handle;
-        }
-    }
     let handle = keep(value.clone());
     GIVEN_HANDLES.with_borrow_mut(|given| given.push(handle));
     handle

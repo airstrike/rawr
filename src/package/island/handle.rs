@@ -8,15 +8,16 @@
 //! A struct is held by its handle only when the last check of rawr's copy
 //! found native code holding it and never opening it (`Uses::opaque`): no
 //! field read, struct literal or pattern, no `size_of`, `align_of` or
-//! `transmute` of it; a type with no record keeps its real layout. It must
-//! be one native code can't open either: it is visible, crosses, and has
-//! fields, none visible to native code; it is neither generic nor `Copy`,
-//! has no `repr`, derives only `Debug`, `Clone` and `Default`, which the
-//! handle implements by asking the interpreter, and no other marked type
-//! holds it, as such a type's value crosses whole, nor does a marked
-//! function take `&mut` of it inside another type beside a receiver, which
-//! crosses as a copy taken back. A bare `&mut` of it crosses as its handle,
-//! whose value the call changes in place.
+//! `transmute` of it; a type with no record keeps its real layout. Its
+//! fields may be `pub`, as that record proves native code reads none
+//! (D1164). It must be one native code can't open either: it is visible,
+//! crosses, and has fields; it is neither generic nor `Copy`, has no
+//! `repr`, derives only std's traits, each of which the handle implements
+//! by asking the interpreter, and each marked type that holds it is a
+//! handle too, as another type's value crosses whole. A bare `&mut` of it
+//! crosses as its handle, whose value the call changes in place, and a
+//! `&mut` of it inside another type crosses as a copy taken back, whose
+//! handles are new ones of the same values.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -27,35 +28,13 @@ impl Generator<'_> {
     /// The marked structs among `sources` native code holds by their
     /// handle, by their paths from the crate root: of `opaque`, the types
     /// the last check found native code holding but never opening, those
-    /// it can't open.
+    /// it can't open, and of those, each no other marked type holds but by
+    /// a handle of its own (D1164).
     pub(super) fn handled(
         &self,
         sources: &[Source<'_>],
         opaque: &BTreeSet<String>,
     ) -> BTreeSet<String> {
-        // Each marked type another one holds, which crosses with that one's
-        // value.
-        let mut held = BTreeSet::new();
-        for (owner, mirrored) in &self.types {
-            for field in &mirrored.fields {
-                let mut paths = Vec::new();
-                paths_in(field, &mut paths);
-                held.extend(
-                    paths
-                        .into_iter()
-                        .filter_map(|path| self.marked(mirrored.source, path))
-                        .filter(|marked| marked != owner)
-                        .map(str::to_owned),
-                );
-            }
-        }
-        // And each a marked function takes `&mut` of inside another type
-        // beside its receiver, which crosses as a copy taken back, as a
-        // handle can't yet: native code calls it, so its trampoline must
-        // cross.
-        for source in sources {
-            held.extend(self.lent_mutably(source));
-        }
         let mut handled = BTreeSet::new();
         for source in sources {
             for item in source.items {
@@ -66,78 +45,46 @@ impl Generator<'_> {
                 if source.shows(&declared.header, &declared.name.text)
                     && opaque.contains(&path)
                     && self.crossing.contains(&path)
-                    && !held.contains(&path)
                     && closed(source, declared)
                 {
                     handled.insert(path);
                 }
             }
         }
-        handled
+        // A marked type another one holds crosses with that one's value,
+        // so it is a handle only while that one is: drop each held by a
+        // type that isn't, till none is dropped.
+        loop {
+            let dropped = handled
+                .iter()
+                .filter(|path| {
+                    self.holders(path)
+                        .any(|holder| holder != path.as_str() && !handled.contains(holder))
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if dropped.is_empty() {
+                return handled;
+            }
+            for path in dropped {
+                handled.remove(&path);
+            }
+        }
     }
 
-    /// The marked types a function of `source` native code can call takes
-    /// `&mut` of inside another type outside its receiver, as a free
-    /// `update(states: &mut Vec<State>, ..)` does, by their paths: each one
-    /// the referent names, `Self` as its impl's type. A bare `&mut State`
-    /// crosses as the handle, and names none.
-    fn lent_mutably(&self, source: &Source<'_>) -> BTreeSet<String> {
-        let mut functions = Vec::new();
-        for item in source.items {
-            match item {
-                item::Parsed::Function(declared)
-                    if source.shows(&declared.header, &declared.name.text) =>
-                {
-                    functions.push((declared, None));
-                }
-                item::Parsed::Impl(declared) => {
-                    let owner = match &declared.owner {
-                        type_ref::Type::Path(owner) => self.marked(source, owner),
-                        _ => None,
-                    };
-                    for function in &declared.functions {
-                        if declared.trait_.is_some()
-                            || source.shows_method(&function.header, declared)
-                        {
-                            functions.push((function, owner));
-                        }
-                    }
-                }
-                _ => {}
+    /// The marked types whose fields name the marked type at `path`, by
+    /// their paths.
+    fn holders<'s>(&'s self, path: &'s str) -> impl Iterator<Item = &'s str> {
+        self.types.iter().filter_map(move |(owner, mirrored)| {
+            let mut paths = Vec::new();
+            for field in &mirrored.fields {
+                paths_in(field, &mut paths);
             }
-        }
-        let mut lent = BTreeSet::new();
-        for (function, owner) in functions {
-            for parameter in &function.parameters {
-                let type_ref::Type::Reference {
-                    mutable: true,
-                    target,
-                    ..
-                } = &parameter.ty
-                else {
-                    continue;
-                };
-                let mut paths = Vec::new();
-                match &**target {
-                    // A bare `&mut T` crosses as `T`'s handle, which the
-                    // call changes in place (#2026).
-                    type_ref::Type::Path(path)
-                        if path
-                            .segments
-                            .iter()
-                            .all(|segment| segment.arguments.is_empty()) => {}
-                    target => paths_in(target, &mut paths),
-                }
-                for path in paths {
-                    let named = match &path.segments[..] {
-                        [only] if only.name.text == "Self" => owner,
-                        _ => self.marked(source, path),
-                    };
-                    lent.extend(named.map(str::to_owned));
-                }
-            }
-        }
-        lent
+            paths
+                .into_iter()
+                .any(|named| self.marked(mirrored.source, named) == Some(path))
+                .then_some(owner.as_str())
+        })
     }
 
     /// The struct `declared` at `path`, held by its handle, as rawr's copy
@@ -320,10 +267,11 @@ pub(super) struct Handle {
     pub(super) shape: String,
 }
 
-/// Whether native code can't open `declared`: it has fields and none it
-/// sees, no type parameters or lifetimes, no `repr`, no `Copy`, derived or
-/// written, and derives only `Debug`, `Clone` and `Default`, which its
-/// handle implements by asking the program.
+/// Whether native code can't open `declared`, whose fields the last check
+/// found it never reads (D1164): it has fields, no type parameters or
+/// lifetimes, no `repr`, no `Copy`, derived or written, and derives only
+/// std's other traits, each of which its handle implements by asking the
+/// program.
 fn closed(file: &Source<'_>, declared: &item::Struct) -> bool {
     let name = declared.name.text.as_str();
     let attributes = declared.header.attributes.iter().all(|attribute| {
@@ -333,15 +281,11 @@ fn closed(file: &Source<'_>, declared: &item::Struct) -> bool {
         if named("repr") {
             return false;
         }
-        // A value native code compares, hashes or orders, as a map's key,
-        // is one it copies, each comparison native code's own.
+        // A value native code copies is its bits, which no handle is.
         !derive(attribute)
             || attribute.arguments.iter().all(|derived| {
                 derived.segments.last().is_some_and(|last| {
-                    matches!(
-                        Std::named(&last.name.text),
-                        Some(Std::Debug | Std::Clone | Std::Default)
-                    )
+                    Std::named(&last.name.text).is_some_and(|std| std != Std::Display)
                 })
             })
     });
@@ -355,7 +299,6 @@ fn closed(file: &Source<'_>, declared: &item::Struct) -> bool {
     !declared.fields.is_empty()
         && declared.generics.is_empty()
         && declared.lifetimes.params.is_empty()
-        && !super::visible_fields(file, declared)
         && attributes
         && !copied
 }
