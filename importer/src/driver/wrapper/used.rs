@@ -228,6 +228,14 @@ impl<'tcx> Walk<'tcx> {
                     _ => tcx.parent(def_id),
                 };
                 self.adt(owner);
+                // A constructor or a variant native code names builds or
+                // matches a value by its fields or variants: it opens the
+                // type, as a unit variant's path does (D1164).
+                if !matches!(kind, DefKind::Field)
+                    && let Some(path) = self.path(owner)
+                {
+                    self.recorder.open(path);
+                }
             }
             DefKind::Struct | DefKind::Enum | DefKind::Union => self.adt(def_id),
             DefKind::TyAlias => {

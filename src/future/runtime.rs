@@ -1099,10 +1099,37 @@ pub fn offer(admit: impl FnOnce() + Send + 'static) {
     let older = {
         let mut inbox = lock(&INBOX);
         WAITING.store(true, std::sync::atomic::Ordering::Release);
-        inbox.offered.replace(Box::new(admit))
+        // A generation a [`defer`] holds is older: this one replaces it.
+        inbox.offered.replace(Box::new(move || {
+            drop(DEFERRED.take());
+            admit();
+        }))
     };
     drop(older);
     crate::redraw::windows_after(admit_idle);
+}
+
+thread_local! {
+    /// What admits the generation the thread that owns the program
+    /// [`defer`]red, kept on that thread.
+    static DEFERRED: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+/// On the thread that owns the program, admit a generation its admission
+/// gave back as waiting (D1164) at the next point that admits one, as
+/// [`offer`] does, unless a newer one is offered first, which replaces it.
+/// Nothing redraws for it: what it waits for ends at a call.
+pub fn defer(admit: impl FnOnce() + 'static) {
+    DEFERRED.set(Some(Box::new(admit)));
+    let mut inbox = lock(&INBOX);
+    if inbox.offered.is_none() {
+        WAITING.store(true, std::sync::atomic::Ordering::Release);
+        inbox.offered = Some(Box::new(|| {
+            if let Some(admit) = DEFERRED.take() {
+                admit();
+            }
+        }));
+    }
 }
 
 /// Admit the generation offered last when this thread owns the program

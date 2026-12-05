@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 /// The record's layout. A record of another is read as none.
-pub const SCHEMA: u32 = 2;
+pub const SCHEMA: u32 = 3;
 
 /// The extension of a record beside its unit's `.rmeta`.
 const EXTENSION: &str = "rawr-uses";

@@ -308,6 +308,9 @@ struct Terminal {
     screen: Arc<Mutex<Screen>>,
     /// The `RAWR_MCP_EVENTS` file the run writes.
     events: PathBuf,
+    /// How many `failed` events the test waited for ([`Terminal::told`]):
+    /// any other fails it at once.
+    failures: std::cell::Cell<usize>,
 }
 
 impl Terminal {
@@ -369,7 +372,18 @@ impl Terminal {
             slave,
             screen,
             events,
+            failures: std::cell::Cell::new(0),
         }
+    }
+
+    /// The `failed` events the run wrote, each its line.
+    fn failures(&self) -> Vec<String> {
+        fs::read_to_string(&self.events)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.contains("\"event\":\"failed\""))
+            .map(str::to_owned)
+            .collect()
     }
 
     fn keys(&self, keys: &[u8]) {
@@ -402,9 +416,14 @@ impl Terminal {
     }
 
     /// Wait until `accept` holds for the screen. A terminal that closes
-    /// first fails the test.
+    /// first fails the test, and so does a `failed` event the test didn't
+    /// wait for, with its failure.
     fn until(&self, what: &str, accept: impl Fn(&Screen) -> bool) {
         loop {
+            let failures = self.failures();
+            if let Some(failure) = failures.get(self.failures.get()) {
+                panic!("the run failed before {what}:\n{failure}");
+            }
             {
                 let screen = self.screen.lock().unwrap();
                 if accept(&screen) {
@@ -434,6 +453,9 @@ impl Terminal {
         loop {
             let text = fs::read_to_string(&self.events).unwrap_or_default();
             if text.contains(&told) {
+                if event == "failed" {
+                    self.failures.set(self.failures().len());
+                }
                 return;
             }
             assert!(
@@ -487,9 +509,9 @@ impl Drop for Terminal {
 
 /// D534.6's terminal acceptance, in a pseudo-terminal: a body edit
 /// repaints with no key pressed and keeps the selection; a failing save
-/// writes nothing while the program has the screen; a new field restarts
-/// with one line on a restored screen; and after a restart, a panic and
-/// `q`, `stty -g` is what it was before the run. `q` ends the run with the
+/// writes nothing while the program has the screen; a new field swaps in
+/// with the selection and keys kept (D1164); and after a panic and `q`,
+/// `stty -g` is what it was before the run. `q` ends the run with the
 /// program (#1800).
 #[test]
 fn a_terminal_program_repaints_on_a_save_and_leaves_the_terminal_as_it_found_it() {
@@ -529,8 +551,9 @@ fn a_terminal_program_repaints_on_a_save_and_leaves_the_terminal_as_it_found_it(
         );
     }
 
-    // A new field restarts the program. The line and the held error print
-    // on the main screen, after the terminal is restored.
+    // A new field swaps in with the program's state kept: native code
+    // holds the app by its handle (D1164), whose value takes the field's
+    // `Default`, so the screen keeps its selection and its keys.
     let text = fs::read_to_string(&app).unwrap();
     let text = text
         .replace("\"tui-two\" +", "\"tui-three\"")
@@ -543,21 +566,15 @@ fn a_terminal_program_repaints_on_a_save_and_leaves_the_terminal_as_it_found_it(
             "            keys: 0,\n            extra: 0,\n",
         );
     fs::write(&app, text).unwrap();
-    terminal.until("the restart line", |screen| {
-        screen
-            .main
-            .contains("rawr: `app::App` changed its fields; restarting the program")
-    });
-    let shown = terminal.main_text();
-    assert!(shown.contains("error"), "{shown}");
-    assert_eq!(
-        shown.matches("restarting the program").count(),
-        1,
-        "{shown}"
+    terminal.shows("tui-three");
+    let rows = terminal.screen.lock().unwrap().rows();
+    assert!(rows.iter().any(|row| row.contains("> beta")), "{rows:#?}");
+    assert!(rows.iter().any(|row| row.contains("keys=1:x")), "{rows:#?}");
+    assert!(
+        !terminal.main_text().contains("restarting the program"),
+        "{}",
+        terminal.main_text()
     );
-    terminal.until("the restarted program", |screen| {
-        screen.alternate && screen.rows().iter().any(|row| row.contains("keys=0:"))
-    });
 
     // A panic ends it, the terminal is as it was, and the run waits for a
     // save.

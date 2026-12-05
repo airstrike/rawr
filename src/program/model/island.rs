@@ -361,15 +361,15 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Whether `value` is of a struct native code holds by the handle of the
-/// program value (D961).
+/// Whether `value` is of a struct or an enum native code holds by the
+/// handle of the program value (D961, D1164).
 fn held_by_handle(value: &Dynamic) -> bool {
-    match &value.0 {
-        Union::Struct(structure, ..) => {
-            path(structure.identity()).is_some_and(|path| crate::island::handled(&path))
-        }
-        _ => false,
-    }
+    let identity = match &value.0 {
+        Union::Struct(structure, ..) => structure.identity(),
+        Union::Enum(enumeration, ..) => enumeration.identity(),
+        _ => return false,
+    };
+    path(identity).is_some_and(|path| crate::island::handled(&path))
 }
 
 /// `value`, of a struct native code holds by its handle, kept for native
@@ -835,7 +835,9 @@ impl Model {
                     self.island_write_with(item, writing, out, natives, depth)?;
                 }
             }
-            Union::Struct(..) if held_by_handle(value) => kept_handle(value, out),
+            Union::Struct(..) | Union::Enum(..) if held_by_handle(value) => {
+                kept_handle(value, out);
+            }
             Union::Struct(value, ..) => {
                 out.push(STRUCT);
                 text(

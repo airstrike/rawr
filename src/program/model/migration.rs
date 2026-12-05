@@ -6,8 +6,10 @@
 //!
 //! Fields match by name, so an order change is free. A field kept with
 //! its type keeps its value, a script type's whatever its own fields are
-//! now, as that value is rewritten too. A new field, or one whose type
-//! changed, takes its type's `Default`. A removed field drops; one whose
+//! now, as that value is rewritten too. A field whose declaration changed
+//! only its name, at the same place with the same type and attributes, is
+//! the same field and keeps its value too (D1164). A new field, or one
+//! whose type changed, takes its type's `Default`. A removed field drops; one whose
 //! type may have a program's `Drop` refuses while the program has one, as
 //! the drop glue isn't run here. An enum's variants match by name, and a
 //! live value in a variant the save removed, or whose payload changed,
@@ -53,6 +55,8 @@ enum Layout {
         dropped: Box<[Dropped]>,
         /// Whether a kept field moved.
         reordered: bool,
+        /// Each field the save renamed, by its old name and its new one.
+        renamed: Box<[(ImmutableString, ImmutableString)]>,
     },
     Enum {
         /// The old variants a value may stay in, by their names: the new
@@ -87,6 +91,9 @@ struct Dropped {
 pub(crate) enum Refusal {
     /// A live value is where the walk can't reach it.
     Unreached { path: String },
+    /// A live value the walk missed may be one a call has now, which the
+    /// next admission point finds free.
+    Busy { path: String },
     /// A new field, or one whose type changed, has no `Default`.
     Undefaulted {
         path: String,
@@ -121,6 +128,10 @@ impl fmt::Display for Refusal {
                     "`{path}` changed its fields, but a live value holds it"
                 )
             }
+            Self::Busy { path } => write!(
+                formatter,
+                "`{path}` changed its fields, and a call has a live value of it"
+            ),
             Self::Undefaulted {
                 path,
                 field,
@@ -180,10 +191,12 @@ pub(crate) struct Rewritten {
 impl Model {
     /// How this model's types replace the live values of `changed`: each
     /// script type a save changed the fields or variants of, with its
-    /// schema in the running generation. A type this model doesn't have
-    /// is left out: a save that removed it refuses elsewhere.
+    /// schema in the running generation, which `running` is the model of.
+    /// A type this model doesn't have is left out: a save that removed it
+    /// refuses elsewhere.
     pub(crate) fn migration<'model, 'old>(
         &'model self,
+        running: &Model,
         changed: impl IntoIterator<Item = (&'old type_def::Identity, &'old schema::Fingerprint)>,
     ) -> Migration<'model> {
         let plans = changed
@@ -200,7 +213,11 @@ impl Model {
                     .chain([key.name()])
                     .collect::<Vec<_>>()
                     .join("::");
-                let layout = layout(old, &definition.schema, &definition.shape);
+                let attributes = [
+                    running.field_attributes(identity),
+                    &definition.names.attributes,
+                ];
+                let layout = layout(old, &definition.schema, &definition.shape, attributes);
                 Some((
                     identity.clone(),
                     Plan {
@@ -217,19 +234,37 @@ impl Model {
 }
 
 /// How the values of a type with the schema `old` become ones of `new`,
-/// whose shape is `shape`.
-fn layout(old: &schema::Fingerprint, new: &schema::Fingerprint, shape: &Shape) -> Layout {
+/// whose shape is `shape`, a struct's fields with the `attributes` each
+/// has, before and after.
+fn layout(
+    old: &schema::Fingerprint,
+    new: &schema::Fingerprint,
+    shape: &Shape,
+    attributes: [&[ImmutableString]; 2],
+) -> Layout {
     let before = old.members();
     let after = new.members();
     match shape {
         Shape::Struct(types) => {
             let mut reordered = false;
             let mut last = None;
+            let mut renamed = Vec::new();
             let fields = after
                 .iter()
                 .zip(types.iter())
-                .map(|(field, ty)| {
-                    let kept = before.iter().position(|old| old.name() == field.name());
+                .enumerate()
+                .map(|(index, (field, ty))| {
+                    let kept = before
+                        .iter()
+                        .position(|old| old.name() == field.name())
+                        .or_else(|| {
+                            let renaming = rename(&before, &after, index, attributes)?;
+                            renamed.push((
+                                ImmutableString::from(before[renaming].name()),
+                                ImmutableString::from(field.name()),
+                            ));
+                            Some(renaming)
+                        });
                     match kept {
                         Some(index) if before[index].same_type(field) => {
                             reordered |= last.is_some_and(|last| index < last);
@@ -262,6 +297,7 @@ fn layout(old: &schema::Fingerprint, new: &schema::Fingerprint, shape: &Shape) -
                 fields,
                 dropped,
                 reordered,
+                renamed: renamed.into_boxed_slice(),
             }
         }
         Shape::Enum(_) => {
@@ -279,6 +315,28 @@ fn layout(old: &schema::Fingerprint, new: &schema::Fingerprint, shape: &Shape) -
     }
 }
 
+/// The old field the new field at `index` renames, of the fields `before`
+/// and `after` a save, whose `attributes` each has: the old one at the same
+/// place, of the same type and attributes, whose name no new field keeps,
+/// when the new one's name is no old one's (D1164). Else the new field is
+/// new, and the old one drops.
+fn rename(
+    before: &[schema::Member<'_>],
+    after: &[schema::Member<'_>],
+    index: usize,
+    [old, new]: [&[ImmutableString]; 2],
+) -> Option<usize> {
+    let (was, field) = (before.get(index)?, &after[index]);
+    let kept = |name: &str| after.iter().any(|field| field.name() == name);
+    (!kept(was.name())
+        && before.iter().all(|old| old.name() != field.name())
+        && was.same_type(field)
+        && old
+            .get(index)
+            .is_some_and(|old| new.get(index) == Some(old)))
+    .then_some(index)
+}
+
 impl Migration<'_> {
     pub(crate) fn is_empty(&self) -> bool {
         self.plans.is_empty()
@@ -288,14 +346,25 @@ impl Migration<'_> {
     /// each can take its type's new shape: every one the census counts,
     /// and none in a variant the save removed or changed. `drops`, whether
     /// the running program has a `Drop`, refuses a field dropped whose
-    /// type may run it.
-    pub(crate) fn survey(&self, roots: &mut [Dynamic], drops: bool) -> Result<Survey, Refusal> {
+    /// type may run it. `busy` counts the roots a call has now, as a value
+    /// native code holds by its handle that a call on another thread
+    /// takes: when one is, or a cell the walk meets is borrowed, the values
+    /// it missed wait for the next admission point (D1164).
+    pub(crate) fn survey(
+        &self,
+        roots: &mut [Dynamic],
+        drops: bool,
+        busy: usize,
+    ) -> Result<Survey, Refusal> {
         let mut found = HashMap::new();
         let mut old = HashMap::new();
         let mut failure = None;
-        let mut seen = HashSet::new();
+        let mut walk = Walk {
+            busy,
+            ..Walk::default()
+        };
         for root in roots.iter_mut() {
-            visit(root, &mut seen, &mut |value| {
+            visit(root, &mut walk, &mut |value| {
                 let Some((identity, schema, variant)) = nominal_of(value) else {
                     return;
                 };
@@ -321,8 +390,11 @@ impl Migration<'_> {
                 continue;
             }
             if found.get(identity).copied().unwrap_or(0) != live {
-                return Err(Refusal::Unreached {
-                    path: plan.path.clone(),
+                let path = plan.path.clone();
+                return Err(if walk.busy > 0 {
+                    Refusal::Busy { path }
+                } else {
+                    Refusal::Unreached { path }
                 });
             }
             if let Layout::Struct { dropped, .. } = &plan.layout
@@ -407,9 +479,9 @@ impl Migration<'_> {
     ) -> Result<Rewritten, Refusal> {
         let mut dropped = Vec::new();
         let mut failure = None;
-        let mut seen = HashSet::new();
+        let mut walk = Walk::default();
         for root in roots.iter_mut() {
-            visit(root, &mut seen, &mut |value| {
+            visit(root, &mut walk, &mut |value| {
                 if failure.is_none()
                     && let Err(refusal) = self.migrate(value, &mut defaults, &mut dropped)
                 {
@@ -552,11 +624,15 @@ impl Plan {
             fields,
             dropped,
             reordered,
+            renamed,
         } = &self.layout
         else {
             return format!("`{path}` changed its variants");
         };
-        let mut parts = Vec::new();
+        let mut parts = renamed
+            .iter()
+            .map(|(old, new)| format!("renamed `{old}` to `{new}`"))
+            .collect::<Vec<_>>();
         let gained = fields
             .iter()
             .filter_map(|field| match field {
@@ -621,7 +697,7 @@ fn nominal_of(
 /// Count in `counts` each value of a script type `value` holds, itself
 /// among them, as the census counts them, by the walk a survey takes.
 pub(crate) fn tally(value: &mut Dynamic, counts: &mut HashMap<type_def::Identity, usize>) {
-    visit(value, &mut HashSet::new(), &mut |value| {
+    visit(value, &mut Walk::default(), &mut |value| {
         if let Some((identity, ..)) = nominal_of(value) {
             *counts.entry(identity.clone()).or_insert(0) += 1;
         }
@@ -633,55 +709,213 @@ fn mem_take(value: &mut Dynamic) -> Union {
     std::mem::take(value).0
 }
 
+/// Where a walk of live values has been: the shared cells it went into,
+/// and how many it passed over as borrowed elsewhere.
+#[derive(Default)]
+struct Walk {
+    seen: HashSet<usize>,
+    busy: usize,
+}
+
 /// Call `each` on `value` and every value inside it, the inner ones first:
 /// a struct's fields, an enum's payload, an array's or a map's members,
 /// an `Option`'s or a `Result`'s value, and a shared cell's value once
 /// however many handles reach it. A cell borrowed elsewhere is passed
-/// over, and so is a native value, whose insides the walk can't see: the
-/// census count then says a value was missed.
-fn visit(value: &mut Dynamic, seen: &mut HashSet<usize>, each: &mut dyn FnMut(&mut Dynamic)) {
+/// over, which `walk` counts, and so is a native value, whose insides the
+/// walk can't see: the census count then says a value was missed.
+fn visit(value: &mut Dynamic, walk: &mut Walk, each: &mut dyn FnMut(&mut Dynamic)) {
     match &mut value.0 {
         Union::Shared(cell, ..) => {
-            if !seen.insert(crate::Shared::as_ptr(cell).cast::<()>() as usize) {
+            if !walk
+                .seen
+                .insert(crate::Shared::as_ptr(cell).cast::<()>() as usize)
+            {
                 return;
             }
             let cell = cell.clone();
-            if let Some(mut inner) = crate::func::locked_write(&cell) {
-                visit(&mut inner, seen, each);
+            match crate::func::locked_write(&cell) {
+                Some(mut inner) => visit(&mut inner, walk, each),
+                None => walk.busy += 1,
             }
             return;
         }
         Union::Struct(structure, ..) => {
             for field in structure.fields_mut() {
-                visit(field, seen, each);
+                visit(field, walk, each);
             }
         }
         Union::Enum(enumeration, ..) => {
             for field in enumeration.payload_mut() {
-                visit(field, seen, each);
+                visit(field, walk, each);
             }
         }
         Union::Array(array, ..) => {
             for member in array.iter_mut() {
-                visit(member, seen, each);
+                visit(member, walk, each);
             }
         }
         Union::Map(map, ..) => {
             for member in map.values_mut() {
-                visit(member, seen, each);
+                visit(member, walk, each);
             }
         }
         Union::Variant(..) => {
             if let Some(Some(inner)) = value.downcast_mut::<crate::option::Value>() {
-                visit(inner, seen, each);
+                visit(inner, walk, each);
             } else if let Some(Ok(inner) | Err(inner)) =
                 value.downcast_mut::<crate::result::Value>()
             {
-                visit(inner, seen, each);
+                visit(inner, walk, each);
             }
             return;
         }
         _ => return,
     }
     each(value);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{rename, Model};
+    use crate::program::GenerationId;
+    use crate::types::dynamic::Union;
+    use crate::types::nominal;
+    use crate::{host, resolve, type_def, Dynamic, Engine, ImmutableString};
+
+    fn resolved(source: &str) -> resolve::Program {
+        let engine = Engine::new();
+        resolve::resolve(engine.parse_unit(source).unwrap(), &host::Registry::new()).unwrap()
+    }
+
+    fn definition<'a>(program: &'a resolve::Program, name: &str) -> &'a type_def::Definition {
+        program
+            .types()
+            .iter()
+            .find(|definition| definition.name() == name)
+            .unwrap()
+    }
+
+    /// A live value of the struct `name` the program `old` declares,
+    /// whose fields are `fields`, rewritten to the one `new` declares, as
+    /// the report says it and with its fields after.
+    fn rewritten(old: &str, new: &str, name: &str, fields: Vec<Dynamic>) -> (String, Vec<Dynamic>) {
+        let (old, new) = (resolved(old), resolved(new));
+        let (running, next) = (
+            Model::new(GenerationId::issue(), &old),
+            Model::new(GenerationId::issue(), &new),
+        );
+        let definition = definition(&old, name);
+        let identity = type_def::Identity::Script(definition.key().clone());
+        let proof = running
+            .prove_struct(&identity, definition.schema(), fields.into_iter().collect())
+            .unwrap();
+        let mut roots = [Dynamic::from(
+            nominal::Struct::construct(&running, &identity, definition.schema(), proof).unwrap(),
+        )];
+        let migration = next.migration(&running, [(&identity, definition.schema())]);
+        let survey = migration.survey(&mut roots, false, 0).unwrap();
+        let defaults = migration.defaults(&survey, &|_| None).unwrap();
+        let report = migration.rewrite(&mut roots, defaults).unwrap().report;
+        let [value] = roots;
+        let Union::Struct(value, ..) = value.0 else {
+            panic!("a struct");
+        };
+        (report, value.fields().to_vec())
+    }
+
+    /// A field whose declaration changed only its name is the same field
+    /// and keeps its value (D1164); one whose type changed too is a new
+    /// field, with its `Default`, and the old one drops (D976.1).
+    #[test]
+    fn a_renamed_field_keeps_its_value_unless_its_type_changed_too() {
+        let old = "struct Gauge2698 { level: i64, step: i64 }\nfn main() {}\n";
+        let (report, fields) = rewritten(
+            old,
+            "struct Gauge2698 { level: i64, stride: i64 }\nfn main() {}\n",
+            "Gauge2698",
+            vec![Dynamic::from(4_i64), Dynamic::from(7_i64)],
+        );
+        assert_eq!(report, "`Gauge2698` renamed `step` to `stride`; state kept");
+        assert_eq!(
+            fields.iter().map(Dynamic::as_int).collect::<Vec<_>>(),
+            [Ok(4), Ok(7)]
+        );
+        let (report, fields) = rewritten(
+            old,
+            "struct Gauge2698 { level: i64, stride: u8 }\nfn main() {}\n",
+            "Gauge2698",
+            vec![Dynamic::from(4_i64), Dynamic::from(7_i64)],
+        );
+        assert_eq!(
+            report,
+            "`Gauge2698` gained `stride` (default), dropped `step`; state kept"
+        );
+        assert_eq!(fields[0].as_int(), Ok(4));
+        assert_eq!(fields[1].as_int(), Ok(0));
+    }
+
+    /// A live value the walk misses refuses the save, unless a call may
+    /// have it now: then the save waits for the next admission point
+    /// (D1164).
+    #[test]
+    fn a_missed_value_waits_while_a_call_has_one_and_refuses_otherwise() {
+        let old = resolved("struct Held2698 { level: i64 }\nfn main() {}\n");
+        let new = resolved("struct Held2698 { level: i64, step: i64 }\nfn main() {}\n");
+        let (running, next) = (
+            Model::new(GenerationId::issue(), &old),
+            Model::new(GenerationId::issue(), &new),
+        );
+        let definition = definition(&old, "Held2698");
+        let identity = type_def::Identity::Script(definition.key().clone());
+        let proof = running
+            .prove_struct(
+                &identity,
+                definition.schema(),
+                [Dynamic::from(1_i64)].into_iter().collect(),
+            )
+            .unwrap();
+        let _missed =
+            nominal::Struct::construct(&running, &identity, definition.schema(), proof).unwrap();
+        let migration = next.migration(&running, [(&identity, definition.schema())]);
+        assert!(matches!(
+            migration.survey(&mut [], false, 1),
+            Err(super::Refusal::Busy { .. })
+        ));
+        assert!(matches!(
+            migration.survey(&mut [], false, 0),
+            Err(super::Refusal::Unreached { .. })
+        ));
+    }
+
+    /// A new field is the renamed old one only at the old one's place,
+    /// with its type and attributes, and when no new field keeps the old
+    /// one's name.
+    #[test]
+    fn a_rename_needs_the_same_place_type_and_attributes() {
+        let program = |fields: &str| {
+            let program = resolved(&format!("struct Pane2698 {{ {fields} }}\nfn main() {{}}\n"));
+            definition(&program, "Pane2698").schema().clone()
+        };
+        let plain = [ImmutableString::new(), ImmutableString::new()];
+        let attributed = [ImmutableString::new(), ImmutableString::from("serde(skip)")];
+        let renames = |old: &str, new: &str, attributes: [&[ImmutableString]; 2]| {
+            let (old, new) = (program(old), program(new));
+            let (before, after) = (old.members(), new.members());
+            (0..after.len())
+                .filter_map(|index| rename(&before, &after, index, attributes))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            renames("a: i64, b: i64", "a: i64, c: i64", [&plain, &plain]),
+            [1]
+        );
+        assert_eq!(
+            renames("a: i64, b: i64", "c: i64, d: i64", [&plain, &plain]),
+            [0, 1]
+        );
+        assert!(renames("a: i64, b: i64", "a: i64, c: i64", [&plain, &attributed]).is_empty());
+        // `b` moved to where `a` was: `c` is new, and `a` drops.
+        assert!(renames("a: i64, b: i64", "b: i64, c: i64", [&plain, &plain]).is_empty());
+        assert!(renames("a: i64, b: i64", "a: i64, b: i64, c: i64", [&plain, &plain]).is_empty());
+    }
 }
