@@ -48,6 +48,13 @@
 // directory, and it waits for the last of the wrapped runs going at once:
 // until a run records, it may name anything.
 //
+// A command that names no toolchain runs on the one rawr-import itself
+// would read with (`importer/src/cargo/toolchain/selection.rs`): the one
+// rustup finds for the directory when that is a nightly, and otherwise the
+// pinned nightly (`CHANNEL` in `importer/src/cargo/toolchain.rs`). So a
+// worktree outside the checkout that rustup's directory override covers
+// still builds `rawr-import-driver`, which needs a nightly's rustc-dev.
+//
 // `scripts/cargo.mjs --hook` is a Claude Code PreToolUse hook for Bash. It
 // sends a command's `cargo <subcommand>` for the subcommands above through
 // this script, so sessions keep typing plain `cargo`, after any variable
@@ -63,7 +70,8 @@ import { fileURLToPath } from "node:url";
 const RECORDED = new Set(["build", "b", "check", "c", "clippy", "test", "t", "bench", "run", "r", "doc", "d"]);
 const DIRECTORIES = ["deps", ".fingerprint", "build", "examples"];
 
-function wrap(args) {
+function wrap(typed) {
+  const args = withToolchain(typed);
   const toolchain = args[0]?.startsWith("+") ? [args[0]] : [];
   const rest = args.slice(toolchain.length);
   const separator = rest.indexOf("--");
@@ -128,6 +136,29 @@ export function messageFormat(given) {
   if (values.some((value) => value.startsWith("json"))) return { options, format: values.join(","), json: true };
   const short = values.includes("short") ? ",json-diagnostic-short" : "";
   return { options, format: `json-render-diagnostics${short}`, json: false };
+}
+
+// `args` with the toolchain rawr-import would pick put first, when they
+// name none and rustup's own pick isn't a nightly.
+function withToolchain(args) {
+  if (args[0]?.startsWith("+")) return args;
+  const shown = spawnSync("rustup", ["show", "active-toolchain"], { encoding: "utf8" });
+  if (shown.status !== 0) return args;
+  const source = fs.readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../importer/src/cargo/toolchain.rs"), "utf8");
+  const pinned = source.match(/^pub const CHANNEL: &str = "([^"]+)";$/m)?.[1];
+  const picked = pinned && toolchainFor(shown.stdout, pinned);
+  return picked ? [`+${picked}`, ...args] : args;
+}
+
+// The toolchain to name for a command rustup would run on the active one
+// `rustup show active-toolchain` printed, or none to keep that one. As in
+// rawr-import's selection, a toolchain only rustup's default chose names
+// nothing, and a stable or beta release reads with the pinned nightly.
+export function toolchainFor(active, pinned) {
+  const [name = "", ...reason] = active.trim().split(/\s+/);
+  const unnamed = reason.join(" ") === "(default)";
+  const release = /^(?:stable|beta|\d)/.test(name);
+  return unnamed || release || !name ? pinned : null;
 }
 
 function exit(status, signal) {

@@ -99,6 +99,8 @@ pub(crate) struct Reached {
     /// path, as `impl core::Renderer for Renderer<A, B>` does, which a
     /// binding of a method calls through that path (#2698).
     pub(crate) pathed_trait: bool,
+    /// Whether it is a method, whose signature's first input is a `self`.
+    pub(crate) receiver: bool,
 }
 
 /// The trait of a trait impl a [`Reached`] member is of.
@@ -1334,6 +1336,7 @@ impl Walk<'_> {
                         self_type: None,
                         joined: false,
                         pathed_trait: false,
+                        receiver: false,
                     });
                 }
                 Node::Member(impl_, index) => {
@@ -1356,6 +1359,7 @@ impl Walk<'_> {
                             .trait_path
                             .as_deref()
                             .is_some_and(|path| path.len() > 1),
+                        receiver: member.receiver,
                     });
                 }
                 Node::Provided(trait_item, index) => {
@@ -1373,6 +1377,7 @@ impl Walk<'_> {
                         self_type: None,
                         joined: false,
                         pathed_trait: false,
+                        receiver: item.members[index].receiver,
                     });
                 }
                 Node::Impl(_) | Node::Header(_) => {}

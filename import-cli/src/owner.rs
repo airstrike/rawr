@@ -395,6 +395,7 @@ pub fn run_program(
                     break;
                 }
             }
+            start_again(reload.as_ref());
         }
         let next = match rawr::project::Target::discover(location(target), kept.cargo()) {
             Ok(next) => next,
@@ -429,6 +430,21 @@ pub fn run_program(
             &mut kept,
             &mut cargo,
         );
+    }
+}
+
+/// Why a save starts a program that ended.
+const SAVED_AFTER_END: &str = "a save after the program ended";
+
+/// A save reached a program that ended: say at once that it starts again,
+/// before its preparation, so a shell waiting on the save hears from it
+/// whether the start then runs or fails. The new program's reload
+/// connections hear `restarted` first.
+fn start_again(reload: Option<&rawr_cli::events::reload::Stream>) {
+    rawr_import::process::say(format_args!("rawr: {SAVED_AFTER_END}; starting it again"));
+    rawr_cli::events::restarting(SAVED_AFTER_END);
+    if let Some(reload) = reload {
+        reload.starting(Some(SAVED_AFTER_END));
     }
 }
 
@@ -2071,6 +2087,23 @@ fn watching(error: impl std::fmt::Display, source: diagnostic::Source) -> diagno
 
 #[cfg(test)]
 mod tests {
+    /// A save onto a program that ended says at once that it starts again,
+    /// and the new program's reload connections hear `restarted` first.
+    #[test]
+    fn a_save_after_the_end_says_restarted_at_once() {
+        use std::io::BufRead as _;
+        let stream = rawr_cli::events::reload::Stream::open().unwrap();
+        super::start_again(Some(&stream));
+        let connection = std::os::unix::net::UnixStream::connect(stream.path()).unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(connection)
+            .read_line(&mut line)
+            .unwrap();
+        let heard: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(heard["event"], "restarted");
+        assert_eq!(heard["reason"], super::SAVED_AFTER_END);
+    }
+
     /// A failed build reports its own error first, and a build-script
     /// difference after it only as a possible cause (#1423).
     #[test]

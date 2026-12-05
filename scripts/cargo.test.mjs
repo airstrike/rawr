@@ -9,7 +9,7 @@ import os from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { messageFormat, prune, rewrite } from "./cargo.mjs";
+import { messageFormat, prune, rewrite, toolchainFor } from "./cargo.mjs";
 
 const WORKSPACE = "aaaaaaaaaaaaaaaa";
 const DEPENDENCIES = "bbbbbbbbbbbbbbbb";
@@ -136,4 +136,13 @@ test("cargo after a prefix command runs the wrapper", () => {
   );
   assert.equal(rewrite("cargo fmt --all", script), "cargo fmt --all");
   assert.equal(rewrite("echo cargo test", script), "echo cargo test");
+});
+
+test("a command that names no nightly runs on the pinned one", () => {
+  const pinned = "nightly-2026-07-11";
+  assert.equal(toolchainFor("stable-aarch64-apple-darwin (default)\n", pinned), pinned);
+  assert.equal(toolchainFor("nightly-2026-09-01-aarch64-apple-darwin (default)\n", pinned), pinned);
+  assert.equal(toolchainFor("beta-x86_64-unknown-linux-gnu (overridden by environment variable RUSTUP_TOOLCHAIN)\n", pinned), pinned);
+  assert.equal(toolchainFor("nightly-2026-09-01-aarch64-apple-darwin (directory override for '/w')\n", pinned), null);
+  assert.equal(toolchainFor("nightly (overridden by '/w/rust-toolchain.toml')\n", pinned), null);
 });

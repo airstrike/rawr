@@ -67,8 +67,7 @@ pub fn driver() -> &'static Path {
             Some("debug") | None => "dev",
             Some(name) => name,
         };
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let status = Command::new(cargo)
+        let status = cargo_on_a_nightly()
             .arg("build")
             .arg("--manifest-path")
             .arg(concat!(
@@ -90,6 +89,31 @@ pub fn driver() -> &'static Path {
             std::env::consts::EXE_SUFFIX
         ))
     })
+}
+
+/// Cargo on a nightly, which the driver's rustc-dev needs: the suite's own
+/// when it runs on one that rustup didn't pick by default, and otherwise the
+/// pinned nightly, as rawr-import itself would read with
+/// (`cargo/toolchain/selection.rs`). So a checkout that names no toolchain,
+/// such as a worktree outside the one rustup's directory override covers,
+/// builds the driver too.
+fn cargo_on_a_nightly() -> Command {
+    let named = std::env::var("RUSTUP_TOOLCHAIN")
+        .ok()
+        .filter(|name| name.starts_with("nightly"));
+    let by_default =
+        std::env::var("RUSTUP_TOOLCHAIN_SOURCE").is_ok_and(|source| source == "default");
+    match std::env::var_os("CARGO") {
+        Some(cargo) if named.is_some() && !by_default => Command::new(cargo),
+        _ => {
+            let mut cargo = Command::new("cargo");
+            cargo
+                .arg(format!("+{}", rawr_import::cargo::toolchain::CHANNEL))
+                .env_remove("RUSTUP_TOOLCHAIN")
+                .env_remove("RUSTUP_TOOLCHAIN_SOURCE");
+            cargo
+        }
+    }
 }
 
 /// How often a wait looks at the run's events and whether it exited. A

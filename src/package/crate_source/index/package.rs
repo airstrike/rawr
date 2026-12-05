@@ -119,6 +119,9 @@ pub(crate) struct Member {
     /// Whether it is written `pub`, so other crates name it where they
     /// name its impl's type.
     pub(crate) public: bool,
+    /// Whether it is a function whose first input is a `self`, as its
+    /// signature writes it: a method, not an associated function.
+    pub(crate) receiver: bool,
 }
 
 /// An impl block's header and members.
@@ -477,9 +480,27 @@ fn members(source: &Source<'_>, body_tokens: &[(Token<'_>, usize)]) -> Vec<Membe
                 provided: body(tokens, &member),
                 public: visibility(tokens, first_token(tokens, member.bytes.start), &[])
                     == Visibility::Public,
+                receiver: kind == Kind::Fn && takes_self(&tokens[member.header.clone()]),
             })
         })
         .collect()
+}
+
+/// Whether the function whose header is `header`, past its name, takes a
+/// `self`: its first input, past its own generics, names it, as `&self`,
+/// `&'a mut self` and `self: Box<Self>` do.
+fn takes_self(header: &[(Token<'_>, usize)]) -> bool {
+    let open = match header.first() {
+        Some((Token::Punct(b'<'), _)) => skip_angles(header, 0),
+        _ => 0,
+    };
+    if !matches!(header.get(open), Some((Token::Punct(b'('), _))) {
+        return false;
+    }
+    header[open + 1..]
+        .iter()
+        .take_while(|(token, _)| !matches!(token, Token::Punct(b',' | b')')))
+        .any(|(token, _)| matches!(token, Token::Ident("self", _)))
 }
 
 /// The index of the first token at or after the byte `at`.
@@ -874,5 +895,31 @@ mod tests {
         assert_eq!(shown.parameters, ["T"]);
         assert_eq!(shown.members[0].name, "show");
         assert_eq!(module.impls[1].self_path, None);
+    }
+
+    /// A member's signature says whether it takes a `self`, past its own
+    /// generics, whatever a bound in them takes; an associated function
+    /// takes none (#2698).
+    #[test]
+    fn a_member_records_whether_it_takes_self() {
+        let text = "impl graphics::Compositor for Compositor {\n\
+                    fn configure(&'a mut self, surface: &mut Surface) {}\n\
+                    fn present<T: Fn(u8) -> u8>(self: Box<Self>, frame: T) {}\n\
+                    fn with_backend(settings: Settings, itself: u8) -> Self { todo!() }\n\
+                    }\n";
+        let package = Package::of_program(&[(vec!["a".to_owned()], "a.rs".into(), text)]);
+        let receivers = package.modules[0].impls[0]
+            .members
+            .iter()
+            .map(|member| (member.name.as_str(), member.receiver))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            receivers,
+            [
+                ("configure", true),
+                ("present", true),
+                ("with_backend", false)
+            ]
+        );
     }
 }

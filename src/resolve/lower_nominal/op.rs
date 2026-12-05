@@ -2801,18 +2801,22 @@ impl ExecutableOp {
                         .collect(),
                 ),
             )),
+            // The op is shared by every call that differs only by where it
+            // is, so its errors name the call's own position, never the
+            // op's span (#2698). Without a context, the engine gives the
+            // error the call's position.
             Self::Intrinsic { proof } => {
                 let Some(context) = context else {
                     return Err(EvalAltResult::ErrorRuntime(
                         format!("missing runtime binding for `{}`", proof.path()).into(),
-                        proof.span().start(),
+                        Position::NONE,
                     )
                     .into());
                 };
                 let Some(runtime) = context.host_runtime() else {
                     return Err(EvalAltResult::ErrorRuntime(
                         format!("missing runtime binding for `{}`", proof.path()).into(),
-                        proof.span().start(),
+                        context.call_position(),
                     )
                     .into());
                 };
@@ -2833,6 +2837,7 @@ impl ExecutableOp {
                     &models.runtime,
                     Some(&equal),
                     Some(context.engine()),
+                    context.call_position(),
                 )
             }
             Self::Projection { proof } => {
