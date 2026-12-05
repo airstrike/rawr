@@ -36,12 +36,13 @@ placements; "Decided placements" points to them.
 | `rawr-package` (`package/`) | packages, package resolution, imports and their accounting, the compile pipeline and the compile API | everything below, `rawr-import`, `rawr-location` |
 | `rawr` (`.`) | sessions, reload, the debugger, the playground, the bins | everything below |
 
-`rawr-resolve` and `rawr-lower` depend on `rawr-import`. The lowering names
-65 distinct importer paths and the rest of `resolve` names 9, so neither can
-leave it. Phase 3 stops rawr-import from rebuilding on rawr edits, so this
-costs loop 1 nothing. D1168 point 1 says rawr-package is the only crate that
-depends on rawr-import, so these two edges are before a Tribunal, and nothing
-that depends on them is built before it rules.
+`rawr-resolve` and `rawr-lower` depend on `rawr-import`, as D1171 allows: an
+optional dependency that each crate's own `rust-import` turns on. The lowering
+names 92 distinct importer paths in 35 files, and the rest of `resolve` names a
+few, most of which D1170 moves up. Phase 3 stops rawr-import from rebuilding
+on rawr edits, so an edit to rawr's crates rebuilds nothing in rawr-import. An
+importer edit still rebuilds `rawr-resolve` and `rawr-lower`. The runtime's
+checks run with `rust-import` on (D1171 condition 1).
 
 A sixth crate, `rawr-identity`, is a leaf under both rawr-import and the
 runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
