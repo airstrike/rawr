@@ -1,4 +1,4 @@
-<meta name="description" content="The Rust that rawr runs today, its largest gaps, and the known cases where it differs from cargo run.">
+<meta name="description" content="The Rust that rawr runs, its largest gaps, and the known cases where it differs from cargo run.">
 <article>
 <h1>Overview</h1>
 <p class="lede">rawr checks a program before it runs it. This reference lists the Rust that passes that check.</p>
@@ -6,11 +6,14 @@
 <p>Code that rawr doesn&rsquo;t support fails the check before anything runs. These are the largest gaps:</p>
 <ul>
   <li>Only part of <code>std</code> works. <a href="/docs/reference/std">std</a> lists it.</li>
-  <li>Borrow checking covers the borrows of a function&rsquo;s locals, ended where rustc ends them, including those a call&rsquo;s result keeps, those a struct, a collection or an <code>Option</code> holds, and those a closure captures. It covers temporaries and what a function returns against its signature too. <a href="#lenient">A few borrows</a> aren&rsquo;t checked yet, so <code>rawr check</code> also runs <code>cargo check</code>. <a href="/docs/how-it-works#borrowing">How it works</a> explains the check.</li>
+  <li>Borrow checking covers the borrows of a function&rsquo;s locals, ended where rustc ends them, including those a call&rsquo;s result keeps, those a struct, a collection or an <code>Option</code> holds, and those a closure captures. It covers temporaries and what a function returns against its signature too. <a href="#lenient">A few borrows</a> aren&rsquo;t checked, so <code>rawr check</code> also runs <code>cargo check</code>. <a href="/docs/how-it-works#borrowing">How it works</a> explains the check.</li>
 </ul>
 
 <h2 id="overview">How a program runs</h2>
 <p>rawr checks a whole program before any of it runs. The check resolves names, types, traits and method calls. It also checks that every <code>match</code> covers every case. A program that fails the check doesn&rsquo;t start.</p>
+<p>The runner interprets marked program code. It can also interpret dependency items from their source index when a save first reaches them. Native code already loaded into the runner remains available. Native adapters built in the background can load into the same process.</p>
+<p>The runner keeps checked and lowered results for individual items. A save reuses results whose inputs still match. Dependency items reached by an earlier successful compile stay available for the life of the runner. A live value can therefore keep using a dependency type after the program stops naming it.</p>
+<p>rawr does not require a framework-specific reload hook. A saved callback takes effect when the app next calls it. A view edit appears at the framework&rsquo;s next update.</p>
 <p>A program is a Cargo crate or a single <code>.rs</code> file. <a href="/docs/run#marker">Run</a> says which files are interpreted.</p>
 <p>A single file can hold items, top-level statements, or both. Top-level statements run first, as the body of a <code>fn main</code> would, and then rawr calls <code>fn main</code> if there is one. A function can&rsquo;t read their variables. Cargo doesn&rsquo;t build a file with top-level statements, so keep them to snippets and the playground.</p>
 <div class="block">
@@ -29,7 +32,7 @@ fn main() -&gt; Result&lt;(), String&gt; {
   <div class="run"><button type="button" class="runbtn" data-source="src-parse" data-out="out-parse" aria-label="Run parse.rs" hidden></button><b>rawr run parse.rs</b><span id="out-parse" aria-live="polite"></span></div>
 </div>
 <p>The second <code>parse</code> fails on purpose, so <code>main</code> returns its error after printing <code>n = 42</code>.</p>
-<p>A program prints what the Rust binary prints and exits with the same status. An error from <code>main</code> exits with status 1. A panic exits with status 101. It prints what a program built by Cargo prints on stderr:</p>
+<p>An error returned by <code>main</code> exits with status 1. A panic normally exits with status 101. An aborting profile exits with status 134. During a watched run, a panic in the first native-to-interpreted call after a swap restarts the program with the saved code. A later panic ends the run. Panic messages use Rust&rsquo;s format:</p>
 <pre><code>
 thread 'main' (4242) panicked at src/main.rs:5:5:
 boom 3
@@ -49,8 +52,8 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</c
   <a href="/docs/reference/std">std<span>The parts of the standard library that work.</span></a>
 </div>
 
-<h2 id="not-supported">Not supported yet</h2>
-<p>These are valid Rust that rawr rejects today. Each one fails the check. rawr reports one error per check.</p>
+<h2 id="not-supported">Unsupported operations</h2>
+<p>These operations are valid Rust that rawr rejects. Each one fails the check. rawr reports one error per check.</p>
 <h3 id="missing-syntax">Syntax and items</h3>
 <ul>
   <li>A <code>static mut</code>.</li>
@@ -71,6 +74,7 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</c
   <li>A value whose type implements <code>Drop</code> inside an <code>Rc</code>, <code>Arc</code>, map or set, or taken by a <code>move</code> closure or an <code>async</code> block. See <a href="/docs/reference/moves#drop">Drop</a>.</li>
 </ul>
 <h3 id="missing-std">Standard library</h3>
+<p>These limits concern rawr&rsquo;s built-in standard-library operations. A dependency can return an opaque native value of an otherwise unsupported std type. Holding and passing that value do not require rawr to implement its methods.</p>
 <ul>
   <li>A <code>Mutex</code> guard&rsquo;s <code>LockResult</code> kept as it is, as in <code>if let Ok(g) = m.lock()</code>, and <code>try_lock</code>. rawr says it doesn&rsquo;t run them yet.</li>
   <li><code>RwLock</code>.</li>
@@ -116,7 +120,7 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</c
   <li>A struct&rsquo;s field whose type leaves out a struct&rsquo;s lifetime, as <code>w: Wrapper</code> of <code>struct Wrapper&lt;'a&gt;</code>, is accepted. rustc refuses it with E0106. A field written as a reference without a lifetime is refused, as in rustc.</li>
   <li>An array reference is accepted where <code>&amp;Vec&lt;T&gt;</code> is expected.</li>
   <li>Arithmetic that overflows or divides by zero on a value a local holds, as in <code>let a = 255u8; let b = a + 1;</code>, is accepted, and so is an index past an array&rsquo;s length held in a local. rustc follows the local&rsquo;s value and refuses them with its deny-by-default <code>arithmetic_overflow</code> and <code>unconditional_panic</code> lints. In rawr they panic when they run. <code>cargo check</code> doesn&rsquo;t report them either, since rustc finds them only when it builds. With literals alone, as in <code>let x: u8 = 255 + 1;</code> or <code>a[5]</code> of a <code>[i32; 3]</code>, rawr refuses them as rustc does.</li>
-  <li><code>Sync</code> bounds are not checked. A <code>Send</code> bound refuses an <code>Rc</code>, an <code>Arc</code> of a <code>RefCell</code> and what holds one, and accepts every other type.</li>
+  <li>Auto-trait checking is incomplete. rawr rejects known non-<code>Send</code> values such as <code>Rc</code>, shared references to non-<code>Sync</code> values and trait objects without <code>Send</code>. It does not prove all <code>Send</code> or <code>Sync</code> bounds.</li>
   <li>Top-level statements are accepted.</li>
   <li>A local whose type nothing settles, as <code>let v = Vec::new();</code> used only through <code>v.len()</code>, is accepted. rustc refuses it with E0282.</li>
   <li>A method of an imported <code>impl</code> that fixes its type&rsquo;s arguments is accepted on every instance of the type. quick-xml&rsquo;s <code>read_event</code> belongs to <code>impl&lt;'a&gt; Reader&lt;&amp;'a [u8]&gt;</code>, and rawr accepts it on a <code>Reader&lt;String&gt;</code> too. Such a program stops with an error before the call runs, and <code>cargo check</code> reports rustc&rsquo;s E0599.</li>

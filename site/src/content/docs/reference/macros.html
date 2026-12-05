@@ -1,7 +1,7 @@
 <meta name="description" content="The built-in macros rawr supports, the macro_rules! macros it expands, the program's own and its crates', and the format strings that println! and format! take.">
 <article>
 <h1>Macros</h1>
-<p class="lede">rawr has a fixed set of built-in macros. It expands <code>macro_rules!</code> macros as rustc does, both the ones a program defines and the ones its crates export.</p>
+<p class="lede">rawr provides built-in macros for output, assertions and other standard operations. It expands <code>macro_rules!</code> definitions from your program and its dependencies.</p>
 <h2 id="built-in">Built-in macros</h2>
 <table>
   <tr><th>Macro</th><th>Notes</th></tr>
@@ -10,14 +10,14 @@
   <tr><td><code>dbg!</code></td><td>Writes <code>[file:line:column] expression = value</code> to stderr, with the value&rsquo;s pretty <code>{:#?}</code>, and returns the value, as in a Rust debug build. <code>dbg!()</code> writes only where it is.</td></tr>
   <tr><td><code>format!</code></td><td>Builds a <code>String</code>.</td></tr>
   <tr><td><code>write!</code> <code>writeln!</code></td><td>Write to a <code>Formatter</code> in a <code>Display</code> or <code>Debug</code> impl. After <code>use std::fmt::Write;</code> they also write to a <code>String</code>. Each returns a <code>fmt::Result</code>.</td></tr>
-  <tr><td><code>panic!</code></td><td>Exits with status 101.</td></tr>
+  <tr><td><code>panic!</code></td><td>Raises a panic. See <a href="/docs/reference/commands#exit">exit status</a>.</td></tr>
   <tr><td><code>assert!</code> <code>assert_eq!</code> <code>assert_ne!</code></td><td>Panic when the condition fails. They take an optional message.</td></tr>
   <tr><td><code>debug_assert!</code> <code>debug_assert_eq!</code></td><td>Behave as in a Rust debug build.</td></tr>
   <tr><td><code>unreachable!</code> <code>todo!</code> <code>unimplemented!</code></td><td>Panic when reached.</td></tr>
   <tr><td><code>vec!</code></td><td><code>vec![1, 2]</code> and <code>vec![0; n]</code>, where <code>n</code> is any <code>usize</code>. An array&rsquo;s <code>[0; N]</code> takes a literal or a <code>const</code>.</td></tr>
   <tr><td><code>matches!</code></td><td>Takes a guard, as in <code>matches!(x, Some(n) if n &gt; 2)</code>.</td></tr>
   <tr><td><code>concat!</code> <code>stringify!</code></td><td>Expand to a string literal. <code>stringify!</code> spaces its tokens as rustc prints them, so <code>stringify!(Vec&lt;i32&gt;)</code> is <code>"Vec&lt;i32&gt;"</code>.</td></tr>
-  <tr><td><code>cfg!</code></td><td>Tests the machine rawr runs on: <code>target_os</code>, <code>target_arch</code>, <code>target_family</code>, <code>unix</code> and <code>windows</code>, with <code>not</code>, <code>all</code> and <code>any</code>. No feature is on. <code>#[cfg(..)]</code> on a statement works the same way.</td></tr>
+  <tr><td><code>cfg!</code></td><td>Tests the machine rawr runs on: <code>target_os</code>, <code>target_arch</code>, <code>target_family</code>, <code>unix</code> and <code>windows</code>, with <code>not</code>, <code>all</code> and <code>any</code>. A Cargo project uses its selected features. A standalone snippet has no Cargo features. <code>#[cfg(..)]</code> on a statement uses the same configuration.</td></tr>
   <tr><td><code>env!</code> <code>option_env!</code></td><td>Read an environment variable when the program is checked. In a crate, the <code>CARGO_PKG_*</code>, <code>CARGO_MANIFEST_DIR</code>, <code>CARGO_CRATE_NAME</code> and <code>CARGO_BIN_NAME</code> variables are the ones Cargo sets, read from its <code>Cargo.toml</code>. <code>option_env!</code> gives <code>None</code> for an unset variable.</td></tr>
   <tr><td><code>line!</code> <code>column!</code> <code>file!</code> <code>module_path!</code></td><td>Where the macro is written. In a crate, <code>file!()</code> is the path from the package or workspace root, as in <code>src/bin/tool.rs</code>, as Cargo gives it to rustc. A lone file&rsquo;s path is relative to the current directory. <code>module_path!()</code> starts with the crate name.</td></tr>
   <tr><td><code>include_str!</code> <code>include_bytes!</code></td><td>Read a file relative to the source file.</td></tr>
@@ -51,7 +51,7 @@ print!("{s}");</code></pre>
   <li>An edit to a macro reaches every call of it at the next reload.</li>
   <li>The errors are rustc&rsquo;s. A call no rule matches is <code>no rules expected `x`</code>, under the token. An unknown name is <code>cannot find macro `x` in this scope</code>, which points at a definition that comes later or asks for <code>#[macro_use]</code>. A malformed definition gets rustc&rsquo;s error too.</li>
 </ul>
-<p>A macro call expands in an expression, a statement, an item, a type or a pattern. Among a file&rsquo;s items, a call written with parentheses and a semicolon, as in <code>mk!();</code>, fails to parse yet. Write it as <code>mk! {}</code> or <code>mk![];</code> there. Inside a function <code>mk!();</code> expands.</p>
+<p>A macro call expands in an expression, a statement, an item, a type or a pattern. Among a file&rsquo;s items, a call written with parentheses and a semicolon, as in <code>mk!();</code>, fails to parse. Write it as <code>mk! {}</code> or <code>mk![];</code> there. Inside a function <code>mk!();</code> expands.</p>
 <div class="block">
   <pre><code data-lang="rust" data-run="macro_rules.rs" id="src-macro-rules">macro_rules! sum {
     () =&gt; { 0 };

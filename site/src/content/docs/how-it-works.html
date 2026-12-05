@@ -1,18 +1,19 @@
-<meta name="description" content="How rawr runs Rust without compiling it, how it checks borrows and generics, how native code calls marked code, and why it does not interpret rustc&#x27;s MIR.">
+<meta name="description" content="How rawr checks Rust, executes interpreted and native code, and admits saved code into a running program.">
 <article>
 <h1>How it works</h1>
-<p class="lede">How rawr runs Rust without compiling it, and why it is built this way.</p>
+<p class="lede">How rawr checks code and runs it alongside compiled Rust.</p>
 <h2 id="interpreter">What kind of interpreter is rawr?</h2>
-<p>rawr is a tree-walking interpreter over a typed program. Its front end checks names, types, traits and generics before anything runs. Then an evaluator walks the checked program.</p>
-<p>Values at run time carry a tag for their type and are reference-counted. Standard library types such as <code>Vec</code> and <code>HashMap</code> are backed by native Rust code. So are the crates a program imports and iced&rsquo;s widgets.</p>
+<p>rawr checks names, types, traits and generics before running a program. It lowers supported function bodies to slot bytecode on their first call. A body that cannot use bytecode runs in the tree-walking interpreter. Each function runs wholly in one engine.</p>
+<p>The runner combines interpreted code with native modules and resident dependency code. A save can reach dependency code that has no resident native call. Supported items run from their indexed source in the same process.</p>
+<p>The runner keeps parses and compiler results per item. Each result records the inputs it read. Unchanged results are reused across saves. The runner retains crate items reached by successful compiles for its lifetime.</p>
+<p>Compatible generated adapters can be added through native pieces. A piece is checked against the resident build before registration. The piece&rsquo;s adapters become active at admission. Loaded pieces remain mapped for the life of the process.</p>
 
 <h2 id="speed">How fast is it?</h2>
-<p>Calls into native code run at native speed. In an iced app most of the time goes to native iced code, such as layout and drawing.</p>
-<p>The interpreter shows in a tight loop that runs many times. Keep a loop like that in a native module or a crate, and <a href="/docs/imports">Cargo compiles it</a>.</p>
-<p>In RawrGallery, an edit to a marked file was live in the running app in about 0.2&nbsp;s on an Apple Silicon Mac.</p>
+<p>Execution cost depends on how much code runs in each engine. Calls into native code execute compiled Rust. Dependency code interpreted from source has interpreter costs.</p>
+<p>A save reuses compiler work whose inputs are unchanged. Its visible effect also depends on when the app next calls marked code. A framework that redraws on input may show a view edit only after the next event.</p>
 
 <h2 id="borrowing">How does rawr handle borrow checking?</h2>
-<p>rawr checks the borrows of a function&rsquo;s locals as rustc does. A borrow ends at its last use along the function&rsquo;s control flow, through branches, loops, <code>break</code>, <code>continue</code>, <code>return</code> and <code>?</code>. rustc calls this rule non-lexical lifetimes (NLL). A conflict is reported with rustc&rsquo;s code: E0499, E0502, E0503, E0505, E0506, E0597 or E0716, and for a closure&rsquo;s capture E0373, E0500, E0501 or E0524. rawr also rejects a use after a move along the same control flow, as rustc&rsquo;s E0382 does, and a move out of what can&rsquo;t be moved out of, with rustc&rsquo;s E0507, E0508 or E0509.</p>
+<p>rawr checks local borrows along the function&rsquo;s control flow. A borrow ends at its last use on each path. This rule includes branches, loops and early exits. Conflicts use Rust diagnostic codes. Move checking rejects a use after a move.</p>
 <div class="block">
   <div class="file"><b>borrow.rs</b></div>
   <pre><code data-lang="rust" data-run="borrow.rs" id="src-borrow">fn main() {
@@ -30,7 +31,7 @@
 }</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-borrow" data-out="out-borrow" aria-label="Run borrow.rs" hidden></button><b>rawr run borrow.rs</b><span id="out-borrow" aria-live="polite"></span></div>
 </div>
-<p>A borrow also flows through values. A call&rsquo;s result keeps what the function&rsquo;s signature says it keeps. rawr reads that from the lifetimes written in it, the outlives bounds such as <code>'b: 'a</code>, <code>'static</code>, the type parameters, and Rust&rsquo;s elision rules when no lifetime is written. std&rsquo;s methods, such as <code>v.first()</code> and <code>s.trim()</code>, keep what their signatures say too. A struct, a tuple, an array, a <code>Vec</code>, a map or an <code>Option</code> holds the borrows it is made of or is given, as <code>v.push(&amp;x)</code> gives one.</p>
+<p>A function result keeps the borrows named by its signature. rawr reads explicit lifetimes, outlives bounds and elision rules. Containers retain the borrows held by their elements. Standard-library methods retain the borrows declared by their signatures.</p>
 <div class="block">
   <div class="file"><b>kept.rs</b></div>
   <pre><code data-lang="rust" data-run="kept.rs" id="src-kept">fn longest&lt;'a&gt;(a: &amp;'a str, b: &amp;'a str) -&gt; &amp;'a str {
@@ -46,7 +47,7 @@ fn main() {
 }</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-kept" data-out="out-kept" aria-label="Run kept.rs" hidden></button><b>rawr run kept.rs</b><span id="out-kept" aria-live="polite"></span></div>
 </div>
-<p>A closure borrows what it captures where it is written, and holds those borrows for as long as it is used, as in rustc. A closure that changes a captured value borrows it as <code>&amp;mut</code>. A <code>move</code> closure takes what it captures, and so does a closure that moves a captured value out. A closure captures only the fields it uses, as <code>s.a</code> of <code>s</code>, and all of a value it indexes. A call of a closure keeps the borrows its body returns of what it captured. A closure that borrows a local is refused with E0373 when it is returned or passed where <code>'static</code> is asked, as by <code>impl Fn() + 'static</code>.</p>
+<p>A closure retains the borrows of its captures while it is used. A mutable capture borrows its place mutably. A <code>move</code> closure takes its captured values. Field captures borrow the fields they use. A closure borrowing a local cannot escape where <code>'static</code> is required.</p>
 <div class="block">
   <div class="file"><b>closure.rs</b></div>
   <pre><code data-lang="rust" data-run="closure.rs" id="src-closure">fn main() {
@@ -60,8 +61,8 @@ fn main() {
 }</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-closure" data-out="out-closure" aria-label="Run closure.rs" hidden></button><b>rawr run closure.rs</b><span id="out-closure" aria-live="polite"></span></div>
 </div>
-<p>A function&rsquo;s body is checked against its own signature. A returned borrow of one of its locals or of a temporary is rustc&rsquo;s E0515. A returned borrow of a parameter must outlive the lifetime the signature gives the output. Where it doesn&rsquo;t, rawr reports rustc&rsquo;s E0621 or its &ldquo;lifetime may not live long enough&rdquo;. An output lifetime that elision can&rsquo;t fill is E0106, and so is a reference without a lifetime in a struct&rsquo;s field.</p>
-<p>A temporary lives to the end of its statement. A <code>let</code> keeps a temporary it borrows with <code>&amp;</code> to the end of its block, as rustc&rsquo;s temporary lifetime extension does. That covers <code>let r = &amp;String::from("a");</code> and the same borrow inside a struct, a tuple, <code>Some</code>, a block&rsquo;s tail or a branch. A temporary that a method borrows, as in <code>String::from("a").as_str()</code>, isn&rsquo;t extended. Using its value after the statement is E0716. A constant such as <code>&amp;5</code> or <code>&amp;[1, 2]</code> is promoted to <code>'static</code> and borrows nothing.</p>
+<p>A function body is checked against its signature. Returning a borrow of a local or temporary is E0515. A returned parameter borrow must outlive the output lifetime. Missing required lifetime annotations are E0106.</p>
+<p>A temporary normally lives to the end of its statement. A <code>let</code> can extend a temporary borrowed with <code>&amp;</code> to the end of its block. A method borrow does not perform that extension. Using such a borrow after the temporary ends is E0716.</p>
 <div class="block">
   <div class="file"><b>temporary.rs</b></div>
   <pre><code data-lang="rust" data-run="temporary.rs" id="src-temporary">fn name() -&gt; &amp;'static str {
@@ -76,30 +77,28 @@ fn main() {
 }</code></pre>
   <div class="run"><button type="button" class="runbtn" data-source="src-temporary" data-out="out-temporary" aria-label="Run temporary.rs" hidden></button><b>rawr run temporary.rs</b><span id="out-temporary" aria-live="polite"></span></div>
 </div>
-<p>A pattern borrows, reads or moves only the parts it binds and tests, as in rustc. A <code>ref</code> or <code>ref mut</code> binding is a borrow of its part. So is a binding in a <code>match</code> through <code>&amp;</code> or <code>&amp;mut</code>.</p>
-<p>A value&rsquo;s borrows are kept apart by the lifetimes of its type, as rustc keeps them. The item that <code>v.iter().copied().next()</code> gives holds what the item borrows, and not the borrow of <code>v</code>. A field of a struct with two lifetimes holds only the borrows of its own lifetime. A map&rsquo;s <code>remove</code> gives a value that holds only what the values borrow.</p>
-<p>The check looks at each function on its own. Some borrows are not checked yet: one kept by a closure that takes and returns borrows, a value with a <code>Drop</code> impl that holds a borrow, a lifetime written in a type inside a function body, and a returned parameter whose type has several lifetimes. rawr runs such a program, and the <code>cargo check</code> that <code>rawr run</code> keeps going in the background reports any error. The <a href="/docs/reference/overview#lenient">Overview</a> lists them.</p>
-<p>Values are reference-counted, so a program can&rsquo;t corrupt memory. At run time a shared borrow is a copy and a <code>&amp;mut</code> local is the place it borrows. A <code>&amp;mut</code> local that is given new borrows, as in <code>r = &amp;mut b;</code>, holds which local it borrows, and each use reaches that local. The checker is what makes that match Rust. Borrow checking only rejects programs. It never changes what a valid program does.</p>
-<p>rawr aims to run every program that rustc accepts with Rust&rsquo;s meaning. Where it can&rsquo;t yet, it refuses the program. <a href="/docs/reference/overview#differences">A few known differences</a> remain, and each one is a defect to fix.</p>
+<p>A pattern accesses the parts it tests or binds. <code>ref</code> borrows a bound part. <code>ref mut</code> borrows it mutably. Matching through a reference applies the corresponding binding mode.</p>
+<p>A type&rsquo;s lifetimes distinguish the borrows carried by its fields. A field retains the borrows of its own lifetime. Removing an owned value from a container retains that value&rsquo;s internal borrows.</p>
+<p>The checker has gaps in lifetime analysis. The background <code>cargo check</code> also checks the program with rustc. <a href="/docs/reference/overview#lenient">Overview</a> lists the known gaps.</p>
+<p>Runtime borrows track places. A mutable argument passed to another interpreted function lends the same place. Changes made before a failed call remain visible through that borrow.</p>
+<p>Native references use scoped frames. A borrow of a struct field has its own frame under the parent value. Disjoint fields can be borrowed independently. A frame&rsquo;s layout stays fixed while the frame lives.</p>
+<p>An unsupported operation reports an error. <a href="/docs/reference/overview#differences">Overview</a> lists known differences from Rust.</p>
 <p>Marked files are ordinary <code>.rs</code> files, so rust-analyzer checks them too.</p>
 
 <h2 id="generics">How are generics handled?</h2>
-<p>rawr checks each generic call against the bounds of the function it calls, as rustc does.</p>
-<p>At run time each generic function has one body. Values carry their types, so a trait method call dispatches on the value it is called on. A call like <code>T::default()</code> has no value to dispatch on. rawr passes the type to the function as a hidden argument for these calls.</p>
-<p>In an iced app, a function whose signature names a type parameter inside an iced type gets the same hidden argument. <code>fn card&lt;Message: Clone&gt;(label: &amp;str) -&gt; Element&lt;'static, Message&gt;</code> is one such function. Each iced call in its body uses the caller&rsquo;s message type at run time.</p>
-<p>Such a function&rsquo;s type parameter can be fixed by a later use of the call&rsquo;s value, as in rustc. In iced&rsquo;s tour, <code>padded_button("Back").on_press(Message::BackPressed)</code> calls <code>fn padded_button&lt;Message: Clone&gt;(label: &amp;str) -&gt; Button&lt;'_, Message, &amp;str&gt;</code>, and <code>.on_press(..)</code> fixes <code>Message</code>. The call runs the copy for the type the end of the calling function resolves.</p>
-<p>Generic code in an imported crate is compiled natively for the concrete types your program uses.</p>
-<p>Code that relies on a separate copy of a function for each type is not supported. <code>std::mem::size_of::&lt;T&gt;()</code> is an example.</p>
+<p>rawr resolves generic calls from their arguments, result types and bounds. Interpreted values retain their type information. Calls without a receiver can use hidden type arguments to select an implementation.</p>
+<p>Source templates are read at fixed type arguments. The runner keeps each result with the inputs it read. A save reuses that result when those inputs match.</p>
+<p>A generic dependency call uses a resident native implementation when one covers the call. A supported source implementation can run in the interpreter when the runner first reaches it. Generated representations let interpreted values cross compatible native generic calls.</p>
 
 <h2 id="native-calls">How does native code call marked code?</h2>
 <p>Under <code>rawr run</code>, each function of a marked module that native code can call gets a generated trampoline with the same signature. The trampoline hands its arguments to the interpreter. The interpreter runs the marked function. The trampoline returns the result to native code. <a href="/docs/reference/native-boundary">Native boundary</a> says which values cross and how.</p>
-<p>The trampolines live in rawr&rsquo;s own copy of the crate, under <code>target/rawr/crate</code>. For a workspace member, the copy is under <code>target/rawr/members/&lt;path&gt;/crate</code> in the workspace&rsquo;s <code>target/</code>. A package that <a href="/docs/run#library">runs from its library</a> also gets a copy of its binary under <code>target/rawr/bin</code>. rawr runs the binary from there. Your crate never depends on rawr.</p>
-<p>The copy reads your package&rsquo;s other files where <code>cargo build</code> reads them. In the copy, <code>env!("CARGO_MANIFEST_DIR")</code> names your package&rsquo;s directory. Paths relative to a source file reach your files, so <code>include_bytes!</code> and <code>include_str!</code> read them. That holds for a file outside the package too.</p>
-<p>Your build script runs in your package&rsquo;s directory. <code>CARGO_MANIFEST_DIR</code> names that directory for it. Cargo watches the files that its <code>rerun-if-changed</code> lines name there. It runs the script again when it would under <code>cargo build</code>. A save that swaps in place never runs the build script. The modules your build script declares with <code>mod</code> resolve beside it, wherever the <code>build</code> key of <code>Cargo.toml</code> puts it.</p>
-<p>The copy has your package&rsquo;s <code>[features]</code>. It builds with the features that Cargo enables for your package under the command&rsquo;s feature flags, as <a href="/docs/run#features">Features</a> says. Code under <code>#[cfg(feature = "&hellip;")]</code> builds as it does under <code>cargo run</code>. An optional dependency is there when an enabled feature turns it on.</p>
+<p>The trampolines live in rawr&rsquo;s generated copy of the crate. This copy is kept with the project&rsquo;s rawr build products. Workspace members and projects sharing an output directory have separate locations. <a href="/docs/imports#target-rawr">Imports</a> describes the generated products. Your crate does not depend on rawr.</p>
+<p>The generated copy reads assets from your package. <code>CARGO_MANIFEST_DIR</code> names the original package directory. <code>include_bytes!</code> and <code>include_str!</code> resolve relative paths beside the original source file.</p>
+<p>Your build script runs in the package directory. Cargo watches its declared inputs. A source-only swap does not run the build script. Modules declared by the script resolve beside its source.</p>
+<p>The generated copy uses the package&rsquo;s features. Cargo receives the selected feature flags. Enabled optional dependencies are available to the build. <a href="/docs/run#features">Run</a> lists the flags.</p>
 
-<h2 id="miri">Why not use Miri or interpret rustc&rsquo;s MIR?</h2>
-<p>Miri cannot call native code, so it cannot drive iced, wgpu or the window system. Miri is also slow on purpose, because it checks each operation for undefined behaviour.</p>
-<p>An interpreter for rustc&rsquo;s MIR would have two problems. Native iced code is compiled for concrete message types, and a type defined in interpreted code has no compiled copy of iced to call. rustc&rsquo;s front end would also run on each edit. That takes much longer than a reload does today.</p>
-<p>Using rustc&rsquo;s typed output as rawr&rsquo;s front end is a possible future direction.</p>
+<h2 id="miri">Where does rustc fit?</h2>
+<p>rawr checks and executes its own typed representation of Rust source. Its generated native adapters connect that representation to compiled libraries. The runner can compile an edited body without invoking rustc for the whole program.</p>
+<p>rustc supplies dependency metadata and procedural macro expansion. A background Cargo check checks the program with the project&rsquo;s compiler.</p>
+
 </article>

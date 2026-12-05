@@ -1,15 +1,40 @@
 # rawr
 
-> rawr is rust augmented with rust: a Rust interpreter for your dev builds. Put `// rawr` on the first line of a file in a Cargo crate. `rawr run` checks the marked files (names, types, traits, borrows and `match` arms, with rustc's error codes) and interprets them, while Cargo compiles everything else: dependencies and unmarked "native" modules. A save reloads the running program, in place when it can. `cargo build --release` compiles the same files natively, since the marker is a comment, so no interpreter ships. rawr is pre-alpha and runs part of Rust; `rawr check` also runs `cargo check`, so rustc has the final word. Separately, an app can embed the `rawr` crate to run its users' Rust scripts.
+rawr interprets Rust files marked `// rawr` in a Cargo crate. Unmarked program modules compile with Cargo. Dependencies provide native code and source that rawr can interpret. A running app can use supported crate code first reached by a save without rebuilding its runner. Cargo compiles the same source for release. rawr supports a subset of Rust. The `rawr` crate also provides an embedding API for running scripts inside a host application.
 
-Every page of the site is also Markdown at its address plus `.md`: https://rawr.airstrike.fyi/docs/run is https://rawr.airstrike.fyi/docs/run.md, and https://rawr.airstrike.fyi/ is https://rawr.airstrike.fyi/index.md. Each HTML page names its copy in `<link rel="alternate" type="text/markdown">`. The essentials:
+Every docs page is available as Markdown at its address plus `.md`. For example, https://rawr.airstrike.fyi/docs/run.md is the Markdown version of the Run guide. Each HTML page links its Markdown copy with `<link rel="alternate" type="text/markdown">`.
 
-- Install on macOS or Linux: `curl -LsSf https://rawr.airstrike.fyi/install.sh | sh`. It puts `rawr`, `cargo-rawr` and `rawr-import` in `~/.cargo/bin`, then runs `rawr cache warm`. Windows, best effort and without rawr-import: `irm https://rawr.airstrike.fyi/install.ps1 | iex`. From source, `rawr` alone: `cargo install --locked --git https://github.com/airstrike/rawr rawr-cli` (Rust 1.95 or newer). `cargo rawr run` is `rawr run`.
-- The marker: a file whose first line of Rust is exactly `// rawr` is interpreted, and every other file is native Rust that Cargo compiles. Only a shebang line and a cargo-script frontmatter block may come before it, and the marker is the very next line. The crate root may be marked or native; a native root runs when a module it declares is marked. A path dependency is always native. A single `.rs` file runs with or without the marker and may hold top-level statements.
-- Programs with Rust dependencies, native modules or iced go to `rawr-import`, which builds a runner with your own cargo, toolchain and `target/`, and generates the bindings marked code calls. You write no bindings. The first run with dependencies builds them, which can take minutes.
-- Commands: `rawr [run] [path] [-- args]` checks and runs, then reloads on save; `rawr run --web [path]` builds the crate for wasm32 (a program with no dependencies runs on one shared runner of rawr and std), serves its page on localhost and reloads it there on save; `rawr check [path]` runs rawr's check and then `cargo check`; `rawr test [path] [filter]` runs `#[test]` functions as `cargo test` does; `rawr new <path>` makes a crate with a marked `src/main.rs`; `rawr mcp [path]` is an MCP server for coding agents; `rawr init [--claude] [--codex]` registers it; `rawr gui [path]` opens a debugger window on the program's run, starting one when none is going; `rawr doctor` shows what is installed; `rawr cache warm` and `rawr cache clean` come with rawr-import. `run`, `check` and `test` take `-p`, `--bin` and Cargo's feature flags. Exit status: 0 ok, 1 a failed check or `main` returned `Err`, 101 a panic or a failed test.
-- Errors: where rustc has an error for the same mistake, rawr uses rustc's code and wording (`error[E0599]`, `E0382`, `E0502`), one error per check.
-- The agent loop over `rawr mcp`: `new` makes a crate; edit its files with your own tools; `check` returns each diagnostic with file, line and column; `run` runs a command-line program to its end with args and stdin; `start` keeps a window or long-running program going; after each save, `wait` says whether it swapped, restarted or failed; `screenshot` shows its window (macOS); `move`, `click`, `drag`, `scroll`, `key` and `type` send it input; `inspect` reads its values; `break`, `step`, `continue` and `clear` debug it; `stop` ends it. rawr puts no time limit on a call.
+## Install and run
+
+- Install on macOS or Linux: `curl -LsSf https://rawr.airstrike.fyi/install.sh | sh`. The installer provides `rawr`, `cargo-rawr`, `rawr-import` and `rawr-import-driver`. It warms the extraction toolchain and runtime when rustup is available. Dependency crates build when first needed.
+- On Windows: `irm https://rawr.airstrike.fyi/install.ps1 | iex`. Windows support is best effort. This installer does not provide rawr-import.
+- Install the CLI from source: `cargo install --locked --git https://github.com/airstrike/rawr rawr-cli`. The workspace requires Rust 1.95 or newer.
+- Create a crate: `rawr new hello`. Run it with `rawr run hello`. `cargo rawr run` invokes the same CLI through Cargo.
+- A marked file has `// rawr` as its first line of Rust source. An optional UTF-8 byte order mark, shebang and Cargo script frontmatter may precede the Rust source. Trailing whitespace on the marker is allowed. The crate root may be marked or native. A standalone `.rs` file does not need the marker. Standalone files can contain top-level statements.
+
+## Reloads and dependencies
+
+- rawr checks source before executing it. A failed save leaves the running generation in place.
+- Marked-source saves send file deltas to the runner. The runner retains per-item compiler results across saves. It checks their recorded inputs before reuse.
+- Supported dependency items can run from source when the resident build has no native binding for them. An operation with neither a usable binding nor a supported source form is refused at that operation.
+- Native pieces can add adapters to a running process. The runner checks each piece against its resident build before registration.
+- Admission installs a checked save at a safe call boundary. A view edit appears when the application next updates. rawr assumes no framework-specific repaint hook.
+- Live interpreted fields migrate by name. An unambiguous field rename preserves its value when only the declaration's name changes. Added or retyped fields require `Default`. Removed fields drop. Supported program types held opaquely by native code use handles so field edits can preserve state. Native code that depends on a type's concrete layout can require a rebuild and restart.
+- A live borrow can delay migration until a later admission point. Dependency items used by successful compiles remain available for the life of the runner. Removing their use from a view does not remove types or methods that retained values need.
+- A panic in the first call from native code after a swap triggers the reload fallback restart. A later panic ends the program. In an interactive run, the watcher can start a failed program again after a save.
+- Projects use a global environment by default. Its installed package versions seed resolution when the project has no lockfile. Existing lockfiles retain their pins. Compiled units share the environment's build directory. rawr's per-crate records are shared across environments.
+- `rawr env [path]` describes a project's environment. `rawr env local [path]` creates a `.renv` environment at the workspace root. Explicit Cargo output-directory settings also select local storage.
+
+## Commands and agents
+
+- `rawr [run] [path] [-- args]` checks and runs a program. It watches an active run for saves.
+- `rawr run --web [path]` serves a WebAssembly build locally. A program using only the base language uses a shared runner.
+- `rawr check [path]` runs rawr's check and Cargo's check for a Cargo project. Cargo errors make the command fail. `rawr run` also checks Cargo projects in the background.
+- `rawr test [path] [filter]` runs interpreted `#[test]` functions. `run`, `check` and `test` accept `-p`, `--bin`, `--features`, `--no-default-features` and `--all-features`.
+- `rawr doctor [path]` reports installation and project information. `rawr cache warm` prepares the toolchain and runtime. `rawr cache clean` removes unused artifacts. Cache commands require rawr-import.
+- `rawr mcp [path]` serves tools for coding agents. `rawr init [--claude] [--codex]` registers the server. `rawr gui [path]` opens a debugger on a run.
+- Over MCP, `check` returns source diagnostics. `run` waits for a command-line program to finish. `start` keeps a program running. `wait` reports reload events. `stop` ends the run. The agent edits source with its own file tools.
+- MCP tools include `screenshot`, `move`, `click`, `drag`, `scroll`, `key` and `type` for window interaction. Screenshot support requires macOS. `inspect`, `break`, `step`, `continue` and `clear` inspect and debug the program. The Agents and Debugging guides specify their inputs.
 
 ## Docs
 
@@ -24,16 +49,16 @@ Every page of the site is also Markdown at its address plus `.md`: https://rawr.
 ## Work plan
 
 - [Work plan](https://rawr.airstrike.fyi/todo.md): the current version, the chart's open groups and rows, what is unreleased, and every open issue by category.
-- [Changelog](https://rawr.airstrike.fyi/changelog.md): every release, newest first. Each merge to main bumps the patch version, and a minor version marks a milestone.
-- [GitHub issues](https://github.com/airstrike/rawr/issues): each item of the plan is an issue, and `#N` on the site is issue N. Report a divergence from Rust there with a small reproduction.
+- [Changelog](https://rawr.airstrike.fyi/changelog.md): Release entries with their associated issues.
+- [GitHub issues](https://github.com/airstrike/rawr/issues): The project's work items. Report a divergence from Rust with a small reproduction.
 - [GitHub milestones](https://github.com/airstrike/rawr/milestones): each shipped issue is in the milestone of the minor series it shipped in, such as 0.3.
 
 ## Source
 
-- [github.com/airstrike/rawr](https://github.com/airstrike/rawr): the source, in Rust.
+- [github.com/airstrike/rawr](https://github.com/airstrike/rawr): Source code.
 - [README](https://github.com/airstrike/rawr/blob/main/README.md): what rawr is, what it looks like, how to install it, how far along it is and how to work on rawr itself.
 - [CHANGELOG.md](https://github.com/airstrike/rawr/blob/main/CHANGELOG.md): the changelog as the repository keeps it.
-- License: MIT or Apache-2.0, at your option ([LICENSE-MIT.txt](https://github.com/airstrike/rawr/blob/main/LICENSE-MIT.txt), [LICENSE-APACHE.txt](https://github.com/airstrike/rawr/blob/main/LICENSE-APACHE.txt)). rawr's evaluator began as a fork of Rhai, and the LICENSE files carry its attribution.
+- License: MIT or Apache-2.0, at your option ([LICENSE-MIT.txt](https://github.com/airstrike/rawr/blob/main/LICENSE-MIT.txt), [LICENSE-APACHE.txt](https://github.com/airstrike/rawr/blob/main/LICENSE-APACHE.txt)).
 
 ## Author
 

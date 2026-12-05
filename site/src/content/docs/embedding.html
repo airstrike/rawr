@@ -1,8 +1,8 @@
-<meta name="description" content="Let the people who use your Rust app change its behaviour in Rust, without rebuilding it. Export your types with #[rawr::export], load the user&#39;s script with Engine::load and call its functions through typed handles.">
+<meta name="description" content="Embed Rust scripts in your app and call them through typed handles. Export your types with #[rawr::export], load the user&#39;s script with Engine::load and call its functions through typed handles.">
 <article>
 <h1>Embedding</h1>
-<p class="lede">Let the people who use your Rust app change its behaviour in Rust, without rebuilding it.</p>
-<p>Your app links the rawr crate and loads rules, hooks or mods that its users write. With plain Rust, a user would need your source and a toolchain to change anything. With Lua, they would learn another language, and you would write bindings for it. With rawr, the rules are Rust and use your app&rsquo;s own types. A mistake fails when the rules load, with the error rustc would give.</p>
+<p class="lede">Embed Rust scripts in your app and call them through typed handles.</p>
+<p>Your app links the rawr crate and loads Rust source at runtime. Scripts use the types and functions your app exports. Loading checks the source against those exports. Type errors use Rust&rsquo;s diagnostic codes and wording.</p>
 
 <h2 id="add">Add the crate</h2>
 <p>The crate needs Rust 1.95 or newer.</p>
@@ -70,7 +70,7 @@ fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
     if let Some(edit) = edit {
         // The user saves new rules. The app reloads them between reports,
         // and `category` runs the new code at its next call. Rules that
-        // fail to compile, or no longer fit `category`, leave the old rules
+        // fail to compile, or do not fit `category`, leave the old rules
         // running.
         std::fs::copy(&amp;edit, &amp;path).expect("the edited rules");
         match script.reload() {
@@ -115,7 +115,7 @@ fn read(path: &amp;str) -&gt; Vec&lt;Transaction&gt; {
         .collect()
 }</code></pre>
 </div>
-<p>The rules import <code>Transaction</code> from the root the app named, as Rust code imports from a crate. They read its fields and call its methods as Rust would.</p>
+<p>The rules import <code>Transaction</code> from the root named by the app. They can read its public fields and call its exported methods.</p>
 <div class="block">
   <div class="file"><b>examples/rules/rules.rs</b><span>your user&rsquo;s rules</span></div>
   <pre><code data-lang="rust">use bank::Transaction;
@@ -138,8 +138,8 @@ income      2500.00
 other        -56.49</span></div>
 </div>
 <ul>
-  <li><code>engine.load(path)</code> reads the rules and checks them against the app&rsquo;s exports. It returns a <code>Script</code>. <code>engine.script(text)</code> does the same with text.</li>
-  <li><code>script.func::&lt;(Transaction,), Option&lt;String&gt;&gt;("category")</code> looks up <code>category</code> once and checks its signature. The first type is a tuple of the parameter types, and the second is the return type. The result is a <code>Func</code>, a typed handle.</li>
+  <li><code>engine.load(path)</code> reads the rules from a file. It checks them against the app&rsquo;s exports. It returns a <code>Script</code>. <code>engine.script(text)</code> loads source text directly.</li>
+  <li><code>script.func::&lt;(Transaction,), Option&lt;String&gt;&gt;("category")</code> looks up <code>category</code>. It checks the function&rsquo;s signature. The first type argument is a tuple of parameter types. The second is the return type. The result is a typed <code>Func</code> handle.</li>
   <li><code>category.call(tx)</code> runs the function. The arguments take their types from the handle. A call skips the script&rsquo;s top-level statements.</li>
 </ul>
 <p>Since the handle fixes the types, literals need no suffixes. A <code>&amp;str</code> parameter takes a <code>String</code>.</p>
@@ -166,10 +166,10 @@ fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
 }</code></pre>
   <div class="run"><small>on your machine</small><b>cargo run</b><span>109.98 hello, Rust</span></div>
 </div>
-<p>A handle takes up to eight parameters. Clone it to share it. <code>load</code> and <code>script</code> take the engine, so a second script needs its own <code>Engine</code> with the exports installed again.</p>
+<p>A handle takes up to eight parameters. Clone it to share it. <code>load</code> and <code>script</code> consume the engine. Each script needs its own <code>Engine</code> with its exports installed.</p>
 
 <h2 id="modules">Modules</h2>
-<p>A script may hold inline modules, <code>mod game { .. }</code>, with their bodies in the script. Paths, <code>pub</code>, <code>use</code> and <code>super</code> resolve as rustc resolves them, and a private item used from outside its module is rustc&rsquo;s E0603. A handle looks up a function of the script&rsquo;s root, which may call into its modules.</p>
+<p>A script may contain inline modules such as <code>mod game { .. }</code>. Module paths follow Rust&rsquo;s visibility rules. An inaccessible private item produces E0603. A handle looks up a function at the script&rsquo;s root. That function may call into its modules.</p>
 <div class="block">
   <div class="file"><b>src/main.rs</b><span>your app</span></div>
   <pre><code data-lang="rust">use rawr::Engine;
@@ -200,7 +200,7 @@ fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
 }</code></pre>
   <div class="run"><small>on your machine</small><b>cargo run</b><span>25</span></div>
 </div>
-<p>A file module, <code>mod game;</code>, needs a package to find <code>game.rs</code> in. A script given as text, or loaded as one file, has none, so its compile fails with <code>file modules require project/package compilation</code>. <code>Engine::compile</code>, <code>eval</code> and <code>run</code> take inline modules the same way. A top-level statement reaches a module&rsquo;s item through a <code>use</code> or a root function.</p>
+<p>A file module such as <code>mod game;</code> requires package compilation. <code>Engine::load</code> and <code>Engine::script</code> load one source file. A file module in that source fails with <code>file modules require project/package compilation</code>. <code>Engine::compile</code>, <code>eval</code> and <code>run</code> accept inline modules. A top-level statement reaches a module item through a <code>use</code> or a root function.</p>
 
 <h2 id="call-fn">Calling by name</h2>
 <p><code>Engine::call_fn</code> calls a script function by name from a compiled <code>AST</code>, without a typed handle. Its arguments are a tuple of the parameters the function is written with. A <code>&amp;mut</code> parameter is one of them: the call lends the function the value it is given there.</p>
@@ -231,13 +231,13 @@ fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
   <div class="run"><small>on your machine</small><b>cargo run</b><span>25
 25</span></div>
 </div>
-<p><code>call_fn</code> takes its arguments by value, so the change the function makes to a <code>&amp;mut</code> parameter goes with the call, as a temporary&rsquo;s would in Rust. To keep it, return it, or lend the value with <code>CallFnOptions::bind_this_ptr</code>. The function then changes your <code>Dynamic</code> in place, and the call&rsquo;s tuple leaves that parameter out. A typed handle takes a <code>&amp;mut</code> parameter as it takes a <code>&amp;</code> one, from the handle&rsquo;s owned value.</p>
+<p><code>call_fn</code> takes its arguments by value. A mutation through a script parameter applies to the value owned by that call. Return the changed value to keep it. <code>CallFnOptions::bind_this_ptr</code> can lend a host <code>Dynamic</code> instead. The function then changes that value in place. Omit the bound parameter from the argument tuple. Typed handles supply owned values for both shared and mutable reference parameters.</p>
 
 <h2 id="reload">Reloading</h2>
-<p><code>script.reload()</code> rereads the script&rsquo;s file. If the text is unchanged, it does nothing and returns <code>false</code>. Otherwise it compiles the new text and checks every live handle against it. Then it publishes the new program, and every handle runs the new code at its next call. Your app decides when to reload, such as between two reports or when its file watcher fires.</p>
-<p>A reload publishes all of the new program or none of it. If the new text doesn&rsquo;t compile, or a handle no longer matches its function, <code>reload</code> returns the error and the old program keeps running. Reloading the same text again returns the same error without compiling it again. A dropped handle isn&rsquo;t checked.</p>
-<p>Reloads on two threads take turns: each one reads, compiles and publishes before the next one reads the file, so an older text never replaces a newer one.</p>
-<p>Run the example with an edit. It loads a copy of <code>rules.rs</code>, saves <code>scripts/edited.rs</code> over the copy and reloads it.</p>
+<p><code>script.reload()</code> rereads the script&rsquo;s file. Unchanged text returns <code>false</code>. Otherwise it compiles the text. It checks every live handle against the candidate program. A successful reload publishes the candidate. Each handle uses it at its next call. Your app chooses when to reload.</p>
+<p>A reload publishes the whole program. A compile error leaves the running program in place. A signature that conflicts with a live handle also leaves it in place. Repeating a failed reload with the same text returns the cached error. Dropped handles do not constrain a reload.</p>
+<p>Concurrent reloads take turns. Each reload finishes reading, compiling and publishing before the next one reads the file. An earlier read cannot overwrite a later one.</p>
+<p>Run the example with an edit. It loads a copy of <code>rules.rs</code>. It replaces that copy with <code>scripts/edited.rs</code>. It then reloads the copy.</p>
 <div class="block">
   <div class="run"><small>on your machine</small><b>cargo run -- rules.rs scripts/edited.rs</b><span>coffee       -14.50
 groceries    -85.58
@@ -250,47 +250,47 @@ groceries    -85.58
 income      2500.00
 streaming    -15.49</span></div>
 </div>
-<p>With <code>scripts/wrong.rs</code> as the edit, the reload fails with E0308 and the second report uses the old rules.</p>
+<p>Using <code>scripts/wrong.rs</code> as the edit produces E0308. The second report keeps the loaded rules.</p>
 
 <h2 id="universe">A program against your crates</h2>
-<p>A script that uses only std and your exports loads with <code>Engine::load</code>. A program that calls your dependencies, such as iced, loads in a <code>rawr::universe::Universe</code>. A <code>Universe</code> holds the generated bindings of those crates, linked into your binary and installed once in an engine. The bindings are the ones <code>rawr-import</code> generates for <code>rawr run</code>, and Cargo builds them with your crates, so there is one iced in the project. The module needs the crate&rsquo;s <code>rust-import</code> and <code>sync</code> features.</p>
+<p><code>Engine::load</code> loads scripts that use std and your exports. <code>rawr::universe::Universe</code> loads programs against generated crate bindings. The host binary links those bindings with the crates they call. A <code>Universe</code> installs them once in an engine. <code>rawr-import</code> generates the bindings for a runner. This module requires rawr&rsquo;s <code>rust-import</code> and <code>sync</code> features.</p>
 <ul>
   <li><code>Universe::new(&amp;bindings, access)</code> installs the bindings. A generated runner implements the <code>Bindings</code> trait over its adapters.</li>
-  <li><code>universe.load(path)</code> loads a marked file with its package: the nearest <code>Cargo.toml</code> above it and the Rust files beside and below it. It compiles the program and evaluates its top-level items. The thread that loads it owns it, as the main thread owns a program <code>rawr run</code> runs. <code>universe.program(entry, text, files)</code> does the same with text.</li>
-  <li><code>program.call(name, &amp;mut args)</code> calls a function at the program&rsquo;s crate root. <code>program.run()</code> runs its <code>main</code>, as Rust runs it, and gives the status the process would end with. A <code>main</code> that hands native code its loop, as <code>iced::run</code> does, runs that loop here.</li>
-  <li><code>program.reloader()</code> gives a <code>Reloader</code>, which any thread can hold. <code>reload()</code> rereads the files, and <code>replace(text)</code> gives the crate root new text. The new text compiles on that thread, against the same engine. The thread that owns the program takes it at its next call from native code into the program, as under <code>rawr run</code>.</li>
+  <li><code>universe.load(path)</code> loads a marked file with its package. It reads the nearest <code>Cargo.toml</code> above the file. It also reads Rust files beside and below it. It compiles the program. It evaluates the program&rsquo;s top-level items. The loading thread owns the program. <code>universe.program(entry, text, files)</code> accepts source text and package files directly.</li>
+  <li><code>program.call(name, &amp;mut args)</code> calls a function at the program&rsquo;s crate root. <code>program.run()</code> runs <code>main</code>. It returns the program&rsquo;s exit status. A native event loop called by <code>main</code> runs on this thread.</li>
+  <li><code>program.reloader()</code> returns a <code>Reloader</code>. Any thread can hold it. <code>reload()</code> rereads the files. <code>replace(text)</code> supplies replacement crate-root text. The calling thread compiles the candidate against the same engine. The owner admits it at a safe entry into program code.</li>
 </ul>
-<p>Each reload returns an <code>Outcome</code>. <code>program.outcomes()</code> gives every outcome as it comes. The words are those <code>rawr-reload</code> gives a program under <code>rawr run</code>.</p>
+<p>Each reload returns an <code>Outcome</code>. <code>program.outcomes()</code> receives subsequent outcomes.</p>
 <table>
   <tr><th>Outcome</th><th>What happened</th></tr>
   <tr><td><code>Unchanged</code></td><td>The files hold the running text, or the text a reload refused last. Nothing compiled.</td></tr>
-  <tr><td><code>Queued</code></td><td>The new text compiled. The owner takes it at its next call, and then <code>Swapped</code> follows.</td></tr>
+  <tr><td><code>Queued</code></td><td>The candidate compiled. It is waiting for the owner to admit it. Successful admission produces <code>Swapped</code>.</td></tr>
   <tr><td><code>Swapped</code></td><td>The program runs the new text, with its state kept.</td></tr>
   <tr><td><code>Failed</code></td><td>The new text doesn&rsquo;t compile. The message is rustc&rsquo;s error. The last good text keeps running.</td></tr>
-  <tr><td><code>Uncovered</code></td><td>The new text calls a crate&rsquo;s API at a place the running bindings don&rsquo;t cover. The message is the error Rust gives at the call. The last good text keeps running, and bindings generated for the new text run it after a restart.</td></tr>
-  <tr><td><code>Restarting</code></td><td>The new text can&rsquo;t replace the running one in this process, for example because a struct&rsquo;s fields changed. The last good text keeps running until the program starts again.</td></tr>
+  <tr><td><code>Uncovered</code></td><td>The candidate uses a crate API that the installed bindings do not cover. The diagnostic points to that use. The running program remains in place. Running the candidate requires bindings that cover it.</td></tr>
+  <tr><td><code>Restarting</code></td><td>The new text can&rsquo;t replace the running one in this process, for example because <code>main</code> changed. The last good text keeps running until the program starts again.</td></tr>
 </table>
-<p>A native call that the bindings don&rsquo;t cover is the program&rsquo;s compile error, where the program makes it. The bindings cover the calls the program made when they were generated. The <code class="nw">?play</code> bot runs every snippet this way. A snippet with no frontmatter runs on its prebuilt runner of iced, iced_test, tokio and ratatui. A snippet whose frontmatter declares dependencies runs on a runner built for that snippet.</p>
-<p>A prebuilt runner is a generated runner built to serve such programs, as the bot&rsquo;s are. <code>RAWR_UNIVERSE_RUNNER=1 rawr-import run path</code> builds one for the package or the script at <code>path</code>. Add <code>RAWR_UNIVERSE_OUT=dir</code> and <code>rawr-import</code> writes the runner to <code>dir/runner</code> each time it builds one or reuses one it built before. It then starts nothing, because the runner is yours to start. Take the runner from there, never from <code>target/rawr</code>, whose layout is rawr&rsquo;s own. Built for wasm32, as the browser&rsquo;s prebuilt runner is, <code>dir/runner</code> is the WebAssembly module that wasm-bindgen takes.</p>
-<p>Today a generated runner links the bindings. A <code>build.rs</code> step that links them into your own crate is not built yet, so a plain <code>cargo build</code> can&rsquo;t produce them.</p>
+<p>A <code>Universe</code> checks programs against its installed bindings. An uncovered native call is a compile error at the call. The <code class="nw">?play</code> bot uses this API for snippets. Snippets without frontmatter use its prebuilt runner. A snippet with declared dependencies uses a runner built for that snippet.</p>
+<p><code>RAWR_UNIVERSE_RUNNER=1 rawr-import run path</code> builds a prebuilt runner for the package or script at <code>path</code>. <code>RAWR_UNIVERSE_OUT=dir</code> copies that runner to <code>dir/runner</code>. This also works when a compatible runner is reused. With an output directory set, the command does not start the runner. Use this exported file to launch or package the runner. A wasm32 build exports a WebAssembly module for wasm-bindgen.</p>
+<p>A generated runner links these bindings. The embedding API does not provide a <code>build.rs</code> integration that generates and links them into an arbitrary host crate.</p>
 
 <h2 id="export">Export your types</h2>
 <p>Put <code>#[rawr::export]</code> on a struct, on its impl block and on a free function.</p>
 <ul>
   <li>On a struct, it exports the type and its pub fields. A script reads a field and assigns it.</li>
-  <li>On the impl block, it exports the pub methods and associated functions. A method keeps its receiver, so a script calls a <code>&amp;mut self</code> method only on a <code>mut</code> binding.</li>
+  <li>On an impl block, it exports public methods and associated functions. Receiver mutability follows Rust&rsquo;s rules.</li>
   <li>On a free function, it exports the function.</li>
 </ul>
 <p>Private fields and methods stay private. As in Rust, a field and a method may share a name. Calling a field or reading a method without parentheses is rustc&rsquo;s error.</p>
-<p><code>Exports::new</code> names the root that scripts <code>use</code>. <code>add</code> takes each exported struct and function by name. <code>Engine::export</code> installs them. Export everything before you load a script that uses the exports. After that, the exports can&rsquo;t change, and <code>Engine::export</code> returns an error.</p>
-<p>The first release exports one impl block per struct. It doesn&rsquo;t export generic items, <code>&amp;mut</code> parameters or functions that return a reference.</p>
+<p><code>Exports::new</code> names the root that scripts import. <code>add</code> registers an exported struct or function. <code>Engine::export</code> installs the collection. Install exports before loading a script. An export attempted after compilation returns an error.</p>
+<p>A struct has one exported inherent impl block. The export macro rejects generic items. It also rejects <code>&amp;mut</code> parameters and reference return types. A method may have an <code>&amp;mut self</code> receiver.</p>
 
 <h2 id="boundary">What crosses the boundary</h2>
-<p>A handle&rsquo;s parameters and return type, and the exported items&rsquo; own, are <code>i64</code>, <code>f64</code>, <code>bool</code>, <code>char</code>, <code>String</code>, <code>()</code>, <code>Option</code> of these and exported structs. An exported struct crosses as itself. A script gets the Rust value, and Rust gets back the value the script returns. A script parameter may borrow, as <code>&amp;str</code>, <code>&amp;Transaction</code> or <code>&amp;mut Transaction</code> does, and takes the handle&rsquo;s owned value. Integers are <code>i64</code> and floats are <code>f64</code>, so a script function that takes an <code>i32</code> doesn&rsquo;t match an <code>i64</code> handle.</p>
+<p>Typed handles and exports support <code>i64</code>, <code>f64</code>, <code>bool</code>, <code>char</code>, <code>String</code>, <code>()</code>, exported structs and <code>Option</code> values. An exported struct crosses as its Rust type. A script reference parameter borrows the handle&rsquo;s owned argument. Examples include <code>&amp;str</code>, <code>&amp;Transaction</code> and <code>&amp;mut Transaction</code>. These handles use <code>i64</code> for integers. They use <code>f64</code> for floats. An <code>i32</code> script parameter does not match an <code>i64</code> handle.</p>
 <p>The check knows the items exported to the engine that loads the script. A call to any other name is rustc&rsquo;s error at the name.</p>
 
 <h2 id="statements">Statements and expressions</h2>
-<p>A script can be items, as above, or plain statements. Statements run as if they were the body of <code>fn main() { .. }</code>, the way rustdoc runs a doctest. The value of the last expression is what <code>Engine::eval</code> returns. Functions in the script can&rsquo;t read its <code>let</code> variables, as in Rust.</p>
+<p>A script can contain items or plain statements. Statements run as the body of <code>main</code>. <code>Engine::eval</code> returns the last expression&rsquo;s value. Script functions cannot capture top-level <code>let</code> bindings.</p>
 <div class="block">
   <div class="file"><b>src/main.rs</b><span>your app</span></div>
   <pre><code data-lang="rust">use rawr::{Engine, Scope};
@@ -343,10 +343,10 @@ fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
 </div>
 
 <h2 id="release">In a release build</h2>
-<p>An app that runs scripts ships the <code>rawr</code> crate, because the interpreter runs the scripts at run time. This differs from <a href="/docs/run#release">the dev loop</a>, where Cargo compiles the marked files and no interpreter ships.</p>
+<p>An app that loads scripts at runtime ships the <code>rawr</code> crate. In the <a href="/docs/run#release">development workflow</a>, Cargo compiles marked source files into the release binary.</p>
 
 <h2 id="errors">Errors</h2>
-<p>Errors print as rustc prints them, with the code, the message and the source line. <code>Display</code> prints them. So does the <code>Debug</code> output that <code>fn main() -&gt; Result</code> shows when <code>?</code> returns one. <code>load</code> names the file, and <code>script</code> names the source <code>&lt;script&gt;</code>.</p>
+<p>Diagnostics include the source line and Rust&rsquo;s error wording. Diagnostics with an error code include that code. <code>Display</code> renders the diagnostic. <code>Debug</code> uses the same format. <code>load</code> names the source file. <code>script</code> names its source <code>&lt;script&gt;</code>.</p>
 <p>A mistake in the rules fails when they load:</p>
 <div class="block diag">
   <div class="file"><b>cargo run -- scripts/typo.rs</b><span>exit 1</span></div>
@@ -374,7 +374,7 @@ fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
 <p>Every call returns <code>Result&lt;_, Box&lt;EvalAltResult&gt;&gt;</code>. A runtime error, such as a panic or a limit the script reached, names the problem and its position in the script.</p>
 
 <h2 id="access">Access</h2>
-<p>An <code>Engine</code> starts with no access outside itself. A script can&rsquo;t read or write a file, read an environment variable or reach its process until the app grants it. This follows WASI, where a module sees only the directories its host opens for it. A grant goes on the engine before the script loads:</p>
+<p>An <code>Engine</code> starts with no access outside itself. A script can&rsquo;t read or write a file, read an environment variable or reach its process until the app grants it. A grant goes on the engine before the script loads:</p>
 <div class="block"><pre><code>use rawr::{Access, Engine};
 
 let mut engine = Engine::new();
@@ -384,11 +384,11 @@ engine.set_access(
         .allow_write("scripts/out"),
 );</code></pre></div>
 <ul>
-  <li><code>allow_read(dir)</code> and <code>allow_write(dir)</code> grant the files under a directory, as Deno&rsquo;s <code>--allow-read=dir</code> does. Write covers creating, writing, renaming and removing. A path is checked after its symbolic links and <code>..</code> are followed, so a path that leads outside the directory is refused. <code>allow_read_all</code> and <code>allow_write_all</code> grant every file.</li>
+  <li><code>allow_read(dir)</code> and <code>allow_write(dir)</code> grant access under a directory. Write access covers creating, writing, renaming and removing files. Path checks resolve symbolic links and <code>..</code>. A resolved path outside the granted directory is refused. <code>allow_read_all</code> and <code>allow_write_all</code> grant access to every file.</li>
   <li><code>allow_env</code> grants the environment: <code>env!</code>, <code>option_env!</code> and <code>std::env::args</code>.</li>
   <li><code>allow_process</code> grants the process, such as <code>std::process::id</code> and <code>std::process::exit</code>.</li>
-  <li><code>allow_net</code> grants the network. rawr&rsquo;s std has no network functions yet, so a script can&rsquo;t reach the network either way.</li>
-  <li><code>Access::all()</code> grants everything. <code>rawr run</code> and <code>rawr check</code> grant it, so a program behaves as it does under <code>cargo run</code>.</li>
+  <li><code>allow_net</code> grants network access. rawr&rsquo;s std bindings do not expose network functions.</li>
+  <li><code>Access::all()</code> grants every capability. <code>rawr run</code> and <code>rawr check</code> use this grant.</li>
 </ul>
 <p>A call without its grant fails at the call, as the operating system would refuse it:</p>
 <table>
@@ -401,13 +401,13 @@ engine.set_access(
   <tr><td><code>std::process::exit</code> or <code>std::process::abort</code></td><td>The script&rsquo;s run ends there, as a script&rsquo;s <code>exit</code> does. Your process keeps running.</td></tr>
 </table>
 <p>With the grant, each call is Rust&rsquo;s own and returns the operating system&rsquo;s result and errors.</p>
-<p>Access covers the script&rsquo;s own code. A native crate the script imports runs as compiled Rust and calls the operating system directly, as it would under Cargo. To bound that code too, run the app in a container or another operating-system sandbox. The <code class="nw">?play</code> bot runs this way.</p>
+<p>Access controls the script&rsquo;s own code. Native crates call the operating system directly. Use an operating-system sandbox to restrict native code. The <code class="nw">?play</code> bot runs in a container.</p>
 
 <h2 id="limits">Limits</h2>
 <p>An <code>Engine</code> can bound what a script may do. Set the limits on the engine before loading a script.</p>
 <ul>
   <li><code>set_max_operations</code> stops a script after a number of steps. An endless loop then fails with <code>Too many operations</code>.</li>
-  <li><code>set_max_call_levels</code> bounds recursion depth. The default is 100,000 levels, in a debug build as in a release one, so a script behaves the same under both. That is about as deep as a debug build of a small recursive Rust function goes on an 8 MiB main thread. A script call that finds the host thread&rsquo;s stack nearly full goes on with more stack, so the limit, not the thread, stops the recursion. On wasm32 the stack can&rsquo;t grow, and the default is 64.</li>
+  <li><code>set_max_call_levels</code> bounds recursion depth. The default is 100,000 levels on native targets. Native script calls grow the stack when needed. On wasm32 the stack cannot grow. Its default recursion limit is 64.</li>
   <li><code>set_max_string_size</code>, <code>set_max_array_size</code> and <code>set_max_map_size</code> bound the size of values.</li>
   <li><code>on_progress</code> runs a callback as the script runs. Returning <code>Some(value)</code> from it stops the script. A host can use it for a wall-clock deadline.</li>
 </ul>

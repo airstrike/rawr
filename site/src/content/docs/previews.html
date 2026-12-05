@@ -1,9 +1,9 @@
-<meta name="description" content="#[preview] marks a view function to render on its own, for a preview pane in the editor. Nothing renders previews today.">
+<meta name="description" content="#[preview] annotates a view function. The preview renderer and editor pane are not implemented.">
 <article>
 <h1>Editor previews</h1>
-<p class="lede">A preview renders one view with the state you give it, without running the whole app. Nothing renders previews today.</p>
+<p class="lede"><code>#[preview]</code> annotates a view function. The preview renderer is not implemented.</p>
 <h2 id="previews">The <code>#[preview]</code> attribute</h2>
-<p><code>#[preview]</code> marks a view function to render on its own. The attribute comes from the <code>rawr-macros</code> crate. Its library name is <code>rawr</code>.</p>
+<p>The attribute comes from the <code>rawr-macros</code> crate. Its library name is <code>rawr</code>.</p>
 <div class="block">
   <div class="file"><b>Cargo.toml</b></div>
   <pre><code data-lang="toml">rawr-macros = { git = "https://github.com/airstrike/rawr" }</code></pre>
@@ -11,10 +11,10 @@
 <p>Write <code>#[rawr::preview(..)]</code>, or <code>use rawr::preview;</code> and <code>#[preview(..)]</code>. Under Cargo the attribute leaves the item as written. Cargo doesn&rsquo;t warn about a function that only previews use.</p>
 
 <h2 id="status">Status</h2>
-<p><code>rawr preview</code> and <code>rawr snapshot</code> were removed with rawr-iced. <code>rawr preview</code> on the plain runner is open work.</p>
-<p>The <a href="https://github.com/airstrike/rawr/tree/main/editors/vscode-rawr">VS Code extension</a> is meant to show previews in a pane beside the code.</p>
+<p>The CLI has no preview or snapshot command.</p>
+<p>The <a href="https://github.com/airstrike/rawr/tree/main/editors/vscode-rawr">VS Code extension</a> provides a debugger.</p>
 <ul>
-  <li>Nothing renders previews yet.</li>
-  <li>The extension&rsquo;s pane has nothing to show until <code>rawr preview</code> returns.</li>
+  <li>No renderer consumes preview annotations.</li>
+  <li>The extension has no preview pane.</li>
 </ul>
 </article>
