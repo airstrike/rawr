@@ -68,6 +68,7 @@ pub(crate) fn with_uses<A: crate::host::ImportAllocation>(
     scope: Option<&Scope>,
     optimization_level: crate::OptimizationLevel,
 ) -> Result<(Output, ImportedOutput), crate::resolve::ImportedFailure> {
+    crate::package::compile::steps::next("lower › models");
     let mut models = Models::new(
         program,
         runtime_model.clone(),
@@ -80,6 +81,7 @@ pub(crate) fn with_uses<A: crate::host::ImportAllocation>(
     let mut allocation_failure = None;
     // What a part lent no session reads, which nothing keeps.
     let mut reads = Vec::new();
+    crate::package::compile::steps::next("lower › native impls");
     let programs = Programs::of(program);
     let impls = native_impls(program, &models, &programs)?.into_boxed_slice();
     let lowered = lower_with_context(
@@ -1194,6 +1196,7 @@ pub(super) fn lower_with_context(
     #[cfg(feature = "rust-import")] kept: Option<&mut kept::Lowerings>,
     #[cfg(feature = "rust-import")] mut imported: Option<ImportedContext<'_>>,
 ) -> Result<Output, LoweringFailure> {
+    crate::package::compile::steps::next("lower › symbols and bounds");
     let mut symbol_rewrites: BTreeMap<ImmutableString, ImmutableString> = program
         .methods
         .iter()
@@ -1305,6 +1308,7 @@ pub(super) fn lower_with_context(
     };
     // A compile lent a runner's lowerings lowers again only the sources
     // whose lowering reads something that changed (#1646).
+    crate::package::compile::steps::next("lower › interface");
     #[cfg(feature = "rust-import")]
     let mut session = kept
         .filter(|_| imported.is_some())
@@ -1320,6 +1324,7 @@ pub(super) fn lower_with_context(
     let mut checks = checks.into_iter().peekable();
     // A source's bodies are lowered together, their ops and patterns
     // numbered after the source.
+    crate::package::compile::steps::next("lower › sources");
     for group in bodies.chunk_by(|body, next| body.source() == next.source()) {
         let lowerable = group
             .iter()
@@ -1362,6 +1367,7 @@ pub(super) fn lower_with_context(
         check_default(engine, program, &models, definition)?;
     }
 
+    crate::package::compile::steps::next("lower › instances");
     if let Some(first) = bodies.first() {
         lower_instances(
             &Unit {
@@ -1387,6 +1393,7 @@ pub(super) fn lower_with_context(
         .iter()
         .flat_map(|(_, uses)| uses.objects.iter().cloned())
         .collect::<BTreeSet<_>>();
+    crate::package::compile::steps::next("lower › dispatchers and script");
     let mut dispatch_ops = Vec::new();
     write_trait_dispatchers(&mut assembly.generated, &models, &mut dispatch_ops, &arms);
     write_default_dispatcher(&mut assembly.generated, program, &models, &mut dispatch_ops);
@@ -1438,6 +1445,7 @@ pub(super) fn lower_with_context(
         #[cfg(feature = "rust-import")]
         imported.as_mut(),
     )?;
+    crate::package::compile::steps::next("lower › whole-program checks");
     let mut gaps = witnessed_hidden(&witnesses, &mut assembly, &models)?;
     erased_needed(
         &Unit {
@@ -1481,6 +1489,7 @@ pub(super) fn lower_with_context(
         .chain(ops)
         .collect::<Vec<_>>();
 
+    crate::package::compile::steps::next("lower › parsing the generated text");
     #[cfg(feature = "rust-import")]
     let spliced = match &mut session {
         Some(session) => pieces.parse(engine, scope, &generated, session, optimization_level),
@@ -1510,6 +1519,7 @@ pub(super) fn lower_with_context(
             });
         }
     };
+    crate::package::compile::steps::next("lower › module");
     let mut module = Module::new();
     let mut rewrites = symbol_rewrites;
     let models = Shared::new(models);

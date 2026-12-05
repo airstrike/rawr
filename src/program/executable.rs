@@ -259,6 +259,7 @@ impl Executable {
         optimization_level: crate::OptimizationLevel,
     ) -> Result<(Self, resolve::lower_nominal::ImportedOutput), resolve::ImportedFailure> {
         let mut program = program;
+        crate::package::compile::steps::next("lower › reveal");
         resolve::lower_nominal::reveal(
             engine,
             &mut program,
@@ -295,6 +296,7 @@ impl Executable {
         let source = program.source().entry();
         let sources = program.source().table().clone();
         let generation = super::GenerationId::issue();
+        crate::package::compile::steps::next("lower › runtime model");
         let model = super::model::Model::new(generation, &program);
         // A type that names a marked type's mirror names the marked type,
         // as the lowering's types do (#1484).
@@ -303,6 +305,7 @@ impl Executable {
         let schemas = super::schema::Manifest::from_program(&program);
         let mut callables = collect_callables(&program);
         let (lowering, evidence) = lower(&program, &model)?;
+        crate::package::compile::steps::next("lower › callables");
         for closure in lowering.closures {
             insert_callable(
                 &mut callables,

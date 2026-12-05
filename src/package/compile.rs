@@ -2,6 +2,7 @@
 
 #[cfg(feature = "rust-import")]
 pub(crate) mod captured;
+pub(crate) mod steps;
 
 use crate::{program, project, resolve, Engine, Scope};
 
