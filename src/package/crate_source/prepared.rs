@@ -1011,6 +1011,36 @@ pub(crate) fn refuse(refusals: &Path, module: &[ImmutableString], names: &[&str]
             .is_ok()
 }
 
+/// Keep in `refusals` the item `name` of the prepared module at `module`,
+/// whose binding the check lowered without a native use because rawr
+/// can't hold what it gives (#2698), with `reason`, the lowering's error:
+/// the configuration's next check binds it no more, as it binds no other
+/// refused item, and the line that says why lets a save that misses the
+/// item name the cause. Whether it wasn't kept already.
+pub(crate) fn refuse_dropped(
+    refusals: &Path,
+    module: &[ImmutableString],
+    name: &str,
+    reason: &str,
+) -> bool {
+    use std::io::Write as _;
+    if !refuse(refusals, module, &[name]) {
+        return false;
+    }
+    let module = module
+        .iter()
+        .map(ImmutableString::as_str)
+        .collect::<Vec<_>>()
+        .join("::");
+    // One line, whatever the error's text holds.
+    let reason = reason.replace(['\n', '\t'], " ");
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(refusals)
+        .and_then(|mut file| writeln!(file, "{REASON}{module}\t{name}\t{reason}"))
+        .is_ok()
+}
+
 /// The program's path to the fixed type `fixed`, with its arguments, as
 /// a binding in a prepared module writes it: a crate the program names by
 /// no dependency of its own by its hidden one. An item of a module no
@@ -1598,6 +1628,11 @@ const SPELLED: char = '=';
 /// a re-export, and the path it is bound at, apart by a tab (D1152.5).
 const ROUTE: char = '%';
 
+/// What starts the line of why a refused item's binding bound nothing:
+/// its module, its name and the check's error, apart by tabs
+/// (`refuse_dropped`).
+const REASON: char = '?';
+
 /// What starts the line of a route whose item runs from source: its
 /// program path, the item's module and its name, apart by tabs
 /// (`Prepared::sourced`).
@@ -1607,6 +1642,10 @@ const SOURCED: char = '*';
 fn read(text: &str) -> Prepared {
     let mut prepared = Prepared::default();
     for line in text.lines() {
+        // Why a refused item bound nothing, which only a report reads.
+        if line.starts_with(REASON) {
+            continue;
+        }
         if let Some(rest) = line.strip_prefix(SOURCED) {
             let mut fields = rest.split('\t');
             if let (Some(spelled), Some(module), Some(name)) =
@@ -2000,6 +2039,49 @@ mod tests {
         );
         assert!(prepared.refused(&module, "AllocFamily"));
         assert_eq!(prepared.refusals.as_deref(), Some(refusals.as_path()));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A binding the check lowered without its uses is refused as any
+    /// other is, with why on a line of its own that no read takes for an
+    /// item, as the floor's `Layout::iter_mut` consumer was dropped with
+    /// no word (#2698).
+    #[test]
+    fn a_dropped_binding_is_refused_with_why() {
+        let directory =
+            std::env::temp_dir().join(format!("rawr-prepared-dropped-{}", std::process::id()));
+        let refusals = directory.join("set.refused");
+        let _ = std::fs::remove_file(&refusals);
+        let module = ["iced_core".into(), "layout".into()];
+        let prepared =
+            super::read("iced_core::layout\timpl#0::iter_mut\niced_core::layout\tLayout\n");
+        let reason = "a `let` that binds a value borrowing\na `&mut` buffer";
+        assert!(super::refuse_dropped(
+            &refusals,
+            &module,
+            "impl#0::iter_mut",
+            reason
+        ));
+        assert!(!super::refuse_dropped(
+            &refusals,
+            &module,
+            "impl#0::iter_mut",
+            reason
+        ));
+        let text = std::fs::read_to_string(&refusals).unwrap();
+        assert!(text.contains(
+            "?iced_core::layout\timpl#0::iter_mut\ta `let` that binds a value borrowing a `&mut` buffer"
+        ), "{text}");
+        let prepared = super::without_refused(prepared, refusals.clone());
+        assert_eq!(
+            prepared.modules[&module[..]].iter().collect::<Vec<_>>(),
+            ["Layout"]
+        );
+        assert!(prepared.refused(&module, "impl#0::iter_mut"));
+        assert!(!super::read(&text)
+            .modules
+            .keys()
+            .any(|module| module[0].starts_with('?')));
         let _ = std::fs::remove_dir_all(&directory);
     }
 

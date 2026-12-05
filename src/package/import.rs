@@ -739,6 +739,22 @@ impl crate::Engine {
             }
         };
         took("lowering");
+        // Each prepared binding that bound nothing is kept with the
+        // configuration's refusals, with why (#2698): its item is in no
+        // runner, and a save that misses it can say so.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(bindings) = &crate_bindings {
+            for dropped in &symbolic.dropped {
+                if let Some((module, item)) = dropped_item(bindings, &sources, dropped) {
+                    super::crate_source::prepared::refuse_dropped(
+                        &bindings.file,
+                        module,
+                        item,
+                        &dropped.reason,
+                    );
+                }
+            }
+        }
         let mut compiler = contract
             .compiler_with_allocation(Brand::mint(facade), imported_snapshot, limits, allocation)
             .map_err(Error::from)
@@ -2042,6 +2058,30 @@ pub(crate) fn settled_by_check(
 ) -> bool {
     bindings.is_some_and(|bindings| bindings.modules.iter().any(|(index, _)| *index == source))
         && diagnostic_path(error).is_some()
+}
+
+/// The prepared module whose binding bound nothing (`Dropped`), with the
+/// item its binding binds: the binding whose text holds where its
+/// lowering failed. `None` when that is in no prepared module's binding.
+#[cfg(not(target_arch = "wasm32"))]
+fn dropped_item<'b, 't>(
+    bindings: &'b super::crate_source::Bindings,
+    sources: &'t [diagnostic::Source],
+    dropped: &crate::resolve::lower_nominal::Dropped,
+) -> Option<(&'b [ImmutableString], &'t str)> {
+    let source = dropped.source.index();
+    let (_, module) = bindings
+        .modules
+        .iter()
+        .find(|(index, _)| *index == source)?;
+    let text = sources.get(source)?.text();
+    let start = dropped.span.start();
+    let at = crate::diagnostic::offset(
+        text,
+        start.line().unwrap_or(1),
+        start.position().unwrap_or(1),
+    );
+    Some((module, super::crate_source::bound::bound_item(text, at)?))
 }
 
 /// The prepared module whose binding `error`, in the source at `source` of
