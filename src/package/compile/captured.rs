@@ -260,6 +260,50 @@ fn resident_miss(used: &str, error: &resolve::Error) -> String {
     }
 }
 
+/// The steps of one compile against the retained native surface, each
+/// named as it begins. Under `RAWR_VERBOSE=1` they are said once the
+/// compile ends, whether it lowered or stopped at a miss, so a save's
+/// round that grows what runs from source names its time too (#2698).
+struct Steps {
+    step: &'static str,
+    since: std::time::Instant,
+    took: Vec<(&'static str, std::time::Duration)>,
+}
+
+impl Steps {
+    /// The compile's steps, from `step`, which begins now.
+    fn begin(step: &'static str) -> Self {
+        Self {
+            step,
+            since: std::time::Instant::now(),
+            took: Vec::new(),
+        }
+    }
+
+    /// End the current step and begin `step`.
+    fn next(&mut self, step: &'static str) {
+        let now = std::time::Instant::now();
+        self.took.push((self.step, now.duration_since(self.since)));
+        self.step = step;
+        self.since = now;
+    }
+}
+
+impl Drop for Steps {
+    fn drop(&mut self) {
+        if !std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+            return;
+        }
+        self.next("");
+        let took = self
+            .took
+            .iter()
+            .map(|(step, took)| format!("{step} {:.2} s", took.as_secs_f64()))
+            .collect::<Vec<_>>();
+        eprintln!("rawr runner: the compile's steps took: {}", took.join(", "));
+    }
+}
+
 /// What one compile against the retained native surface lowered, and what
 /// `read` took of its package graph first.
 struct Lowered<T> {
@@ -287,7 +331,7 @@ fn lower<A: host::ImportAllocation, T>(
 ) -> Result<Lowered<T>, Error> {
     // A compile lent no cache keeps what Cargo answers for itself alone.
     let mut answers = crate::project::cargo::Answers::new();
-    let began = std::time::Instant::now();
+    let mut steps = Steps::begin("load");
     let (loaded, mut cache) = match reuse {
         Reuse::Fresh => (
             package::Graph::load_snapshot(engine, snapshot, &mut answers),
@@ -309,8 +353,9 @@ fn lower<A: host::ImportAllocation, T>(
             Error::Source(error)
         }
     })?;
-    let load = began.elapsed();
+    steps.next("expand crate macros");
     let expanded = graph.expand_crate_macros(&engine.host_registry);
+    steps.next("capture native uses");
     let sources = graph.diagnostic_sources();
     let read = read(&graph);
     // The program modules that bind prepared items, whose failure only a
@@ -318,7 +363,7 @@ fn lower<A: host::ImportAllocation, T>(
     #[cfg(not(target_arch = "wasm32"))]
     let bindings = graph.entry_package().crate_source_bindings(graph.sources());
     let native = resolve::native::Capture::from_graph(&graph, allocation)?;
-    let mut resolved = load;
+    steps.next("resolve");
     let program = expanded
         .and_then(|()| {
             let kept = cache
@@ -326,7 +371,6 @@ fn lower<A: host::ImportAllocation, T>(
                 .map(package::import::resident::Cache::lowerings);
             resolve::lower_nominal::kept::resolve(engine, graph, native.clone(), kept)
         })
-        .inspect(|_| resolved = began.elapsed())
         .map_err(|failure| {
             // A crate derive whose item changed, or a crate macro's
             // call an edit made, is expanded by preparation, as a
@@ -393,6 +437,7 @@ fn lower<A: host::ImportAllocation, T>(
     };
     #[cfg(target_arch = "wasm32")]
     let settled = |_: usize, _: &resolve::Error| false;
+    steps.next("lower");
     let (executable, imported) = resolve::lower_package_with_uses(
         engine,
         cache.map(package::import::resident::Cache::lowerings),
@@ -465,17 +510,6 @@ fn lower<A: host::ImportAllocation, T>(
             }
         }
     })?;
-    // Under `RAWR_VERBOSE=1`, how long each step of the compile took, which
-    // the save-path probe reads (`benches/savepath`).
-    if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
-        let lowered = began.elapsed();
-        eprintln!(
-            "rawr runner: the compile's steps took: load {:.2} s, resolve {:.2} s, lower {:.2} s",
-            load.as_secs_f64(),
-            (resolved - load).as_secs_f64(),
-            (lowered - resolved).as_secs_f64(),
-        );
-    }
     Ok(Lowered {
         executable,
         imported,
