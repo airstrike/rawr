@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::packages::Package;
 use rawr::{Engine, INT, Module, Scope, def_package};
 
@@ -27,7 +28,7 @@ fn test_packages() {
 
         // Evaluate script.
 
-        engine.eval_with_scope::<INT>(&mut scope, "hello(x) * hello(x)")
+        Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "hello(x) * hello(x)")
     };
 
     assert_eq!(make_call(42).unwrap(), 1849);
@@ -36,10 +37,10 @@ fn test_packages() {
 #[test]
 fn test_packages_with_script() {
     let mut engine = Engine::new();
-    let ast = engine.compile("pub fn foo(x: i64) -> i64 { x + 1 } pub fn bar(x: i64) -> i64 { foo(x) + 1 }").unwrap();
+    let ast = Compiler::new(&engine).compile("pub fn foo(x: i64) -> i64 { x + 1 } pub fn bar(x: i64) -> i64 { foo(x) + 1 }").unwrap();
 
     let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap();
     engine.register_global_module(module.into());
-    assert_eq!(engine.eval::<INT>("foo(41)").unwrap(), 42);
-    assert_eq!(engine.eval::<INT>("bar(40)").unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("foo(41)").unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("bar(40)").unwrap(), 42);
 }

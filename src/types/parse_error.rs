@@ -65,10 +65,6 @@ impl LexError {
 pub struct Rendered(Option<crate::ImmutableString>);
 
 impl Rendered {
-    pub(crate) fn new(text: impl Into<crate::ImmutableString>) -> Self {
-        Self(Some(text.into()))
-    }
-
     /// The rendered error, when there is one.
     #[must_use]
     pub fn text(&self) -> Option<&str> {

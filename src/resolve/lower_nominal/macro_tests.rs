@@ -4,7 +4,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::diagnostic::{Report, Source};
+use crate::diagnostic::Source;
+use crate::package::Compiler;
 use crate::Engine;
 
 /// What `source`'s `main` prints.
@@ -13,7 +14,7 @@ fn printed(source: &str) -> String {
     let mut engine = Engine::new();
     let log = written.clone();
     engine.on_output(move |_, text| log.lock().unwrap().push_str(text));
-    engine
+    Compiler::new(&engine)
         .eval::<()>(&format!("{source}\nmain();\n"))
         .unwrap_or_else(|error| panic!("{error}"));
     written.lock().unwrap().clone()
@@ -25,7 +26,7 @@ fn printed(source: &str) -> String {
 fn refused(source: &str) -> (String, Option<String>) {
     let source = format!("{source}\nmain();\n");
     let engine = Engine::new();
-    let error = engine
+    let error = Compiler::new(&engine)
         .compile(&source)
         .map(|_| ())
         .expect_err("rawr refuses this program");
@@ -33,7 +34,7 @@ fn refused(source: &str) -> (String, Option<String>) {
     let source = Source::new("main.rs", source)
         .expect("a test source has an identity")
         .with_expansions(unit.source().text(), unit.expansions().into());
-    let report = Report::from_parse(source, &error).expect("the error is in the source");
+    let report = error.report(source).expect("the error is in the source");
     assert_eq!(report.code().as_str(), "", "rustc gives these no code");
     (
         report.message().to_string(),
@@ -575,7 +576,7 @@ fn an_unknown_macro_and_one_used_before_its_definition_are_rustcs_errors() {
 #[test]
 fn a_malformed_definition_is_rustcs_error() {
     // rustlings' macros4: no `;` between the rules.
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile(
             "macro_rules! my_macro {\n    () => {\n        println!(\"Check out my macro!\");\n    }\n    \
              ($val:expr) => {\n        println!(\"Look at this other macro: {}\", $val);\n    }\n}\n\
@@ -605,12 +606,12 @@ fn an_error_in_an_expansion_of_an_argument_and_the_macros_own_tokens_is_reported
     let source = "struct Level;\nfn current() -> Level {\n    Level\n}\n\
                   macro_rules! raised {\n    ($level:expr) => {\n        $level + current()\n    };\n}\n\
                   fn main() {\n    let raised = raised!(Level);\n}\nmain();\n";
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
         .expect_err("rustc refuses it");
     let source = Source::new("main.rs", source.to_owned()).expect("a test source has an identity");
-    let report = Report::from_parse(source, &error).expect("the error is in the source");
+    let report = error.report(source).expect("the error is in the source");
     assert!(
         report
             .message()
@@ -704,7 +705,7 @@ fn main() {
 
 /// rustc's error for `source`, which rawr refuses, as rawr prints it.
 fn report(source: &str) -> String {
-    Engine::new()
+    Compiler::new(&Engine::new())
         .compile(format!("{source}\nmain();\n"))
         .map(|_| ())
         .expect_err("rawr refuses this program")
@@ -878,7 +879,7 @@ fn an_error_names_a_macros_local_as_written() {
     let source = "macro_rules! m { () => {{ let a = String::from(\"x\"); let b = a; \
                   println!(\"{}\", a); b }}; }\nfn main() { let _ = m!(); }\nmain();\n";
     let engine = Engine::new();
-    let error = engine
+    let error = Compiler::new(&engine)
         .compile(source)
         .map(|_| ())
         .expect_err("rawr refuses this program");
@@ -886,7 +887,7 @@ fn an_error_names_a_macros_local_as_written() {
     let source = Source::new("main.rs", source.to_owned())
         .expect("a test source has an identity")
         .with_expansions(unit.source().text(), unit.expansions().into());
-    let report = Report::from_parse(source, &error).expect("the error is in the source");
+    let report = error.report(source).expect("the error is in the source");
     assert_eq!(report.code().as_str(), "E0382");
     assert_eq!(report.message(), "borrow of moved value: `a`");
 }

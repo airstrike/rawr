@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::{Engine, EvalAltResult, INT};
 
 #[test]
@@ -5,13 +6,13 @@ fn test_panic() {
     let engine = Engine::new();
 
     assert!(matches!(
-        *engine.run(r#"if true { panic!("{}", 42) }"#).expect_err("expects error"),
-        EvalAltResult::ErrorRuntime(s, ..) if s.to_string() == "42"
+        Compiler::new(&engine).run(r#"if true { panic!("{}", 42) }"#).expect_err("expects error").evaluation(),
+        Some(EvalAltResult::ErrorRuntime(s, ..)) if s.to_string() == "42"
     ));
 
     assert!(matches!(
-        *engine.run(r#"panic!("boom")"#).expect_err("expects error"),
-        EvalAltResult::ErrorRuntime(s, ..) if s.to_string() == "boom"
+        Compiler::new(&engine).run(r#"panic!("boom")"#).expect_err("expects error").evaluation(),
+        Some(EvalAltResult::ErrorRuntime(s, ..)) if s.to_string() == "boom"
     ));
 }
 
@@ -21,13 +22,13 @@ fn test_result() {
 
     let fail = "fn fail() -> Result<i64, i64> { Err(42) }";
 
-    assert_eq!(engine.eval::<INT>(&format!("{fail} match fail() {{ Ok(v) => v, Err(x) => x }}")).unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>(&format!("{fail} match fail() {{ Ok(v) => v, Err(x) => x }}")).unwrap(), 42);
 
-    assert_eq!(engine.eval::<INT>(&format!("{fail} match fail() {{ Ok(v) => v, Err(_) => 123 }}")).unwrap(), 123);
+    assert_eq!(Compiler::new(&engine).eval::<INT>(&format!("{fail} match fail() {{ Ok(v) => v, Err(_) => 123 }}")).unwrap(), 123);
 
     // `?` returns the error from the calling function.
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(&format!(
                 "
                     {fail}
@@ -41,7 +42,7 @@ fn test_result() {
 
     // The error's binding shadows an outer one only inside its arm.
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(&format!(
                 "
                     {fail}
@@ -54,7 +55,7 @@ fn test_result() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(&format!(
                 r#"
                     {fail}
@@ -67,5 +68,5 @@ fn test_result() {
         123
     );
 
-    assert!(matches!(*engine.run("let x = 42; let y = 0; let z = x / y;").expect_err("expects error"), EvalAltResult::ErrorArithmetic(..)));
+    assert!(matches!(Compiler::new(&engine).run("let x = 42; let y = 0; let z = x / y;").expect_err("expects error").evaluation(), Some(EvalAltResult::ErrorArithmetic(..))));
 }

@@ -34,8 +34,7 @@ fn main_of(source: &str) -> Dynamic {
         .register_host_facade(super::facade::definition().unwrap())
         .unwrap();
     let engine = Shared::new(engine);
-    let authority = engine
-        .compile_authority(source)
+    let authority = crate::program::compile::authority(&engine, source)
         .unwrap_or_else(|error| panic!("{error}"));
     let mut registry = host::runtime::Registry::new();
     registry.install(super::facade::runtime().unwrap()).unwrap();
@@ -135,8 +134,7 @@ fn served_main(source: &str) -> Dynamic {
     engine
         .register_host_facade(super::facade::definition().unwrap())
         .unwrap();
-    let authority = Shared::new(engine)
-        .compile_authority(source)
+    let authority = crate::program::compile::authority(&Shared::new(engine), source)
         .unwrap_or_else(|error| panic!("{error}"));
     let mut registry = host::runtime::Registry::new();
     registry.install(super::facade::runtime().unwrap()).unwrap();
@@ -336,13 +334,13 @@ fn try_join_is_not_yet_in_a_program_without_iced() {
     engine
         .register_host_facade(super::facade::definition().unwrap())
         .unwrap();
-    let error = Shared::new(engine)
-        .compile_authority(
-            "async fn one() -> Result<i64, i64> { Ok(1) }
+    let error = crate::program::compile::authority(
+        &Shared::new(engine),
+        "async fn one() -> Result<i64, i64> { Ok(1) }
              #[tokio::main]
              pub async fn main() -> Result<(i64, i64), i64> { tokio::try_join!(one(), one()) }",
-        )
-        .expect_err("try_join! is refused");
+    )
+    .expect_err("try_join! is refused");
     assert!(error.to_string().contains("try_join!"), "{error}");
 }
 
@@ -466,8 +464,7 @@ fn futures_with_testing(source: &str, functions: &[&str]) -> Vec<super::Future> 
     registry.install(super::facade::runtime().unwrap()).unwrap();
     registry.install(runtime).unwrap();
     let registry = Shared::new(registry);
-    let authority = engine
-        .compile_authority(source)
+    let authority = crate::program::compile::authority(&engine, source)
         .unwrap_or_else(|error| panic!("{error}"));
     super::serve(Rc::new(Program {
         authority: authority.clone(),
@@ -711,8 +708,7 @@ fn a_use_of_a_place_a_live_future_borrows_is_rustcs_error() {
              impl C {{ async fn bump(&mut self) {{ self.n += 1; }} }}
              #[tokio::main] pub async fn main() {{ {body} }}"
         );
-        Shared::new(engine)
-            .compile_authority(&source)
+        crate::program::compile::authority(&Shared::new(engine), &source)
             .err()
             .map(|error| error.to_string())
     };
@@ -787,8 +783,7 @@ fn a_write_or_a_move_of_a_place_a_live_future_leases_is_rustcs_error() {
             "async fn len(items: &Vec<i64>) -> usize {{ items.len() }}
              #[tokio::main] pub async fn main() {{ {body} }}"
         );
-        Shared::new(engine)
-            .compile_authority(&source)
+        crate::program::compile::authority(&Shared::new(engine), &source)
             .err()
             .map(|error| error.to_string())
     };

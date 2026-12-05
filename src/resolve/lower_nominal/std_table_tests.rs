@@ -2,6 +2,7 @@
 //! iterator structs as rawr's iterators of their items, and a primitive's
 //! name a `use` binds to std's module of that name as the primitive.
 
+use crate::package::Compiler;
 use crate::Engine;
 
 /// What `source` prints.
@@ -10,7 +11,9 @@ fn printed(source: &str) -> String {
     let mut engine = Engine::new();
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    engine.run(source).unwrap_or_else(|error| panic!("{error}"));
+    Compiler::new(&engine)
+        .run(source)
+        .unwrap_or_else(|error| panic!("{error}"));
     lines.lock().unwrap().clone()
 }
 

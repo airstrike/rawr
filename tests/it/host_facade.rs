@@ -1,5 +1,7 @@
 use rawr::host::{self, facade, item, signature, type_ref};
-use rawr::{Engine, ParseErrorType, Position, capability, receiver, resolve};
+use rawr::package::Compiler;
+use rawr::resolve::compile;
+use rawr::{Engine, Position, capability, receiver, resolve};
 
 #[test]
 fn facade_finish_produces_order_independent_structural_proofs() {
@@ -60,7 +62,7 @@ use api::widget::button;
 pub fn styled() -> i64 { button(primary) }
 "#,
     ] {
-        engine.compile(source).unwrap();
+        Compiler::new(&engine).compile(source).unwrap();
     }
 }
 
@@ -89,7 +91,7 @@ pub fn qualified() -> i64 {
 }
 "#,
     ] {
-        engine.compile(source).unwrap();
+        Compiler::new(&engine).compile(source).unwrap();
     }
 
     // A name in one namespace says which syntax it takes.
@@ -102,9 +104,9 @@ pub fn qualified() -> i64 {
     builder.item(item::Definition::function("make", call.finish()).unwrap()).unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(builder.finish().unwrap()).unwrap();
-    let error = engine.compile("use ui::list; pub fn f() -> i64 { list(1) }").unwrap_err();
+    let error = Compiler::new(&engine).compile("use ui::list; pub fn f() -> i64 { list(1) }").unwrap_err();
     assert!(error.to_string().contains("`list` is a macro here; write `list![..]`"), "{error}");
-    let error = engine.compile("use ui::make; pub fn f() -> i64 { make![1] }").unwrap_err();
+    let error = Compiler::new(&engine).compile("use ui::make; pub fn f() -> i64 { make![1] }").unwrap_err();
     assert!(error.to_string().contains("`make` is a function here; write `make(..)`"), "{error}");
 }
 
@@ -121,14 +123,14 @@ fn a_call_of_a_module_without_its_function_names_the_import() {
         .unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(builder.finish().unwrap()).unwrap();
-    engine.compile("use api::widget::picker; pub fn f() -> i64 { picker::LIMIT }").unwrap();
+    Compiler::new(&engine).compile("use api::widget::picker; pub fn f() -> i64 { picker::LIMIT }").unwrap();
 
     let called = "use api::widget::picker; pub fn f() -> i64 { picker(1) }";
-    let error = engine.compile(called).unwrap_err();
+    let error = Compiler::new(&engine).compile(called).unwrap_err();
     assert!(
         matches!(
-            error.err_type(),
-            ParseErrorType::Resolution(resolve::Error::UnknownImport { path, .. })
+            error.kind(),
+            compile::Kind::Resolution(resolve::Error::UnknownImport { path, .. })
                 if path == "api::widget::picker"
         ),
         "{error}"
@@ -622,7 +624,7 @@ fn external_signature_types_require_and_retain_the_exact_export() {
     let mut engine = Engine::new();
     engine.register_host_facade(iced_v1).unwrap();
     engine.register_host_facade(controls).unwrap();
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             r#"
 use iced::Element;
@@ -642,7 +644,7 @@ fn private_facade_types_are_inferred_but_cannot_be_named_or_imported() {
 
     let mut engine = Engine::new();
     engine.register_host_facade(private).unwrap();
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             r#"
 use hidden::{Value, builder};
@@ -652,20 +654,20 @@ pub fn finish() -> Value { builder().finish() }
         .unwrap();
 
     let named = "pub fn expose(value: hidden::Builder) {}";
-    let error = engine.compile_executable(named).unwrap_err();
+    let error = Compiler::new(&engine).compile_executable(named).unwrap_err();
     assert!(matches!(
-        error.err_type(),
-        ParseErrorType::Resolution(resolve::Error::UnknownType { name, .. })
+        error.kind(),
+        compile::Kind::Resolution(resolve::Error::UnknownType { name, .. })
             if name == "hidden::Builder"
     ));
     // rustc points at the segment that fails, as E0603 and E0425 do.
     assert_eq!(error.primary_span().start(), position_of(named, "Builder"));
 
     let imported = "use hidden::Builder;";
-    let error = engine.compile_executable(imported).unwrap_err();
+    let error = Compiler::new(&engine).compile_executable(imported).unwrap_err();
     assert!(matches!(
-        error.err_type(),
-        ParseErrorType::Resolution(resolve::Error::UnknownImport { path, .. })
+        error.kind(),
+        compile::Kind::Resolution(resolve::Error::UnknownImport { path, .. })
             if path == "hidden::Builder"
     ));
     // rustc marks the whole import of an item its module lacks.

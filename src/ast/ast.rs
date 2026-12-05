@@ -276,18 +276,19 @@ impl AST {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// # {
+    /// use rawr::package::Compiler;
     /// use rawr::Engine;
     ///
     /// let engine = Engine::new();
     ///
-    /// let ast1 = engine.compile("
+    /// let ast1 = Compiler::new(&engine).compile("
     ///     fn foo(x: i64) -> i64 { 42 + x }
     ///     foo(1)
     /// ")?;
     ///
-    /// let ast2 = engine.compile("
+    /// let ast2 = Compiler::new(&engine).compile("
     ///     fn foo(n: i64) -> i64 { n * 100 }
     ///     foo(5)
     /// ")?;
@@ -328,18 +329,19 @@ impl AST {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// # {
+    /// use rawr::package::Compiler;
     /// use rawr::Engine;
     ///
     /// let engine = Engine::new();
     ///
-    /// let mut ast1 = engine.compile("
+    /// let mut ast1 = Compiler::new(&engine).compile("
     ///     fn foo(x: i64) -> i64 { 42 + x }
     ///     foo(1)
     /// ")?;
     ///
-    /// let ast2 = engine.compile("
+    /// let ast2 = Compiler::new(&engine).compile("
     ///     fn foo(n: i64) -> i64 { n * 100 }
     ///     foo(5)
     /// ")?;
@@ -381,17 +383,18 @@ impl AST {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::Engine;
     ///
     /// let engine = Engine::new();
     ///
-    /// let ast1 = engine.compile("
+    /// let ast1 = Compiler::new(&engine).compile("
     ///     fn foo(x: i64) -> i64 { 42 + x }
     ///     foo(1)
     /// ")?;
     ///
-    /// let ast2 = engine.compile("
+    /// let ast2 = Compiler::new(&engine).compile("
     ///     fn foo(n: i64) -> i64 { n * 100 }
     ///     fn error() -> i64 { 0 }
     ///     foo(5)
@@ -492,17 +495,18 @@ impl AST {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::Engine;
     ///
     /// let engine = Engine::new();
     ///
-    /// let mut ast1 = engine.compile("
+    /// let mut ast1 = Compiler::new(&engine).compile("
     ///     fn foo(x: i64) -> i64 { 42 + x }
     ///     foo(1)
     /// ")?;
     ///
-    /// let ast2 = engine.compile("
+    /// let ast2 = Compiler::new(&engine).compile("
     ///     fn foo(n: i64) -> i64 { n * 100 }
     ///     fn error() -> i64 { 0 }
     ///     foo(5)
@@ -575,13 +579,14 @@ impl AST {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// # {
+    /// use rawr::package::Compiler;
     /// use rawr::Engine;
     ///
     /// let engine = Engine::new();
     ///
-    /// let mut ast = engine.compile(r#"
+    /// let mut ast = Compiler::new(&engine).compile(r#"
     ///     fn foo(n: i64) -> i64 { n + 1 }
     ///     fn bar() { println!("hello"); }
     /// "#)?;
@@ -677,12 +682,13 @@ impl AST {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::{Engine, Scope};
     ///
     /// let engine = Engine::new();
     ///
-    /// let ast = engine.compile(
+    /// let ast = Compiler::new(&engine).compile(
     /// r#"
     ///     let a = 42;              // literal constant
     ///     let mut b = 123;         // literal variable

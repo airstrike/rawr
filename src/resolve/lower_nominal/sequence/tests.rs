@@ -5,7 +5,7 @@ use std::any::TypeId;
 
 fn run(source: &str, values: &mut Vec<String>) -> Result<Dynamic, String> {
     let engine = Shared::new(Engine::new());
-    let authority = engine.compile_authority(source).unwrap();
+    let authority = crate::program::compile::authority(&engine, source).unwrap();
     let runtime = Shared::new(Registry::new());
     let witness = runtime.witness_for(&Type::array(
         Type::builtin("String", TypeId::of::<ImmutableString>()),
@@ -216,17 +216,17 @@ impl crate::place::Policy for Integer {
 #[test]
 fn native_index_copy_and_compound_assignment_update_actual_element() {
     let engine = Shared::new(Engine::new());
-    let authority = engine
-        .compile_authority(
-            r#"
+    let authority = crate::program::compile::authority(
+        &engine,
+        r#"
         pub fn run(values: &mut Vec<i64>) -> i64 {
             let before = values[0];
             values[0] += 7;
             before + values[0]
         }
     "#,
-        )
-        .unwrap();
+    )
+    .unwrap();
     let runtime = Shared::new(Registry::new());
     let witness = runtime.witness_for(&Type::array(
         Type::builtin("i64", TypeId::of::<i64>()),
@@ -250,16 +250,16 @@ fn native_index_copy_and_compound_assignment_update_actual_element() {
 #[test]
 fn native_append_moves_both_inputs_without_replacing_donor_allocation() {
     let engine = Shared::new(Engine::new());
-    let authority = engine
-        .compile_authority(
-            r#"
+    let authority = crate::program::compile::authority(
+        &engine,
+        r#"
         pub fn run(left: &mut Vec<String>, right: &mut Vec<String>) {
             left.append(right);
             right.push("after".to_string());
         }
     "#,
-        )
-        .unwrap();
+    )
+    .unwrap();
     let runtime = Shared::new(Registry::new());
     let witness = runtime.witness_for(&Type::array(
         Type::builtin("String", TypeId::of::<ImmutableString>()),
@@ -320,9 +320,8 @@ fn run_two(
     right: &mut Vec<String>,
 ) -> Result<Dynamic, String> {
     let engine = Shared::new(Engine::new());
-    let authority = engine
-        .compile_authority(source)
-        .map_err(|error| error.to_string())?;
+    let authority =
+        crate::program::compile::authority(&engine, source).map_err(|error| error.to_string())?;
     let runtime = Shared::new(Registry::new());
     let witness = runtime.witness_for(&Type::array(
         Type::builtin("String", TypeId::of::<ImmutableString>()),
@@ -460,9 +459,9 @@ fn element_borrows_reach_the_native_element_without_a_copy() {
 #[test]
 fn copy_elements_are_read_by_copy_and_written_in_place() {
     let engine = Shared::new(Engine::new());
-    let authority = engine
-        .compile_authority(
-            r#"
+    let authority = crate::program::compile::authority(
+        &engine,
+        r#"
         fn first(values: &mut Vec<i64>) -> &mut i64 { &mut values[0] }
         pub fn run(values: &mut Vec<i64>) -> i64 {
             let x = first(values);
@@ -472,8 +471,8 @@ fn copy_elements_are_read_by_copy_and_written_in_place() {
             read
         }
     "#,
-        )
-        .unwrap();
+    )
+    .unwrap();
     let runtime = Shared::new(Registry::new());
     let witness = runtime.witness_for(&Type::array(
         Type::builtin("i64", TypeId::of::<i64>()),

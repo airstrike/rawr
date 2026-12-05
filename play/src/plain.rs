@@ -14,6 +14,7 @@ use rawr::play::deadline;
 use rawr::{CallFnOptions, Dynamic, Engine, Scope};
 
 use crate::{Limits, PlayError, SOURCE_NAME};
+use rawr::package::Compiler;
 pub use rawr_snippet::plain::program;
 use rawr_snippet::plain::quiet_program;
 
@@ -233,10 +234,12 @@ impl Parsed {
         let unreadable = || PlayError::Compile("the snippet cannot be read".to_owned());
         let mut evidence = diagnostic(&program).ok_or_else(unreadable)?;
         let mut note = None;
-        let (ast, positions) = match engine.compile_unit_with_positions(unit, evidence.clone()) {
+        let (ast, positions) = match Compiler::new(&engine)
+            .compile_unit_with_positions(unit, evidence.clone())
+        {
             Ok(compiled) => compiled,
             Err(error) => {
-                let report = rawr::diagnostic::Report::from_parse(evidence.clone(), &error);
+                let report = error.report(evidence.clone());
                 let owner = report
                     .as_ref()
                     .ok()
@@ -253,12 +256,13 @@ impl Parsed {
                 evidence = diagnostic(&program).ok_or_else(unreadable)?;
                 let compiled = engine
                     .parse_unit(&program)
-                    .and_then(|unit| engine.compile_unit_with_positions(unit, evidence.clone()));
-                compiled.map_err(|error| {
-                    match rawr::diagnostic::Report::from_parse(evidence.clone(), &error) {
-                        Ok(report) => PlayError::Compile(crate::report(&report, &program, source)),
-                        Err(_) => PlayError::Compile(error.to_string()),
-                    }
+                    .map_err(rawr::resolve::compile::Error::from)
+                    .and_then(|unit| {
+                        Compiler::new(&engine).compile_unit_with_positions(unit, evidence.clone())
+                    });
+                compiled.map_err(|error| match error.report(evidence.clone()) {
+                    Ok(report) => PlayError::Compile(crate::report(&report, &program, source)),
+                    Err(_) => PlayError::Compile(error.to_string()),
                 })?
             }
         };

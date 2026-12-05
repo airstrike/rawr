@@ -318,14 +318,15 @@ mod tests {
         let mut engine = crate::Engine::new();
         engine.register_host_facade(ordinary).unwrap();
         engine.host_registry.defer_imported(families).unwrap();
-        engine
+        crate::package::Compiler::new(&engine)
             .compile_executable("fn unused(value: fixture::Marker) { 1; }")
             .unwrap();
         for output in ["i64", "bool"] {
             for receiver in ["Marker", "Alias"] {
                 let source =
                     format!("fn used(value: fixture::{receiver}) -> {output} {{ value.choose() }}");
-                let error = match engine.compile_executable(&source) {
+                let error = match crate::package::Compiler::new(&engine).compile_executable(&source)
+                {
                     Ok(_) => panic!("a candidate family has no established applicability"),
                     Err(error) => error,
                 };
@@ -371,14 +372,14 @@ mod tests {
         let mut engine = crate::Engine::new();
         engine.register_host_facade(ordinary).unwrap();
         engine.host_registry.defer_imported(families).unwrap();
-        engine
+        crate::package::Compiler::new(&engine)
             .compile_executable("fn unused(value: fixture::Marker) { 1; }")
             .unwrap();
         for source in [
             "fn used() -> fixture::Marker { fixture::Marker::from(1) }",
             "use fixture::Marker;\nfn used() -> Marker { Marker::from(1) }",
         ] {
-            let error = match engine.compile_executable(source) {
+            let error = match crate::package::Compiler::new(&engine).compile_executable(source) {
                 Ok(_) => panic!("Rawr can't pick one of the impls: {source}"),
                 Err(error) => error.to_string(),
             };

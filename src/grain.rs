@@ -35,12 +35,12 @@
 //! use rawr::{Engine, Scope};
 //!
 //! let engine = Engine::new();
-//! let ast = engine.compile("let mut total = 0; for i in 0..10 { total += i; } total")?;
+//! let ast = rawr::package::Compiler::new(&engine).compile("let mut total = 0; for i in 0..10 { total += i; } total")?;
 //!
 //! let program = Compiler::new().compile(&ast);
 //!
 //! // The `Scope` is the caller's locals: a script declares are left in it,
-//! // exactly as `Engine::eval_with_scope` would.
+//! // exactly as `Compiler::eval_with_scope` would.
 //! let mut scope = Scope::new();
 //! let value = Vm::new(&engine).eval_with_scope(&mut scope, &program)?;
 //!
@@ -61,7 +61,7 @@
 //! let engine = Engine::new();
 //!
 //! // On the host.
-//! let ast = engine.compile("let x = 6; x * 7")?;
+//! let ast = rawr::package::Compiler::new(&engine).compile("let x = 6; x * 7")?;
 //! let program = Compiler::new().compile(&ast);
 //!
 //! // `write` refuses a program still holding AST fragments, so this is also

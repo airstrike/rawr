@@ -59,8 +59,7 @@ fn run(source: &str) -> i64 {
     let mut engine = crate::Engine::new();
     engine.register_host_facade(facade()).unwrap();
     let engine = crate::Shared::new(engine);
-    let authority = engine
-        .compile_authority(source)
+    let authority = crate::program::compile::authority(&engine, source)
         .unwrap_or_else(|error| panic!("{error}"));
     let mut runtime = crate::host::runtime::Builder::new(facade());
     runtime
@@ -308,9 +307,9 @@ fn a_proxy_lends_its_state_to_script_functions_without_a_copy() {
     let mut engine = crate::Engine::new();
     engine.register_host_facade(facade()).unwrap();
     let engine = crate::Shared::new(engine);
-    let authority = engine
-        .compile_authority(
-            "use tally::Tally;
+    let authority = crate::program::compile::authority(
+        &engine,
+        "use tally::Tally;
             pub struct State { tally: Tally, count: i64, label: String }
             pub fn make() -> State {
                 State { tally: Tally::new(), count: 0, label: String::from(\"count\") }
@@ -321,8 +320,8 @@ fn a_proxy_lends_its_state_to_script_functions_without_a_copy() {
             pub fn view(state: &State) -> i64 {
                 1005
             }",
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
     let mut runtime = crate::host::runtime::Builder::new(facade());
     runtime
         .bind("tally::Tally::new", |_| Ok(Dynamic::from(Tally(0))))

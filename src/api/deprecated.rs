@@ -11,76 +11,7 @@ use std::any::TypeId;
 
 use crate::func::register::Mut;
 
-#[cfg(any(not(target_family = "wasm"), not(target_os = "unknown")))]
-use std::path::PathBuf;
-
 impl Engine {
-    /// Evaluate a file, but throw away the result and only return error (if any).
-    /// Useful for when you don't need the result, but still need to keep track of possible errors.
-    ///
-    /// Not available under `WASM`.
-    ///
-    /// # Deprecated
-    ///
-    /// This method is deprecated.
-    /// Use [`run_file`][Engine::run_file] instead.
-    ///
-    /// This method will be removed in the next major version.
-    #[deprecated(since = "1.1.0", note = "use `run_file` instead")]
-    #[cfg(any(not(target_family = "wasm"), not(target_os = "unknown")))]
-    #[inline(always)]
-    pub fn consume_file(&self, path: PathBuf) -> RawrResultOf<()> {
-        self.run_file(path)
-    }
-
-    /// Evaluate a file with own scope, but throw away the result and only return error (if any).
-    /// Useful for when you don't need the result, but still need to keep track of possible errors.
-    ///
-    /// Not available under `WASM`.
-    ///
-    /// # Deprecated
-    ///
-    /// This method is deprecated.
-    /// Use [`run_file_with_scope`][Engine::run_file_with_scope] instead.
-    ///
-    /// This method will be removed in the next major version.
-    #[deprecated(since = "1.1.0", note = "use `run_file_with_scope` instead")]
-    #[cfg(any(not(target_family = "wasm"), not(target_os = "unknown")))]
-    #[inline(always)]
-    pub fn consume_file_with_scope(&self, scope: &mut Scope, path: PathBuf) -> RawrResultOf<()> {
-        self.run_file_with_scope(scope, path)
-    }
-
-    /// Evaluate a string, but throw away the result and only return error (if any).
-    /// Useful for when you don't need the result, but still need to keep track of possible errors.
-    ///
-    /// # Deprecated
-    ///
-    /// This method is deprecated.
-    /// Use [`run`][Engine::run] instead.
-    ///
-    /// This method will be removed in the next major version.
-    #[deprecated(since = "1.1.0", note = "use `run` instead")]
-    #[inline(always)]
-    pub fn consume(&self, script: &str) -> RawrResultOf<()> {
-        self.run(script)
-    }
-
-    /// Evaluate a string with own scope, but throw away the result and only return error (if any).
-    /// Useful for when you don't need the result, but still need to keep track of possible errors.
-    ///
-    /// # Deprecated
-    ///
-    /// This method is deprecated.
-    /// Use [`run_with_scope`][Engine::run_with_scope] instead.
-    ///
-    /// This method will be removed in the next major version.
-    #[deprecated(since = "1.1.0", note = "use `run_with_scope` instead")]
-    #[inline(always)]
-    pub fn consume_with_scope(&self, scope: &mut Scope, script: &str) -> RawrResultOf<()> {
-        self.run_with_scope(scope, script)
-    }
-
     /// Evaluate an [`AST`], but throw away the result and only return error (if any).
     /// Useful for when you don't need the result, but still need to keep track of possible errors.
     ///

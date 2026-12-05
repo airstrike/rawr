@@ -1,16 +1,17 @@
 //! Messages name what the program wrote at the span it wrote it, never a
 //! placeholder for rawr's own data such as `<module>` (#539, D664).
 
+use crate::package::Compiler;
 use crate::Engine;
 
 /// The message and the line and column of the error compiling `source`.
 fn rejected_at(source: &str) -> (String, Option<usize>, Option<usize>) {
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
         .expect_err("Rust rejects this program, or Rawr can't run it yet");
     let position = error.position();
-    let message = error.err_type().to_string();
+    let message = error.kind().to_string();
     assert!(!message.contains('<'), "{message}");
     (message, position.line(), position.position())
 }

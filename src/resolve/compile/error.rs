@@ -196,4 +196,10 @@ impl Error {
         }
         self
     }
+
+    /// Keep `report` as what this failure prints.
+    pub(crate) fn with_report(mut self, report: Report) -> Self {
+        self.report = Some(Box::new(report));
+        self
+    }
 }

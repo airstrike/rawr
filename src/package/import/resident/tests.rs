@@ -338,7 +338,9 @@ mod top_level {
             ),
         ] {
             let engine = Shared::new(Engine::new());
-            let ast = engine.compile(source).unwrap();
+            let ast = crate::package::Compiler::new(&engine)
+                .compile(source)
+                .unwrap();
             let functions = Shared::downgrade(ast.shared_lib());
             let support = Shared::downgrade(ast.shared_support());
             let mut program = Program {

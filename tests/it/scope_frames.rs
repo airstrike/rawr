@@ -7,6 +7,7 @@
 //! closes it at once, and a handle kept past its frame is expired.
 //! (Check (d), moved onto the frame values the runner gives.)
 
+use rawr::package::Compiler;
 use rawr::scope::{self, Family, Opening, Region, RegionF, Regional, Scoped};
 use rawr::{Dynamic, Engine, EvalAltResult, ImmutableString};
 use std::cell::Cell;
@@ -74,8 +75,8 @@ fn engine() -> Engine {
     engine
 }
 
-fn eval(source: &str) -> Result<String, Box<EvalAltResult>> {
-    engine().eval::<String>(source)
+fn eval(source: &str) -> Result<String, rawr::package::eval::Error> {
+    Compiler::new(&engine()).eval::<String>(source)
 }
 
 #[test]

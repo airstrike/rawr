@@ -3,8 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rawr::diagnostic::code;
+use rawr::package::Compiler;
 use rawr::package::{Category, Graph};
-use rawr::{Dynamic, Engine, ParseErrorType, Position, Shared, host, item};
+use rawr::resolve::compile;
+use rawr::{Dynamic, Engine, Position, Shared, host, item};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -95,9 +97,9 @@ fn missing_modules_point_to_the_declaration() {
 
 #[test]
 fn legacy_string_compilation_never_loads_file_modules() {
-    let error = Engine::new().compile("mod controls;").unwrap_err();
+    let error = Compiler::new(&Engine::new()).compile("mod controls;").unwrap_err();
 
-    let ParseErrorType::Resolution(error) = error.err_type() else { panic!("expected a positioned resolution error") };
+    let compile::Kind::Resolution(error) = error.kind() else { panic!("expected a positioned resolution error") };
     assert_eq!(error.primary_span().start(), Position::new(1, 1));
     assert!(error.to_string().contains("project/package compilation"));
 }

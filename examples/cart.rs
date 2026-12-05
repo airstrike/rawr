@@ -1,8 +1,9 @@
 //! rawr embedded: a Rust program that loads a script written in Rust.
+use rawr::package::Compiler;
 use rawr::{Engine, Scope};
 
-fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+fn main() -> Result<(), rawr::package::eval::Error> {
     let engine = Engine::new();
-    let ast = engine.compile(include_str!("scripts/cart.rs"))?;
-    engine.call_fn::<()>(&mut Scope::new(), &ast, "main", ())
+    let ast = Compiler::new(&engine).compile(include_str!("scripts/cart.rs"))?;
+    Ok(engine.call_fn::<()>(&mut Scope::new(), &ast, "main", ())?)
 }

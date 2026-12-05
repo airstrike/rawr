@@ -2,17 +2,18 @@
 //! E0057 for a closure, at the call, with rustc's note at the callee's
 //! definition (#544, D664).
 
+use crate::package::Compiler;
 use crate::resolve::{Callee, Category, Error};
-use crate::{Engine, ParseErrorType};
+use crate::Engine;
 
 /// The resolution error, and the report as `rawr` prints it, of compiling
 /// `source`.
 fn rejected(source: &str) -> (Error, String) {
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
         .expect_err("rustc rejects this program");
-    let ParseErrorType::Resolution(resolution) = error.err_type() else {
+    let crate::resolve::compile::Kind::Resolution(resolution) = error.kind() else {
         panic!("{error}");
     };
     (resolution.clone(), error.to_string())

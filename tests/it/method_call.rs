@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 #[cfg(feature = "internals")]
 use rawr::{ASTNode, Expr};
 use rawr::{Engine, Exports, INT};
@@ -35,14 +36,19 @@ fn engine() -> Engine {
 fn test_method_call() {
     let engine = engine();
 
-    assert_eq!(engine.eval::<TestStruct>("use test::TestStruct; let mut x = TestStruct::new(); x.update(1000); x").unwrap(), TestStruct { x: 1001 });
+    assert_eq!(
+        Compiler::new(&engine)
+            .eval::<TestStruct>("use test::TestStruct; let mut x = TestStruct::new(); x.update(1000); x")
+            .unwrap(),
+        TestStruct { x: 1001 }
+    );
 }
 
 #[test]
 fn test_method_call_style() {
     let engine = Engine::new();
 
-    assert_eq!(engine.eval::<INT>("let x: i64 = -123; x.abs(); x").unwrap(), -123);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let x: i64 = -123; x.abs(); x").unwrap(), -123);
 }
 
 #[test]
@@ -54,7 +60,7 @@ fn test_method_call_with_full_optimization() {
     engine.register_fn("ymd", |_: INT, _: INT, _: INT| 42 as INT);
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<TestStruct>(
                 "
                     use test::TestStruct;
@@ -72,7 +78,7 @@ fn test_method_call_with_full_optimization() {
 
 #[cfg(feature = "internals")]
 fn walk_vars(engine: &Engine, src: &str) -> Vec<String> {
-    let ast = engine.compile(src).unwrap();
+    let ast = Compiler::new(engine).compile(src).unwrap();
     let mut vars = Vec::new();
     ast.walk(&mut |nodes: &[ASTNode]| {
         if let Some(ASTNode::Expr(Expr::Variable(info, _, _))) = nodes.last() {

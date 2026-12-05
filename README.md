@@ -167,7 +167,7 @@ cargo add --git https://github.com/airstrike/rawr rawr
 ```
 
 ```rust
-use rawr::{Engine, Exports};
+use rawr::{Engine, Exports, Script};
 
 #[derive(Clone)]
 #[rawr::export]
@@ -176,13 +176,13 @@ pub struct Transaction {
     pub amount: f64,
 }
 
-fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+fn main() -> Result<(), rawr::package::eval::Error> {
     let mut bank = Exports::new("bank");
     bank.add::<Transaction>();
     let mut engine = Engine::new();
     engine.export(bank)?;
 
-    let script = engine.load("rules.rs")?;
+    let script = Script::load(engine, "rules.rs")?;
     let category = script.func::<(Transaction,), Option<String>>("category")?;
     let tx = Transaction { payee: "Blue Bottle Coffee".into(), amount: -4.5 };
     println!("{:?}", category.call(tx)?);

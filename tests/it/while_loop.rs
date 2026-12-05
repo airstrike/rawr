@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::{Engine, INT};
 
 #[test]
@@ -5,7 +6,7 @@ fn test_while() {
     let engine = Engine::new();
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut x = 0;
@@ -26,7 +27,7 @@ fn test_while() {
 
     // Only `loop` breaks with a value, as in Rust.
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut x = 0;
@@ -43,9 +44,9 @@ fn test_while() {
         12
     );
 
-    engine.run("while false {}").unwrap();
+    Compiler::new(&engine).run("while false {}").unwrap();
 
-    assert_eq!(engine.eval::<INT>("loop { break 42; }").unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("loop { break 42; }").unwrap(), 42);
 }
 
 #[test]
@@ -54,6 +55,6 @@ fn test_infinite_loops() {
 
     engine.set_max_operations(1024);
 
-    let _ = engine.run("loop {}").unwrap_err();
-    let _ = engine.run("while true {}").unwrap_err();
+    let _ = Compiler::new(&engine).run("loop {}").unwrap_err();
+    let _ = Compiler::new(&engine).run("while true {}").unwrap_err();
 }

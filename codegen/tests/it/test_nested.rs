@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::{Array, Engine, EvalAltResult, FLOAT};
 
 pub mod one_fn_module_nested_attr {
@@ -15,13 +16,14 @@ pub mod one_fn_module_nested_attr {
 }
 
 #[test]
-fn one_fn_module_nested_attr_test() -> Result<(), Box<EvalAltResult>> {
+fn one_fn_module_nested_attr_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
     let m = rawr::exported_module!(crate::test_nested::one_fn_module_nested_attr::advanced_math);
     engine.register_static_module("Math::Advanced", m.into());
 
     assert_eq!(
-        engine.eval::<FLOAT>(r#"let m = Math::Advanced::get_mystic_number(); m"#)?,
+        Compiler::new(&engine)
+            .eval::<FLOAT>(r#"let m = Math::Advanced::get_mystic_number(); m"#)?,
         42.0
     );
     Ok(())
@@ -44,14 +46,14 @@ pub mod one_fn_sub_module_nested_attr {
 }
 
 #[test]
-fn one_fn_sub_module_nested_attr_test() -> Result<(), Box<EvalAltResult>> {
+fn one_fn_sub_module_nested_attr_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
     let m =
         rawr::exported_module!(crate::test_nested::one_fn_sub_module_nested_attr::advanced_math);
     engine.register_static_module("Math::Advanced", m.into());
 
     assert_eq!(
-        engine.eval::<FLOAT>(
+        Compiler::new(&engine).eval::<FLOAT>(
             "
                 let m = Math::Advanced::constants::get_mystic_number();
                 m
@@ -121,12 +123,12 @@ mod export_nested_by_prefix {
 }
 
 #[test]
-fn export_nested_by_prefix_test() -> Result<(), Box<EvalAltResult>> {
+fn export_nested_by_prefix_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
     let m = rawr::exported_module!(crate::test_nested::export_nested_by_prefix::my_adds);
     engine.register_static_module("Math::Advanced", m.into());
 
-    let output_array = engine.eval::<Array>(
+    let output_array = Compiler::new(&engine).eval::<Array>(
         "
             let ex = 41.0;
             let fx = Math::Advanced::foo_first_adders::add_float(ex, 1.0);
@@ -148,40 +150,40 @@ fn export_nested_by_prefix_test() -> Result<(), Box<EvalAltResult>> {
     assert_eq!(&output_array[2].as_int().unwrap(), &42);
     assert_eq!(&output_array[3].as_int().unwrap(), &42);
 
-    assert!(matches!(*engine.eval::<FLOAT>(
+    assert!(matches!(Compiler::new(&engine).eval::<FLOAT>(
         "
             let ex = 41.0;
             let fx = Math::Advanced::foo_third_adders::add_float(ex, 1.0);
             fx
-        ").unwrap_err(),
-        EvalAltResult::ErrorFunctionNotFound(s, ..)
+        ").unwrap_err().evaluation(),
+        Some(EvalAltResult::ErrorFunctionNotFound(s, ..))
             if s == "Math::Advanced::foo_third_adders::add_float (f64, f64)"));
 
-    assert!(matches!(*engine.eval::<FLOAT>(
+    assert!(matches!(Compiler::new(&engine).eval::<FLOAT>(
         "
             let ex = 41;
             let fx = Math::Advanced::foo_third_adders::add_int(ex, 1);
             fx
-        ").unwrap_err(),
-        EvalAltResult::ErrorFunctionNotFound(s, ..)
+        ").unwrap_err().evaluation(),
+        Some(EvalAltResult::ErrorFunctionNotFound(s, ..))
             if s == "Math::Advanced::foo_third_adders::add_int (i64, i64)"));
 
-    assert!(matches!(*engine.eval::<FLOAT>(
+    assert!(matches!(Compiler::new(&engine).eval::<FLOAT>(
         "
             let ex = 41;
             let fx = Math::Advanced::bar_fourth_adders::add_int(ex, 1);
             fx
-        ").unwrap_err(),
-        EvalAltResult::ErrorFunctionNotFound(s, ..)
+        ").unwrap_err().evaluation(),
+        Some(EvalAltResult::ErrorFunctionNotFound(s, ..))
             if s == "Math::Advanced::bar_fourth_adders::add_int (i64, i64)"));
 
-    assert!(matches!(*engine.eval::<FLOAT>(
+    assert!(matches!(Compiler::new(&engine).eval::<FLOAT>(
         "
             let ex = 41.0;
             let fx = Math::Advanced::bar_fourth_adders::add_float(ex, 1.0);
             fx
-        ").unwrap_err(),
-        EvalAltResult::ErrorFunctionNotFound(s, ..)
+        ").unwrap_err().evaluation(),
+        Some(EvalAltResult::ErrorFunctionNotFound(s, ..))
             if s == "Math::Advanced::bar_fourth_adders::add_float (f64, f64)"));
 
     Ok(())

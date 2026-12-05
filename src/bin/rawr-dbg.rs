@@ -1,6 +1,7 @@
 use rawr::debugger::{BreakPoint, DebuggerCommand, DebuggerEvent};
 use rawr::{Dynamic, Engine, EvalAltResult, Position, Scope, INT};
 
+use rawr::package::Compiler;
 use std::{
     env,
     fs::File,
@@ -202,12 +203,10 @@ fn load_script(engine: &Engine) -> (rawr::AST, String) {
             &contents[..]
         };
 
-        let ast = match engine
-            .compile(script)
-            .map_err(Into::<Box<EvalAltResult>>::into)
-        {
-            Err(err) => {
-                print_error(script, *err);
+        let ast = match Compiler::new(engine).compile(script) {
+            Err(error) => {
+                // A compile error prints as rustc prints it, its source line included.
+                println!("\x1b[31m{error}\x1b[39m");
                 exit(1);
             }
             Ok(ast) => ast,

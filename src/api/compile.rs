@@ -133,16 +133,12 @@ impl Engine {
         Ok((ast, tests, positions))
     }
 
-    /// Compile one in-memory source this Engine already parsed (with
-    /// [`Engine::parse_unit`]), naming its diagnostics by `source`: a host
-    /// that judged the program from that parse (its
-    /// [`crate::layer::Facts::of_unit`]) compiles the same parse.
-    #[doc(hidden)]
-    pub fn compile_unit(
+    /// The body of [`Compiler::compile_unit`](crate::package::Compiler::compile_unit).
+    pub(crate) fn compile_unit(
         &self,
         unit: crate::parse::Unit,
         source: crate::diagnostic::Source,
-    ) -> ParseResult<AST> {
+    ) -> Result<AST, compile::Error> {
         crate::package::compile::one_file(
             self,
             unit,
@@ -150,17 +146,14 @@ impl Engine {
             (Some(&Scope::new()), self.optimization_level()),
         )
         .map(program::Executable::into_hosted_ast)
-        .map_err(parse_failure)
     }
 
-    /// [`Engine::compile_unit`], with the [`program::Positions`] that map a
-    /// runtime error's position back to `source`.
-    #[doc(hidden)]
-    pub fn compile_unit_with_positions(
+    /// The body of [`Compiler::compile_unit_with_positions`](crate::package::Compiler::compile_unit_with_positions).
+    pub(crate) fn compile_unit_with_positions(
         &self,
         unit: crate::parse::Unit,
         source: crate::diagnostic::Source,
-    ) -> ParseResult<(AST, program::Positions)> {
+    ) -> Result<(AST, program::Positions), compile::Error> {
         crate::package::compile::one_file(
             self,
             unit,
@@ -168,50 +161,30 @@ impl Engine {
             (Some(&Scope::new()), self.optimization_level()),
         )
         .map(program::Executable::into_ast_with_positions)
-        .map_err(parse_failure)
     }
 
-    /// Compile source into an opaque authority-eligible executable bundle.
-    ///
-    /// Unlike a bare [`AST`], this bundle retains the stable resolved metadata
-    /// paired with the exact lowering produced from the same transformation.
+    /// The body of [`Compiler::compile_executable`](crate::package::Compiler::compile_executable).
     #[inline(always)]
-    pub fn compile_executable(&self, script: impl AsRef<str>) -> ParseResult<program::Executable> {
+    pub(crate) fn compile_executable(
+        &self,
+        script: impl AsRef<str>,
+    ) -> Result<program::Executable, compile::Error> {
         self.compile_executable_with_scope(&Scope::new(), script)
     }
 
-    /// Compile source into an executable bundle using constants from a scope.
+    /// The body of [`Compiler::compile_executable_with_scope`](crate::package::Compiler::compile_executable_with_scope).
     #[inline(always)]
-    pub fn compile_executable_with_scope(
+    pub(crate) fn compile_executable_with_scope(
         &self,
         scope: &Scope,
         script: impl AsRef<str>,
-    ) -> ParseResult<program::Executable> {
+    ) -> Result<program::Executable, compile::Error> {
         self.compile_executable_scripts_with_scope_raw(
             Some(scope),
             &[script],
             None,
             self.optimization_level(),
         )
-        .map_err(parse_failure)
-    }
-
-    /// Compile and authorize one program using this shared host engine.
-    ///
-    /// Each call issues a fresh opaque generation even when stable program
-    /// metadata is identical.
-    #[inline(always)]
-    pub fn compile_authority(
-        self: &Shared<Self>,
-        script: impl AsRef<str>,
-    ) -> Result<program::Authority, program::compile::Error> {
-        let executable = self.compile_executable_scripts_with_scope_raw(
-            Some(&Scope::new()),
-            &[script],
-            None,
-            self.optimization_level(),
-        )?;
-        self.authorize(executable).map_err(Into::into)
     }
 
     /// Bind one intact executable bundle to the exact host engine that compiled it.
@@ -227,124 +200,28 @@ impl Engine {
         program::Authority::new(self.clone(), executable)
     }
 
-    /// Compile a string into an [`AST`], which can be used later for evaluation.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// // Compile a script to an AST and store it for later evaluation
-    /// let ast = engine.compile("40 + 2")?;
-    ///
-    /// for _ in 0..42 {
-    ///     assert_eq!(engine.eval_ast::<i64>(&ast)?, 42);
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::compile`](crate::package::Compiler::compile).
     #[inline(always)]
-    pub fn compile(&self, script: impl AsRef<str>) -> ParseResult<AST> {
+    pub(crate) fn compile(&self, script: impl AsRef<str>) -> Result<AST, compile::Error> {
         self.compile_with_scope(&Scope::new(), script)
     }
-    /// Compile a string into an [`AST`] using own scope, which can be used later for evaluation.
-    ///
-    /// ## Constants Propagation
-    ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
-    /// the scope are propagated throughout the script _including_ functions. This allows functions
-    /// to be optimized based on dynamic global constants.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// # {
-    /// use rawr::{Engine, Scope, OptimizationLevel};
-    ///
-    /// let mut engine = Engine::new();
-    ///
-    /// // Create initialized scope
-    /// let mut scope = Scope::new();
-    /// scope.push_constant("x", 42_i64);   // 'x' is a constant
-    ///
-    /// // Compile a script to an AST and store it for later evaluation.
-    /// // Notice that `Full` optimization is on, so constants are folded
-    /// // into function calls and operators.
-    /// let ast = engine.compile_with_scope(&mut scope,
-    ///             "if x > 40 { x } else { 0 }"    // all 'x' are replaced with 42
-    /// )?;
-    ///
-    /// // Normally this would have failed because no scope is passed into the 'eval_ast'
-    /// // call and so the variable 'x' does not exist.  Here, it passes because the script
-    /// // has been optimized and all references to 'x' are already gone.
-    /// assert_eq!(engine.eval_ast::<i64>(&ast)?, 42);
-    /// # }
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::compile_with_scope`](crate::package::Compiler::compile_with_scope).
     #[inline(always)]
-    pub fn compile_with_scope(&self, scope: &Scope, script: impl AsRef<str>) -> ParseResult<AST> {
+    pub(crate) fn compile_with_scope(
+        &self,
+        scope: &Scope,
+        script: impl AsRef<str>,
+    ) -> Result<AST, compile::Error> {
         self.compile_scripts_with_scope(scope, &[script])
     }
-    /// When passed a list of strings, first join the strings into one large script, and then
-    /// compile them into an [`AST`] using own scope, which can be used later for evaluation.
-    ///
-    /// The scope is useful for passing constants into the script for optimization when using
-    /// [`OptimizationLevel::Full`][crate::OptimizationLevel::Full].
-    ///
-    /// ## Note
-    ///
-    /// All strings are simply parsed one after another with nothing inserted in between, not even a
-    /// newline or space.
-    ///
-    /// ## Constants Propagation
-    ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
-    /// the scope are propagated throughout the script _including_ functions. This allows functions
-    /// to be optimized based on dynamic global constants.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// # {
-    /// use rawr::{Engine, Scope, OptimizationLevel};
-    ///
-    /// let mut engine = Engine::new();
-    ///
-    /// // Create initialized scope
-    /// let mut scope = Scope::new();
-    /// scope.push_constant("x", 42_i64);   // 'x' is a constant
-    ///
-    /// // Compile a script made up of script segments to an AST and store it for later evaluation.
-    /// // Notice that `Full` optimization is on, so constants are folded
-    /// // into function calls and operators.
-    /// let ast = engine.compile_scripts_with_scope(&mut scope, &[
-    ///             "if x > 40",            // all 'x' are replaced with 42
-    ///             "{ x } el",
-    ///             "se { 0 }"              // segments do not need to be valid scripts!
-    /// ])?;
-    ///
-    /// // Normally this would have failed because no scope is passed into the 'eval_ast'
-    /// // call and so the variable 'x' does not exist.  Here, it passes because the script
-    /// // has been optimized and all references to 'x' are already gone.
-    /// assert_eq!(engine.eval_ast::<i64>(&ast)?, 42);
-    /// # }
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::compile_scripts_with_scope`](crate::package::Compiler::compile_scripts_with_scope).
     #[inline(always)]
-    pub fn compile_scripts_with_scope<S: AsRef<str>>(
+    pub(crate) fn compile_scripts_with_scope<S: AsRef<str>>(
         &self,
         scope: &Scope,
         scripts: impl AsRef<[S]>,
-    ) -> ParseResult<AST> {
+    ) -> Result<AST, compile::Error> {
         self.compile_scripts_named(scope, scripts, "<script>")
-            .map_err(parse_failure)
     }
 
     /// Compile scripts whose error, if any, prints as rustc prints it, with
@@ -486,68 +363,23 @@ impl Engine {
         let state = ParseState::new(scope, input, tc, lib);
         self.parse_parts(state, optimization_level)
     }
-    /// Compile a string containing an expression into an [`AST`],
-    /// which can be used later for evaluation.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// // Compile a script to an AST and store it for later evaluation
-    /// let ast = engine.compile_expression("40 + 2")?;
-    ///
-    /// for _ in 0..42 {
-    ///     assert_eq!(engine.eval_ast::<i64>(&ast)?, 42);
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::compile_expression`](crate::package::Compiler::compile_expression).
     #[inline(always)]
-    pub fn compile_expression(&self, script: impl AsRef<str>) -> ParseResult<AST> {
+    pub(crate) fn compile_expression(
+        &self,
+        script: impl AsRef<str>,
+    ) -> Result<AST, compile::Error> {
         self.compile_expression_with_scope(&Scope::new(), script)
     }
-    /// Compile a string containing an expression into an [`AST`] using own scope,
-    /// which can be used later for evaluation.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// # {
-    /// use rawr::{Engine, Scope, OptimizationLevel};
-    ///
-    /// let mut engine = Engine::new();
-    ///
-    /// // Create initialized scope
-    /// let mut scope = Scope::new();
-    /// scope.push_constant("x", 10_i64);   // 'x' is a constant
-    ///
-    /// // Compile a script to an AST and store it for later evaluation.
-    /// let ast = engine.compile_expression_with_scope(&mut scope,
-    ///             "2 + (x + x) * 2"    // all 'x' are replaced with 10
-    /// )?;
-    ///
-    /// // Normally this would have failed because no scope is passed into the 'eval_ast'
-    /// // call and so the variable 'x' does not exist.  Here, it passes because the script
-    /// // has been optimized and all references to 'x' are already gone.
-    /// assert_eq!(engine.eval_ast::<i64>(&ast)?, 42);
-    /// # }
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::compile_expression_with_scope`](crate::package::Compiler::compile_expression_with_scope).
     #[inline]
-    pub fn compile_expression_with_scope(
+    pub(crate) fn compile_expression_with_scope(
         &self,
         scope: &Scope,
         script: impl AsRef<str>,
-    ) -> ParseResult<AST> {
+    ) -> Result<AST, compile::Error> {
         self.expression_only(script.as_ref())?;
         self.compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level())
-            .map_err(parse_failure)
     }
 
     /// Refuse a script that is not one expression: a statement ends with
@@ -592,20 +424,6 @@ impl Engine {
         }
         Ok(())
     }
-}
-
-/// A compile failure as the parse-error API returns it.
-fn parse_failure(error: compile::Error) -> crate::ParseError {
-    let rendered = error
-        .kept()
-        .map_or_else(crate::types::Rendered::default, |report| {
-            crate::types::Rendered::new(crate::diagnostic::render(report).trim_end())
-        });
-    let kind = match error.kind().clone() {
-        compile::Kind::Parse(error) => *error.0,
-        compile::Kind::Resolution(error) => crate::PERR::Resolution(error),
-    };
-    crate::ParseError(Box::new(kind), error.position(), rendered)
 }
 
 /// Whether `token` starts an item, which is not an expression.

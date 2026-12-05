@@ -255,7 +255,9 @@ mod tests {
              Node::view().size"
         );
         let engine = Engine::new();
-        let ast = engine.compile(&source).unwrap();
+        let ast = crate::package::Compiler::new(&engine)
+            .compile(&source)
+            .unwrap();
         assert_eq!(engine.eval_ast::<i64>(&ast).unwrap(), 120);
     }
 }

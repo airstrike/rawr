@@ -17,6 +17,7 @@ pub trait FuncArgs {
     /// # Example
     ///
     /// ```
+    /// use rawr::package::Compiler;
     /// use rawr::{Engine, Dynamic, FuncArgs, Scope};
     ///
     /// // A struct containing function arguments
@@ -34,14 +35,14 @@ pub trait FuncArgs {
     ///     }
     /// }
     ///
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// # {
     /// let options = Options { foo: false, bar: "world".to_string(), baz: 42 };
     ///
     /// let engine = Engine::new();
     /// let mut scope = Scope::new();
     ///
-    /// let ast = engine.compile(
+    /// let ast = Compiler::new(&engine).compile(
     /// r#"
     ///     fn hello(x: bool, y: String, z: i64) -> String {
     ///         if x { format!("hello {y}") } else { format!("{y}{z}") }

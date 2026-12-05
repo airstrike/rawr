@@ -2,11 +2,12 @@
 //! expected text is what the same program prints when rustc builds it in
 //! debug, where overflow panics.
 
+use crate::package::Compiler;
 use crate::Engine;
 
 /// The `String` a program evaluates to.
 fn text(source: &str) -> String {
-    Engine::new()
+    Compiler::new(&Engine::new())
         .eval::<String>(source)
         .unwrap_or_else(|error| panic!("{error}"))
 }
@@ -110,7 +111,7 @@ fn language_rust_meaning_step_by_steps() {
     // stepping takes a few, as Rust's `StepBy` of a range does.
     let mut engine = Engine::new();
     engine.set_max_operations(20_000);
-    let value = engine
+    let value = Compiler::new(&engine)
         .eval::<String>(
             r#"
             let a = vec![10, 20, 30, 40, 50];
@@ -144,7 +145,7 @@ fn language_rust_meaning_step_by_steps() {
         "(0..3).step_by(0).count()",
         "vec![1, 2].iter().step_by(0).count()",
     ] {
-        let error = Engine::new()
+        let error = Compiler::new(&Engine::new())
             .eval::<usize>(source)
             .expect_err("a zero step panics");
         assert!(
@@ -158,15 +159,25 @@ fn language_rust_meaning_step_by_steps() {
 fn language_rust_meaning_host_reads_integer_kinds() {
     // A `u64` result is Rust's `u64`, not the `-1` its bits read as.
     let engine = Engine::new();
-    assert_eq!(engine.eval::<u64>("-1_i64 as u64").unwrap(), u64::MAX);
     assert_eq!(
-        engine.eval::<u64>("(1_u64 << 63) + 5").unwrap(),
+        Compiler::new(&engine).eval::<u64>("-1_i64 as u64").unwrap(),
+        u64::MAX
+    );
+    assert_eq!(
+        Compiler::new(&engine)
+            .eval::<u64>("(1_u64 << 63) + 5")
+            .unwrap(),
         (1 << 63) + 5
     );
-    assert_eq!(engine.eval::<usize>("vec![1, 2].len()").unwrap(), 2);
-    assert_eq!(engine.eval::<u8>("200_u8").unwrap(), 200);
-    assert_eq!(engine.eval::<i32>("-7_i32").unwrap(), -7);
-    let ast = engine
+    assert_eq!(
+        Compiler::new(&engine)
+            .eval::<usize>("vec![1, 2].len()")
+            .unwrap(),
+        2
+    );
+    assert_eq!(Compiler::new(&engine).eval::<u8>("200_u8").unwrap(), 200);
+    assert_eq!(Compiler::new(&engine).eval::<i32>("-7_i32").unwrap(), -7);
+    let ast = Compiler::new(&engine)
         .compile(
             "pub fn big(x: u64) -> u64 { x * 2 } pub fn count(v: Vec<i64>) -> usize { v.len() }",
         )
@@ -236,16 +247,16 @@ fn language_rust_meaning_runtime_errors_point_at_the_script() {
     // Line 4, column 13 is `v[3]` in the script; the lowered program the
     // evaluator runs has other lines and columns.
     let script = "fn main_part() {}\nlet v: Vec<i64> = vec![1, 2, 3];\nlet n = 3;\nlet x = v[n] + 1;\nprintln!(\"{x}\");\n";
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .run(script)
         .expect_err("the index is out of bounds");
-    let position = deepest(&error).position();
+    let position = deepest(error.evaluation().expect("the run fails")).position();
     assert_eq!(
         (position.line(), position.position()),
         (Some(4), Some(9)),
         "{error}"
     );
-    let ast = Engine::new()
+    let ast = Compiler::new(&Engine::new())
         .compile("pub fn get(v: Vec<i64>) -> i64 {\n    v[5]\n}")
         .unwrap();
     let error = Engine::new()
@@ -386,7 +397,7 @@ fn language_rust_meaning_u64_orders_as_unsigned_everywhere() {
          [18446744073709551615, 1] 18446744073709551615 true"
     );
     // A narrower kind's sum overflows as debug Rust's does.
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .eval::<u8>("vec![200_u8, 100].iter().sum::<u8>()")
         .expect_err("200 + 100 overflows a u8");
     assert!(
@@ -453,7 +464,7 @@ fn language_rust_meaning_moved_parts_are_not_observable() {
         ),
     ];
     for (source, message) in cases {
-        let error = Engine::new()
+        let error = Compiler::new(&Engine::new())
             .eval::<usize>(source)
             .expect_err("rustc rejects this program");
         assert!(error.to_string().contains(message), "{source}: {error}");
@@ -501,7 +512,7 @@ fn a_block_whose_last_statement_ends_in_a_semicolon_is_unit() {
     // Native code calling a unit function gets `()`, whatever value the
     // body's last statement leaves (#2316).
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
             use std::collections::HashMap;

@@ -3,6 +3,7 @@
 //! items nested there, and nowhere outside it. Two blocks' items of one
 //! name are two items.
 
+use crate::package::Compiler;
 use crate::Engine;
 
 /// What `source` prints.
@@ -11,13 +12,15 @@ fn printed(source: &str) -> String {
     let mut engine = Engine::new();
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    engine.run(source).unwrap_or_else(|error| panic!("{error}"));
+    Compiler::new(&engine)
+        .run(source)
+        .unwrap_or_else(|error| panic!("{error}"));
     lines.lock().unwrap().clone()
 }
 
 /// The report `rawr` prints for `source`, which it refuses.
 fn refused(source: &str) -> String {
-    Engine::new()
+    Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
         .expect_err("rawr refuses this program")
@@ -205,7 +208,7 @@ fn language_block_items_of_a_unit_compiled_alone() {
     // package's: a nested `fn`'s signature names its block's struct and
     // alias, and its body a constant declared after it. rustc prints
     // `12 7`.
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
 fn area() -> i64 {

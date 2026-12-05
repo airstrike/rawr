@@ -2,6 +2,7 @@
 
 use super::{ImportedOutput, ImportedUse};
 use crate::host::{facade, item, signature, type_ref};
+use crate::package::Compiler;
 use crate::{host, resolve, Dynamic, Engine, Shared};
 use rawr_import::classify::representability::convert;
 use rawr_import::surface::identity;
@@ -170,7 +171,7 @@ fn executable_use_collection_retains_concrete_types_and_static_operands() {
     assert!(!apply.functions[0].span.is_none());
     assert!(collected.uses.iter().all(|used| !used.span.is_none()));
 
-    let ordinary = engine.compile_executable(CALLS).unwrap();
+    let ordinary = Compiler::new(&engine).compile_executable(CALLS).unwrap();
     assert_eq!(
         executable.runtime_requirements(),
         ordinary.runtime_requirements()
@@ -362,7 +363,9 @@ fn executable_use_collection_preserves_positioned_lowering_diagnostics() {
         matches!(evidence, resolve::LoweringEvidence::Original(source) if source == original_source)
     );
     assert!(!error.position().is_none());
-    let ordinary = engine.compile_executable(source).unwrap_err();
+    let ordinary = Compiler::new(&engine)
+        .compile_executable(source)
+        .unwrap_err();
     assert_eq!(error.to_string(), ordinary.to_string());
     assert_eq!(error.position(), ordinary.position());
 }
@@ -610,7 +613,7 @@ fn executable_use_collection_waits_for_return_and_outer_call_inference() {
         "pub fn run() -> i64 { native::increment(native::make()) }",
         "use native::{increment, make}; increment(make())",
     ] {
-        let ordinary = engine.compile_executable(source).unwrap();
+        let ordinary = Compiler::new(&engine).compile_executable(source).unwrap();
         let (executable, collected) = parity(&engine, source);
         assert_eq!(
             used(&collected.uses, "native::make").types.as_ref(),
@@ -993,13 +996,13 @@ fn cloning_an_imported_value_leaves_it_available() {
     engine
         .register_host_facade(builder.finish().unwrap())
         .unwrap();
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             "use native::{connect, Connection};
              pub fn run() -> Connection { let c = connect(); let probe = c.clone(); let kept = probe; c }",
         )
         .unwrap();
-    let error = engine
+    let error = Compiler::new(&engine)
         .compile_executable(
             "use native::{connect, Connection};
              pub fn run() -> Connection { let c = connect(); let moved = c; c }",
@@ -1071,7 +1074,7 @@ fn defaulted_facade() -> facade::Definition {
 fn an_imported_type_written_without_its_defaulted_arguments_takes_them() {
     let mut engine = Engine::new();
     engine.register_host_facade(defaulted_facade()).unwrap();
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             "use palette::{make, Hsl, Srgb};
              struct Picker { color: Hsl }
@@ -1084,14 +1087,14 @@ fn an_imported_type_written_without_its_defaulted_arguments_takes_them() {
              }",
         )
         .unwrap();
-    let error = engine
+    let error = Compiler::new(&engine)
         .compile_executable(
             "use palette::{make, Hsl};
              pub fn run() -> Hsl<i64> { make() }",
         )
         .unwrap_err();
     assert!(error.to_string().contains("mismatch"), "{error}");
-    let error = engine
+    let error = Compiler::new(&engine)
         .compile_executable("use palette::Pair; struct Holder { pair: Pair }")
         .unwrap_err();
     assert!(error.to_string().contains("expected 2, found 0"), "{error}");
@@ -1139,7 +1142,7 @@ fn an_imported_type_compares_and_keys_a_map_by_the_traits_its_crate_implements()
     engine
         .register_host_facade(builder.finish().unwrap())
         .unwrap();
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             "use std::collections::HashMap;
              use touch::{finger, Finger};
@@ -1150,7 +1153,7 @@ fn an_imported_type_compares_and_keys_a_map_by_the_traits_its_crate_implements()
              }",
         )
         .unwrap();
-    let error = engine
+    let error = Compiler::new(&engine)
         .compile_executable(
             "use touch::instant;
              pub fn run() -> bool { instant() == instant() }",
@@ -1162,7 +1165,7 @@ fn an_imported_type_compares_and_keys_a_map_by_the_traits_its_crate_implements()
             .starts_with("binary operation `==` cannot be applied to type `touch::Instant`"),
         "{error}"
     );
-    let error = engine
+    let error = Compiler::new(&engine)
         .compile_executable(
             "use std::collections::HashMap;
              use touch::{instant, Instant};
@@ -1202,7 +1205,7 @@ fn an_imported_type_s_to_string_is_a_function_value_through_its_display() {
         .register_host_facade(builder.finish().unwrap())
         .unwrap();
     // As game_of_life hands it to `pick_list`, and by its full path.
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             "use life::{preset, Preset};
              fn names(f: impl Fn(&Preset) -> String) -> String { f(&preset()) }
@@ -1212,7 +1215,7 @@ fn an_imported_type_s_to_string_is_a_function_value_through_its_display() {
         )
         .unwrap();
     // Any other member is still the type's own, which it lacks.
-    let error = engine
+    let error = Compiler::new(&engine)
         .compile_executable(
             "use life::Preset;
              pub fn run() { let f = Preset::to_strin; }",
@@ -1396,12 +1399,12 @@ fn an_unfixed_crate_type_argument_is_ambiguous_by_its_bound() {
         ),
         ("pub fn run() { let made = native::make(); }", "E0282", &[]),
     ] {
-        let error = engine
+        let error = Compiler::new(&engine)
             .compile_executable(source)
             .map(|_| ())
             .expect_err(source);
         let file = crate::diagnostic::Source::new("main.rs", source).unwrap();
-        let report = crate::diagnostic::Report::from_parse(file, &error).unwrap();
+        let report = error.report(file).unwrap();
         assert_eq!(report.code().as_str(), code, "{source}");
         assert_eq!(report.message(), "type annotations needed", "{source}");
         assert_eq!(report.notes().collect::<Vec<_>>(), notes, "{source}");

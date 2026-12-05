@@ -1,16 +1,17 @@
 //! Rust-shaped core language in checked Rawr functions: each snippet
 //! type-checks as Rust would and evaluates to the Rust result.
 
+use crate::package::Compiler;
 use crate::Engine;
 
 fn run(source: &str) -> i64 {
-    Engine::new()
+    Compiler::new(&Engine::new())
         .eval::<i64>(source)
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
 fn rejected(source: &str) -> String {
-    match Engine::new().eval::<i64>(source) {
+    match Compiler::new(&Engine::new()).eval::<i64>(source) {
         Ok(value) => panic!("Rust rejects this program, but it evaluated to {value}: {source}"),
         Err(error) => error.to_string(),
     }
@@ -46,7 +47,7 @@ fn language_integer_arithmetic() {
     "#);
     assert_eq!(value, 7 * 4 / 3 % 7);
     rejected("pub fn run(n: i64) -> i64 { n * 2.0 } run(1)");
-    let float = Engine::new()
+    let float = Compiler::new(&Engine::new())
         .eval::<f64>("pub fn run(x: f64) -> f64 { x * 3.0 / 2.0 % 4.0 - -x } run(5.0)")
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(float, 5.0 * 3.0 / 2.0 % 4.0 + 5.0);
@@ -122,7 +123,7 @@ fn ui_facade() -> crate::host::facade::Definition {
 fn language_if_else_widget_arms_meet_at_element() {
     let mut engine = Engine::new();
     engine.register_host_facade(ui_facade()).unwrap();
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             r#"
 use ui::{Element, button, text};
@@ -159,7 +160,7 @@ fn language_a_lifetime_then_a_type_argument_count_as_one_type_argument() {
     engine
         .register_host_facade(builder.finish().unwrap())
         .unwrap();
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             r#"
 use iced::advanced::Shell;
@@ -222,7 +223,7 @@ fn language_a_closure_takes_the_mut_borrow_iced_path_new_lends() {
     engine
         .register_host_facade(builder.finish().unwrap())
         .unwrap();
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             r#"
 use iced::widget::canvas::Path;
@@ -374,7 +375,7 @@ fn language_self_in_a_fn_local_impl_body() {
 
 #[test]
 fn language_string_building() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
             pub fn run(n: i64) -> String {
@@ -402,7 +403,7 @@ fn language_print_macros_format_like_format() {
     let mut engine = Engine::new();
     let log = written.clone();
     engine.on_output(move |output, text| log.lock().unwrap().push((output, text.to_owned())));
-    engine
+    Compiler::new(&engine)
         .eval::<()>(
             r#"
             fn main() {
@@ -429,7 +430,7 @@ fn language_print_macros_format_like_format() {
         ]
     );
     // Rust's text for floats: `{}` drops a zero fraction, `{:?}` keeps it.
-    let floats = Engine::new()
+    let floats = Compiler::new(&Engine::new())
         .eval::<String>(r#"format!("{} {} {:?} {:?} {} {:?}", 27.0, 27.5, 27.0, 27.5, 27, "s")"#)
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
@@ -448,7 +449,7 @@ fn language_dbg_writes_the_value_where_it_is_and_returns_it() {
     let mut engine = Engine::new();
     let log = written.clone();
     engine.on_output(move |output, text| log.lock().unwrap().push((output, text.to_owned())));
-    let value = engine
+    let value = Compiler::new(&engine)
         .eval::<i64>(
             r#"
             #[derive(Debug)]
@@ -504,7 +505,7 @@ fn language_constants() {
 
 #[test]
 fn language_format_specs() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
             pub fn run(n: i64) -> String {
@@ -1052,7 +1053,9 @@ fn language_multi_parameter_function_values() {
     let compile = |source: &str| {
         let mut engine = Engine::new();
         engine.register_host_facade(style_facade()).unwrap();
-        engine.compile_executable(source).map(|_| ())
+        Compiler::new(&engine)
+            .compile_executable(source)
+            .map(|_| ())
     };
     compile(
         r#"
@@ -1077,7 +1080,7 @@ fn language_closures_passed_to_the_host() {
     let mut engine = Engine::new();
     engine.register_host_facade(style_facade()).unwrap();
     let engine = crate::Shared::new(engine);
-    let executable = engine
+    let executable = Compiler::new(&engine)
         .compile_executable(
             r#"
 use ui::{Button, button};
@@ -1102,7 +1105,7 @@ pub fn view() -> Button { button().style(|base, pressed| shade(base, pressed) + 
 
     let mut engine = Engine::new();
     engine.register_host_facade(style_facade()).unwrap();
-    let _ = engine
+    let _ = Compiler::new(&engine)
         .compile_executable(
             r#"
 use ui::{Button, button};
@@ -1119,7 +1122,7 @@ fn closures_of_a_method_and_a_function_of_one_name_are_two() {
     let mut engine = Engine::new();
     engine.register_host_facade(style_facade()).unwrap();
     let engine = crate::Shared::new(engine);
-    let executable = engine
+    let executable = Compiler::new(&engine)
         .compile_executable(
             r#"
 use ui::{Button, button};
@@ -1190,7 +1193,9 @@ fn language_facade_struct_literals() {
     let compile = |source: &str| {
         let mut engine = Engine::new();
         engine.register_host_facade(struct_facade()).unwrap();
-        engine.compile_executable(source).map(|_| ())
+        Compiler::new(&engine)
+            .compile_executable(source)
+            .map(|_| ())
     };
     compile(
         r#"
@@ -1273,7 +1278,7 @@ fn language_tuple_destructuring() {
 }
 
 fn run_string(source: &str) -> String {
-    Engine::new()
+    Compiler::new(&Engine::new())
         .eval::<String>(source)
         .unwrap_or_else(|error| panic!("{error}"))
 }
@@ -1510,9 +1515,9 @@ fn language_option_round_trips_through_the_host() {
     let mut engine = Engine::new();
     engine.register_host_facade(option_facade()).unwrap();
     let engine = crate::Shared::new(engine);
-    let authority = engine
-        .compile_authority(
-            r#"
+    let authority = crate::program::compile::authority(
+        &engine,
+        r#"
 use opt::{bump, darker, make, Shade};
 pub fn run() -> i64 {
     let none: Option<i64> = None;
@@ -1521,8 +1526,8 @@ pub fn run() -> i64 {
         + if shade.is_some() && darker(None).is_none() { 100 } else { 0 }
 }
 "#,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
     let mut runtime = crate::host::runtime::Builder::new(option_facade());
     runtime
         .bind("opt::bump", |args| {
@@ -1555,7 +1560,7 @@ pub fn run() -> i64 {
 
     let mut engine = Engine::new();
     engine.register_host_facade(option_facade()).unwrap();
-    let _ = engine
+    let _ = Compiler::new(&engine)
         .compile_executable("use opt::bump; pub fn run() -> i64 { bump(Some(true)).unwrap() }")
         .expect_err("Rust rejects `Option<bool>` where `Option<i64>` is expected");
 }
@@ -1825,9 +1830,9 @@ fn language_result_round_trips_through_the_host() {
     let mut engine = Engine::new();
     engine.register_host_facade(result_facade()).unwrap();
     let engine = crate::Shared::new(engine);
-    let authority = engine
-        .compile_authority(
-            r#"
+    let authority = crate::program::compile::authority(
+        &engine,
+        r#"
 use res::{bump, darker, make, Shade};
 pub fn run() -> i64 {
     let failed: Result<i64, String> = Err(String::from("abc"));
@@ -1836,8 +1841,8 @@ pub fn run() -> i64 {
         + if shade.is_ok() && darker(Err(true)).err() == Some(false) { 100 } else { 0 }
 }
 "#,
-        )
-        .unwrap_or_else(|error| panic!("{error}"));
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
     let mut runtime = crate::host::runtime::Builder::new(result_facade());
     runtime
         .bind("res::bump", |args| {
@@ -1878,7 +1883,7 @@ pub fn run() -> i64 {
 
     let mut engine = Engine::new();
     engine.register_host_facade(result_facade()).unwrap();
-    let _ = engine
+    let _ = Compiler::new(&engine)
         .compile_executable("use res::bump; pub fn run() -> i64 { bump(Ok(true)).unwrap() }")
         .expect_err("Rust rejects `Result<bool, _>` where `Result<i64, String>` is expected");
 }
@@ -2292,16 +2297,14 @@ fn language_generic_structs_enums_and_impls() {
     // E0599, with the unmet bound in its labels and note (#2504).
     let source = "struct Pair<T> { a: T } impl<T: Clone> Pair<T> { fn get(&self) -> T { self.a.clone() } } \
          struct Plain { v: i64 } pub fn run() -> i64 { let p = Pair { a: Plain { v: 1 } }; p.get().v } run()";
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
         .expect_err("Rust rejects this program");
     let evidence =
         crate::diagnostic::Source::new("main.rs", source).expect("a test source has an identity");
-    let bound = crate::diagnostic::render(
-        &crate::diagnostic::Report::from_parse(evidence, &error)
-            .expect("the error is in the source"),
-    );
+    let bound =
+        crate::diagnostic::render(&error.report(evidence).expect("the error is in the source"));
     assert!(bound.contains("error[E0599]"), "{bound}");
     assert!(bound.contains("`Plain: Clone`"), "{bound}");
 }
@@ -3318,7 +3321,7 @@ fn language_binary_star_star_is_multiply_deref() {
         run(5, &3)
     "#);
     assert_eq!(value, 15 + 10 + 125);
-    let float = Engine::new()
+    let float = Compiler::new(&Engine::new())
         .eval::<f64>("pub fn run(x: f64, y: &f64) -> f64 { x.powi(3) + y.powf(0.5) + x ** y } run(2.0, &4.0)")
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(float, 8.0 + 2.0 + 8.0);
@@ -3740,7 +3743,7 @@ fn main() {
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
     let unit = engine.parse_unit(source).unwrap();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile_unit(
             unit,
             crate::diagnostic::Source::new("play.rs", source).unwrap(),
@@ -3961,7 +3964,7 @@ fn language_a_blanket_impl_serves_each_type_its_bounds_hold_for() {
         }
         fn count(lines: impl IntoLines) -> usize { lines.into_lines().lines.len() }
     "#;
-    let printed = Engine::new()
+    let printed = Compiler::new(&Engine::new())
         .eval::<String>(&format!(
             r#"{LINES}
             pub fn run() -> String {{
@@ -3999,7 +4002,7 @@ fn language_a_blanket_impl_serves_each_type_its_bounds_hold_for() {
 /// `Display` type, whose `Self` stays a bounded parameter.
 #[test]
 fn language_a_blanket_impl_of_a_generic_trait_or_over_a_bound() {
-    let printed = Engine::new()
+    let printed = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
             pub struct Tagged<M> { tags: Vec<M> }
@@ -4042,7 +4045,7 @@ fn language_a_blanket_impl_of_a_generic_trait_or_over_a_bound() {
 /// of a generic impl and in a free fn, as inboard's sidebar writes them.
 #[test]
 fn language_a_bound_on_a_generic_trait_takes_the_impls_lifetime_and_parameters() {
-    let printed = Engine::new()
+    let printed = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
             pub struct Content<'a, M> { items: Vec<&'a str>, tags: Vec<M> }
@@ -4178,7 +4181,7 @@ fn language_from_and_into_are_prelude_traits() {
         run()
     "#);
     assert_eq!(value, 3 + 4 + 3 + 4 + 5 + 17 + 6 + 3 + 1 + 20 + 1 + 10);
-    let float = Engine::new()
+    let float = Compiler::new(&Engine::new())
         .eval::<f64>("pub fn run() -> f64 { f64::from(true) + f64::from(false) } run()")
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(float, 1.0);
@@ -4336,7 +4339,7 @@ fn language_receivers_take_named_lifetimes() {
 
 #[test]
 fn language_into_string_bounds_take_str_string_and_crate_impls() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<String>(r#"
         struct Celsius { c: i64 }
         impl From<Celsius> for String { fn from(c: Celsius) -> String { format!("{}C", c.c) } }
@@ -8039,7 +8042,7 @@ fn language_every_accepted_float_method_runs() {
                 let source = format!(
                     "pub fn run() -> String {{ let x: {ty} = {x:?}; format!(\"{{:?}}\", x.{call}) }} run()"
                 );
-                let value = Engine::new()
+                let value = Compiler::new(&Engine::new())
                     .eval::<String>(&source)
                     .unwrap_or_else(|error| panic!("{ty}::{call} of {x}: {error}"));
                 // An `f32` result prints as an `f32`.
@@ -8065,7 +8068,7 @@ fn language_every_accepted_float_method_runs() {
 /// is checked against the same program built by cargo.
 #[test]
 fn language_format_specs_match_rust() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
 pub fn run() -> String {
@@ -8207,7 +8210,7 @@ ab   |
 
 #[test]
 fn language_format_strings_are_checked_as_rustc_does() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
             pub fn run() -> String {
@@ -8255,7 +8258,7 @@ fn language_format_strings_are_checked_as_rustc_does() {
 
 #[test]
 fn language_builtin_functions_as_values() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
             #[derive(Debug)]
@@ -8281,7 +8284,7 @@ fn language_builtin_functions_as_values() {
 
 #[test]
 fn language_fn_traits_with_lifetimes_and_auto_traits() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
             fn apply<'a>(f: impl Fn(i64) -> i64 + 'a, x: i64) -> i64 {
@@ -8326,7 +8329,7 @@ fn language_fn_traits_with_lifetimes_and_auto_traits() {
 
 #[test]
 fn language_ranges_as_types_and_hand_written_hash() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
 use std::collections::HashSet;
@@ -8395,7 +8398,7 @@ run()
 
 #[test]
 fn language_float_constants_and_compile_time_text() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
             use std::f32::consts::TAU;
@@ -8454,7 +8457,7 @@ fn language_impl_trait_with_associated_type_equalities() {
 
 #[test]
 fn language_statics_and_unsafe_blocks() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
             static LIMIT: i64 = 40;
@@ -8477,7 +8480,7 @@ fn language_statics_and_unsafe_blocks() {
 
 #[test]
 fn language_range_bounds_take_the_element_kind() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<f64>(
             r#"
             use std::ops::RangeInclusive;
@@ -8497,7 +8500,7 @@ fn language_range_bounds_take_the_element_kind() {
 /// `RangeInclusive` of that kind, a value that is also an iterator of it.
 #[test]
 fn language_an_inclusive_range_of_any_integer_kind_is_a_range_of_it() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
             use std::ops::RangeInclusive;
@@ -8537,7 +8540,7 @@ fn language_an_inclusive_range_of_any_integer_kind_is_a_range_of_it() {
     // The same program built by rustc prints this.
     assert_eq!(value, "-2 -2 1 true [1, 2, 3, 4] [-4, -2, 0, 2] 4");
     // It is `Clone` and `Debug` where a bound asks, as `T` is.
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
             use std::ops::RangeInclusive;
@@ -8559,16 +8562,14 @@ fn language_an_inclusive_range_of_any_integer_kind_is_a_range_of_it() {
     let source = "use std::ops::RangeInclusive; \
          fn f(n: isize) -> RangeInclusive<isize> { 0..=n } \
          pub fn run() -> i64 { let r: RangeInclusive<u8> = f(3); 0 } run()";
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
         .expect_err("Rust rejects this program");
     let evidence =
         crate::diagnostic::Source::new("main.rs", source).expect("a test source has an identity");
-    let shown = crate::diagnostic::render(
-        &crate::diagnostic::Report::from_parse(evidence, &error)
-            .expect("the error is in the source"),
-    );
+    let shown =
+        crate::diagnostic::render(&error.report(evidence).expect("the error is in the source"));
     for part in [
         "^^^^ expected `RangeInclusive<u8>`, found `RangeInclusive<isize>`",
         "expected due to this",
@@ -8998,7 +8999,7 @@ fn language_iter_mut_held_in_a_local_steps_with_next() {
 
 #[test]
 fn language_euclidean_division_of_floats_and_integers() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<f64>(
             r#"
             pub fn run() -> f64 {
@@ -9186,7 +9187,7 @@ fn language_registered_rust_functions_are_typed() {
     engine.register_fn("double", |n: i64| n * 2);
     engine.register_fn("shout", |s: &str| s.to_uppercase());
     engine.register_fn("half", |x: f64| x / 2.0);
-    let value = engine
+    let value = Compiler::new(&engine)
         .eval::<i64>(
             r#"
             pub fn run() -> i64 {
@@ -9863,7 +9864,7 @@ fn language_ref_cell_borrows_and_changes_through_a_shared_reference() {
 
 #[test]
 fn language_ref_cell_panics_on_a_conflicting_borrow() {
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .eval::<i64>(
             r#"
             use std::cell::RefCell;
@@ -9976,7 +9977,7 @@ fn task_facade() -> crate::host::facade::Definition {
 fn language_variant_constructor_keeps_its_payload_type_as_a_host_callable() {
     let mut engine = Engine::new();
     engine.register_host_facade(task_facade()).unwrap();
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             r#"
 use ui::Task;
@@ -10015,19 +10016,19 @@ fn language_a_host_calls_turbofish_is_not_its_arguments_calls() {
     engine
         .register_host_facade(builder.finish().unwrap())
         .unwrap();
-    engine
+    Compiler::new(&engine)
         .compile_executable("pub fn run() -> i64 { ui::kept::<i64>(ui::four()) }")
         .unwrap_or_else(|error| panic!("{error}"));
 }
 
 /// The message and the line and column of the error compiling `source`.
 fn rejected_at(source: &str) -> (String, Option<usize>, Option<usize>) {
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile(source)
         .expect_err("Rust rejects this program");
     let position = error.position();
     (
-        error.err_type().to_string(),
+        error.kind().to_string(),
         position.line(),
         position.position(),
     )
@@ -10079,7 +10080,7 @@ fn language_unknown_variable_is_an_error_at_its_name() {
 
 #[test]
 fn language_untyped_parameter_is_rustcs_parse_error() {
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile("fn sink(value) {}")
         .expect_err("a parameter needs a type");
     let text = error.to_string();
@@ -10107,7 +10108,7 @@ fn language_parameterless_helper_is_rust() {
 fn language_registered_function_is_known_to_the_checker() {
     let mut engine = Engine::new();
     engine.register_fn("triple", |x: i64| x * 3);
-    let value = engine
+    let value = Compiler::new(&engine)
         .eval::<i64>("pub fn run() -> i64 { let x = triple(2); x + 1 } run()")
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(value, 7);
@@ -10166,8 +10167,7 @@ fn run_guarded(source: &str) -> i64 {
     engine.register_host_facade(guard_facade()).unwrap();
     let engine = crate::Shared::new(engine);
     let source = format!("use drops::{{alive, guard, Guard}};\n{source}");
-    let authority = engine
-        .compile_authority(&source)
+    let authority = crate::program::compile::authority(&engine, &source)
         .unwrap_or_else(|error| panic!("{error}"));
     let mut runtime = crate::host::runtime::Builder::new(guard_facade());
     runtime
@@ -10348,7 +10348,9 @@ fn printed_with(source: &str, access: crate::Access) -> String {
     engine.set_access(access);
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    engine.run(source).unwrap_or_else(|error| panic!("{error}"));
+    Compiler::new(&engine)
+        .run(source)
+        .unwrap_or_else(|error| panic!("{error}"));
     lines.lock().unwrap().clone()
 }
 
@@ -10510,7 +10512,7 @@ fn language_a_use_after_a_move_is_worded_and_placed_as_rustc_does() {
     let source = "fn consume(words: Vec<String>) -> usize {\n    words.len()\n}\n\
                   pub fn run() -> i64 {\n    let words = vec![String::from(\"a\")];\n    \
                   let n = consume(words);\n    println!(\"{n} {words:?}\");\n    0\n}";
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile(source)
         .expect_err("rustc rejects this program");
     let position = error.position();
@@ -10533,14 +10535,14 @@ fn language_a_use_after_a_move_is_worded_and_placed_as_rustc_does() {
     assert_eq!((position.line(), position.position()), (Some(7), Some(20)));
 
     // A positional argument borrows the local as an inline one does.
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile(source.replace("{words:?}\")", "{:?}\", words)"))
         .expect_err("rustc rejects this program")
         .to_string();
     assert!(error.contains("borrow of moved value: `words`"), "{error}");
     assert!(error.contains("value borrowed here after move"), "{error}");
 
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile("pub fn run() -> i64 { let s = String::new(); let t = s; let u = s; 0 }")
         .expect_err("rustc rejects this program")
         .to_string();
@@ -10564,7 +10566,7 @@ fn language_moves_out_of_a_loop_are_moved_in_its_previous_iteration() {
         "fn take(s: String) -> usize { s.len() }\n\
          pub fn run() -> i64 {\n    let s = String::from(\"a\");\n    loop {\n        let t = String::from(\"b\");\n        take(t);\n        take(s);\n    }\n}",
     ] {
-        let error = Engine::new()
+        let error = Compiler::new(&Engine::new())
             .compile(source)
             .expect_err("rustc rejects this program")
             .to_string();
@@ -10731,7 +10733,7 @@ fn language_fx_hash_collections_are_rawr_maps() {
 
 #[test]
 fn language_debug_builders_write_what_std_writes() {
-    let text = Engine::new()
+    let text = Compiler::new(&Engine::new())
         .eval::<String>(
             r#"
             use std::fmt;
@@ -11660,7 +11662,7 @@ fn fails() -> i64 {
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
     let evidence = crate::diagnostic::Source::new("play.rs", source).unwrap();
     let unit = engine.parse_unit(source).unwrap();
-    let (ast, positions) = engine
+    let (ast, positions) = Compiler::new(&engine)
         .compile_unit_with_positions(unit, evidence.clone())
         .unwrap_or_else(|error| panic!("{error}"));
     let mut scope = crate::Scope::new();
@@ -11682,7 +11684,7 @@ fn fails() -> i64 {
 
     let file_module = "mod util;\nfn main() {}\n";
     let unit = engine.parse_unit(file_module).unwrap();
-    let error = engine
+    let error = Compiler::new(&engine)
         .compile_unit(
             unit,
             crate::diagnostic::Source::new("play.rs", file_module).unwrap(),
@@ -11772,7 +11774,7 @@ fn main() {
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
     let evidence = crate::diagnostic::Source::new("play.rs", source).unwrap();
     let unit = engine.parse_unit(source).unwrap();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile_unit(unit, evidence)
         .unwrap_or_else(|error| panic!("{error}"));
     engine
@@ -11786,7 +11788,7 @@ fn main() {
     let misplaced =
         "mod parts { pub fn f() -> i64 { 1 } }\nfn main() { let _ = parts::self::f(); }\n";
     let unit = engine.parse_unit(misplaced).unwrap();
-    let error = engine
+    let error = Compiler::new(&engine)
         .compile_unit(
             unit,
             crate::diagnostic::Source::new("play.rs", misplaced).unwrap(),
@@ -11836,7 +11838,7 @@ fn language_float_exclusive_range_is_a_value() {
         run()
     "#);
     assert_eq!(value, 7);
-    let range = Engine::new()
+    let range = Compiler::new(&Engine::new())
         .eval::<crate::Dynamic>("pub fn run() -> i64 { 0 } let r = 0.5..1.5; r")
         .unwrap();
     assert_eq!(
@@ -11858,7 +11860,7 @@ fn language_held_callables_rebind_to_a_new_generation_by_stable_identity() {
         let mut engine = Engine::new();
         engine.register_host_facade(style_facade()).unwrap();
         let engine = crate::Shared::new(engine);
-        let executable = engine
+        let executable = Compiler::new(&engine)
             .compile_executable(source)
             .unwrap_or_else(|error| panic!("{error}"));
         let authority = engine.authorize(executable).unwrap();
@@ -12009,7 +12011,7 @@ fn main() {
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
     let evidence = crate::diagnostic::Source::new("play.rs", source).unwrap();
     let unit = engine.parse_unit(source).unwrap();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile_unit(unit, evidence)
         .unwrap_or_else(|error| panic!("{error}"));
     engine
@@ -12346,7 +12348,7 @@ main();
         ),
         "103 6 3\n5 Some(1) Some(3)\nvec 103\n"
     );
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile(
             "trait Total { fn total(&self) -> i64; }\n\
              impl Total for Vec<i64> { fn total(&self) -> i64 { self.len() as i64 } }\n\
@@ -12979,7 +12981,7 @@ fn dropped(body: &str) -> String {
 
 /// The error `body`, after `NOISY`, gives.
 fn drop_refused(body: &str) -> String {
-    match Engine::new().run(&format!("{NOISY}{body}\nmain();")) {
+    match Compiler::new(&Engine::new()).run(&format!("{NOISY}{body}\nmain();")) {
         Ok(()) => panic!("Rawr runs this program, which it should refuse: {body}"),
         Err(error) => error.to_string(),
     }
@@ -13088,7 +13090,7 @@ println!("end {{}}", v.len());
         printed,
         "inner\ndrop b\ndrop c\ndrop d\nend 2\ndrop e\ndrop f\ndrop a\n"
     );
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<i64>(&format!(
             "{NOISY}\nlet _a = Noisy(\"a\");\nlet n = 2;\nn + 1"
         ))
@@ -13274,7 +13276,7 @@ main();
     );
     assert_eq!(printed, "1\n");
     let source = "struct Quiet(i64);\nfn main() { let q = Quiet(1); let _ = q.0; }";
-    let ast = Engine::new()
+    let ast = Compiler::new(&Engine::new())
         .compile(source)
         .unwrap_or_else(|error| panic!("{error}"));
     assert!(ast
@@ -14009,7 +14011,7 @@ run()
 
 /// Whether `source`'s support module carries the generic `Debug` op.
 fn carries_generic_debug(engine: &Engine, source: &str) -> bool {
-    let ast = engine
+    let ast = Compiler::new(engine)
         .compile(source)
         .unwrap_or_else(|error| panic!("{error}"));
     ast.shared_support()
@@ -14324,10 +14326,12 @@ fn borrowed_style_facade() -> crate::host::facade::Definition {
 fn compile_with(
     facade: crate::host::facade::Definition,
     source: &str,
-) -> Result<(), crate::ParseError> {
+) -> Result<(), crate::resolve::compile::Error> {
     let mut engine = Engine::new();
     engine.register_host_facade(facade).unwrap();
-    engine.compile_executable(source).map(|_| ())
+    Compiler::new(&engine)
+        .compile_executable(source)
+        .map(|_| ())
 }
 
 /// A closure or function where `Fn(&Theme)` is expected takes `&Theme`:
@@ -14593,14 +14597,14 @@ fn language_bare_std_types_need_a_use() {
             "E0425",
         ),
     ] {
-        let error = Engine::new()
+        let error = Compiler::new(&Engine::new())
             .compile(source)
             .expect_err("rustc refuses a std type's bare name with no `use`");
-        let crate::ParseErrorType::Resolution(crate::resolve::Error::UnknownType {
+        let crate::resolve::compile::Kind::Resolution(crate::resolve::Error::UnknownType {
             name: found,
             path,
             ..
-        }) = error.err_type()
+        }) = error.kind()
         else {
             panic!("{source}: {error}");
         };
@@ -15033,7 +15037,7 @@ main();
 
 /// The error a program is refused with, run as `?play` runs it.
 fn rejected_run(source: &str) -> String {
-    match Engine::new().run(source) {
+    match Compiler::new(&Engine::new()).run(source) {
         Ok(()) => panic!("Rust rejects this program, but it ran: {source}"),
         Err(error) => error.to_string(),
     }
@@ -15357,7 +15361,7 @@ main();
         output,
         "3\n1\n4\n7 0\nzero one\npos\n12\n9\n5\n[2, 4, 6]\n2 6\n4\n"
     );
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .run(
             "fn fail(msg: &str) -> ! { panic!(\"{msg}\") }\n\
              fn relay(msg: &str) -> ! { return fail(msg); }\n\
@@ -15784,12 +15788,12 @@ fn language_a_module_and_a_function_of_one_name_import_together() {
         "use parts::badge;\nuse parts::badge::Secondary as badge;",
     ] {
         let program = format!("{parts}{imports}\n{call}");
-        let error = Engine::new()
+        let error = Compiler::new(&Engine::new())
             .compile(&program)
             .map(|_| ())
             .expect_err("rustc refuses two imports of one name in one namespace");
         let source = crate::diagnostic::Source::new("main.rs", &program).unwrap();
-        let report = crate::diagnostic::Report::from_parse(source, &error).unwrap();
+        let report = error.report(source).unwrap();
         assert_eq!(
             (report.code().as_str(), report.message()),
             ("E0252", "the name `badge` is defined multiple times"),
@@ -16092,7 +16096,7 @@ fn language_an_owned_receiver_is_partly_moved_after_its_field_moves_out() {
             "borrow of moved value: `self.content.items`",
         ),
     ] {
-        let error = Engine::new()
+        let error = Compiler::new(&Engine::new())
             .compile(format!(
                 "struct C {{ items: Vec<i64> }} struct P {{ content: C, items: Vec<i64> }} \
                  impl P {{ fn f(self) -> usize {{ {body} }} }} \

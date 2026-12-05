@@ -2,6 +2,7 @@
 //! rawr runs prints what rustc's build of it prints, and each one it
 //! refuses is refused with rustc's code and message.
 
+use crate::package::Compiler;
 use crate::Engine;
 
 /// What `source` prints.
@@ -10,13 +11,15 @@ fn printed(source: &str) -> String {
     let mut engine = Engine::new();
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    engine.run(source).unwrap_or_else(|error| panic!("{error}"));
+    Compiler::new(&engine)
+        .run(source)
+        .unwrap_or_else(|error| panic!("{error}"));
     lines.lock().unwrap().clone()
 }
 
 /// The report `rawr` prints for `source`, which it refuses.
 fn refused(source: &str) -> String {
-    Engine::new()
+    Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
         .expect_err("rawr refuses this program")
@@ -448,7 +451,7 @@ main();
 fn language_a_script_value_of_a_cow_shows_its_payload() {
     // A `Cow`'s `Debug` and `Display` are its payload's, as std's are, for
     // a script's final value as for `{:?}` (#861).
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<crate::Dynamic>(
             "use std::borrow::Cow;\nlet c: Cow<str> = Cow::Borrowed(\"a\");\nc\n",
         )
@@ -759,7 +762,7 @@ main();
     let lines = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    if engine.run(source).is_ok() {
+    if Compiler::new(&engine).run(source).is_ok() {
         assert_eq!(*lines.lock().unwrap(), "[3, 7]\n");
     }
 }
@@ -938,7 +941,7 @@ fn panicked(source: &str) -> String {
     let engine = Engine::new();
     let evidence = crate::diagnostic::Source::new("main.rs", source).unwrap();
     let unit = engine.parse_unit(source).unwrap();
-    let (ast, positions) = engine
+    let (ast, positions) = Compiler::new(&engine)
         .compile_unit_with_positions(unit, evidence.clone())
         .unwrap_or_else(|error| panic!("{error}"));
     let error = engine
@@ -4412,13 +4415,13 @@ fn crate_lowered(source: &str) -> String {
 
 /// The report `rawr` renders for `source`, which it refuses, as rustc's.
 fn rendered(source: &str) -> String {
-    use crate::diagnostic::{render, Report, Source};
-    let error = Engine::new()
+    use crate::diagnostic::{render, Source};
+    let error = Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
         .expect_err("rawr refuses this program");
     let evidence = Source::new("main.rs", source).expect("a test source has an identity");
-    render(&Report::from_parse(evidence, &error).expect("the error is in the source"))
+    render(&error.report(evidence).expect("the error is in the source"))
 }
 
 #[test]
@@ -6262,7 +6265,7 @@ main();
 "#,
     );
     assert_eq!(output, "6 6 5\n5 1.6\n");
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .run("fn main() { let f = |a, b| a + b; let x: i8 = f(100i8, 100); println!(\"{}\", x); }\nmain();\n")
         .expect_err("an `i8` sum past 127 panics");
     assert!(
@@ -7169,10 +7172,10 @@ fn a_swap_releases_the_value_of_a_static_the_next_generation_declares_otherwise(
         )
     };
     let alike = program("Mutex::new(Vec::new())");
-    let edited = Engine::new()
+    let edited = Compiler::new(&Engine::new())
         .compile_executable(program("Mutex::new(vec![0])"))
         .unwrap_or_else(|error| panic!("{error}"));
-    let same = Engine::new()
+    let same = Compiler::new(&Engine::new())
         .compile_executable(&alike)
         .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(printed(&alike), "[1]\n");
@@ -7461,7 +7464,9 @@ fn printed_with(source: &str, access: crate::Access) -> String {
     engine.set_access(access);
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    engine.run(source).unwrap_or_else(|error| panic!("{error}"));
+    Compiler::new(&engine)
+        .run(source)
+        .unwrap_or_else(|error| panic!("{error}"));
     lines.lock().unwrap().clone()
 }
 
@@ -12105,7 +12110,7 @@ main();
             "attempt to add with overflow",
         ),
     ] {
-        let error = Engine::new()
+        let error = Compiler::new(&Engine::new())
             .run(program)
             .expect_err("a `u8` sum past 255 panics");
         assert!(error.to_string().contains(message), "{error}");
@@ -12167,7 +12172,7 @@ main();
 "#,
     );
     assert_eq!(output, "f64 0.5 | f32 0.5\n200 0.1 2.2\n");
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .run(
             "struct P<T>(T);\nimpl<T: std::ops::Add<Output = T> + Copy> P<T> { fn dbl(&self) -> T \
              { self.0 + self.0 } }\nfn main() { println!(\"{}\", P(200u8).dbl()); }\nmain();\n",

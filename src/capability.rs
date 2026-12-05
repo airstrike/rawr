@@ -1419,7 +1419,9 @@ mod tests {
     fn structural_facts_are_not_parseable_derives() {
         for capability in ["Send", "Static"] {
             let source = format!("#[derive({capability})] struct Value;");
-            let error = Engine::new().compile(&source).unwrap_err();
+            let error = crate::package::Compiler::new(&Engine::new())
+                .compile(&source)
+                .unwrap_err();
             assert!(
                 error.to_string().contains(&format!(
                     "cannot find derive macro `{capability}` in this scope"

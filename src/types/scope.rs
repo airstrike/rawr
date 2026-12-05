@@ -26,7 +26,8 @@ pub const MIN_SCOPE_ENTRIES: usize = 8;
 /// # Example
 ///
 /// ```
-/// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+/// # fn main() -> Result<(), rawr::package::eval::Error> {
+/// use rawr::package::Compiler;
 /// use rawr::{Engine, Scope};
 ///
 /// let engine = Engine::new();
@@ -34,9 +35,9 @@ pub const MIN_SCOPE_ENTRIES: usize = 8;
 ///
 /// my_scope.push("z", 40_i64);
 ///
-/// engine.run_with_scope(&mut my_scope, "let x = z + 1; z = 0;")?;
+/// Compiler::new(&engine).run_with_scope(&mut my_scope, "let x = z + 1; z = 0;")?;
 ///
-/// let result: i64 = engine.eval_with_scope(&mut my_scope, "x + 1")?;
+/// let result: i64 = Compiler::new(&engine).eval_with_scope(&mut my_scope, "x + 1")?;
 ///
 /// assert_eq!(result, 42);
 /// assert_eq!(my_scope.get_value::<i64>("x").expect("x should exist"), 41);

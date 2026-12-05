@@ -5,7 +5,8 @@ use super::{
 #[cfg(feature = "rust-import")]
 use super::{host_ty_proof_allocations, reset_host_ty_proof_allocations, HostTyProof};
 use crate::host::{facade, item, signature, type_ref};
-use crate::{host, receiver, resolve, Dynamic, Engine, OptimizationLevel, ParseErrorType, Shared};
+use crate::package::Compiler;
+use crate::{host, receiver, resolve, Dynamic, Engine, OptimizationLevel, Shared};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -329,7 +330,7 @@ fn imported_structure_stays_non_executable_before_generated_adapter_admission() 
     engine
         .register_host_facade(imported_facade())
         .expect("symbolic imported facade installs");
-    let error = engine
+    let error = Compiler::new(&engine)
         .compile(
             r#"
 use imported::Pair;
@@ -342,8 +343,8 @@ pub fn run() {
         .expect_err("structure is rejected before generated artifact admission");
     assert!(
         matches!(
-            error.err_type(),
-            ParseErrorType::Resolution(crate::resolve::Error::InvalidHostOperation {
+            error.kind(),
+            crate::resolve::compile::Kind::Resolution(crate::resolve::Error::InvalidHostOperation {
                 reason,
                 ..
             }) if reason.contains("constructing it is not supported in Rawr yet")
@@ -1555,7 +1556,7 @@ fn gallery_shaped_compiler_work_scales_linearly() {
 
         reset_inference_metrics();
         reset_model_clones();
-        engine.compile_executable(&source).unwrap();
+        Compiler::new(&engine).compile_executable(&source).unwrap();
         let (writes, peak) = inference_metrics();
         observed.push((writes, peak, model_clones()));
     }
@@ -1608,7 +1609,7 @@ fn external_signature_outputs_retain_both_exact_facade_dependencies() {
     engine
         .register_host_facade(extension.finish().unwrap())
         .unwrap();
-    let executable = engine
+    let executable = Compiler::new(&engine)
         .compile_executable(
             r#"
 use base::Value;
@@ -1629,13 +1630,13 @@ pub fn view() -> Value<Message> { make() }
 
 #[test]
 fn user_cannot_spell_compiler_private_argument_temporaries() {
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile("pub fn run() { let __rawr_nominal_op_0_arg_0 = 1; }")
         .unwrap_err();
 
     assert!(matches!(
-        error.err_type(),
-        ParseErrorType::Resolution(resolve::Error::UnsupportedNominalSyntax {
+        error.kind(),
+        crate::resolve::compile::Kind::Resolution(resolve::Error::UnsupportedNominalSyntax {
             construct,
             ..
         }) if construct.message() == "compiler-private nominal intrinsic is not supported"
@@ -1653,9 +1654,9 @@ fn private_call_temporaries_and_inclusive_ranges_preserve_operand_order_once() {
         engine.set_optimization_level(level);
         engine.register_host_facade(ordering_facade()).unwrap();
         let engine = Shared::new(engine);
-        let authority = engine
-            .compile_authority(
-                r#"
+        let authority = crate::program::compile::authority(
+            &engine,
+            r#"
 use order::{make_receiver, mark, range_width};
 enum Gate { Closed, Open }
 pub fn skipped() -> i64 {
@@ -1671,8 +1672,8 @@ pub fn inclusive() -> i64 {
     range_width(mark(1) + mark(10) ..= mark(2) + mark(20))
 }
 "#,
-            )
-            .unwrap();
+        )
+        .unwrap();
 
         let events = Arc::new(Mutex::new(Vec::new()));
         let mut runtime = host::runtime::Builder::new(ordering_facade());
@@ -1803,9 +1804,9 @@ fn usage_metadata_retains_required_work_and_erases_exact_inert_work() {
     let mut engine = Engine::new();
     engine.register_host_facade(execution_facade()).unwrap();
     let engine = Shared::new(engine);
-    let authority = engine
-        .compile_authority(
-            r#"
+    let authority = crate::program::compile::authority(
+        &engine,
+        r#"
 use effect::{idle, identity, required};
 pub fn run() -> i64 {
     required();
@@ -1813,8 +1814,8 @@ pub fn run() -> i64 {
     identity(42)
 }
 "#,
-        )
-        .unwrap();
+    )
+    .unwrap();
 
     assert_eq!(authority.runtime_requirements().len(), 2);
 
@@ -2578,7 +2579,7 @@ pub fn framed() -> i64 {
 }
 "#;
     let lowered = |text: &str| {
-        let ast = Engine::new().compile(text).unwrap();
+        let ast = Compiler::new(&Engine::new()).compile(text).unwrap();
         let function = ast
             .shared_lib()
             .iter_script_fn()

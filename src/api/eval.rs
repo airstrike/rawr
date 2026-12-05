@@ -2,6 +2,7 @@
 
 use crate::ast::{Expr, FnCallHashes};
 use crate::eval::{Caches, GlobalRuntimeState};
+use crate::package::{eval, Compiler};
 use crate::tokenizer::Token;
 use crate::types::dynamic::Variant;
 use crate::{
@@ -14,121 +15,53 @@ use std::{
 };
 
 impl Engine {
-    /// Evaluate a string as a script, returning the result value or an error.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// assert_eq!(engine.eval::<i64>("40 + 2")?, 42);
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::eval`](crate::package::Compiler::eval).
     #[inline(always)]
-    pub fn eval<T: Variant + Clone>(&self, script: &str) -> RawrResultOf<T> {
+    pub(crate) fn eval<T: Variant + Clone>(&self, script: &str) -> Result<T, eval::Error> {
         self.eval_with_scope(&mut Scope::new(), script)
     }
-    /// Evaluate a string as a script with own scope, returning the result value or an error.
-    ///
-    /// ## Constants Propagation
-    ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
-    /// the scope are propagated throughout the script _including_ functions.
-    ///
-    /// This allows functions to be optimized based on dynamic global constants.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// use rawr::{Engine, Scope};
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// // Create initialized scope
-    /// let mut scope = Scope::new();
-    /// scope.push("x", 40_i64);
-    ///
-    /// assert_eq!(engine.eval_with_scope::<i64>(&mut scope, "x += 2; x")?, 42);
-    /// assert_eq!(engine.eval_with_scope::<i64>(&mut scope, "x += 2; x")?, 44);
-    ///
-    /// // The variable in the scope is modified
-    /// assert_eq!(scope.get_value::<i64>("x").expect("variable x should exist"), 44);
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::eval_with_scope`](crate::package::Compiler::eval_with_scope).
     #[inline]
-    pub fn eval_with_scope<T: Variant + Clone>(
+    pub(crate) fn eval_with_scope<T: Variant + Clone>(
         &self,
         scope: &mut Scope,
         script: &str,
-    ) -> RawrResultOf<T> {
-        let ast = self
-            .compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level())
-            .map_err(compile_failure)?;
-        self.eval_ast_with_scope(scope, &ast)
+    ) -> Result<T, eval::Error> {
+        let ast =
+            self.compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level())?;
+        Ok(self.eval_ast_with_scope(scope, &ast)?)
     }
-    /// Evaluate a string containing an expression, returning the result value or an error.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// assert_eq!(engine.eval_expression::<i64>("40 + 2")?, 42);
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::eval_expression`](crate::package::Compiler::eval_expression).
     #[inline(always)]
-    pub fn eval_expression<T: Variant + Clone>(&self, script: &str) -> RawrResultOf<T> {
+    pub(crate) fn eval_expression<T: Variant + Clone>(
+        &self,
+        script: &str,
+    ) -> Result<T, eval::Error> {
         self.eval_expression_with_scope(&mut Scope::new(), script)
     }
-    /// Evaluate a string containing an expression with own scope, returning the result value or an error.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// use rawr::{Engine, Scope};
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// // Create initialized scope
-    /// let mut scope = Scope::new();
-    /// scope.push("x", 40_i64);
-    ///
-    /// assert_eq!(engine.eval_expression_with_scope::<i64>(&mut scope, "x + 2")?, 42);
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::eval_expression_with_scope`](crate::package::Compiler::eval_expression_with_scope).
     #[inline]
-    pub fn eval_expression_with_scope<T: Variant + Clone>(
+    pub(crate) fn eval_expression_with_scope<T: Variant + Clone>(
         &self,
         scope: &mut Scope,
         script: &str,
-    ) -> RawrResultOf<T> {
+    ) -> Result<T, eval::Error> {
         let ast = self.compile_expression_with_scope(scope, script)?;
-        self.eval_ast_with_scope(scope, &ast)
+        Ok(self.eval_ast_with_scope(scope, &ast)?)
     }
     /// Evaluate an [`AST`], returning the result value or an error.
     ///
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::Engine;
     ///
     /// let engine = Engine::new();
     ///
     /// // Compile a script to an AST and store it for later evaluation
-    /// let ast = engine.compile("40 + 2")?;
+    /// let ast = Compiler::new(&engine).compile("40 + 2")?;
     ///
     /// // Evaluate it
     /// assert_eq!(engine.eval_ast::<i64>(&ast)?, 42);
@@ -144,7 +77,8 @@ impl Engine {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::{Engine, Scope};
     ///
     /// let engine = Engine::new();
@@ -154,7 +88,7 @@ impl Engine {
     /// scope.push("x", 40_i64);
     ///
     /// // Compile a script to an AST and store it for later evaluation
-    /// let ast = engine.compile_with_scope(&scope, "x += 2; x")?;
+    /// let ast = Compiler::new(&engine).compile_with_scope(&scope, "x += 2; x")?;
     ///
     /// // Evaluate it
     /// assert_eq!(engine.eval_ast_with_scope::<i64>(&mut scope, &ast)?, 42);
@@ -376,7 +310,7 @@ impl Engine {
 /// # Example
 ///
 /// ```
-/// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+/// # fn main() -> Result<(), rawr::package::eval::Error> {
 /// let result: i64 = rawr::eval("40 + 2")?;
 ///
 /// assert_eq!(result, 42);
@@ -384,20 +318,6 @@ impl Engine {
 /// # }
 /// ```
 #[inline(always)]
-pub fn eval<T: Variant + Clone>(script: &str) -> RawrResultOf<T> {
-    Engine::new().eval(script)
-}
-
-/// A compile failure as an evaluation returns it.
-pub(super) fn compile_failure(error: crate::resolve::compile::Error) -> Box<ERR> {
-    let rendered = error
-        .kept()
-        .map_or_else(crate::types::Rendered::default, |report| {
-            crate::types::Rendered::new(crate::diagnostic::render(report).trim_end())
-        });
-    let kind = match error.kind().clone() {
-        crate::resolve::compile::Kind::Parse(error) => *error.0,
-        crate::resolve::compile::Kind::Resolution(error) => crate::PERR::Resolution(error),
-    };
-    ERR::ErrorParsing(kind, error.position(), rendered).into()
+pub fn eval<T: Variant + Clone>(script: &str) -> Result<T, eval::Error> {
+    Compiler::new(&Engine::new()).eval(script)
 }

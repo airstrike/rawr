@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::plugin::*;
 use rawr::{Engine, EvalAltResult, Module, Scope, INT};
 use rustyline::config::Builder;
@@ -145,21 +146,27 @@ fn load_script_files(engine: &mut Engine) {
             exit(1);
         }
 
-        let module = match engine
-            .compile(&contents)
-            .map_err(|err| err.into())
-            .and_then(|mut ast| {
-                ast.set_source(filename.to_string_lossy().to_string());
-                Module::eval_ast_as_new(Scope::new(), &ast, engine)
-            }) {
+        let banner = || {
+            let filename = filename.to_string_lossy();
+
+            eprintln!("{:=<1$}", "", filename.len());
+            eprintln!("{filename}");
+            eprintln!("{:=<1$}", "", filename.len());
+            eprintln!();
+        };
+        let mut ast = match Compiler::new(engine).compile(&contents) {
+            Ok(ast) => ast,
+            Err(error) => {
+                // A compile error prints as rustc prints it, its source line included.
+                banner();
+                eprintln!("{error}");
+                exit(1);
+            }
+        };
+        ast.set_source(filename.to_string_lossy().to_string());
+        let module = match Module::eval_ast_as_new(Scope::new(), &ast, engine) {
             Err(err) => {
-                let filename = filename.to_string_lossy();
-
-                eprintln!("{:=<1$}", "", filename.len());
-                eprintln!("{filename}");
-                eprintln!("{:=<1$}", "", filename.len());
-                eprintln!();
-
+                banner();
                 print_error(&contents, *err);
                 exit(1);
             }

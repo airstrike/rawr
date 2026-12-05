@@ -2,7 +2,8 @@
 //! instance (`From<&str>`, `From<String>`) or Self type (`Half for f32`,
 //! `Half for f64`) is its own impl, which a call selects by rustc's rules.
 
-use crate::diagnostic::{Report, Source};
+use crate::diagnostic::Source;
+use crate::package::Compiler;
 use crate::Engine;
 
 /// What `source` prints.
@@ -11,7 +12,9 @@ fn printed(source: &str) -> String {
     let mut engine = Engine::new();
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    engine.run(source).unwrap_or_else(|error| panic!("{error}"));
+    Compiler::new(&engine)
+        .run(source)
+        .unwrap_or_else(|error| panic!("{error}"));
     lines.lock().unwrap().clone()
 }
 
@@ -24,12 +27,12 @@ impl From<String> for Bar { fn from(s: String) -> Self { Bar(s) } }
 
 /// rustc's code and message for `source`, which rawr refuses.
 fn refused(source: &str) -> (String, String) {
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
         .expect_err("rawr refuses this program");
     let source = Source::new("main.rs", source).expect("a test source has an identity");
-    let report = Report::from_parse(source, &error).expect("the error is in the source");
+    let report = error.report(source).expect("the error is in the source");
     (
         report.code().as_str().to_string(),
         report.message().to_string(),

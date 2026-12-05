@@ -4,9 +4,11 @@
 pub mod called;
 mod cell;
 pub(crate) mod compile;
+mod compiler;
 pub(crate) mod crate_source;
 pub(crate) mod entry;
 mod error;
+pub mod eval;
 pub(crate) mod graph;
 #[cfg(feature = "rust-import")]
 pub mod import;
@@ -22,6 +24,7 @@ pub mod source;
 pub mod test;
 
 pub use cell::{Cells, Counts, Parses};
+pub use compiler::Compiler;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
 #[doc(hidden)]
 pub use rust::{compare_reads, Copies};

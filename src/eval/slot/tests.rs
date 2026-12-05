@@ -1,10 +1,11 @@
+use crate::package::Compiler;
 use crate::{Engine, Scope};
 
 /// Which engine each of `source`'s functions that ran was given, by name,
 /// after `run()` returned what it returns.
 fn engines(source: &str) -> (i64, Vec<(String, String)>) {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(source)
         .unwrap_or_else(|error| panic!("{error}"));
     let value = engine
@@ -108,7 +109,7 @@ fn a_property_keeps_its_body_in_the_tree_walker() {
 #[test]
 fn a_resolved_script_call_is_entered_directly() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
             pub struct Counter { pub count: i64 }
@@ -155,7 +156,7 @@ fn a_resolved_script_call_is_entered_directly() {
 #[test]
 fn scalar_operators_and_narrowing_give_what_rust_gives() {
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
             fn add(a: u8, b: u8) -> u8 { a + b }

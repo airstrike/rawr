@@ -196,13 +196,14 @@ impl FnPtr {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// # {
+    /// use rawr::package::Compiler;
     /// use rawr::{Engine, FnPtr};
     ///
     /// let engine = Engine::new();
     ///
-    /// let ast = engine.compile("fn foo(x: &str, y: i64) -> i64 { x.len() as i64 + y }")?;
+    /// let ast = Compiler::new(&engine).compile("fn foo(x: &str, y: i64) -> i64 { x.len() as i64 + y }")?;
     ///
     /// let mut fn_ptr = FnPtr::new("foo")?;
     ///

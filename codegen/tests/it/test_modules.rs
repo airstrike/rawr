@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::{Array, Engine, EvalAltResult, FLOAT, INT};
 
 pub mod empty_module {
@@ -30,13 +31,13 @@ pub mod one_fn_module {
 }
 
 #[test]
-fn one_fn_module_test() -> Result<(), Box<EvalAltResult>> {
+fn one_fn_module_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
     let m = rawr::exported_module!(crate::test_modules::one_fn_module::advanced_math);
     engine.register_static_module("Math::Advanced", m.into());
 
     assert_eq!(
-        engine.eval::<FLOAT>(r#"let m = Math::Advanced::get_mystic_number();m"#)?,
+        Compiler::new(&engine).eval::<FLOAT>(r#"let m = Math::Advanced::get_mystic_number();m"#)?,
         42.0
     );
     Ok(())
@@ -58,13 +59,13 @@ pub mod one_fn_and_const_module {
 }
 
 #[test]
-fn one_fn_and_const_module_test() -> Result<(), Box<EvalAltResult>> {
+fn one_fn_and_const_module_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
     let m = rawr::exported_module!(crate::test_modules::one_fn_and_const_module::advanced_math);
     engine.register_static_module("Math::Advanced", m.into());
 
     assert_eq!(
-        engine.eval::<FLOAT>(
+        Compiler::new(&engine).eval::<FLOAT>(
             "
                 let m = Math::Advanced::MYSTIC_NUMBER;
                 let x = Math::Advanced::euclidean_distance(0.0, 1.0, 0.0, m);
@@ -94,7 +95,7 @@ fn raw_fn_str_module_test() -> Result<(), Box<EvalAltResult>> {
     let m = rawr::exported_module!(crate::test_modules::raw_fn_str_module::host_io);
     engine.register_static_module("Host::IO", m.into());
 
-    assert!(engine
+    assert!(Compiler::new(&engine)
         .eval::<bool>(r#"let x = Host::IO::write_out_str("hello world!"); x"#)
         .unwrap());
     Ok(())
@@ -145,7 +146,7 @@ fn mut_opaque_ref_test() -> Result<(), Box<EvalAltResult>> {
     let m = rawr::exported_module!(crate::test_modules::mut_opaque_ref_module::host_msg);
     engine.register_static_module("Host::Msg", m.into());
 
-    assert!(engine
+    assert!(Compiler::new(&engine)
         .eval::<bool>(
             r#"
                 let success = "it worked";
@@ -179,13 +180,13 @@ mod duplicate_fn_rename {
 }
 
 #[test]
-fn duplicate_fn_rename_test() -> Result<(), Box<EvalAltResult>> {
+fn duplicate_fn_rename_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
     engine.register_fn("get_mystic_number", || 42 as FLOAT);
     let m = rawr::exported_module!(crate::test_modules::duplicate_fn_rename::my_adds);
     engine.register_static_module("Math::Advanced", m.into());
 
-    let output_array = engine.eval::<Array>(
+    let output_array = Compiler::new(&engine).eval::<Array>(
         "
             let fx = get_mystic_number();
             let fy = Math::Advanced::add(fx, 1.0);
@@ -231,13 +232,13 @@ mod multiple_fn_rename {
 }
 
 #[test]
-fn multiple_fn_rename_test() -> Result<(), Box<EvalAltResult>> {
+fn multiple_fn_rename_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
     let m = rawr::exported_module!(crate::test_modules::multiple_fn_rename::my_adds);
     engine.register_global_module(m.into());
     engine.set_fast_operators(false);
 
-    let output_array = engine.eval::<Array>(
+    let output_array = Compiler::new(&engine).eval::<Array>(
         "
             let fx = get_mystic_number();
             let fy1 = add(fx, 1.0);
@@ -305,12 +306,12 @@ mod export_by_prefix {
 }
 
 #[test]
-fn export_by_prefix_test() -> Result<(), Box<EvalAltResult>> {
+fn export_by_prefix_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
     let m = rawr::exported_module!(crate::test_modules::export_by_prefix::my_adds);
     engine.register_static_module("Math::Advanced", m.into());
 
-    let output_array = engine.eval::<Array>(
+    let output_array = Compiler::new(&engine).eval::<Array>(
         "
             let ex = 41.0;
             let fx = Math::Advanced::foo_add_f(ex, 1.0);
@@ -326,22 +327,22 @@ fn export_by_prefix_test() -> Result<(), Box<EvalAltResult>> {
     assert_eq!(&output_array[2].as_int().unwrap(), &42);
     assert_eq!(&output_array[3].as_int().unwrap(), &42);
 
-    assert!(matches!(*engine.eval::<FLOAT>(
+    assert!(matches!(Compiler::new(&engine).eval::<FLOAT>(
         "
             let ex = 41.0;
             let fx = Math::Advanced::foo_add_float2(ex, 1.0);
             fx
-        ").unwrap_err(),
-        EvalAltResult::ErrorFunctionNotFound(s, ..)
+        ").unwrap_err().evaluation(),
+        Some(EvalAltResult::ErrorFunctionNotFound(s, ..))
             if s == "Math::Advanced::foo_add_float2 (f64, f64)"));
 
-    assert!(matches!(*engine.eval::<FLOAT>(
+    assert!(matches!(Compiler::new(&engine).eval::<FLOAT>(
         "
             let ex = 41.0;
             let fx = Math::Advanced::bar_m(ex, 1.0);
             fx
-        ").unwrap_err(),
-        EvalAltResult::ErrorFunctionNotFound(s, ..)
+        ").unwrap_err().evaluation(),
+        Some(EvalAltResult::ErrorFunctionNotFound(s, ..))
             if s == "Math::Advanced::bar_m (f64, f64)"));
 
     Ok(())
@@ -386,12 +387,12 @@ mod export_all {
 }
 
 #[test]
-fn export_all_test() -> Result<(), Box<EvalAltResult>> {
+fn export_all_test() -> Result<(), rawr::package::eval::Error> {
     let mut engine = Engine::new();
     let m = rawr::exported_module!(crate::test_modules::export_all::my_adds);
     engine.register_static_module("Math::Advanced", m.into());
 
-    let output_array = engine.eval::<Array>(
+    let output_array = Compiler::new(&engine).eval::<Array>(
         "
             let ex = 41.0;
             let fx = Math::Advanced::foo_add_f(ex, 1.0);
@@ -407,13 +408,13 @@ fn export_all_test() -> Result<(), Box<EvalAltResult>> {
     assert_eq!(&output_array[2].as_int().unwrap(), &42);
     assert_eq!(&output_array[3].as_int().unwrap(), &42);
 
-    assert!(matches!(*engine.eval::<INT>(
+    assert!(matches!(Compiler::new(&engine).eval::<INT>(
         "
             let ex = 41;
             let fx = Math::Advanced::foo_p(ex, 1);
             fx
-        ").unwrap_err(),
-        EvalAltResult::ErrorFunctionNotFound(s, ..)
+        ").unwrap_err().evaluation(),
+        Some(EvalAltResult::ErrorFunctionNotFound(s, ..))
             if s == "Math::Advanced::foo_p (i64, i64)"));
 
     Ok(())

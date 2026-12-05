@@ -2556,7 +2556,7 @@ mod tests {
                 Ok(crate::debugger::DebuggerCommand::StepInto)
             },
         );
-        engine
+        crate::package::Compiler::new(&engine)
             .eval::<i64>(source)
             .unwrap_or_else(|error| panic!("{error}"));
         seen.lock().unwrap().clone()
@@ -2737,7 +2737,7 @@ mod tests {
         let printing = Arc::clone(&printed);
         let mut engine = crate::Engine::new();
         engine.on_output(move |_, text| printing.lock().unwrap().push_str(text));
-        engine
+        crate::package::Compiler::new(&engine)
             .eval::<i64>(PLAYERS)
             .unwrap_or_else(|error| panic!("{error}"));
         let players = "{\"ann\": Player { score: 3, level: 1, tags: [\"new\"] }}";
@@ -2940,7 +2940,7 @@ mod tests {
                 );
             }
             let before = COPIES.load(Ordering::Relaxed);
-            engine
+            crate::package::Compiler::new(&engine)
                 .run("pub fn run() { let c = counted(); touch(c); touch(counted()); } run()")
                 .unwrap_or_else(|error| panic!("{error}"));
             COPIES.load(Ordering::Relaxed) - before
@@ -3025,7 +3025,7 @@ mod tests {
             let going = Arc::clone(going);
             engine.register_fn("going", move || going.load(Ordering::Acquire));
             inspector.attach(&mut engine);
-            let ast = engine
+            let ast = crate::package::Compiler::new(&engine)
                 .compile(CALLED)
                 .unwrap_or_else(|error| panic!("{error}"));
             inspector.locate_with(|position| Some(("main.rs".to_owned(), position.line()?)));
@@ -3207,7 +3207,7 @@ mod tests {
         inspector.prepare(&mut engine);
         let engine: &'static crate::Engine = Box::leak(Box::new(engine));
         let ast: &'static crate::AST = Box::leak(Box::new(
-            engine
+            crate::package::Compiler::new(engine)
                 .compile(RUNNING)
                 .unwrap_or_else(|error| panic!("{error}")),
         ));
@@ -3282,7 +3282,7 @@ mod tests {
         inspector.prepare(&mut engine);
         let engine: &'static crate::Engine = Box::leak(Box::new(engine));
         let ast: &'static crate::AST = Box::leak(Box::new(
-            engine
+            crate::package::Compiler::new(engine)
                 .compile(KEEPING)
                 .unwrap_or_else(|error| panic!("{error}")),
         ));
@@ -3511,7 +3511,7 @@ mod tests {
             if let Some(inspector) = inspector {
                 inspector.attach(&mut engine);
             }
-            let ast = engine
+            let ast = crate::package::Compiler::new(&engine)
                 .compile(TICK)
                 .unwrap_or_else(|error| panic!("{error}"));
             (engine, ast)
@@ -3566,7 +3566,7 @@ mod tests {
         inspector.prepare(&mut engine);
         let engine: &'static crate::Engine = Box::leak(Box::new(engine));
         let ast: &'static crate::AST = Box::leak(Box::new(
-            engine
+            crate::package::Compiler::new(engine)
                 .compile(TICK)
                 .unwrap_or_else(|error| panic!("{error}")),
         ));
@@ -3675,7 +3675,7 @@ mod tests {
         inspector.attach(&mut engine);
         // Compiled as a runner compiles: its steps placed by the compiler's
         // positions, in the file written above.
-        let executable = engine
+        let executable = crate::package::Compiler::new(&engine)
             .compile_executable(source)
             .unwrap_or_else(|error| panic!("{error}"));
         let located = executable.located().unwrap();
@@ -3726,7 +3726,7 @@ mod tests {
         inspector.attach(&mut engine);
         let path = file.to_string_lossy().into_owned();
         let compile = |source: &str| {
-            let executable = engine
+            let executable = crate::package::Compiler::new(&engine)
                 .compile_executable(source)
                 .unwrap_or_else(|error| panic!("{error}"));
             let located = executable.located().unwrap();
@@ -3893,7 +3893,7 @@ mod tests {
         let going = Arc::clone(going);
         engine.register_fn("going", move || going.load(Ordering::Acquire));
         inspector.attach(&mut engine);
-        let executable = engine
+        let executable = crate::package::Compiler::new(&engine)
             .compile_executable(LOOPING)
             .unwrap_or_else(|error| panic!("{error}"));
         let located = executable.located().unwrap();
@@ -4175,7 +4175,7 @@ mod tests {
             let _ = arrive.lock().unwrap().send(n);
         });
         inspector.attach(&mut engine);
-        let executable = engine
+        let executable = crate::package::Compiler::new(&engine)
             .compile_executable(ONCE)
             .unwrap_or_else(|error| panic!("{error}"));
         let located = executable.located().unwrap();

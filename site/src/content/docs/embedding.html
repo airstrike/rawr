@@ -1,4 +1,4 @@
-<meta name="description" content="Embed Rust scripts in your app and call them through typed handles. Export your types with #[rawr::export], load the user&#39;s script with Engine::load and call its functions through typed handles.">
+<meta name="description" content="Embed Rust scripts in your app and call them through typed handles. Export your types with #[rawr::export], load the user&#39;s script with Script::load and call its functions through typed handles.">
 <article>
 <h1>Embedding</h1>
 <p class="lede">Embed Rust scripts in your app and call them through typed handles.</p>
@@ -22,7 +22,7 @@
 //! - `cargo run -p rules -- rules.rs scripts/edited.rs` saves an edit and reloads.
 //! - `cargo run -p rules -- rules.rs scripts/wrong.rs` keeps the old rules.
 
-use rawr::{Engine, Exports, Func};
+use rawr::{Engine, Exports, Func, Script};
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
@@ -40,7 +40,7 @@ impl Transaction {
     }
 }
 
-fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
+fn main() -&gt; Result&lt;(), rawr::package::eval::Error&gt; {
     // Paths are relative to the app, as rustc names source files.
     std::env::set_current_dir(env!("CARGO_MANIFEST_DIR")).expect("the app's directory");
     let mut args = std::env::args().skip(1);
@@ -63,7 +63,7 @@ fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
         None =&gt; rules,
     };
 
-    let script = engine.load(&amp;path)?;
+    let script = Script::load(engine, &amp;path)?;
     let category = script.func::&lt;(Transaction,), Option&lt;String&gt;&gt;("category")?;
     report(&amp;category, &amp;transactions)?;
 
@@ -138,14 +138,14 @@ income      2500.00
 other        -56.49</span></div>
 </div>
 <ul>
-  <li><code>engine.load(path)</code> reads the rules from a file. It checks them against the app&rsquo;s exports. It returns a <code>Script</code>. <code>engine.script(text)</code> loads source text directly.</li>
+  <li><code>Script::load(engine, path)</code> reads the rules from a file. It checks them against the app&rsquo;s exports. It returns a <code>Script</code>. <code>Script::new(engine, text)</code> loads source text directly.</li>
   <li><code>script.func::&lt;(Transaction,), Option&lt;String&gt;&gt;("category")</code> looks up <code>category</code>. It checks the function&rsquo;s signature. The first type argument is a tuple of parameter types. The second is the return type. The result is a typed <code>Func</code> handle.</li>
   <li><code>category.call(tx)</code> runs the function. The arguments take their types from the handle. A call skips the script&rsquo;s top-level statements.</li>
 </ul>
 <p>Since the handle fixes the types, literals need no suffixes. A <code>&amp;str</code> parameter takes a <code>String</code>.</p>
 <div class="block">
   <div class="file"><b>src/main.rs</b><span>your app</span></div>
-  <pre><code data-lang="rust">use rawr::Engine;
+  <pre><code data-lang="rust">use rawr::{Engine, Script};
 
 const SCRIPT: &amp;str = "
 fn price(subtotal: f64, items: i64) -&gt; f64 {
@@ -157,8 +157,8 @@ fn greet(name: &amp;str) -&gt; String {
 }
 ";
 
-fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
-    let script = Engine::new().script(SCRIPT)?;
+fn main() -&gt; Result&lt;(), rawr::package::eval::Error&gt; {
+    let script = Script::new(Engine::new(), SCRIPT)?;
     let price = script.func::&lt;(f64, i64), f64&gt;("price")?;
     let greet = script.func::&lt;(String,), String&gt;("greet")?;
     println!("{:.2} {}", price.call(100.0, 2)?, greet.call("Rust".into())?);
@@ -166,13 +166,13 @@ fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
 }</code></pre>
   <div class="run"><small>on your machine</small><b>cargo run</b><span>109.98 hello, Rust</span></div>
 </div>
-<p>A handle takes up to eight parameters. Clone it to share it. <code>load</code> and <code>script</code> consume the engine. Each script needs its own <code>Engine</code> with its exports installed.</p>
+<p>A handle takes up to eight parameters. Clone it to share it. <code>Script::load</code> and <code>Script::new</code> consume the engine. Each script needs its own <code>Engine</code> with its exports installed.</p>
 
 <h2 id="modules">Modules</h2>
 <p>A script may contain inline modules such as <code>mod game { .. }</code>. Module paths follow Rust&rsquo;s visibility rules. An inaccessible private item produces E0603. A handle looks up a function at the script&rsquo;s root. That function may call into its modules.</p>
 <div class="block">
   <div class="file"><b>src/main.rs</b><span>your app</span></div>
-  <pre><code data-lang="rust">use rawr::Engine;
+  <pre><code data-lang="rust">use rawr::{Engine, Script};
 
 const SCRIPT: &amp;str = "
 mod game {
@@ -192,21 +192,22 @@ fn score(hits: i64) -&gt; i64 {
 }
 ";
 
-fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
-    let script = Engine::new().script(SCRIPT)?;
+fn main() -&gt; Result&lt;(), rawr::package::eval::Error&gt; {
+    let script = Script::new(Engine::new(), SCRIPT)?;
     let score = script.func::&lt;(i64,), i64&gt;("score")?;
     println!("{}", score.call(2)?);
     Ok(())
 }</code></pre>
   <div class="run"><small>on your machine</small><b>cargo run</b><span>25</span></div>
 </div>
-<p>A file module such as <code>mod game;</code> requires package compilation. <code>Engine::load</code> and <code>Engine::script</code> load one source file. A file module in that source fails with <code>file modules require project/package compilation</code>. <code>Engine::compile</code>, <code>eval</code> and <code>run</code> accept inline modules. A top-level statement reaches a module item through a <code>use</code> or a root function.</p>
+<p>A file module such as <code>mod game;</code> requires package compilation. <code>Script::load</code> and <code>Script::new</code> load one source file. A file module in that source fails with <code>file modules require project/package compilation</code>. <code>Compiler::compile</code>, <code>eval</code> and <code>run</code> accept inline modules. A top-level statement reaches a module item through a <code>use</code> or a root function.</p>
 
 <h2 id="call-fn">Calling by name</h2>
 <p><code>Engine::call_fn</code> calls a script function by name from a compiled <code>AST</code>, without a typed handle. Its arguments are a tuple of the parameters the function is written with. A <code>&amp;mut</code> parameter is one of them: the call lends the function the value it is given there.</p>
 <div class="block">
   <div class="file"><b>src/main.rs</b><span>your app</span></div>
-  <pre><code data-lang="rust">use rawr::{CallFnOptions, Dynamic, Engine, Scope};
+  <pre><code data-lang="rust">use rawr::package::Compiler;
+use rawr::{CallFnOptions, Dynamic, Engine, Scope};
 
 const SCRIPT: &amp;str = "
 fn update(score: &amp;mut i64, hits: i64) -&gt; i64 {
@@ -215,9 +216,9 @@ fn update(score: &amp;mut i64, hits: i64) -&gt; i64 {
 }
 ";
 
-fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
+fn main() -&gt; Result&lt;(), rawr::package::eval::Error&gt; {
     let engine = Engine::new();
-    let ast = engine.compile(SCRIPT)?;
+    let ast = Compiler::new(&amp;engine).compile(SCRIPT)?;
     let mut scope = Scope::new();
     println!("{}", engine.call_fn::&lt;i64&gt;(&amp;mut scope, &amp;ast, "update", (5_i64, 2_i64))?);
 
@@ -253,7 +254,7 @@ streaming    -15.49</span></div>
 <p>Using <code>scripts/wrong.rs</code> as the edit produces E0308. The second report keeps the loaded rules.</p>
 
 <h2 id="universe">A program against your crates</h2>
-<p><code>Engine::load</code> loads scripts that use std and your exports. <code>rawr::universe::Universe</code> loads programs against generated crate bindings. The host binary links those bindings with the crates they call. A <code>Universe</code> installs them once in an engine. <code>rawr-import</code> generates the bindings for a runner. This module requires rawr&rsquo;s <code>rust-import</code> and <code>sync</code> features.</p>
+<p><code>Script::load</code> loads scripts that use std and your exports. <code>rawr::universe::Universe</code> loads programs against generated crate bindings. The host binary links those bindings with the crates they call. A <code>Universe</code> installs them once in an engine. <code>rawr-import</code> generates the bindings for a runner. This module requires rawr&rsquo;s <code>rust-import</code> and <code>sync</code> features.</p>
 <ul>
   <li><code>Universe::new(&amp;bindings, access)</code> installs the bindings. A generated runner implements the <code>Bindings</code> trait over its adapters.</li>
   <li><code>universe.load(path)</code> loads a marked file with its package. It reads the nearest <code>Cargo.toml</code> above the file. It also reads Rust files beside and below it. It compiles the program. It evaluates the program&rsquo;s top-level items. The loading thread owns the program. <code>universe.program(entry, text, files)</code> accepts source text and package files directly.</li>
@@ -290,19 +291,21 @@ streaming    -15.49</span></div>
 <p>The check knows the items exported to the engine that loads the script. A call to any other name is rustc&rsquo;s error at the name.</p>
 
 <h2 id="statements">Statements and expressions</h2>
-<p>A script can contain items or plain statements. Statements run as the body of <code>main</code>. <code>Engine::eval</code> returns the last expression&rsquo;s value. Script functions cannot capture top-level <code>let</code> bindings.</p>
+<p>A script can contain items or plain statements. Statements run as the body of <code>main</code>. <code>Compiler::eval</code> returns the last expression&rsquo;s value. Script functions cannot capture top-level <code>let</code> bindings.</p>
 <div class="block">
   <div class="file"><b>src/main.rs</b><span>your app</span></div>
-  <pre><code data-lang="rust">use rawr::{Engine, Scope};
+  <pre><code data-lang="rust">use rawr::package::Compiler;
+use rawr::{Engine, Scope};
 
-fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
+fn main() -&gt; Result&lt;(), rawr::package::eval::Error&gt; {
     let engine = Engine::new();
-    println!("{}", engine.eval::&lt;i64&gt;("40 + 2")?);
-    println!("{}", engine.eval::&lt;i64&gt;("fn double(x: i64) -&gt; i64 { x * 2 } double(21)")?);
+    let compiler = Compiler::new(&amp;engine);
+    println!("{}", compiler.eval::&lt;i64&gt;("40 + 2")?);
+    println!("{}", compiler.eval::&lt;i64&gt;("fn double(x: i64) -&gt; i64 { x * 2 } double(21)")?);
 
     let mut scope = Scope::new();
     scope.push("count", 40_i64);
-    engine.run_with_scope(&amp;mut scope, "count += 2;")?;
+    compiler.run_with_scope(&amp;mut scope, "count += 2;")?;
     println!("{}", scope.get_value::&lt;i64&gt;("count").unwrap());
     Ok(())
 }</code></pre>
@@ -310,16 +313,16 @@ fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
 42
 42</span></div>
 </div>
-<p>A <code>Scope</code> holds variables across runs. A value pushed into it becomes a typed variable in the script. Its type comes from its value. An <code>i64</code>, <code>f64</code>, <code>bool</code>, <code>char</code> or string has that type. A constant from <code>push_constant</code> can&rsquo;t be assigned. <code>Engine::eval_expression</code> takes one expression and refuses statements.</p>
+<p>A <code>Scope</code> holds variables across runs. A value pushed into it becomes a typed variable in the script. Its type comes from its value. An <code>i64</code>, <code>f64</code>, <code>bool</code>, <code>char</code> or string has that type. A constant from <code>push_constant</code> can&rsquo;t be assigned. <code>Compiler::eval_expression</code> takes one expression and refuses statements.</p>
 
 <h2 id="output">Capturing output</h2>
 <p>By default <code>println!</code> and <code>print!</code> write to the process&rsquo;s stdout. <code>eprintln!</code> and <code>eprint!</code> write to stderr. <code>Engine::on_output</code> sends that text to a callback instead. The callback gets the stream and the exact text. <code>println!</code> text includes its newline.</p>
 <div class="block">
   <div class="file"><b>src/main.rs</b><span>your app</span></div>
-  <pre><code data-lang="rust">use rawr::{Engine, Output};
+  <pre><code data-lang="rust">use rawr::{Engine, Output, Script};
 use std::sync::{Arc, Mutex};
 
-fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
+fn main() -&gt; Result&lt;(), rawr::package::eval::Error&gt; {
     let mut engine = Engine::new();
     let lines = Arc::new(Mutex::new(Vec::new()));
     let sink = lines.clone();
@@ -327,7 +330,8 @@ fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
         sink.lock().unwrap().push((output == Output::Stderr, text.to_string()));
     });
 
-    let script = engine.script(
+    let script = Script::new(
+        engine,
         r#"
         fn main() {
             println!("to stdout");
@@ -346,7 +350,7 @@ fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
 <p>An app that loads scripts at runtime ships the <code>rawr</code> crate. In the <a href="/docs/run#release">development workflow</a>, Cargo compiles marked source files into the release binary.</p>
 
 <h2 id="errors">Errors</h2>
-<p>Diagnostics include the source line and Rust&rsquo;s error wording. Diagnostics with an error code include that code. <code>Display</code> renders the diagnostic. <code>Debug</code> uses the same format. <code>load</code> names the source file. <code>script</code> names its source <code>&lt;script&gt;</code>.</p>
+<p>Diagnostics include the source line and Rust&rsquo;s error wording. Diagnostics with an error code include that code. <code>Display</code> renders the diagnostic. <code>Debug</code> uses the same format. <code>Script::load</code> names the source file. <code>Script::new</code> names its source <code>&lt;script&gt;</code>.</p>
 <p>A mistake in the rules fails when they load:</p>
 <div class="block diag">
   <div class="file"><b>cargo run -- scripts/typo.rs</b><span>exit 1</span></div>
@@ -371,7 +375,7 @@ fn main() -&gt; Result&lt;(), Box&lt;rawr::EvalAltResult&gt;&gt; {
  <span class="c">--&gt;</span> &lt;script&gt;
   <span class="c">=</span> help: the app calls `cost` as `fn(f64) -&gt; f64`</code></pre>
 </div>
-<p>Every call returns <code>Result&lt;_, Box&lt;EvalAltResult&gt;&gt;</code>. A runtime error, such as a panic or a limit the script reached, names the problem and its position in the script.</p>
+<p>Compiling returns <code>Result&lt;_, resolve::compile::Error&gt;</code>. Its <code>kind()</code> is the parse error or rustc&rsquo;s error. The calls that compile and run return <code>Result&lt;_, package::eval::Error&gt;</code>. So do loading a script, looking up a handle and reloading. That error is a compile error, the run&rsquo;s error or a file that can&rsquo;t be read. A handle&rsquo;s <code>call</code> returns <code>Result&lt;_, Box&lt;EvalAltResult&gt;&gt;</code>, and <code>?</code> turns it into a <code>package::eval::Error</code>. A runtime error, such as a panic or a limit the script reached, names the problem and its position in the script.</p>
 
 <h2 id="access">Access</h2>
 <p>An <code>Engine</code> starts with no access outside itself. A script can&rsquo;t read or write a file, read an environment variable or reach its process until the app grants it. A grant goes on the engine before the script loads:</p>

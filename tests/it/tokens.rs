@@ -1,9 +1,10 @@
+use rawr::package::Compiler;
 use rawr::{Engine, INT};
 
 #[test]
 fn test_tokens_unicode_xid_ident() {
     let engine = Engine::new();
-    let result = engine.eval::<INT>(
+    let result = Compiler::new(&engine).eval::<INT>(
         "
             fn すべての答え() -> i64 { 42 }
             すべての答え()

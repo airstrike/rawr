@@ -1,6 +1,7 @@
 //! A program compiled once on its own engine, run again for each count and
 //! sample, with what it prints kept.
 
+use rawr::package::Compiler;
 use std::sync::{Arc, Mutex};
 
 /// A compiled program and what its last run printed.
@@ -25,7 +26,7 @@ impl Script {
                 .expect("only this callback takes the printed text")
                 .push_str(text)
         });
-        let ast = engine
+        let ast = Compiler::new(&engine)
             .compile(source)
             .unwrap_or_else(|error| panic!("a workload's fixture compiles: {error}"));
         Self {

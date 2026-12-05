@@ -22,9 +22,10 @@
 //! ## The Rust part
 //!
 //! ```no_run
-//! use rawr::{Engine, EvalAltResult};
+//! use rawr::package::Compiler;
+//! use rawr::Engine;
 //!
-//! fn main() -> Result<(), Box<EvalAltResult>>
+//! fn main() -> Result<(), rawr::package::eval::Error>
 //! {
 //!     // Define external function
 //!     fn compute_something(x: i64) -> bool {
@@ -40,7 +41,7 @@
 //! #   #[cfg(not(target_family = "wasm"))]
 //! #
 //!     // Evaluate the script, expecting a 'bool' result
-//!     let result: bool = engine.eval_file("my_script.rs".into())?;
+//!     let result: bool = Compiler::new(&engine).eval_file("my_script.rs".into())?;
 //!
 //!     assert_eq!(result, true);
 //!

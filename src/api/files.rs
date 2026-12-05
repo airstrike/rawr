@@ -1,37 +1,18 @@
 //! Module that defines the public file-based API of [`Engine`].
 #![cfg(any(not(target_family = "wasm"), not(target_os = "unknown")))]
 
+use crate::package::{eval, Compiler};
 use crate::types::dynamic::Variant;
-use crate::{Engine, RawrResultOf, Scope, AST, ERR};
-use std::{
-    fs::File,
-    io::Read,
-    path::{Path, PathBuf},
-};
+use crate::{Engine, Scope, AST};
+use std::path::{Path, PathBuf};
 
 impl Engine {
-    /// Read the contents of a file into a string.
-    fn read_file(path: impl AsRef<Path>) -> RawrResultOf<String> {
+    /// Read the contents of a file into a string, without its shebang line.
+    fn read_file(path: impl AsRef<Path>) -> Result<String, eval::Error> {
         let path = path.as_ref();
-
-        let mut f = File::open(path).map_err(|err| {
-            ERR::ErrorSystem(
-                format!("Cannot open script file '{}'", path.to_string_lossy()),
-                err.into(),
-            )
-        })?;
-
-        let mut contents = String::new();
-
-        f.read_to_string(&mut contents).map_err(|err| {
-            ERR::ErrorSystem(
-                format!("Cannot read script file '{}'", path.to_string_lossy()),
-                err.into(),
-            )
-        })?;
-
+        let mut contents =
+            std::fs::read_to_string(path).map_err(|error| eval::Error::read(path, error))?;
         if contents.starts_with("#!") {
-            // Remove shebang
             match contents.find('\n') {
                 Some(n) => {
                     contents.drain(0..n).count();
@@ -39,187 +20,56 @@ impl Engine {
                 None => contents.clear(),
             }
         }
-
         Ok(contents)
     }
-    /// Compile a script file into an [`AST`], which can be used later for evaluation.
-    ///
-    /// Not available under `WASM`.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// // Compile a script file to an AST and store it for later evaluation.
-    /// // Notice that a PathBuf is required which can easily be constructed from a string.
-    /// let ast = engine.compile_file("script.rs".into())?;
-    ///
-    /// for _ in 0..42 {
-    ///     engine.eval_ast::<i64>(&ast)?;
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::compile_file`](crate::package::Compiler::compile_file).
     #[inline(always)]
-    pub fn compile_file(&self, path: PathBuf) -> RawrResultOf<AST> {
+    pub(crate) fn compile_file(&self, path: PathBuf) -> Result<AST, eval::Error> {
         self.compile_file_with_scope(&Scope::new(), path)
     }
-    /// Compile a script file into an [`AST`] using own scope, which can be used later for evaluation.
-    ///
-    /// Not available under `WASM`.
-    ///
-    /// ## Constants Propagation
-    ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
-    /// the scope are propagated throughout the script _including_ functions.
-    ///
-    /// This allows functions to be optimized based on dynamic global constants.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// # {
-    /// use rawr::{Engine, Scope, OptimizationLevel};
-    ///
-    /// let mut engine = Engine::new();
-    ///
-    /// // Create initialized scope
-    /// let mut scope = Scope::new();
-    /// scope.push_constant("x", 42_i64);   // 'x' is a constant
-    ///
-    /// // Compile a script to an AST and store it for later evaluation.
-    /// // Notice that a PathBuf is required which can easily be constructed from a string.
-    /// let ast = engine.compile_file_with_scope(&scope, "script.rs".into())?;
-    ///
-    /// let result = engine.eval_ast::<i64>(&ast)?;
-    /// # }
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::compile_file_with_scope`](crate::package::Compiler::compile_file_with_scope).
     #[inline]
-    pub fn compile_file_with_scope(&self, scope: &Scope, path: PathBuf) -> RawrResultOf<AST> {
-        Self::read_file(&path).and_then(|contents| {
-            let mut ast = self
-                .compile_scripts_named(scope, [contents], &path.to_string_lossy())
-                .map_err(super::eval::compile_failure)?;
-            ast.set_source(path.to_string_lossy().as_ref());
-            Ok(ast)
-        })
+    pub(crate) fn compile_file_with_scope(
+        &self,
+        scope: &Scope,
+        path: PathBuf,
+    ) -> Result<AST, eval::Error> {
+        let contents = Self::read_file(&path)?;
+        let mut ast = self.compile_scripts_named(scope, [contents], &path.to_string_lossy())?;
+        ast.set_source(path.to_string_lossy().as_ref());
+        Ok(ast)
     }
-    /// Evaluate a script file, returning the result value or an error.
-    ///
-    /// Not available under `WASM`.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// // Notice that a PathBuf is required which can easily be constructed from a string.
-    /// let result = engine.eval_file::<i64>("script.rs".into())?;
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::eval_file`](crate::package::Compiler::eval_file).
     #[inline]
-    pub fn eval_file<T: Variant + Clone>(&self, path: PathBuf) -> RawrResultOf<T> {
-        Self::read_file(path).and_then(|contents| self.eval::<T>(&contents))
+    pub(crate) fn eval_file<T: Variant + Clone>(&self, path: PathBuf) -> Result<T, eval::Error> {
+        let contents = Self::read_file(path)?;
+        Compiler::new(self).eval::<T>(&contents)
     }
-    /// Evaluate a script file with own scope, returning the result value or an error.
-    ///
-    /// Not available under `WASM`.
-    ///
-    /// ## Constants Propagation
-    ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
-    /// the scope are propagated throughout the script _including_ functions.
-    ///
-    /// This allows functions to be optimized based on dynamic global constants.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// use rawr::{Engine, Scope};
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// // Create initialized scope
-    /// let mut scope = Scope::new();
-    /// scope.push("x", 42_i64);
-    ///
-    /// // Notice that a PathBuf is required which can easily be constructed from a string.
-    /// let result = engine.eval_file_with_scope::<i64>(&mut scope, "script.rs".into())?;
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::eval_file_with_scope`](crate::package::Compiler::eval_file_with_scope).
     #[inline]
-    pub fn eval_file_with_scope<T: Variant + Clone>(
+    pub(crate) fn eval_file_with_scope<T: Variant + Clone>(
         &self,
         scope: &mut Scope,
         path: PathBuf,
-    ) -> RawrResultOf<T> {
-        Self::read_file(path).and_then(|contents| self.eval_with_scope(scope, &contents))
+    ) -> Result<T, eval::Error> {
+        let contents = Self::read_file(path)?;
+        Compiler::new(self).eval_with_scope(scope, &contents)
     }
-    /// Evaluate a file.
-    ///
-    /// Not available under `WASM`.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// // Notice that a PathBuf is required which can easily be constructed from a string.
-    /// engine.run_file("script.rs".into())?;
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::run_file`](crate::package::Compiler::run_file).
     #[inline]
-    pub fn run_file(&self, path: PathBuf) -> RawrResultOf<()> {
-        Self::read_file(path).and_then(|contents| self.run(&contents))
+    pub(crate) fn run_file(&self, path: PathBuf) -> Result<(), eval::Error> {
+        let contents = Self::read_file(path)?;
+        Compiler::new(self).run(&contents)
     }
-    /// Evaluate a file with own scope.
-    ///
-    /// Not available under `WASM`.
-    ///
-    /// ## Constants Propagation
-    ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
-    /// the scope are propagated throughout the script _including_ functions.
-    ///
-    /// This allows functions to be optimized based on dynamic global constants.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// use rawr::{Engine, Scope};
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// // Create initialized scope
-    /// let mut scope = Scope::new();
-    /// scope.push("x", 42_i64);
-    ///
-    /// // Notice that a PathBuf is required which can easily be constructed from a string.
-    /// engine.run_file_with_scope(&mut scope, "script.rs".into())?;
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::run_file_with_scope`](crate::package::Compiler::run_file_with_scope).
     #[inline]
-    pub fn run_file_with_scope(&self, scope: &mut Scope, path: PathBuf) -> RawrResultOf<()> {
-        Self::read_file(path).and_then(|contents| self.run_with_scope(scope, &contents))
+    pub(crate) fn run_file_with_scope(
+        &self,
+        scope: &mut Scope,
+        path: PathBuf,
+    ) -> Result<(), eval::Error> {
+        let contents = Self::read_file(path)?;
+        Compiler::new(self).run_with_scope(scope, &contents)
     }
 }
 
@@ -230,14 +80,19 @@ impl Engine {
 /// # Example
 ///
 /// ```no_run
-/// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+/// # fn main() -> Result<(), rawr::package::eval::Error> {
 /// let result = rawr::eval_file::<i64>("script.rs")?;
 /// # Ok(())
 /// # }
 /// ```
+///
+/// # Errors
+///
+/// Returns the file's read failure, its compile failure or its run's.
 #[inline]
-pub fn eval_file<T: Variant + Clone>(path: impl AsRef<Path>) -> RawrResultOf<T> {
-    Engine::read_file(path).and_then(|contents| Engine::new().eval::<T>(&contents))
+pub fn eval_file<T: Variant + Clone>(path: impl AsRef<Path>) -> Result<T, eval::Error> {
+    let contents = Engine::read_file(path)?;
+    Compiler::new(&Engine::new()).eval::<T>(&contents)
 }
 
 /// Evaluate a file.
@@ -247,12 +102,17 @@ pub fn eval_file<T: Variant + Clone>(path: impl AsRef<Path>) -> RawrResultOf<T> 
 /// # Example
 ///
 /// ```no_run
-/// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+/// # fn main() -> Result<(), rawr::package::eval::Error> {
 /// rawr::run_file("script.rs")?;
 /// # Ok(())
 /// # }
 /// ```
+///
+/// # Errors
+///
+/// Returns the file's read failure, its compile failure or its run's.
 #[inline]
-pub fn run_file(path: impl AsRef<Path>) -> RawrResultOf<()> {
-    Engine::read_file(path).and_then(|contents| Engine::new().run(&contents))
+pub fn run_file(path: impl AsRef<Path>) -> Result<(), eval::Error> {
+    let contents = Engine::read_file(path)?;
+    Compiler::new(&Engine::new()).run(&contents)
 }

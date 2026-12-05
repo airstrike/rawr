@@ -8,7 +8,7 @@
 //! - `cargo run -p rules -- rules.rs scripts/edited.rs` saves an edit and reloads.
 //! - `cargo run -p rules -- rules.rs scripts/wrong.rs` keeps the old rules.
 
-use rawr::{Engine, Exports, Func};
+use rawr::{Engine, Exports, Func, Script};
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
@@ -26,7 +26,7 @@ impl Transaction {
     }
 }
 
-fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+fn main() -> Result<(), rawr::package::eval::Error> {
     // Paths are relative to the app, as rustc names source files.
     std::env::set_current_dir(env!("CARGO_MANIFEST_DIR")).expect("the app's directory");
     let mut args = std::env::args().skip(1);
@@ -49,7 +49,7 @@ fn main() -> Result<(), Box<rawr::EvalAltResult>> {
         None => rules,
     };
 
-    let script = engine.load(&path)?;
+    let script = Script::load(engine, &path)?;
     let category = script.func::<(Transaction,), Option<String>>("category")?;
     report(&category, &transactions)?;
 

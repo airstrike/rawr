@@ -1,4 +1,6 @@
-use rawr::{Engine, ParseError, ParseErrorType, host, resolve};
+use rawr::package::Compiler;
+use rawr::resolve::compile;
+use rawr::{Engine, ParseErrorType, host, resolve};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -32,7 +34,7 @@ fn compile_fail_fixtures_match_structured_diagnostics() {
         let expected = fixture(name, "fail", "expect");
         let mut engine = Engine::new();
         engine.register_host_facade(fixture_facade()).unwrap();
-        let error = engine.compile(&source).unwrap_err();
+        let error = Compiler::new(&engine).compile(&source).unwrap_err();
         let actual = failure_record(&error);
 
         assert_eq!(actual, expected, "compile-fail fixture `{name}` changed");
@@ -64,15 +66,15 @@ fn fixture_facade() -> host::facade::Definition {
 struct Column;
 struct IcedResult;
 
-fn failure_record(error: &ParseError) -> String {
-    let (category, name) = match error.err_type() {
-        ParseErrorType::MalformedReceiver(found, _) => ("malformed receiver".to_string(), found.to_string()),
-        ParseErrorType::Resolution(error) => (error.category().to_string(), error.name().to_string()),
+fn failure_record(error: &compile::Error) -> String {
+    let (category, name) = match error.kind() {
+        compile::Kind::Parse(parse) if let ParseErrorType::MalformedReceiver(found, _) = parse.err_type() => ("malformed receiver".to_string(), found.to_string()),
+        compile::Kind::Resolution(error) => (error.category().to_string(), error.name().to_string()),
         other => panic!("expected structured compile diagnostic, got {other:?}"),
     };
     let secondary = error.secondary_span().map_or_else(|| "none".to_string(), |span| span.to_string());
 
-    format!("category={category}\nname={name}\nprimary={}\nsecondary={secondary}\nmessage={} ({})\n", error.primary_span(), error.err_type(), error.position())
+    format!("category={category}\nname={name}\nprimary={}\nsecondary={secondary}\nmessage={} ({})\n", error.primary_span(), error.kind(), error.position())
 }
 
 fn fixture(name: &str, outcome: &str, extension: &str) -> String {

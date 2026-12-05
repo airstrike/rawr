@@ -1,4 +1,5 @@
 use rawr::FLOAT;
+use rawr::package::Compiler;
 use rawr::{Engine, INT};
 
 #[test]
@@ -6,7 +7,7 @@ fn test_timestamp() {
     let engine = Engine::new();
 
     assert!(
-        engine
+        Compiler::new(&engine)
             .eval::<FLOAT>(
                 r#"
                     let time = std::time::Instant::now();
@@ -20,7 +21,7 @@ fn test_timestamp() {
     );
 
     assert!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 r#"
                     let time = std::time::Instant::now();
@@ -34,7 +35,7 @@ fn test_timestamp() {
     );
 
     assert!(
-        engine
+        Compiler::new(&engine)
             .eval::<bool>(
                 "
                 use std::time::Instant;
@@ -54,7 +55,7 @@ fn test_timestamp_op() {
     let engine = Engine::new();
 
     assert!(
-        (engine
+        (Compiler::new(&engine)
             .eval::<FLOAT>(
                 r#"
                     use std::time::{Duration, Instant};
@@ -71,7 +72,7 @@ fn test_timestamp_op() {
     );
 
     assert!(
-        (engine
+        (Compiler::new(&engine)
             .eval::<FLOAT>(
                 r#"
                     use std::time::{Duration, Instant};
@@ -88,7 +89,7 @@ fn test_timestamp_op() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 r#"
                     use std::time::{Duration, Instant};
@@ -103,7 +104,7 @@ fn test_timestamp_op() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 r#"
                     use std::time::{Duration, Instant};

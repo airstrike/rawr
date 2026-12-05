@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::{Engine, EvalAltResult, INT};
 
 #[test]
@@ -13,13 +14,13 @@ fn test_max_operations() {
         None
     });
 
-    engine.run("let mut x = 0; while x < 20 { x += 1; }").unwrap();
+    Compiler::new(&engine).run("let mut x = 0; while x < 20 { x += 1; }").unwrap();
 
-    assert!(matches!(*engine.run("for x in 0..500 {}").unwrap_err(), EvalAltResult::ErrorTooManyOperations(..)));
+    assert!(matches!(Compiler::new(&engine).run("for x in 0..500 {}").unwrap_err().evaluation(), Some(EvalAltResult::ErrorTooManyOperations(..))));
 
     engine.set_max_operations(0);
 
-    engine.run("for x in 0..10000 {}").unwrap();
+    Compiler::new(&engine).run("for x in 0..10000 {}").unwrap();
 }
 
 #[test]
@@ -28,9 +29,9 @@ fn test_max_operations_literal() {
     engine.set_optimization_level(rawr::OptimizationLevel::None);
     engine.set_max_operations(10);
 
-    engine.run("[1, 2, 3, 4, 5, 6, 7]").unwrap();
+    Compiler::new(&engine).run("[1, 2, 3, 4, 5, 6, 7]").unwrap();
 
-    assert!(matches!(*engine.run("[1, 2, 3, 4, 5, 6, 7, 8, 9]").unwrap_err(), EvalAltResult::ErrorTooManyOperations(..)));
+    assert!(matches!(Compiler::new(&engine).run("[1, 2, 3, 4, 5, 6, 7, 8, 9]").unwrap_err().evaluation(), Some(EvalAltResult::ErrorTooManyOperations(..))));
 }
 
 #[test]
@@ -45,7 +46,7 @@ fn test_max_operations_functions() {
         None
     });
 
-    engine
+    Compiler::new(&engine)
         .run(
             r#"
                 println!("Test1");
@@ -59,7 +60,7 @@ fn test_max_operations_functions() {
         )
         .unwrap();
 
-    engine
+    Compiler::new(&engine)
         .run(
             r#"
                 println!("Test2");
@@ -71,7 +72,7 @@ fn test_max_operations_functions() {
         .unwrap();
 
     assert!(matches!(
-        *engine
+        Compiler::new(&engine)
             .run(
                 r#"
                     println!("Test3");
@@ -84,8 +85,9 @@ fn test_max_operations_functions() {
                     }
                 "#,
             )
-            .unwrap_err(),
-        EvalAltResult::ErrorTooManyOperations(..)
+            .unwrap_err()
+            .evaluation(),
+        Some(EvalAltResult::ErrorTooManyOperations(..))
     ));
 }
 
@@ -98,6 +100,6 @@ fn test_max_operations_progress() {
     engine.on_progress(|count| if count < 100 { None } else { Some((42 as INT).into()) });
 
     assert!(matches!(
-        *engine.run("for x in 0..500 {}").unwrap_err(),
-        EvalAltResult::ErrorTerminated(x, ..) if x.as_int().unwrap() == 42));
+        Compiler::new(&engine).run("for x in 0..500 {}").unwrap_err().evaluation(),
+        Some(EvalAltResult::ErrorTerminated(x, ..)) if x.as_int().unwrap() == 42));
 }

@@ -1,22 +1,23 @@
 use rawr::{Engine, EvalAltResult, INT};
 
 use rawr::FLOAT;
+use rawr::package::Compiler;
 
 #[test]
 fn test_math() {
     let engine = Engine::new();
 
-    assert_eq!(engine.eval::<INT>("1 + 2").unwrap(), 3);
-    assert_eq!(engine.eval::<INT>("1 - 2").unwrap(), -1);
-    assert_eq!(engine.eval::<INT>("2 * 3").unwrap(), 6);
-    assert_eq!(engine.eval::<INT>("1 / 2").unwrap(), 0);
-    assert_eq!(engine.eval::<INT>("3 % 2").unwrap(), 1);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("1 + 2").unwrap(), 3);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("1 - 2").unwrap(), -1);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("2 * 3").unwrap(), 6);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("1 / 2").unwrap(), 0);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("3 % 2").unwrap(), 1);
 
-    assert!((engine.eval::<FLOAT>("(std::f64::consts::PI / 6.0).sin()").unwrap() - 0.5).abs() < 0.001);
+    assert!((Compiler::new(&engine).eval::<FLOAT>("(std::f64::consts::PI / 6.0).sin()").unwrap() - 0.5).abs() < 0.001);
 
-    assert!(engine.eval::<FLOAT>("(std::f64::consts::PI / 2.0).cos()").unwrap().abs() < 0.001);
+    assert!(Compiler::new(&engine).eval::<FLOAT>("(std::f64::consts::PI / 2.0).cos()").unwrap().abs() < 0.001);
 
-    assert_eq!(engine.eval::<INT>("(-9223372036854775807_i64).abs()").unwrap(), 9_223_372_036_854_775_807);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("(-9223372036854775807_i64).abs()").unwrap(), 9_223_372_036_854_775_807);
 
     // Overflow, underflow and division by zero are runtime errors. The operands come in as
     // function arguments, so the checker can't see the overflow ahead of time.
@@ -30,10 +31,10 @@ fn test_math() {
             fn magnitude(a: i64) -> i64 { a.abs() }
         ";
         let arithmetic_error = |call: &str| {
-            let err = engine.eval::<INT>(&format!("{ops} {call}")).expect_err(call);
-            match *err {
-                EvalAltResult::ErrorInFunctionCall(_, _, inner, ..) => matches!(*inner, EvalAltResult::ErrorArithmetic(..)),
-                other => matches!(other, EvalAltResult::ErrorArithmetic(..)),
+            let err = Compiler::new(&engine).eval::<INT>(&format!("{ops} {call}")).expect_err(call);
+            match err.evaluation() {
+                Some(EvalAltResult::ErrorInFunctionCall(_, _, inner, ..)) => matches!(**inner, EvalAltResult::ErrorArithmetic(..)),
+                other => matches!(other, Some(EvalAltResult::ErrorArithmetic(..))),
             }
         };
 
@@ -50,5 +51,5 @@ fn test_math() {
 fn test_math_parse() {
     let engine = Engine::new();
 
-    assert_eq!(engine.eval::<INT>(r#""42".parse::<i64>().unwrap()"#).unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>(r#""42".parse::<i64>().unwrap()"#).unwrap(), 42);
 }

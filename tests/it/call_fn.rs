@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::{AST, CallFnOptions, Dynamic, Engine, EvalAltResult, FuncArgs, INT, Scope};
 
 #[test]
@@ -8,7 +9,7 @@ fn test_call_fn() {
     engine.register_fn("test", |x: INT, y: bool| if y { x + 1 } else { x - 1 });
     scope.push("foo", 42 as INT);
 
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             "
                 fn hello(x: i64, y: i64) -> i64 {
@@ -67,7 +68,7 @@ fn test_call_fn_scope() {
     let engine = Engine::new();
     let mut scope = Scope::new();
 
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             "
                 fn foo(x: i64) -> i64 {
@@ -113,7 +114,7 @@ fn test_call_fn_args() {
     let engine = Engine::new();
     let mut scope = Scope::new();
 
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 fn hello(x: bool, y: String, z: i64) -> String {
@@ -133,13 +134,13 @@ fn test_call_fn_private() {
     let engine = Engine::new();
     let mut scope = Scope::new();
 
-    let ast = engine.compile("pub fn add(x: i64, n: i64) -> i64 { x + n }").unwrap();
+    let ast = Compiler::new(&engine).compile("pub fn add(x: i64, n: i64) -> i64 { x + n }").unwrap();
 
     let r = engine.call_fn::<INT>(&mut scope, &ast, "add", (40 as INT, 2 as INT)).unwrap();
     assert_eq!(r, 42);
 
     // A function without `pub` is private to the script, and the host still calls it.
-    let ast = engine.compile("fn add(x: i64, n: i64, ) -> i64 { x + n }").unwrap();
+    let ast = Compiler::new(&engine).compile("fn add(x: i64, n: i64, ) -> i64 { x + n }").unwrap();
 
     let r = engine.call_fn::<INT>(&mut scope, &ast, "add", (40 as INT, 2 as INT)).unwrap();
     assert_eq!(r, 42);
@@ -147,16 +148,16 @@ fn test_call_fn_private() {
 
 #[test]
 fn test_typed_handle() {
-    let script = Engine::new().script("fn calc(x: i64, y: i64, z: i64,) -> i64 { (x + y) * z }").unwrap();
+    let script = rawr::Script::new(Engine::new(), "fn calc(x: i64, y: i64, z: i64,) -> i64 { (x + y) * z }").unwrap();
     let calc = script.func::<(INT, INT, INT), INT>("calc").unwrap();
     assert_eq!(calc.call(42, 123, 9).unwrap(), 1485);
 
-    let script = Engine::new().script("pub fn calc(x: i64, y: String, z: i64) -> i64 { (x + y.len() as i64) * z }").unwrap();
+    let script = rawr::Script::new(Engine::new(), "pub fn calc(x: i64, y: String, z: i64) -> i64 { (x + y.len() as i64) * z }").unwrap();
     let calc = script.func::<(INT, String, INT), INT>("calc").unwrap();
     assert_eq!(calc.call(42, "hello".into(), 9).unwrap(), 423);
 
     // A `&str` parameter borrows the handle's `String`.
-    let script = Engine::new().script("fn calc(x: i64, y: &str, z: i64) -> i64 { (x + y.len() as i64) * z }").unwrap();
+    let script = rawr::Script::new(Engine::new(), "fn calc(x: i64, y: &str, z: i64) -> i64 { (x + y.len() as i64) * z }").unwrap();
     let calc = script.func::<(INT, String, INT), INT>("calc").unwrap();
     assert_eq!(calc.call(42, "hello".into(), 9).unwrap(), 423);
 }
@@ -189,7 +190,7 @@ fn test_call_fn_events() {
             scope.push("state", false);
 
             // Compile the handler script.
-            let ast = engine.compile(SCRIPT).unwrap();
+            let ast = Compiler::new(&engine).compile(SCRIPT).unwrap();
 
             // Evaluate the script to initialize it and other state variables.
             // In a real application you'd again be handling errors...

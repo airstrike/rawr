@@ -3438,7 +3438,7 @@ mod tests {
         // Two signatures, of a function taking nothing and of one taking a
         // number, which each closure below takes on.
         let signature = |source: &str| {
-            let authority = engine.compile_authority(source).unwrap();
+            let authority = crate::program::compile::authority(&engine, source).unwrap();
             authority.items().next().unwrap().clone()
         };
         let (nothing, number) = (
@@ -3499,8 +3499,7 @@ mod tests {
     #[test]
     fn a_lent_value_given_back_is_refused_by_the_borrow_rule() {
         let engine = Shared::new(Engine::new());
-        let authority = engine
-            .compile_authority("pub fn keep() {}")
+        let authority = crate::program::compile::authority(&engine, "pub fn keep() {}")
             .unwrap_or_else(|error| panic!("{error}"));
         let lent = crate::scope::Lent::new(crate::scope::nonce(1), "ratatui::Frame", None, None);
         for value in [
@@ -3535,8 +3534,7 @@ mod tests {
                 .map(|handle| Ok(Box::new(handle.0) as Box<dyn std::any::Any>))
         });
         let engine = Shared::new(Engine::new());
-        let authority = engine
-            .compile_authority("pub fn keep() {}")
+        let authority = crate::program::compile::authority(&engine, "pub fn keep() {}")
             .unwrap_or_else(|error| panic!("{error}"));
         let model = authority.model();
         let mut natives = Vec::new();
@@ -3575,8 +3573,7 @@ mod tests {
     #[test]
     fn a_value_clones_and_prints_as_its_script_type_does() {
         let engine = Shared::new(Engine::new());
-        let authority = engine
-            .compile_authority(
+        let authority = crate::program::compile::authority(&engine,
                 r#"
                 struct Counter { n: i64 }
                 impl Clone for Counter {
@@ -3716,11 +3713,11 @@ mod main_tests {
     /// by Cargo does, with no rawr wording about the item it called (#969).
     #[test]
     fn a_failing_main_prints_rusts_panic() {
-        let error = Engine::new()
+        let error = crate::package::Compiler::new(&Engine::new())
             .run("fn main() {\n    let o: Option<i32> = None;\n    o.unwrap();\n}\nmain();\n")
             .expect_err("`main` panics");
         assert_eq!(
-            super::main_panic(&error),
+            super::main_panic(error.evaluation().expect("`main` panics as it runs")),
             format!(
                 "\nthread 'main' ({}) panicked:\ncalled `Option::unwrap()` on a `None` value\n{}\n",
                 crate::diagnostic::thread_id::current(),

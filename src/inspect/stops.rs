@@ -495,7 +495,7 @@ mod tests {
             |_, debugger| debugger,
             |_, _, _, _, _| Ok(crate::debugger::DebuggerCommand::Continue),
         );
-        let ast = engine
+        let ast = crate::package::Compiler::new(&engine)
             .compile("pub fn run() -> i64 { let f = |x: i64| x + 1; f(2) }\nrun()")
             .unwrap_or_else(|error| panic!("{error}"));
         let stops = super::Stops::of(&ast, &|_| None);
@@ -539,7 +539,7 @@ mod tests {
             |_, debugger| debugger,
             |_, _, _, _, _| Ok(crate::debugger::DebuggerCommand::Continue),
         );
-        let ast = engine
+        let ast = crate::package::Compiler::new(&engine)
             .compile(
                 "pub fn run() -> i64 {\n    let (mut a, mut b) = (1, 2);\n    (a, b) = (b, \
                  a);\n    [a, _] = [b, 0];\n    a - b\n}\nrun()",

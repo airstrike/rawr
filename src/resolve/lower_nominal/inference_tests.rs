@@ -3,6 +3,7 @@
 //! `Vec::new()`. Each prints what rustc's build of it prints, or is refused
 //! with rustc's code and message.
 
+use crate::package::Compiler;
 use crate::Engine;
 
 /// What `source` prints.
@@ -11,13 +12,15 @@ fn printed(source: &str) -> String {
     let mut engine = Engine::new();
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    engine.run(source).unwrap_or_else(|error| panic!("{error}"));
+    Compiler::new(&engine)
+        .run(source)
+        .unwrap_or_else(|error| panic!("{error}"));
     lines.lock().unwrap().clone()
 }
 
 /// The report `rawr` prints for `source`, which it refuses.
 fn refused(source: &str) -> String {
-    Engine::new()
+    Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
         .expect_err("rawr refuses this program")
@@ -57,7 +60,7 @@ main();
 fn a_usize_inferred_from_len_overflows_as_a_usize() {
     // `151` is a `usize` from `len`, so the subtraction overflows and
     // panics, where an `i32` would give -1.
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .run("fn main() {\n    let len = vec![0; 300].len();\n    let mid = len / 2 - 151;\n    println!(\"{}\", mid);\n}\nmain();\n")
         .expect_err("the subtraction overflows");
     assert!(

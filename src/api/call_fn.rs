@@ -98,12 +98,13 @@ impl Engine {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::{Engine, Scope};
     ///
     /// let engine = Engine::new();
     ///
-    /// let ast = engine.compile("
+    /// let ast = Compiler::new(&engine).compile("
     ///     fn add(x: &str, y: i64) -> i64 { x.len() as i64 + y }
     ///     fn add1(x: &str) -> i64 { x.len() as i64 + 1 }
     ///     fn bar() -> i64 { 21 }
@@ -131,11 +132,12 @@ impl Engine {
     /// [`CallFnOptions::bind_this_ptr`] instead.
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::{Engine, Scope};
     ///
     /// let engine = Engine::new();
-    /// let ast = engine.compile("
+    /// let ast = Compiler::new(&engine).compile("
     ///     fn add(total: &mut i64, by: i64) -> i64 {
     ///         *total += by;
     ///         *total
@@ -167,12 +169,13 @@ impl Engine {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::{Engine, Scope, CallFnOptions};
     ///
     /// let engine = Engine::new();
     ///
-    /// let ast = engine.compile("
+    /// let ast = Compiler::new(&engine).compile("
     ///     fn decl(x: i64) { let hello = x; }     // declaring variables
     /// ")?;
     ///

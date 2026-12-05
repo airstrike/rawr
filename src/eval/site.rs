@@ -243,14 +243,18 @@ mod tests {
     #[test]
     fn a_save_changes_what_a_kept_call_resolves_to() {
         let engine = Engine::new();
-        let first = engine
+        let first = crate::package::Compiler::new(&engine)
             .compile("fn helper() -> i64 { 1 } fn run() -> i64 { helper() }")
             .unwrap();
         for _ in 0..3 {
             let ran = engine.call_fn::<i64>(&mut Scope::new(), &first, "run", ());
             assert_eq!(ran.unwrap(), 1);
         }
-        let saved = first.merge(&engine.compile("fn helper() -> i64 { 2 }").unwrap());
+        let saved = first.merge(
+            &crate::package::Compiler::new(&engine)
+                .compile("fn helper() -> i64 { 2 }")
+                .unwrap(),
+        );
         let ran = engine.call_fn::<i64>(&mut Scope::new(), &saved, "run", ());
         assert_eq!(ran.unwrap(), 2);
         let ran = engine.call_fn::<i64>(&mut Scope::new(), &first, "run", ());
@@ -263,7 +267,7 @@ mod tests {
     #[test]
     fn a_settled_method_site_resolves_another_receivers_method() {
         let engine = Engine::new();
-        let ast = engine
+        let ast = crate::package::Compiler::new(&engine)
             .compile(
                 "struct A { n: i64 } struct B { n: i64 } \
                  trait Area { fn area(&self) -> i64; } \
@@ -285,7 +289,7 @@ mod tests {
     #[test]
     fn a_save_that_changes_a_structs_fields_is_checked_against_them() {
         let engine = Engine::new();
-        let first = engine
+        let first = crate::package::Compiler::new(&engine)
             .compile(
                 "struct Size { width: i64 } \
                  impl Size { fn area(&self) -> i64 { self.width } } \
@@ -297,7 +301,7 @@ mod tests {
             assert_eq!(ran.unwrap(), 3);
         }
         let saved = first.merge(
-            &engine
+            &crate::package::Compiler::new(&engine)
                 .compile(
                     "struct Size { width: i64, height: i64 } \
                      impl Size { fn area(&self) -> i64 { self.width * self.height } } \

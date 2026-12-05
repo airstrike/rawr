@@ -1,6 +1,6 @@
 //! A script an app loads, and typed handles to its functions (D514).
 //!
-//! [`Engine::load`] and [`Engine::script`] compile a script into a
+//! [`Script::load`] and [`Script::new`] compile a script into a
 //! [`Script`], which keeps the engine, the compiled program and the typed
 //! signature of each of its free functions. [`Script::func`] looks a
 //! function up once and checks its signature against the handle's types.
@@ -12,8 +12,9 @@ use crate::diagnostic::{self, code, Report};
 use crate::eval::Caches;
 use crate::func::{locked_read, locked_write, Locked};
 use crate::host::export::Value;
+use crate::package::eval;
 use crate::program::signatures::{self, Signatures, Ty};
-use crate::types::{ParseErrorType, Rendered};
+use crate::resolve::compile;
 use crate::{
     host, resolve, CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Position,
     RawrResult, Scope, Shared, AST, ERR,
@@ -27,10 +28,10 @@ type Weak<T> = std::sync::Weak<T>;
 /// A compiled script, whose functions an app calls through typed handles.
 ///
 /// ```
-/// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-/// use rawr::Engine;
+/// # fn main() -> Result<(), rawr::package::eval::Error> {
+/// use rawr::{Engine, Script};
 ///
-/// let script = Engine::new().script("fn price(subtotal: f64, items: i64) -> f64 {
+/// let script = Script::new(Engine::new(), "fn price(subtotal: f64, items: i64) -> f64 {
 ///     subtotal + 4.99 * items as f64
 /// }")?;
 /// let price = script.func::<(f64, i64), f64>("price")?;
@@ -64,7 +65,7 @@ struct Inner {
 /// handle didn't match.
 struct Refused {
     source: diagnostic::Source,
-    compiled: Result<Shared<Program>, resolve::compile::Error>,
+    compiled: Result<Shared<Program>, compile::Error>,
 }
 
 /// One compile of the script.
@@ -179,35 +180,6 @@ arity!(A a, B b, C c, D d, E e, F f, G g);
 arity!(A a, B b, C c, D d, E e, F f, G g, H h);
 
 impl Engine {
-    /// Compile the script at `path` into a [`Script`], whose functions the
-    /// app calls through typed handles.
-    ///
-    /// A path the app names relative to its working directory reads as
-    /// rustc names source files in its errors.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the file can't be read, or the script's
-    /// compile error, printed as rustc prints it.
-    pub fn load(self, path: impl AsRef<Path>) -> Result<Script, Box<EvalAltResult>> {
-        let path = path.as_ref();
-        let source = source(read(path)?, Some(path))?;
-        let program = compile(&self, source, Some(path)).map_err(super::eval::compile_failure)?;
-        Ok(Script::new(self, Some(path.to_path_buf()), program))
-    }
-
-    /// Compile `text` into a [`Script`]. [`Script::reload`] has no file to
-    /// reread for it.
-    ///
-    /// # Errors
-    ///
-    /// Returns the script's compile error, printed as rustc prints it.
-    pub fn script(self, text: impl Into<String>) -> Result<Script, Box<EvalAltResult>> {
-        let program = compile(&self, source(text.into(), None)?, None)
-            .map_err(super::eval::compile_failure)?;
-        Ok(Script::new(self, None, program))
-    }
-
     /// Call a function a handle resolved, without the script's top-level
     /// statements.
     fn call_resolved(
@@ -229,28 +201,21 @@ impl Engine {
     }
 }
 
-fn read(path: &Path) -> Result<String, Box<EvalAltResult>> {
-    std::fs::read_to_string(path).map_err(|error| {
-        ERR::ErrorSystem(
-            format!("Cannot read script file '{}'", path.to_string_lossy()),
-            error.into(),
-        )
-        .into()
-    })
+fn read(path: &Path) -> Result<String, eval::Error> {
+    std::fs::read_to_string(path).map_err(|error| eval::Error::read(path, error))
 }
 
 /// The script's text, named by its path or, without one, `<script>`.
-fn source(text: String, path: Option<&Path>) -> Result<diagnostic::Source, Box<EvalAltResult>> {
+fn source(text: String, path: Option<&Path>) -> Result<diagnostic::Source, eval::Error> {
     let identity = path.map_or_else(|| "<script>".into(), Path::to_string_lossy);
-    diagnostic::Source::new(identity.as_ref(), text)
-        .map_err(|error| ERR::ErrorRuntime(error.to_string().into(), Position::NONE).into())
+    diagnostic::Source::new(identity.as_ref(), text).map_err(eval::Error::Source)
 }
 
 fn compile(
     engine: &Engine,
     source: diagnostic::Source,
     path: Option<&Path>,
-) -> Result<Program, resolve::compile::Error> {
+) -> Result<Program, compile::Error> {
     let (mut ast, signatures) = engine.compile_script(source.text(), source.identity())?;
     if path.is_some() {
         ast.set_source(source.identity());
@@ -270,7 +235,40 @@ fn trim(wants: &mut Vec<Weak<Want>>) {
 }
 
 impl Script {
-    fn new(engine: Engine, path: Option<PathBuf>, program: Program) -> Self {
+    /// Compile `text` with `engine` into a [`Script`], whose functions the
+    /// app calls through typed handles. [`Script::reload`] has no file to
+    /// reread for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the script's compile error, printed as rustc prints it.
+    pub fn new(engine: Engine, text: impl Into<String>) -> Result<Self, eval::Error> {
+        let program = compile(&engine, source(text.into(), None)?, None)?;
+        Ok(Self::with_program(engine, None, program))
+    }
+
+    /// Compile the script at `path` with `engine` into a [`Script`], whose
+    /// functions the app calls through typed handles.
+    ///
+    /// A path the app names relative to its working directory reads as
+    /// rustc names source files in its errors.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file can't be read, or the script's
+    /// compile error, printed as rustc prints it.
+    pub fn load(engine: Engine, path: impl AsRef<Path>) -> Result<Self, eval::Error> {
+        let path = path.as_ref();
+        let source = source(read(path)?, Some(path))?;
+        let program = compile(&engine, source, Some(path))?;
+        Ok(Self::with_program(
+            engine,
+            Some(path.to_path_buf()),
+            program,
+        ))
+    }
+
+    fn with_program(engine: Engine, path: Option<PathBuf>, program: Program) -> Self {
         Self {
             inner: Shared::new(Inner {
                 engine: Shared::new(engine),
@@ -309,10 +307,7 @@ impl Script {
     /// Returns rustc's E0425 when the script has no function `name`, and
     /// E0308 when its signature differs from the handle's, both printed as
     /// rustc prints them.
-    pub fn func<A: Parameters, R: Value>(
-        &self,
-        name: &str,
-    ) -> Result<Func<A, R>, Box<EvalAltResult>> {
+    pub fn func<A: Parameters, R: Value>(&self, name: &str) -> Result<Func<A, R>, eval::Error> {
         let invalid = |error: host::Error| -> Box<EvalAltResult> {
             ERR::ErrorRuntime(error.to_string().into(), Position::NONE).into()
         };
@@ -376,7 +371,7 @@ impl Script {
     /// a newer one.
     ///
     /// Returns whether a new program was published. A script made by
-    /// [`Engine::script`] has no file, and reloading it does nothing.
+    /// [`Script::new`] has no file, and reloading it does nothing.
     ///
     /// # Errors
     ///
@@ -384,7 +379,7 @@ impl Script {
     /// handle it no longer satisfies, printed as rustc prints them. The old
     /// program keeps running: a reload publishes all of the new program or
     /// none of it.
-    pub fn reload(&self) -> Result<bool, Box<EvalAltResult>> {
+    pub fn reload(&self) -> Result<bool, eval::Error> {
         let Some(path) = &self.inner.path else {
             return Ok(false);
         };
@@ -408,7 +403,7 @@ impl Script {
         };
         let published = match &compiled {
             Ok(program) => self.inner.publish(program.clone()),
-            Err(error) => Err(super::eval::compile_failure(error.clone())),
+            Err(error) => Err(error.clone().into()),
         };
         if published.is_err() {
             *refused = Some(Refused { source, compiled });
@@ -420,7 +415,7 @@ impl Script {
 impl Inner {
     /// Check every live handle against `program`, and make it the current
     /// generation when all of them match.
-    fn publish(&self, program: Shared<Program>) -> Result<(), Box<EvalAltResult>> {
+    fn publish(&self, program: Shared<Program>) -> Result<(), eval::Error> {
         let mut wants = locked_write(&self.wants).ok_or_else(busy)?;
         trim(&mut wants);
         let functions = wants
@@ -469,7 +464,7 @@ fn check(
     engine: &Engine,
     program: &Program,
     want: &Want,
-) -> Result<Shared<ScriptFuncDef>, Box<EvalAltResult>> {
+) -> Result<Shared<ScriptFuncDef>, eval::Error> {
     let expected = signatures::function_type(&want.parameters, &want.output, false);
     let Some(signature) = program.signatures.get(&want.name) else {
         let report = Report::error(
@@ -480,7 +475,7 @@ fn check(
         .help(format!("the app calls `{}` as `{expected}`", want.name))
         .finish();
         return Err(failure(
-            &report,
+            report,
             resolve::Error::UnknownFunction {
                 name: want.name.clone(),
                 imports: Box::default(),
@@ -514,7 +509,7 @@ fn check(
             .source(program.source.clone()),
         };
         return Err(failure(
-            &report.finish(),
+            report.finish(),
             resolve::Error::TypeMismatch {
                 expected: expected.into(),
                 actual: found.into(),
@@ -528,17 +523,19 @@ fn check(
         .shared_lib()
         .get_written_script_fn(signature.name(), signature.arity())
         .cloned()
-        .ok_or_else(|| ERR::ErrorFunctionNotFound(want.name.to_string(), Position::NONE).into())
+        .ok_or_else(|| {
+            let error: Box<EvalAltResult> =
+                ERR::ErrorFunctionNotFound(want.name.to_string(), Position::NONE).into();
+            error.into()
+        })
 }
 
-fn failure(report: &Report, error: resolve::Error, position: Position) -> Box<EvalAltResult> {
-    let text = diagnostic::render(report);
-    ERR::ErrorParsing(
-        ParseErrorType::Resolution(error),
-        position,
-        Rendered::new(text.trim_end()),
-    )
-    .into()
+/// A handle's E0425 or E0308, `error` at `position`, printed as `report`.
+fn failure(report: Report, error: resolve::Error, position: Position) -> eval::Error {
+    compile::Error::from(error)
+        .at(position)
+        .with_report(report)
+        .into()
 }
 
 #[cfg(test)]
@@ -546,12 +543,10 @@ mod tests {
     use crate::{Engine, Script};
 
     fn script(text: &str) -> Script {
-        Engine::new()
-            .script(text)
-            .unwrap_or_else(|error| panic!("{error}"))
+        Script::new(Engine::new(), text).unwrap_or_else(|error| panic!("{error}"))
     }
 
-    fn error<T>(result: Result<T, Box<crate::EvalAltResult>>) -> String {
+    fn error<T>(result: Result<T, crate::package::eval::Error>) -> String {
         match result {
             Ok(_) => panic!("the lookup succeeded"),
             Err(error) => error.to_string(),
@@ -724,7 +719,7 @@ mod tests {
     #[test]
     fn dropped_handles_give_their_slots_to_new_lookups() {
         let file = File::new("slots", "fn double(x: i64) -> i64 { x * 2 }");
-        let script = Engine::new().load(&file.0).unwrap();
+        let script = Script::load(Engine::new(), &file.0).unwrap();
         let kept = script.func::<(i64,), i64>("double").unwrap();
         for _ in 0..1000 {
             let double = script.func::<(i64,), i64>("double").unwrap();
@@ -751,7 +746,7 @@ mod tests {
             format!("macro_rules! scale {{ ($x:expr) => {{ $x {body} }}; }}\nfn scaled(x: i64) -> i64 {{ scale!(x + 1) }}")
         };
         let file = File::new("macro", &program("* 2"));
-        let script = Engine::new().load(&file.0).unwrap();
+        let script = Script::load(Engine::new(), &file.0).unwrap();
         let scaled = script.func::<(i64,), i64>("scaled").unwrap();
         assert_eq!(scaled.call(3).unwrap(), 8);
 
@@ -763,7 +758,7 @@ mod tests {
     #[test]
     fn reloading_a_refused_text_again_does_not_compile_it_again() {
         let file = File::new("refused", "fn double(x: i64) -> i64 { x * 2 }");
-        let script = Engine::new().load(&file.0).unwrap();
+        let script = Script::load(Engine::new(), &file.0).unwrap();
         let double = script.func::<(i64,), i64>("double").unwrap();
         let refused = |script: &Script| {
             let refused = script.inner.reloading.lock().unwrap();
@@ -799,7 +794,7 @@ mod tests {
     #[test]
     fn a_reload_reads_the_file_only_once_it_holds_the_reload_lock() {
         let file = File::new("threads", "fn version() -> i64 { 1 }");
-        let script = std::sync::Arc::new(Engine::new().load(&file.0).unwrap());
+        let script = std::sync::Arc::new(Script::load(Engine::new(), &file.0).unwrap());
         let version = script.func::<(), i64>("version").unwrap();
 
         let held = script.inner.reloading.lock().unwrap();

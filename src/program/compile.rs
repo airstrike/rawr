@@ -1,7 +1,9 @@
-//! Structured failures while compiling and authorizing a program.
+//! Compiling and authorizing a program, and why that fails.
 
+use crate::package::Compiler;
 use crate::program;
 use crate::resolve::compile;
+use crate::{Engine, Shared};
 use std::error::Error as StdError;
 use std::fmt;
 
@@ -42,4 +44,21 @@ impl From<program::Error> for Error {
     fn from(error: program::Error) -> Self {
         Self::Authorization(error)
     }
+}
+
+/// Compile `script` and authorize it with `engine`, the shared host engine
+/// that compiles it.
+///
+/// Each call issues a fresh opaque generation even when stable program
+/// metadata is identical.
+///
+/// # Errors
+///
+/// Returns the compile's failure, or the authorization's.
+pub fn authority(
+    engine: &Shared<Engine>,
+    script: impl AsRef<str>,
+) -> Result<program::Authority, Error> {
+    let executable = Compiler::new(engine).compile_executable(script)?;
+    engine.authorize(executable).map_err(Into::into)
 }

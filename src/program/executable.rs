@@ -17,8 +17,9 @@ use std::fmt;
 /// ```
 ///
 /// ```compile_fail
+/// use rawr::package::Compiler;
 /// use rawr::Engine;
-/// let executable = Engine::new().compile_executable("40 + 2").unwrap();
+/// let executable = Compiler::new(&Engine::new()).compile_executable("40 + 2").unwrap();
 /// let _ = executable.ast;
 /// ```
 pub struct Executable {

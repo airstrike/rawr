@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::{CustomType, Engine, EvalAltResult, INT, Position, TypeBuilder};
 
 #[test]
@@ -71,7 +72,7 @@ fn test_build_type() {
     engine.build_type::<Vec3>();
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<Vec3>(
                 "
                     let v = vec3(1, 2, 3);
@@ -132,7 +133,7 @@ fn test_build_type_macro() {
     // The `extra` function registers `new_foo`. The derived properties are
     // reachable only through property syntax on an untyped value.
     assert_eq!(
-        engine.eval::<Foo>("new_foo()").unwrap(),
+        Compiler::new(&engine).eval::<Foo>("new_foo()").unwrap(),
         Foo {
             dummy: 0,
             bar: 5,
@@ -161,7 +162,7 @@ fn test_build_type_generics() {
 
     engine.build_type::<Foo<INT>>();
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<Foo<INT>>(
                 r#"
                     let foo = new_foo(3);
@@ -174,7 +175,7 @@ fn test_build_type_generics() {
 
     engine.build_type::<Foo<String>>();
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<Foo<String>>(
                 r#"
                     let foo = new_foo("howdy!");

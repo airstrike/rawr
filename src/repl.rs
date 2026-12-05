@@ -153,7 +153,7 @@ impl Session {
 impl Body {
     /// Compile the body, or its error as rustc reports it, rendered.
     fn compile(&self, engine: &Engine) -> Result<AST, String> {
-        engine
+        crate::package::Compiler::new(engine)
             .compile_scripts_with_scope_raw(
                 None,
                 [self.spliced.text()],

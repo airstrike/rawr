@@ -1,12 +1,14 @@
 use rawr::host::{facade, item, signature, type_ref};
-use rawr::{Engine, ParseErrorType, capability, receiver, resolve};
+use rawr::package::Compiler;
+use rawr::resolve::compile;
+use rawr::{Engine, capability, receiver, resolve};
 
 #[test]
 fn exact_integer_and_string_host_method_overloads_compile_under_one_spelling() {
     let mut engine = Engine::new();
     engine.register_host_facade(keyed_facade("keyed", false)).unwrap();
 
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             r#"
                 use keyed::Value;
@@ -22,7 +24,7 @@ fn exact_integer_and_string_host_method_overloads_compile_under_one_spelling() {
 fn overload_resolution_reports_positioned_no_match_and_ambiguity() {
     let mut exact = Engine::new();
     exact.register_host_facade(keyed_facade("keyed", false)).unwrap();
-    let no_match = exact
+    let no_match = Compiler::new(&exact)
         .compile_executable(
             r#"
                 use keyed::Value;
@@ -33,8 +35,8 @@ fn overload_resolution_reports_positioned_no_match_and_ambiguity() {
         .unwrap_err();
     assert!(
         matches!(
-            no_match.err_type(),
-            ParseErrorType::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
+            no_match.kind(),
+            compile::Kind::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
                 if item == "keyed::Value::key" && reason.contains("no form of it takes")
         ),
         "{no_match:?}"
@@ -43,7 +45,7 @@ fn overload_resolution_reports_positioned_no_match_and_ambiguity() {
 
     let mut ambiguous = Engine::new();
     ambiguous.register_host_facade(keyed_facade("keyed", true)).unwrap();
-    let ambiguity = ambiguous
+    let ambiguity = Compiler::new(&ambiguous)
         .compile_executable(
             r#"
                 use keyed::Value;
@@ -53,8 +55,8 @@ fn overload_resolution_reports_positioned_no_match_and_ambiguity() {
         )
         .unwrap_err();
     assert!(matches!(
-        ambiguity.err_type(),
-        ParseErrorType::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
+        ambiguity.kind(),
+        compile::Kind::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
             if item == "keyed::Value::key" && reason.contains("forms of it take these arguments")
     ));
     assert!(!ambiguity.primary_span().is_none());
@@ -68,7 +70,7 @@ fn overload_lookup_stays_with_the_receiver_facade() {
     engine.register_host_facade(first).unwrap();
     engine.register_host_facade(second).unwrap();
 
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             r#"
                 use first::Value;
@@ -86,7 +88,7 @@ fn generic_capabilities_filter_candidates_without_leaking_inference() {
     // The rejected generic candidate returns bool. Exact Value output therefore
     // also proves its inferred signature did not escape candidate selection.
     // An owned `String` is not `Copy`; a `&str` literal would be.
-    incapable
+    Compiler::new(&incapable)
         .compile_executable(
             r#"
                 use constrained::Value;
@@ -100,7 +102,7 @@ fn generic_capabilities_filter_candidates_without_leaking_inference() {
     capable.register_host_facade(concrete_and_generic_facade(&[capability::Kind::Clone])).unwrap();
     // A literal is a `&'static str`, as rustc types it. Only the generic form
     // takes one, so its `bool` output is rustc's mismatch against the return.
-    let literal = capable
+    let literal = Compiler::new(&capable)
         .compile_executable(
             r#"
                 use constrained::Value;
@@ -111,14 +113,14 @@ fn generic_capabilities_filter_candidates_without_leaking_inference() {
         .unwrap_err();
     assert!(
         matches!(
-            literal.err_type(),
-            ParseErrorType::Resolution(resolve::Error::TypeMismatch { expected, actual, .. })
+            literal.kind(),
+            compile::Kind::Resolution(resolve::Error::TypeMismatch { expected, actual, .. })
                 if expected == "constrained::Value<Message>" && actual == "bool"
         ),
         "{literal:?}"
     );
     // A `String` is taken by both forms.
-    let ambiguity = capable
+    let ambiguity = Compiler::new(&capable)
         .compile_executable(
             r#"
                 use constrained::Value;
@@ -129,8 +131,8 @@ fn generic_capabilities_filter_candidates_without_leaking_inference() {
         .unwrap_err();
     assert!(
         matches!(
-            ambiguity.err_type(),
-            ParseErrorType::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
+            ambiguity.kind(),
+            compile::Kind::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
                 if item == "constrained::Value::key" && reason.contains("forms of it take these arguments")
         ),
         "{ambiguity:?}"
@@ -138,7 +140,7 @@ fn generic_capabilities_filter_candidates_without_leaking_inference() {
 
     let mut constraint_only = Engine::new();
     constraint_only.register_host_facade(constraint_only_facade()).unwrap();
-    constraint_only
+    Compiler::new(&constraint_only)
         .compile_executable(
             r#"
                 use constrained::Value;
@@ -147,7 +149,7 @@ fn generic_capabilities_filter_candidates_without_leaking_inference() {
             "#,
         )
         .unwrap();
-    let ambiguity = constraint_only
+    let ambiguity = Compiler::new(&constraint_only)
         .compile_executable(
             r#"
                 use constrained::Value;
@@ -158,14 +160,14 @@ fn generic_capabilities_filter_candidates_without_leaking_inference() {
         .unwrap_err();
     assert!(
         matches!(
-            ambiguity.err_type(),
-            ParseErrorType::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
+            ambiguity.kind(),
+            compile::Kind::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
                 if item == "constrained::Value::key" && reason.contains("forms of it take these arguments")
         ),
         "{ambiguity:?}"
     );
 
-    let no_match = constraint_only
+    let no_match = Compiler::new(&constraint_only)
         .compile_executable(
             r#"
                 use constrained::{Opaque, Value};
@@ -177,8 +179,8 @@ fn generic_capabilities_filter_candidates_without_leaking_inference() {
         )
         .unwrap_err();
     assert!(matches!(
-        no_match.err_type(),
-        ParseErrorType::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
+        no_match.kind(),
+        compile::Kind::Resolution(resolve::Error::InvalidHostOperation { item, reason, .. })
             if item == "constrained::Value::key" && reason.contains("no form of it takes")
     ));
     assert!(!no_match.primary_span().is_none());

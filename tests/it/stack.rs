@@ -1,3 +1,5 @@
+use rawr::package::Compiler;
+use rawr::resolve::compile;
 use rawr::{Engine, EvalAltResult, INT, ParseErrorType};
 
 #[test]
@@ -5,7 +7,7 @@ fn test_stack_overflow_fn_calls() {
     let engine = Engine::new();
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     fn foo(n: i64) -> i64 { if n <= 1 { 0 } else { n + foo(n-1) } }
@@ -19,7 +21,7 @@ fn test_stack_overflow_fn_calls() {
     let max = engine.max_call_levels();
 
     assert!(matches!(
-        *engine
+        Compiler::new(&engine)
             .run(&format!(
                 "
                     fn foo(n: i64) -> i64 {{ if n == 0 {{ 0 }} else {{ n + foo(n-1) }} }}
@@ -27,8 +29,9 @@ fn test_stack_overflow_fn_calls() {
                 ",
                 max + 1
             ))
-            .unwrap_err(),
-        EvalAltResult::ErrorStackOverflow(..)
+            .unwrap_err()
+            .evaluation(),
+        Some(EvalAltResult::ErrorStackOverflow(..))
     ));
 }
 
@@ -57,16 +60,16 @@ fn the_default_call_depth_is_rusts_in_every_build_and_grows_the_stack() {
             if n == 0 { seen.len() as i64 } else { count(n - 1, seen.iter().map(|x| x + 1).collect()) + 0 }
         }
     ";
-    let ast = engine.compile(script).unwrap();
+    let ast = Compiler::new(&engine).compile(script).unwrap();
     let mut scope = rawr::Scope::new();
     let counted: INT = engine.call_fn(&mut scope, &ast, "count", (5000 as INT, vec![rawr::Dynamic::from(1 as INT)])).unwrap();
     assert_eq!(counted, 1);
-    let depth: INT = engine.eval(&format!("{script} Node {{ depth: 5000 }}.down()")).unwrap();
+    let depth: INT = Compiler::new(&engine).eval(&format!("{script} Node {{ depth: 5000 }}.down()")).unwrap();
     assert_eq!(depth, 5000);
 
     engine.set_max_call_levels(64);
-    let error = engine.eval::<INT>(&format!("{script} Node {{ depth: 65 }}.down()")).unwrap_err();
-    assert!(matches!(*error, EvalAltResult::ErrorStackOverflow(..)), "{error}");
+    let error = Compiler::new(&engine).eval::<INT>(&format!("{script} Node {{ depth: 65 }}.down()")).unwrap_err();
+    assert!(matches!(error.evaluation(), Some(EvalAltResult::ErrorStackOverflow(..))), "{error}");
 }
 
 #[test]
@@ -76,9 +79,9 @@ fn test_stack_overflow_parsing() {
     // Rust limits no expression's nesting, so neither does the parser,
     // which grows a 2 MiB test thread's stack (#962).
     let nested = format!("{}1{}", "(1+".repeat(300), ")".repeat(300));
-    assert_eq!(engine.eval::<INT>(&nested).unwrap(), 301);
+    assert_eq!(Compiler::new(&engine).eval::<INT>(&nested).unwrap(), 301);
 
-    engine.compile("1 + 2").unwrap();
+    Compiler::new(&engine).compile("1 + 2").unwrap();
 
     // A typed function body nests deeper in the code Rawr generates than in
     // its source, so the function limit leaves room for that.
@@ -86,10 +89,10 @@ fn test_stack_overflow_parsing() {
 
     // Rawr's checked integer `+` nests in the code it generates, so a chain
     // of additions is deeper than its source. Ten terms fit in depth 100.
-    engine.compile("1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 0").unwrap();
+    Compiler::new(&engine).compile("1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 0").unwrap();
 
-    assert_eq!(
-        *engine
+    assert!(matches!(
+        Compiler::new(&engine)
             .compile(
                 "
                     1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 0 +
@@ -105,9 +108,9 @@ fn test_stack_overflow_parsing() {
                 "
             )
             .unwrap_err()
-            .err_type(),
-        ParseErrorType::ExprTooDeep
-    );
+            .kind(),
+        compile::Kind::Parse(parse) if *parse.err_type() == ParseErrorType::ExprTooDeep
+    ));
 
-    engine.compile("fn abc(x: i64) -> i64 { x + 1 }").unwrap();
+    Compiler::new(&engine).compile("fn abc(x: i64) -> i64 { x + 1 }").unwrap();
 }

@@ -2261,15 +2261,16 @@ impl Module {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::{Engine, Module, Scope};
     ///
     /// let mut engine = Engine::new();
-    /// let ast = engine.compile("pub fn answer() -> i64 { 42 }")?;
+    /// let ast = Compiler::new(&engine).compile("pub fn answer() -> i64 { 42 }")?;
     /// let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine)?;
     ///
     /// engine.register_global_module(module.into());
-    /// assert_eq!(engine.eval::<i64>("answer()")?, 42);
+    /// assert_eq!(Compiler::new(&engine).eval::<i64>("answer()")?, 42);
     /// # Ok(())
     /// # }
     /// ```

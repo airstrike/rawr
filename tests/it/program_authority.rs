@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::program::{Aspect, Error};
 use rawr::{Dynamic, Engine, Shared, item};
 
@@ -12,9 +13,9 @@ fn symbolic(authority: &rawr::program::Authority, name: &str, kind: item::Kind) 
 #[test]
 fn executable_exposes_stable_function_method_and_variant_values() {
     let engine = Shared::new(Engine::new());
-    let authority = engine
-        .compile_authority(
-            r#"
+    let authority = rawr::program::compile::authority(
+        &engine,
+        r#"
                 pub fn free(value: i64) -> i64 { value }
 
                 struct Counter { value: i64 }
@@ -25,8 +26,8 @@ fn executable_exposes_stable_function_method_and_variant_values() {
                     fn read(&self) -> i64 { self.value }
                 }
             "#,
-        )
-        .unwrap();
+    )
+    .unwrap();
 
     let free = symbolic(&authority, "free", item::Kind::Function);
     assert_eq!(free.key().to_string(), "main::free");
@@ -63,9 +64,9 @@ fn executable_exposes_stable_function_method_and_variant_values() {
 fn retained_function_rebinds_and_invokes_equivalent_new_executable() {
     let engine = Shared::new(Engine::new());
     let source = "pub fn add_one(value: i64) -> i64 { value + 1 }";
-    let old = engine.compile_authority(source).unwrap();
+    let old = rawr::program::compile::authority(&engine, source).unwrap();
     let retained = symbolic(&old, "add_one", item::Kind::Function);
-    let executable = engine.compile_executable(source).unwrap();
+    let executable = Compiler::new(&engine).compile_executable(source).unwrap();
     let current = engine.authorize(executable).unwrap();
 
     assert_ne!(old.generation(), current.generation());
@@ -78,7 +79,7 @@ fn retained_function_rebinds_and_invokes_equivalent_new_executable() {
 #[test]
 fn terminal_panic_satisfies_declared_output_and_preserves_runtime_failure() {
     let engine = Shared::new(Engine::new());
-    let authority = engine.compile_authority(r#"pub fn impossible() -> i64 { panic!("boom"); }"#).unwrap();
+    let authority = rawr::program::compile::authority(&engine, r#"pub fn impossible() -> i64 { panic!("boom"); }"#).unwrap();
     let impossible = symbolic(&authority, "impossible", item::Kind::Function);
 
     let error = authority.invoke(&impossible, &mut []).unwrap_err();
@@ -86,16 +87,16 @@ fn terminal_panic_satisfies_declared_output_and_preserves_runtime_failure() {
     assert!(error.to_string().contains("boom"));
 
     // `throw` is a name in Rust, so the string after it is rustc's parse error.
-    let error = engine.compile_authority(r#"pub fn impossible() -> i64 { throw "boom"; }"#).unwrap_err();
+    let error = rawr::program::compile::authority(&engine, r#"pub fn impossible() -> i64 { throw "boom"; }"#).unwrap_err();
     assert!(error.to_string().contains("or an operator, found `\"boom\"`"), "{error}");
 }
 
 #[test]
 fn authority_invokes_associated_and_receiver_methods_through_paired_lowering() {
     let engine = Shared::new(Engine::new());
-    let authority = engine
-        .compile_authority(
-            r#"
+    let authority = rawr::program::compile::authority(
+        &engine,
+        r#"
                 struct Counter { value: i64 }
                 impl Counter {
                     fn double(value: i64) -> i64 { value + value }
@@ -106,8 +107,8 @@ fn authority_invokes_associated_and_receiver_methods_through_paired_lowering() {
                     fn value(&self) -> i64 { self.value }
                 }
             "#,
-        )
-        .unwrap();
+    )
+    .unwrap();
     let associated = symbolic(&authority, "double", item::Kind::AssociatedFunction);
     let method = symbolic(&authority, "increment", item::Kind::Method);
     let read = symbolic(&authority, "value", item::Kind::Method);
@@ -115,7 +116,7 @@ fn authority_invokes_associated_and_receiver_methods_through_paired_lowering() {
     let mut associated_args = [Dynamic::from(21_i64)];
     assert_eq!(authority.invoke(&associated, &mut associated_args).unwrap().as_int().unwrap(), 42);
 
-    let receiver: Dynamic = engine.eval("struct Counter { value: i64 } Counter { value: 41 }").unwrap();
+    let receiver: Dynamic = Compiler::new(&engine).eval("struct Counter { value: i64 } Counter { value: 41 }").unwrap();
     let mut method_args = [receiver, Dynamic::from(1_i64)];
     assert_eq!(authority.invoke(&method, &mut method_args).unwrap().as_int().unwrap(), 42);
     assert_eq!(authority.invoke(&read, &mut method_args[..1]).unwrap().as_int().unwrap(), 42);
@@ -125,56 +126,46 @@ fn authority_invokes_associated_and_receiver_methods_through_paired_lowering() {
 fn changed_signature_receiver_capabilities_kind_and_owner_are_rejected() {
     let engine = Shared::new(Engine::new());
 
-    let old = engine.compile_authority("pub fn answer() -> i64 { 42 }").unwrap();
+    let old = rawr::program::compile::authority(&engine, "pub fn answer() -> i64 { 42 }").unwrap();
     let retained = symbolic(&old, "answer", item::Kind::Function);
-    let changed = engine.compile_authority("pub fn answer(value: i64) -> i64 { value }").unwrap();
+    let changed = rawr::program::compile::authority(&engine, "pub fn answer(value: i64) -> i64 { value }").unwrap();
     assert!(matches!(changed.rebind(&retained), Err(Error::Mismatch { aspect: Aspect::Signature, .. })));
 
-    let shared = engine.compile_authority("struct Counter { value: i64 } impl Counter { fn read(&self) -> i64 { self.value } }").unwrap();
+    let shared = rawr::program::compile::authority(&engine, "struct Counter { value: i64 } impl Counter { fn read(&self) -> i64 { self.value } }").unwrap();
     let retained = symbolic(&shared, "read", item::Kind::Method);
-    let mutable = engine
-        .compile_authority("struct Counter { value: i64 } impl Counter { fn read(&mut self) -> i64 { self.value } }")
-        .unwrap();
+    let mutable = rawr::program::compile::authority(&engine, "struct Counter { value: i64 } impl Counter { fn read(&mut self) -> i64 { self.value } }").unwrap();
     assert!(matches!(mutable.rebind(&retained), Err(Error::Mismatch { aspect: Aspect::Receiver, .. })));
 
-    let clone_only = engine
-        .compile_authority("#[derive(Clone)] struct Counter { value: i64 } impl Counter { fn read(&self) -> i64 { self.value } }")
-        .unwrap();
+    let clone_only = rawr::program::compile::authority(&engine, "#[derive(Clone)] struct Counter { value: i64 } impl Counter { fn read(&self) -> i64 { self.value } }").unwrap();
     let retained = symbolic(&clone_only, "read", item::Kind::Method);
-    let copy = engine
-        .compile_authority("#[derive(Clone, Copy)] struct Counter { value: i64 } impl Counter { fn read(&self) -> i64 { self.value } }")
-        .unwrap();
+    let copy = rawr::program::compile::authority(&engine, "#[derive(Clone, Copy)] struct Counter { value: i64 } impl Counter { fn read(&self) -> i64 { self.value } }").unwrap();
     assert!(matches!(copy.rebind(&retained), Err(Error::Mismatch { aspect: Aspect::Capabilities, .. })));
 
-    let associated = engine.compile_authority("struct Counter { value: i64 } impl Counter { fn ping() -> i64 { 1 } }").unwrap();
+    let associated = rawr::program::compile::authority(&engine, "struct Counter { value: i64 } impl Counter { fn ping() -> i64 { 1 } }").unwrap();
     let retained = symbolic(&associated, "ping", item::Kind::AssociatedFunction);
-    let method = engine.compile_authority("struct Counter { value: i64 } impl Counter { fn ping(&self) -> i64 { 1 } }").unwrap();
+    let method = rawr::program::compile::authority(&engine, "struct Counter { value: i64 } impl Counter { fn ping(&self) -> i64 { 1 } }").unwrap();
     assert!(matches!(method.rebind(&retained), Err(Error::Mismatch { aspect: Aspect::Kind, .. })));
 
-    let owner_a = engine
-        .compile_authority("struct A { value: i64 } struct B { value: i64 } impl A { fn ping(&self) -> i64 { self.value } }")
-        .unwrap();
+    let owner_a = rawr::program::compile::authority(&engine, "struct A { value: i64 } struct B { value: i64 } impl A { fn ping(&self) -> i64 { self.value } }").unwrap();
     let retained = symbolic(&owner_a, "ping", item::Kind::Method);
-    let owner_b = engine
-        .compile_authority("struct A { value: i64 } struct B { value: i64 } impl B { fn ping(&self) -> i64 { self.value } }")
-        .unwrap();
+    let owner_b = rawr::program::compile::authority(&engine, "struct A { value: i64 } struct B { value: i64 } impl B { fn ping(&self) -> i64 { self.value } }").unwrap();
     assert!(matches!(owner_b.rebind(&retained), Err(Error::Mismatch { aspect: Aspect::Owner, .. })));
 }
 
 #[test]
 fn authority_rejects_wrong_arity_and_constructs_variants() {
     let engine = Shared::new(Engine::new());
-    let authority = engine
-        .compile_authority(
-            r#"
+    let authority = rawr::program::compile::authority(
+        &engine,
+        r#"
                 pub fn identity(value: i64) -> i64 { value }
                 pub fn payload(message: Message) -> i64 {
                     match message { Message::Add(value) => value }
                 }
                 enum Message { Add(i64) }
             "#,
-        )
-        .unwrap();
+    )
+    .unwrap();
     let function = symbolic(&authority, "identity", item::Kind::Function);
     let variant = symbolic(&authority, "Add", item::Kind::VariantConstructor);
     let payload = symbolic(&authority, "payload", item::Kind::Function);
@@ -196,8 +187,8 @@ fn authority_rejects_wrong_arity_and_constructs_variants() {
 #[test]
 fn authority_variant_construction_rejects_stale_nested_values() {
     let engine = Shared::new(Engine::new());
-    let stale = engine.eval::<Dynamic>("struct Inner { value: i64 } Inner { value: 42 }").unwrap();
-    let authority = engine.compile_authority("struct Inner { value: bool } enum Envelope { Value(Inner) }").unwrap();
+    let stale = Compiler::new(&engine).eval::<Dynamic>("struct Inner { value: i64 } Inner { value: 42 }").unwrap();
+    let authority = rawr::program::compile::authority(&engine, "struct Inner { value: bool } enum Envelope { Value(Inner) }").unwrap();
     let variant = symbolic(&authority, "Value", item::Kind::VariantConstructor);
 
     assert!(matches!(
@@ -212,10 +203,10 @@ fn authority_variant_construction_rejects_stale_nested_values() {
 #[test]
 fn bare_ast_remains_evaluable_but_is_not_an_authority() {
     let engine = Engine::new();
-    let ast = engine.compile("40 + 2").unwrap();
+    let ast = Compiler::new(&engine).compile("40 + 2").unwrap();
     assert_eq!(engine.eval_ast::<i64>(&ast).unwrap(), 42);
 
-    let executable = engine.compile_executable("40 + 2").unwrap();
+    let executable = Compiler::new(&engine).compile_executable("40 + 2").unwrap();
     assert_eq!(executable.type_count(), 0);
     assert_eq!(executable.item_count(), 0);
     assert_eq!(format!("{executable:?}"), "Executable { types: 0, items: 0, lowering: \"<private>\" }");
@@ -224,9 +215,9 @@ fn bare_ast_remains_evaluable_but_is_not_an_authority() {
 #[test]
 fn executable_issues_the_generation_adopted_by_authority() {
     let engine = Shared::new(Engine::new());
-    let first = engine.compile_executable("40 + 2").unwrap();
+    let first = Compiler::new(&engine).compile_executable("40 + 2").unwrap();
     let first_generation = first.generation();
-    let second = engine.compile_executable("40 + 2").unwrap();
+    let second = Compiler::new(&engine).compile_executable("40 + 2").unwrap();
     let second_generation = second.generation();
 
     assert_ne!(first_generation, second_generation);
@@ -241,7 +232,7 @@ fn executable_issues_the_generation_adopted_by_authority() {
 fn authority_requires_the_exact_engine_that_compiled_the_executable() {
     let compiler = Shared::new(Engine::new());
     let other = Shared::new(Engine::new());
-    let executable = compiler.compile_executable("pub fn answer() -> i64 { 42 }").unwrap();
+    let executable = Compiler::new(&compiler).compile_executable("pub fn answer() -> i64 { 42 }").unwrap();
 
     assert!(matches!(other.authorize(executable), Err(Error::EngineOriginMismatch)));
 }
@@ -250,10 +241,10 @@ fn authority_requires_the_exact_engine_that_compiled_the_executable() {
 fn raw_engines_issue_distinct_origins_lazily() {
     let compiler = Shared::new(Engine::RAW);
     let other = Shared::new(Engine::new_raw());
-    let executable = compiler.compile_executable("40 + 2").unwrap();
+    let executable = Compiler::new(&compiler).compile_executable("40 + 2").unwrap();
 
     assert!(matches!(other.authorize(executable), Err(Error::EngineOriginMismatch)));
 
-    let executable = compiler.compile_executable("40 + 2").unwrap();
+    let executable = Compiler::new(&compiler).compile_executable("40 + 2").unwrap();
     assert!(compiler.authorize(executable).is_ok());
 }

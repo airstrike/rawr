@@ -115,12 +115,13 @@ pub const NAMESPACE_SEPARATOR: &str = Token::DoubleColon.literal_syntax();
 /// # Example
 ///
 /// ```
-/// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+/// # fn main() -> Result<(), rawr::package::eval::Error> {
+/// use rawr::package::Compiler;
 /// use rawr::Engine;
 ///
 /// let engine = Engine::new();
 ///
-/// let result = engine.eval::<i64>("40 + 2")?;
+/// let result = Compiler::new(&engine).eval::<i64>("40 + 2")?;
 ///
 /// println!("Answer: {result}");   // prints 42
 /// # Ok(())

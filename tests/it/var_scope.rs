@@ -1,3 +1,5 @@
+use rawr::package::Compiler;
+use rawr::resolve::compile;
 use rawr::{Engine, EvalAltResult, INT, ParseErrorType, Position, Scope};
 
 #[test]
@@ -5,24 +7,26 @@ fn test_var_scope() {
     let engine = Engine::new();
     let mut scope = Scope::new();
 
-    engine.run_with_scope(&mut scope, "let mut x = 4 + 5;").unwrap();
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "x").unwrap(), 9);
-    engine.run_with_scope(&mut scope, "x += 1; x += 2;").unwrap();
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "x").unwrap(), 12);
+    Compiler::new(&engine).run_with_scope(&mut scope, "let mut x = 4 + 5;").unwrap();
+    assert_eq!(Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "x").unwrap(), 9);
+    Compiler::new(&engine).run_with_scope(&mut scope, "x += 1; x += 2;").unwrap();
+    assert_eq!(Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "x").unwrap(), 12);
 
     scope.set_value("x", 42 as INT);
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "x").unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "x").unwrap(), 42);
 
-    engine.run_with_scope(&mut scope, "{ let x = 3; }").unwrap();
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "x").unwrap(), 42);
+    Compiler::new(&engine).run_with_scope(&mut scope, "{ let x = 3; }").unwrap();
+    assert_eq!(Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "x").unwrap(), 42);
 
     scope.clear();
-    engine.run_with_scope(&mut scope, "let x = 3; let x = 42; let x = 123;").unwrap();
+    Compiler::new(&engine).run_with_scope(&mut scope, "let x = 3; let x = 42; let x = 123;").unwrap();
     assert_eq!(scope.len(), 1);
     assert_eq!(scope.get_value::<INT>("x").unwrap(), 123);
 
     scope.clear();
-    engine.run_with_scope(&mut scope, "let x = 3; let y = 0; let x = 42; let y = 999; let x = 123;").unwrap();
+    Compiler::new(&engine)
+        .run_with_scope(&mut scope, "let x = 3; let y = 0; let x = 42; let y = 999; let x = 123;")
+        .unwrap();
     assert_eq!(scope.len(), 2);
     assert_eq!(scope.get_value::<INT>("x").unwrap(), 123);
     assert_eq!(scope.get_value::<INT>("y").unwrap(), 999);
@@ -30,7 +34,7 @@ fn test_var_scope() {
     // A `let` binding stays immutable in the scope, and `let mut` stays mutable.
     // A `const` item is not a variable, so it does not land in the scope.
     scope.clear();
-    engine.run_with_scope(&mut scope, "const X: i64 = 3; let y = 0; let mut z = 42; z += 1;").unwrap();
+    Compiler::new(&engine).run_with_scope(&mut scope, "const X: i64 = 3; let y = 0; let mut z = 42; z += 1;").unwrap();
     assert_eq!(scope.len(), 2);
     assert!(!scope.contains("X"));
     assert_eq!(scope.get_value::<INT>("y").unwrap(), 0);
@@ -39,14 +43,16 @@ fn test_var_scope() {
     assert!(!scope.is_constant("z").unwrap());
 
     scope.clear();
-    engine.run_with_scope(&mut scope, "let x = 3; let y = 0; { let x = 42; let y = 999; } let x = 123;").unwrap();
+    Compiler::new(&engine)
+        .run_with_scope(&mut scope, "let x = 3; let y = 0; { let x = 42; let y = 999; } let x = 123;")
+        .unwrap();
 
     assert_eq!(scope.len(), 2);
     assert_eq!(scope.get_value::<INT>("x").unwrap(), 123);
     assert_eq!(scope.get_value::<INT>("y").unwrap(), 0);
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                         let mut sum = 0;
@@ -80,7 +86,7 @@ fn test_var_scope_max() {
 
     engine.set_max_variables(5);
 
-    engine
+    Compiler::new(&engine)
         .run_with_scope(
             &mut scope,
             "
@@ -95,7 +101,7 @@ fn test_var_scope_max() {
 
     scope.clear();
 
-    engine
+    Compiler::new(&engine)
         .run_with_scope(
             &mut scope,
             "
@@ -111,7 +117,7 @@ fn test_var_scope_max() {
 
     scope.clear();
 
-    engine
+    Compiler::new(&engine)
         .run_with_scope(
             &mut scope,
             "
@@ -139,7 +145,7 @@ fn test_var_scope_max() {
 
     scope.clear();
 
-    engine
+    Compiler::new(&engine)
         .run_with_scope(
             &mut scope,
             "
@@ -155,7 +161,7 @@ fn test_var_scope_max() {
     scope.clear();
 
     assert!(matches!(
-        *engine
+        Compiler::new(&engine)
             .run_with_scope(
                 &mut scope,
                 "
@@ -167,14 +173,15 @@ fn test_var_scope_max() {
                     let f = 0;
                 "
             )
-            .unwrap_err(),
-        EvalAltResult::ErrorTooManyVariables(..)
+            .unwrap_err()
+            .evaluation(),
+        Some(EvalAltResult::ErrorTooManyVariables(..))
     ));
 
     scope.clear();
 
     assert!(matches!(
-        *engine
+        Compiler::new(&engine)
             .run_with_scope(
                 &mut scope,
                 "
@@ -200,14 +207,15 @@ fn test_var_scope_max() {
                     foo(0);
                 "
             )
-            .unwrap_err(),
-        EvalAltResult::ErrorTooManyVariables(..)
+            .unwrap_err()
+            .evaluation(),
+        Some(EvalAltResult::ErrorTooManyVariables(..))
     ));
 
     scope.clear();
 
     assert!(matches!(
-        *engine
+        Compiler::new(&engine)
             .run_with_scope(
                 &mut scope,
                 "
@@ -218,8 +226,9 @@ fn test_var_scope_max() {
                     foo(0, 0, 0, 0, 0, 0);
                 "
             )
-            .unwrap_err(),
-        EvalAltResult::ErrorTooManyVariables(..)
+            .unwrap_err()
+            .evaluation(),
+        Some(EvalAltResult::ErrorTooManyVariables(..))
     ));
 }
 
@@ -237,10 +246,12 @@ fn test_scope_eval() {
     scope.push("z", 999 as INT);
 
     // First invocation
-    engine.run_with_scope(&mut scope, " let x = 4 + 5 - y + z; y = 1;").expect("variables y and z should exist");
+    Compiler::new(&engine)
+        .run_with_scope(&mut scope, " let x = 4 + 5 - y + z; y = 1;")
+        .expect("variables y and z should exist");
 
     // Second invocation using the same state
-    let result = engine.eval_with_scope::<INT>(&mut scope, "x").unwrap();
+    let result = Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "x").unwrap();
 
     println!("result: {result}"); // should print 966
 
@@ -273,17 +284,17 @@ fn test_var_resolver1() {
         }
     });
 
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "chameleon").unwrap(), 1);
+    assert_eq!(Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "chameleon").unwrap(), 1);
     assert!(matches!(
-        *engine.eval_with_scope::<INT>(&mut scope, "DO_NOT_USE").unwrap_err(),
-        EvalAltResult::ErrorVariableNotFound(n, ..) if n == "DO_NOT_USE"));
+        Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "DO_NOT_USE").unwrap_err().evaluation(),
+        Some(EvalAltResult::ErrorVariableNotFound(n, ..)) if n == "DO_NOT_USE"));
 }
 
 #[test]
 fn test_var_def_filter() {
     let mut engine = Engine::new();
 
-    let ast = engine.compile("let x = 42;").unwrap();
+    let ast = Compiler::new(&engine).compile("let x = 42;").unwrap();
     engine.run_ast(&ast).unwrap();
 
     #[allow(deprecated)] // not deprecated but unstable
@@ -292,12 +303,12 @@ fn test_var_def_filter() {
         _ => Ok(true),
     });
 
-    assert_eq!(engine.eval::<INT>("let y = 42; let y = 123; let z = y + 1; z").unwrap(), 124);
-    assert!(matches!(engine.compile("let x = 42;").unwrap_err().err_type(), ParseErrorType::ForbiddenVariable(s) if s == "x"));
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let y = 42; let y = 123; let z = y + 1; z").unwrap(), 124);
+    assert!(matches!(Compiler::new(&engine).compile("let x = 42;").unwrap_err().kind(), compile::Kind::Parse(parse) if matches!(parse.err_type(), ParseErrorType::ForbiddenVariable(s) if s == "x")));
     assert!(matches!(*engine.run_ast(&ast).expect_err("should err"), EvalAltResult::ErrorForbiddenVariable(s, _) if s == "x"));
-    let _ = engine.run("let y = 42; { let x = y + 1; }").unwrap_err();
-    let _ = engine.run("let y = 42; { let x = y + 1; }").unwrap_err();
-    engine.run("let y = 42; { let z = y + 1; { let x = z + 1; } }").unwrap();
+    let _ = Compiler::new(&engine).run("let y = 42; { let x = y + 1; }").unwrap_err();
+    let _ = Compiler::new(&engine).run("let y = 42; { let x = y + 1; }").unwrap_err();
+    Compiler::new(&engine).run("let y = 42; { let z = y + 1; { let x = z + 1; } }").unwrap();
 }
 
 #[test]
@@ -319,6 +330,6 @@ fn test_var_scope_cloning() {
     scope.push("foo", Foo { field: 1 });
 
     // Reading a scope value through a borrow must not clone it.
-    engine.run_with_scope(&mut scope, r#"let x = 42; println!("{}", x + field(&foo));"#).unwrap();
-    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "let x = 42; x + field(&foo)").unwrap(), 43);
+    Compiler::new(&engine).run_with_scope(&mut scope, r#"let x = 42; println!("{}", x + field(&foo));"#).unwrap();
+    assert_eq!(Compiler::new(&engine).eval_with_scope::<INT>(&mut scope, "let x = 42; x + field(&foo)").unwrap(), 43);
 }

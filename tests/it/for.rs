@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::{Engine, INT};
 
 #[test]
@@ -5,7 +6,7 @@ fn test_for_loop() {
     let engine = Engine::new();
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut sum1 = 0;
@@ -32,7 +33,7 @@ fn test_for_loop() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut sum = 0;
@@ -49,7 +50,7 @@ fn test_for_loop() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut sum = 0;
@@ -62,7 +63,7 @@ fn test_for_loop() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut sum = 0;
@@ -75,7 +76,7 @@ fn test_for_loop() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut sum = 0;
@@ -89,7 +90,7 @@ fn test_for_loop() {
 
     // A range whose start is past its end is empty.
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut sum = 0;
@@ -102,7 +103,7 @@ fn test_for_loop() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut sum = 0;
@@ -116,7 +117,7 @@ fn test_for_loop() {
 
     // `break` leaves the loop early.
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let a = vec![123, 999, 42, 0, 7];
@@ -152,7 +153,7 @@ fn test_for_overflow() {
         sum
     ";
 
-    assert_eq!(engine.eval::<INT>(script).unwrap(), 2);
+    assert_eq!(Compiler::new(&engine).eval::<INT>(script).unwrap(), 2);
 }
 
 #[test]
@@ -160,7 +161,7 @@ fn test_for_string() {
     let engine = Engine::new();
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 r#"
                     let s = "hello";
@@ -178,7 +179,7 @@ fn test_for_string() {
     );
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 r#"
                     let s = "hello";
@@ -217,7 +218,7 @@ fn test_for_object() {
         keys.len() as i64 + sum
     "#;
 
-    assert_eq!(engine.eval::<INT>(script).unwrap(), 9);
+    assert_eq!(Compiler::new(&engine).eval::<INT>(script).unwrap(), 9);
 }
 
 #[test]
@@ -226,7 +227,7 @@ fn test_for_capture() {
 
     // Each closure moves in its own loop values.
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let mut a: Vec<Box<dyn Fn() -> i64>> = Vec::new();

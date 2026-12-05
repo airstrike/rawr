@@ -2,6 +2,7 @@
 use rawr::{Engine, INT};
 
 use rawr::Map;
+use rawr::package::Compiler;
 
 #[test]
 fn test_debugger_state() {
@@ -35,5 +36,5 @@ fn test_debugger_state() {
         },
     );
 
-    engine.run("let x = 42;").unwrap();
+    Compiler::new(&engine).run("let x = 42;").unwrap();
 }

@@ -260,7 +260,10 @@ fn parse(
         .map_err(|_| (None, "the snippet cannot be read".to_owned()))?;
     match engine.parse_unit(program) {
         Ok(unit) => Ok((unit, evidence)),
-        Err(error) => Err(failure(evidence, &error)),
+        Err(error) => Err(failure(
+            evidence,
+            &rawr::resolve::compile::Error::from(error),
+        )),
     }
 }
 
@@ -269,17 +272,14 @@ fn compile_unit(
     unit: rawr::parse::Unit,
     evidence: rawr::diagnostic::Source,
 ) -> Result<Compiled, Failure> {
-    engine
+    rawr::package::Compiler::new(engine)
         .compile_unit_with_positions(unit, evidence.clone())
         .map(|(ast, positions)| (ast, positions, evidence.clone()))
         .map_err(|error| failure(evidence, &error))
 }
 
-fn failure(evidence: rawr::diagnostic::Source, error: &rawr::ParseError) -> Failure {
-    (
-        rawr::diagnostic::Report::from_parse(evidence, error).ok(),
-        error.to_string(),
-    )
+fn failure(evidence: rawr::diagnostic::Source, error: &rawr::resolve::compile::Error) -> Failure {
+    (error.report(evidence).ok(), error.to_string())
 }
 
 /// The type of a statements-only snippet's final value when

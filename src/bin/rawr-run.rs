@@ -1,5 +1,6 @@
 use rawr::{Engine, EvalAltResult, Position};
 
+use rawr::package::Compiler;
 use std::{env, fs::File, io::Read, path::Path, process::exit};
 
 fn eprint_error(input: &str, mut err: EvalAltResult) {
@@ -93,21 +94,27 @@ fn main() {
             &contents[..]
         };
 
-        if let Err(err) = engine
-            .compile(contents)
-            .map_err(|err| err.into())
-            .and_then(|mut ast| {
-                ast.set_source(filename.to_string_lossy().to_string());
-                engine.run_ast(&ast)
-            })
-        {
+        let banner = || {
             let filename = filename.to_string_lossy();
 
             eprintln!("{:=<1$}", "", filename.len());
             eprintln!("{filename}");
             eprintln!("{:=<1$}", "", filename.len());
             eprintln!();
-
+        };
+        let mut ast = match Compiler::new(&engine).compile(contents) {
+            Ok(ast) => ast,
+            Err(error) => {
+                // A compile error prints as rustc prints it, its source line included.
+                banner();
+                eprintln!("{error}");
+                failed = true;
+                continue;
+            }
+        };
+        ast.set_source(filename.to_string_lossy().to_string());
+        if let Err(err) = engine.run_ast(&ast) {
+            banner();
             eprint_error(contents, *err);
             failed = true;
         }

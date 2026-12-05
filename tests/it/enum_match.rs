@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::{Dynamic, Engine, INT, Scope};
 
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -27,11 +28,11 @@ fn enum_values_remain_opaque_custom_values() {
     let mut scope = Scope::new();
     scope.push("message", Message::Idle(1));
 
-    assert!(engine.eval_with_scope::<bool>(&mut scope, "is_idle(message)").unwrap());
+    assert!(Compiler::new(&engine).eval_with_scope::<bool>(&mut scope, "is_idle(message)").unwrap());
     assert_eq!(scope.get_value::<Message>("message").unwrap(), Message::Idle(1));
 
     scope.set_value("message", Message::Tick);
-    assert!(!engine.eval_with_scope::<bool>(&mut scope, "is_idle(message)").unwrap());
+    assert!(!Compiler::new(&engine).eval_with_scope::<bool>(&mut scope, "is_idle(message)").unwrap());
 }
 
 #[test]

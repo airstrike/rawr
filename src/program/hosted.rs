@@ -1,4 +1,4 @@
-//! What a program compiled by [`Engine::compile`](crate::Engine::compile)
+//! What a program compiled by [`Compiler::compile`](crate::package::Compiler::compile)
 //! needs from its engine's exported items (D43 as D494 item 15 scopes it to
 //! embedders).
 //!

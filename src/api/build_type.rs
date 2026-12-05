@@ -15,6 +15,7 @@ use crate::func::register::Mut;
 ///
 /// ```
 /// # {
+/// use rawr::package::Compiler;
 /// use rawr::{CustomType, TypeBuilder, Engine};
 ///
 /// #[derive(Debug, Clone, Eq, PartialEq)]
@@ -54,14 +55,14 @@ use crate::func::register::Mut;
 ///     }
 /// }
 ///
-/// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+/// # fn main() -> Result<(), rawr::package::eval::Error> {
 /// let mut engine = Engine::new();
 ///
 /// // Register API for the custom type.
 /// engine.build_type::<TestStruct>();
 ///
 /// assert_eq!(
-///     engine.eval::<TestStruct>("let x = new_ts(); x.update(41); print(x); x")?,
+///     Compiler::new(&engine).eval::<TestStruct>("let x = new_ts(); x.update(41); print(x); x")?,
 ///     TestStruct { field: 42 }
 /// );
 /// # Ok(())

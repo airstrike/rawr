@@ -1,74 +1,39 @@
 //! Module that defines the public evaluation API of [`Engine`].
 
 use crate::eval::Caches;
+use crate::package::{eval, Compiler};
 use crate::{Engine, RawrResultOf, Scope, AST};
 
 impl Engine {
-    /// Evaluate a string as a script.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// engine.run(r#"println!("{}", 40 + 2);"#)?;
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::run`](crate::package::Compiler::run).
     #[inline(always)]
-    pub fn run(&self, script: &str) -> RawrResultOf<()> {
+    pub(crate) fn run(&self, script: &str) -> Result<(), eval::Error> {
         self.run_with_scope(&mut Scope::new(), script)
     }
-    /// Evaluate a string as a script with own scope.
-    ///
-    /// ## Constants Propagation
-    ///
-    /// If not [`OptimizationLevel::None`][crate::OptimizationLevel::None], constants defined within
-    /// the scope are propagated throughout the script _including_ functions.
-    ///
-    /// This allows functions to be optimized based on dynamic global constants.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
-    /// use rawr::{Engine, Scope};
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// // Create initialized scope
-    /// let mut scope = Scope::new();
-    /// scope.push("x", 40_i64);
-    ///
-    /// engine.run_with_scope(&mut scope, r#"x += 2; println!("{x}");"#)?;
-    ///
-    /// // The variable in the scope is modified
-    /// assert_eq!(scope.get_value::<i64>("x").expect("variable x should exist"), 42);
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The body of [`Compiler::run_with_scope`](crate::package::Compiler::run_with_scope).
     #[inline]
-    pub fn run_with_scope(&self, scope: &mut Scope, script: &str) -> RawrResultOf<()> {
-        let ast = self
-            .compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level())
-            .map_err(super::eval::compile_failure)?;
-        self.run_ast_with_scope(scope, &ast)
+    pub(crate) fn run_with_scope(
+        &self,
+        scope: &mut Scope,
+        script: &str,
+    ) -> Result<(), eval::Error> {
+        let ast =
+            self.compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level())?;
+        Ok(self.run_ast_with_scope(scope, &ast)?)
     }
     /// Evaluate an [`AST`].
     ///
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::Engine;
     ///
     /// let engine = Engine::new();
     ///
     /// // Compile a script to an AST and store it for later evaluation
-    /// let ast = engine.compile(r#"println!("{}", 40 + 2);"#)?;
+    /// let ast = Compiler::new(&engine).compile(r#"println!("{}", 40 + 2);"#)?;
     ///
     /// // Evaluate it
     /// engine.run_ast(&ast)?;
@@ -84,7 +49,8 @@ impl Engine {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::{Engine, Scope};
     ///
     /// let engine = Engine::new();
@@ -94,7 +60,7 @@ impl Engine {
     /// scope.push("x", 40_i64);
     ///
     /// // Compile a script to an AST and store it for later evaluation
-    /// let ast = engine.compile_with_scope(&scope, "x += 2; x")?;
+    /// let ast = Compiler::new(&engine).compile_with_scope(&scope, "x += 2; x")?;
     ///
     /// // Evaluate it
     /// engine.run_ast_with_scope(&mut scope, &ast)?;
@@ -132,12 +98,12 @@ impl Engine {
 /// # Example
 ///
 /// ```
-/// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+/// # fn main() -> Result<(), rawr::package::eval::Error> {
 /// rawr::run(r#"println!("{}", 40 + 2);"#)?;
 /// # Ok(())
 /// # }
 /// ```
 #[inline(always)]
-pub fn run(script: &str) -> RawrResultOf<()> {
-    Engine::new().run(script)
+pub fn run(script: &str) -> Result<(), eval::Error> {
+    Compiler::new(&Engine::new()).run(script)
 }

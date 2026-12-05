@@ -467,7 +467,7 @@ fn main() {
 
     #[test]
     fn a_programs_deref_and_index_impls_are_named_by_their_types() {
-        let ast = crate::Engine::new()
+        let ast = crate::package::Compiler::new(&crate::Engine::new())
             .compile(
                 "use std::ops::{Deref, Index};\n\
                  struct Wrapper { inner: i64 }\n\

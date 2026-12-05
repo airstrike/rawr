@@ -98,9 +98,11 @@ mod checked_places {
     #[test]
     fn checked_places_validate_and_invoke_one_generation_without_restoring_native_storage() {
         let engine = Shared::new(Engine::new());
-        let authority = engine
-            .compile_authority("pub fn callback(a: &mut String, b: &mut String, value: i64) {}")
-            .unwrap();
+        let authority = crate::program::compile::authority(
+            &engine,
+            "pub fn callback(a: &mut String, b: &mut String, value: i64) {}",
+        )
+        .unwrap();
         let function = authority
             .items()
             .find(|item| item.key().name() == "callback")

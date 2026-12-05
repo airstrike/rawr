@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::{Dynamic, Engine, EvalAltResult, FuncRegistration, INT, Module};
 
 #[test]
@@ -12,8 +13,8 @@ fn test_module() {
 #[test]
 fn test_module_syntax() {
     let engine = Engine::new();
-    let _ = engine.compile("abc.def::xyz").unwrap_err();
-    let _ = engine.compile("abc.def::xyz()").unwrap_err();
+    let _ = Compiler::new(&engine).compile("abc.def::xyz").unwrap_err();
+    let _ = Compiler::new(&engine).compile("abc.def::xyz()").unwrap_err();
 }
 
 #[test]
@@ -70,5 +71,5 @@ fn test_module_dynamic() {
     let mut engine = rawr::Engine::new();
     engine.register_fn("test2", test_fn);
 
-    assert_eq!(engine.eval::<INT>(r#"test2("test", 38)"#).unwrap(), 42);
+    assert_eq!(Compiler::new(&engine).eval::<INT>(r#"test2("test", 38)"#).unwrap(), 42);
 }

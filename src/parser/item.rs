@@ -8562,16 +8562,25 @@ answer
     #[test]
     fn ordinary_scripts_and_new_function_remain_unchanged() {
         let engine = Engine::new();
-        let ast = engine.compile("fn new() -> i64 { 40 + 2 } new()").unwrap();
+        let ast = crate::package::Compiler::new(&engine)
+            .compile("fn new() -> i64 { 40 + 2 } new()")
+            .unwrap();
 
         assert_eq!(engine.eval_ast::<i64>(&ast).unwrap(), 42);
-        assert_eq!(engine.eval::<char>("'a'").unwrap(), 'a');
+        assert_eq!(
+            crate::package::Compiler::new(&engine)
+                .eval::<char>("'a'")
+                .unwrap(),
+            'a'
+        );
     }
 
     #[test]
     fn backtick_strings_are_rusts_unknown_token() {
         let source = "let y = 1;\nlet greeting = `hello ${y}`;\nstruct Marker {}\n";
-        let error = Engine::new().compile(source).unwrap_err();
+        let error = crate::package::Compiler::new(&Engine::new())
+            .compile(source)
+            .unwrap_err();
         assert!(
             error.to_string().contains("unknown start of token: `"),
             "{error}"
@@ -8598,7 +8607,9 @@ quoted
         };
         assert_eq!(item.name.text, "Real");
 
-        let ast = engine.compile(source).unwrap();
+        let ast = crate::package::Compiler::new(&engine)
+            .compile(source)
+            .unwrap();
         assert_eq!(
             engine.eval_ast::<ImmutableString>(&ast).unwrap(),
             "struct Fake {}"

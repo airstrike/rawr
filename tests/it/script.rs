@@ -2,6 +2,7 @@
 //! checked handle, and `Script::reload` swaps every handle to a new program
 //! or keeps the old one.
 
+use rawr::package::Compiler;
 use rawr::{Engine, Exports, Script};
 use std::path::PathBuf;
 
@@ -24,7 +25,7 @@ fn coffee() -> Transaction {
     Transaction { payee: "Blue Bottle".into(), amount: -4.5 }
 }
 
-fn failure<T>(result: Result<T, Box<rawr::EvalAltResult>>) -> String {
+fn failure<T>(result: Result<T, rawr::package::eval::Error>) -> String {
     match result {
         Ok(_) => panic!("expected an error"),
         Err(error) => error.to_string(),
@@ -51,7 +52,7 @@ fn total(tx: &Transaction, fee: f64) -> f64 {
 
 #[test]
 fn an_exported_type_crosses_a_checked_handle() {
-    let script = engine().script(CATEGORY).unwrap();
+    let script = Script::new(engine(), CATEGORY).unwrap();
     let category = script.func::<(Transaction,), Option<String>>("category").unwrap();
     assert_eq!(category.call(coffee()).unwrap().as_deref(), Some("coffee"));
     // A `&Transaction` parameter borrows the handle's `Transaction`.
@@ -61,7 +62,7 @@ fn an_exported_type_crosses_a_checked_handle() {
 
 #[test]
 fn a_handle_s_wrong_return_type_is_e0308_naming_the_exported_type() {
-    let script = engine().script(CATEGORY).unwrap();
+    let script = Script::new(engine(), CATEGORY).unwrap();
     assert_eq!(
         failure(script.func::<(Transaction,), String>("category")),
         "error[E0308]: mismatched types
@@ -75,7 +76,7 @@ fn a_handle_s_wrong_return_type_is_e0308_naming_the_exported_type() {
 #[test]
 fn load_reports_the_script_s_compile_error_at_its_path() {
     let path = rules("typo", "use bank::Transaction;\nfn category(tx: Transaction) -> Option<String> { Some(tx.payeee) }\n");
-    let error = failure(engine().load(&path));
+    let error = failure(Script::load(engine(), &path));
     assert!(error.starts_with("error[E0609]: no field `payeee` on type `Transaction`"), "{error}");
     // rustc shows a path under the current directory from there.
     let shown = std::env::current_dir()
@@ -88,7 +89,7 @@ fn load_reports_the_script_s_compile_error_at_its_path() {
 #[test]
 fn reload_skips_unchanged_text_and_swaps_every_handle_on_an_edit() {
     let path = rules("edit", CATEGORY);
-    let script: Script = engine().load(&path).unwrap();
+    let script: Script = Script::load(engine(), &path).unwrap();
     let category = script.func::<(Transaction,), Option<String>>("category").unwrap();
     let total = script.func::<(Transaction, f64), f64>("total").unwrap();
     assert!(!script.reload().unwrap());
@@ -103,7 +104,7 @@ fn reload_skips_unchanged_text_and_swaps_every_handle_on_an_edit() {
 #[test]
 fn a_failed_compile_keeps_the_old_program_running() {
     let path = rules("broken", CATEGORY);
-    let script = engine().load(&path).unwrap();
+    let script = Script::load(engine(), &path).unwrap();
     let category = script.func::<(Transaction,), Option<String>>("category").unwrap();
 
     std::fs::write(&path, CATEGORY.replace("tx.payee", "tx.payeee")).unwrap();
@@ -122,7 +123,7 @@ fn a_failed_compile_keeps_the_old_program_running() {
 #[test]
 fn a_reload_a_live_handle_no_longer_matches_is_refused_whole() {
     let path = rules("mismatch", CATEGORY);
-    let script = engine().load(&path).unwrap();
+    let script = Script::load(engine(), &path).unwrap();
     let category = script.func::<(Transaction,), Option<String>>("category").unwrap();
     let total = script.func::<(Transaction, f64), f64>("total").unwrap();
 
@@ -148,7 +149,7 @@ fn a_reload_a_live_handle_no_longer_matches_is_refused_whole() {
 #[test]
 fn a_reload_that_removes_a_handle_s_function_is_e0425() {
     let path = rules("removed", CATEGORY);
-    let script = engine().load(&path).unwrap();
+    let script = Script::load(engine(), &path).unwrap();
     let total = script.func::<(Transaction, f64), f64>("total").unwrap();
     std::fs::write(&path, CATEGORY.replace("fn total", "fn cost")).unwrap();
     let error = failure(script.reload());
@@ -172,7 +173,7 @@ fn two_roots_types_of_one_name_are_different_types() {
     ledger.add::<ledger::Transaction>();
     let mut engine = Engine::new();
     engine.export(bank).unwrap().export(ledger).unwrap();
-    let script = engine.script("fn amount(tx: ledger::Transaction) -> f64 { tx.amount }").unwrap();
+    let script = Script::new(engine, "fn amount(tx: ledger::Transaction) -> f64 { tx.amount }").unwrap();
 
     assert_eq!(
         failure(script.func::<(Transaction,), f64>("amount")),
@@ -188,7 +189,7 @@ fn two_roots_types_of_one_name_are_different_types() {
 
 #[test]
 fn an_inline_module_compiles_in_a_script() {
-    let script = Engine::new().script("mod m { pub fn f() -> i64 { 1 } }\nfn g() -> i64 { m::f() }").unwrap();
+    let script = Script::new(Engine::new(), "mod m { pub fn f() -> i64 { 1 } }\nfn g() -> i64 { m::f() }").unwrap();
     assert_eq!(script.func::<(), i64>("g").unwrap().call().unwrap(), 1);
 }
 
@@ -224,26 +225,26 @@ fn score(hits: i64) -> i64 {
 
 #[test]
 fn inline_modules_resolve_paths_use_and_super_as_rustc_does() {
-    let script = Engine::new().script(GAME).unwrap();
+    let script = Script::new(Engine::new(), GAME).unwrap();
     assert_eq!(script.func::<(i64,), i64>("score").unwrap().call(2).unwrap(), 50);
 
     let engine = Engine::new();
-    let ast = engine.compile(GAME).unwrap();
+    let ast = Compiler::new(&engine).compile(GAME).unwrap();
     let score: i64 = engine.call_fn(&mut rawr::Scope::new(), &ast, "score", (3_i64,)).unwrap();
     assert_eq!(score, 70);
 }
 
 #[test]
 fn a_private_item_of_an_inline_module_is_e0603() {
-    let error = failure(Engine::new().script("mod m { fn f() -> i64 { 1 } }\nfn g() -> i64 { m::f() }"));
+    let error = failure(Script::new(Engine::new(), "mod m { fn f() -> i64 { 1 } }\nfn g() -> i64 { m::f() }"));
     assert!(error.starts_with("error[E0603]: function `f` is private"), "{error}");
 }
 
 #[test]
 fn a_file_module_in_a_script_needs_a_package() {
-    let error = failure(Engine::new().script("mod m;\nfn g() -> i64 { 1 }"));
+    let error = failure(Script::new(Engine::new(), "mod m;\nfn g() -> i64 { 1 }"));
     assert!(error.contains("file modules require project/package compilation"), "{error}");
-    let error = failure(Engine::new().script("mod m { mod n; }\nfn g() -> i64 { 1 }"));
+    let error = failure(Script::new(Engine::new(), "mod m { mod n; }\nfn g() -> i64 { 1 }"));
     assert!(error.contains("file modules require project/package compilation"), "{error}");
 }
 
@@ -263,7 +264,7 @@ fn settle(label: String, tx: &mut Transaction) -> String {
 #[test]
 fn call_fn_passes_a_leading_mut_parameter_as_written() {
     let engine = engine();
-    let ast = engine.compile(UPDATE).unwrap();
+    let ast = Compiler::new(&engine).compile(UPDATE).unwrap();
     let mut scope = rawr::Scope::new();
     let amount: f64 = engine.call_fn(&mut scope, &ast, "update", (coffee(), 0.5)).unwrap();
     assert_eq!(amount, -5.0);
@@ -278,7 +279,7 @@ fn call_fn_passes_a_leading_mut_parameter_as_written() {
 #[test]
 fn bind_this_ptr_still_lends_a_leading_mut_parameter() {
     let engine = engine();
-    let ast = engine.compile(UPDATE).unwrap();
+    let ast = Compiler::new(&engine).compile(UPDATE).unwrap();
     let mut tx = rawr::Dynamic::from(coffee());
     let options = rawr::CallFnOptions::new().bind_this_ptr(&mut tx);
     let amount = engine.call_fn_with_options::<f64>(options, &mut rawr::Scope::new(), &ast, "update", (0.5,)).unwrap();
@@ -288,7 +289,7 @@ fn bind_this_ptr_still_lends_a_leading_mut_parameter() {
 
 #[test]
 fn a_typed_handle_lends_a_mut_parameter_the_handle_s_value() {
-    let script = engine().script(UPDATE).unwrap();
+    let script = Script::new(engine(), UPDATE).unwrap();
     let update = script.func::<(Transaction, f64), f64>("update").unwrap();
     assert_eq!(update.call(coffee(), 0.5).unwrap(), -5.0);
     let settle = script.func::<(String, Transaction), String>("settle").unwrap();
@@ -298,9 +299,9 @@ fn a_typed_handle_lends_a_mut_parameter_the_handle_s_value() {
 /// The embedding guide's examples of modules and of `call_fn`.
 #[test]
 fn the_guide_s_module_and_call_fn_examples_print_what_it_says() {
-    let script = Engine::new()
-        .script(
-            "mod game {
+    let script = Script::new(
+        Engine::new(),
+        "mod game {
     pub mod rules {
         pub fn score(hits: i64) -> i64 {
             super::BONUS + hits * 10
@@ -315,12 +316,14 @@ use game::rules;
 fn score(hits: i64) -> i64 {
     rules::score(hits)
 }",
-        )
-        .unwrap();
+    )
+    .unwrap();
     assert_eq!(script.func::<(i64,), i64>("score").unwrap().call(2).unwrap(), 25);
 
     let engine = Engine::new();
-    let ast = engine.compile("fn update(score: &mut i64, hits: i64) -> i64 {\n    *score += hits * 10;\n    *score\n}").unwrap();
+    let ast = Compiler::new(&engine)
+        .compile("fn update(score: &mut i64, hits: i64) -> i64 {\n    *score += hits * 10;\n    *score\n}")
+        .unwrap();
     let mut scope = rawr::Scope::new();
     assert_eq!(engine.call_fn::<i64>(&mut scope, &ast, "update", (5_i64, 2_i64)).unwrap(), 25);
     let mut score = rawr::Dynamic::from(5_i64);
@@ -351,7 +354,7 @@ fn a_thread_local_key_keeps_its_value_across_a_reload_until_its_initializer_chan
     // is (#1765, #2519): an edit elsewhere keeps the thread's value, and an
     // edit of its initializer starts a new one.
     let path = rules("thread-local", COUNTER);
-    let script = engine().load(&path).unwrap();
+    let script = Script::load(engine(), &path).unwrap();
     let count = script.func::<(), i64>("count").unwrap();
     assert_eq!(count.call().unwrap(), 1);
     assert_eq!(count.call().unwrap(), 2);
@@ -387,7 +390,7 @@ fn a_block_static_a_nested_fn_reads_keeps_its_value_across_a_reload() {
     // one value, by the key of its site (#1708, D862): an edit elsewhere
     // keeps it, and an edit of its declaration starts a new one.
     let path = rules("block-static", BLOCK_COUNTER);
-    let script = engine().load(&path).unwrap();
+    let script = Script::load(engine(), &path).unwrap();
     let count = script.func::<(), i64>("count").unwrap();
     assert_eq!(count.call().unwrap(), 1);
     assert_eq!(count.call().unwrap(), 2);

@@ -63,7 +63,8 @@ impl Engine {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::Engine;
     ///
     /// // Normal function
@@ -75,12 +76,12 @@ impl Engine {
     ///
     /// engine.register_fn("add", add);
     ///
-    /// assert_eq!(engine.eval::<i64>("add(40, 2)")?, 42);
+    /// assert_eq!(Compiler::new(&engine).eval::<i64>("add(40, 2)")?, 42);
     ///
     /// // You can also register a closure.
     /// engine.register_fn("sub", |x: i64, y: i64| x - y );
     ///
-    /// assert_eq!(engine.eval::<i64>("sub(44, 2)")?, 42);
+    /// assert_eq!(Compiler::new(&engine).eval::<i64>("sub(44, 2)")?, 42);
     /// # Ok(())
     /// # }
     /// ```
@@ -174,7 +175,8 @@ impl Engine {
     ///     }
     /// }
     ///
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::Engine;
     ///
     /// let mut engine = Engine::new();
@@ -187,7 +189,7 @@ impl Engine {
     ///     .register_fn("with_offset", TestStruct::with_offset);
     ///
     /// assert_eq!(
-    ///     engine.eval::<TestStruct>("let x = new_ts(); with_offset(x, 41)")?,
+    ///     Compiler::new(&engine).eval::<TestStruct>("let x = new_ts(); with_offset(x, 41)")?,
     ///     TestStruct { field: 42 }
     /// );
     /// # Ok(())
@@ -217,7 +219,8 @@ impl Engine {
     ///     }
     /// }
     ///
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::Engine;
     ///
     /// let mut engine = Engine::new();
@@ -238,7 +241,7 @@ impl Engine {
     /// assert_eq!(engine.map_type_name(type_path), "Hello");
     ///
     /// // The name shows in errors about the type.
-    /// let error = engine.eval::<i64>("new_ts()").unwrap_err();
+    /// let error = Compiler::new(&engine).eval::<i64>("new_ts()").unwrap_err();
     /// assert!(error.to_string().contains("Hello"));
     /// # Ok(())
     /// # }

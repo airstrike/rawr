@@ -2,18 +2,19 @@
 //! and label: rustc's own codes, never one rawr made up, and a plain
 //! `error:` where rustc gives none.
 
-use crate::diagnostic::{render, Report, Source};
+use crate::diagnostic::{render, Source};
+use crate::package::Compiler;
 use crate::Engine;
 
 /// rustc's code (empty when it has none), message and primary label for
 /// `source`, which rawr refuses.
 fn refused(source: &str) -> (String, String, Option<String>) {
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
         .expect_err("rawr refuses this program");
     let source = Source::new("main.rs", source).expect("a test source has an identity");
-    let report = Report::from_parse(source, &error).expect("the error is in the source");
+    let report = error.report(source).expect("the error is in the source");
     (
         report.code().as_str().to_string(),
         report.message().to_string(),
@@ -323,9 +324,12 @@ fn an_operator_no_impl_covers_is_e0277() {
 #[test]
 fn errors_rustc_gives_without_a_code_print_a_plain_error() {
     let plain = |source: &str| {
-        let error = Engine::new().compile(source).map(|_| ()).unwrap_err();
+        let error = Compiler::new(&Engine::new())
+            .compile(source)
+            .map(|_| ())
+            .unwrap_err();
         let source = Source::new("main.rs", source).unwrap();
-        let report = Report::from_parse(source, &error).unwrap();
+        let report = error.report(source).unwrap();
         assert_eq!(report.code().as_str(), "");
         render(&report)
     };
@@ -471,7 +475,9 @@ fn a_let_without_a_value_assigned_on_a_path_that_may_have_assigned_it_is_e0384()
         let mut engine = Engine::new();
         let sink = lines.clone();
         engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-        engine.run(source).unwrap_or_else(|error| panic!("{error}"));
+        Compiler::new(&engine)
+            .run(source)
+            .unwrap_or_else(|error| panic!("{error}"));
         lines.lock().unwrap().clone()
     };
     assert_eq!(
@@ -736,12 +742,12 @@ fn a_non_exhaustive_match_is_e0004() {
             "{declarations}\nfn main() {{\n    let value = {scrutinee};\n    match value {{\n        \
              {arms}\n    }}\n}}\n"
         );
-        let error = Engine::new()
+        let error = Compiler::new(&Engine::new())
             .compile(&source)
             .map(|_| ())
             .expect_err("rawr refuses a non-exhaustive match");
         let file = Source::new("main.rs", &source).expect("a test source has an identity");
-        let report = Report::from_parse(file, &error).expect("the error is in the source");
+        let report = error.report(file).expect("the error is in the source");
         assert_eq!(report.code().as_str(), "E0004", "{source}");
         let label = report.labels().first().expect("a label on the scrutinee");
         assert_eq!(
@@ -893,7 +899,7 @@ fn a_non_exhaustive_match_is_e0004() {
     assert_eq!(notes, ["the matched value is of type `&str`"]);
 
     // Arms whose ranges cover every value need no `_`, as in rustc.
-    Engine::new()
+    Compiler::new(&Engine::new())
         .compile("fn f(x: u8) -> i32 {\n    match x {\n        0..=99 => 0,\n        100..=255 => 1,\n    }\n}\n")
         .map(|_| ())
         .unwrap_or_else(|error| panic!("{error}"));
@@ -904,12 +910,12 @@ fn a_refutable_pattern_in_a_let_or_a_for_is_e0005() {
     // rustc's message, its label on the pattern, its notes and its help.
     let refutable = |body: &str| {
         let source = format!("fn main() {{\n    let o = Some(1);\n    {body}\n}}\n");
-        let error = Engine::new()
+        let error = Compiler::new(&Engine::new())
             .compile(&source)
             .map(|_| ())
             .map_or_else(|error| error, |()| panic!("rawr refuses {source}"));
         let file = Source::new("main.rs", &source).expect("a test source has an identity");
-        let report = Report::from_parse(file, &error).expect("the error is in the source");
+        let report = error.report(file).expect("the error is in the source");
         assert_eq!(report.code().as_str(), "E0005", "{source}");
         // The pattern after `let ` or `for `, or a closure's `|`.
         let pattern = body.find('|').map_or(4, |bar| bar + 1);
@@ -991,7 +997,7 @@ fn a_refutable_pattern_in_a_let_or_a_for_is_e0005() {
     );
 
     // Irrefutable patterns, `let else` and `if let` are fine.
-    Engine::new()
+    Compiler::new(&Engine::new())
         .compile(
             "struct P { x: i32 }\nstruct W(i32);\nenum One { Only(i32) }\nfn main() {\n    \
              let o = Some(1);\n    let P { x } = P { x: 1 };\n    let W(w) = W(2);\n    \
@@ -1035,12 +1041,12 @@ fn style_facade() -> crate::host::facade::Definition {
 /// rustc's code, message, label on the pattern and help for `source`,
 /// which `engine` refuses.
 fn report(engine: &Engine, source: &str) -> (String, String, String, Option<String>) {
-    let error = engine
+    let error = Compiler::new(engine)
         .compile(source)
         .map(|_| ())
         .map_or_else(|error| error, |()| panic!("rawr refuses {source}"));
     let file = Source::new("main.rs", source).expect("a test source has an identity");
-    let report = Report::from_parse(file, &error).expect("the error is in the source");
+    let report = error.report(file).expect("the error is in the source");
     let label = report
         .labels()
         .first()
@@ -1080,7 +1086,7 @@ fn refutable_patterns_rawr_lowered_elsewhere_are_e0005() {
         (local.clone(), "pattern `(_, Some(_))` not covered".into())
     );
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<i64>(
                 "enum One { Only(i64) }\nfn main() -> i64 {\n    let mut t = (1, One::Only(2));\n    \
                  let (ref mut a, One::Only(b)) = t;\n    *a += b;\n    t.0\n}\nmain()\n"
@@ -1109,7 +1115,7 @@ fn refutable_patterns_rawr_lowered_elsewhere_are_e0005() {
         "patterns `&[]`, `&[_]` and `&[_, _, _, ..]` not covered"
     );
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<i64>(
                 "fn main() -> i64 {\n    let v = vec![1i64, 2, 3];\n    let s: &[i64] = &v;\n    \
                  let [..] = s;\n    let [all @ ..] = s;\n    all.len() as i64 + all[2]\n}\nmain()\n"
@@ -1149,7 +1155,7 @@ fn refutable_patterns_rawr_lowered_elsewhere_are_e0005() {
                 .into()
         )
     );
-    native
+    Compiler::new(&native)
         .compile_executable(
             "use ui::Style;\npub fn f(s: Style) -> i64 {\n    let Style { width, .. } = s;\n    \
              width\n}\n",
@@ -1167,7 +1173,7 @@ fn refutable_patterns_rawr_lowered_elsewhere_are_e0005() {
         )
     );
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<i64>(
                 "enum E { A(i64) }\nfn f(E::A(x): E) -> i64 {\n    x + 1\n}\nf(E::A(41))\n"
             )
@@ -1197,9 +1203,12 @@ fn a_tuple_pattern_of_the_wrong_field_count_is_e0023() {
     );
     // The label under the field patterns, and rustc's on the declared
     // fields.
-    let error = engine.compile(source).map(|_| ()).unwrap_err();
+    let error = Compiler::new(&engine)
+        .compile(source)
+        .map(|_| ())
+        .unwrap_err();
     let file = Source::new("main.rs", source).unwrap();
-    let rendered = render(&Report::from_parse(file, &error).unwrap());
+    let rendered = render(&error.report(file).unwrap());
     assert!(
         rendered.contains("|                       ^^^^^ expected 2 fields, found 1"),
         "{rendered}"
@@ -1252,12 +1261,12 @@ fn a_tuple_pattern_of_the_wrong_field_count_is_e0023() {
 
 /// The report rawr renders for `source`, which it refuses.
 fn rendered(source: &str) -> String {
-    let error = Engine::new()
+    let error = Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
         .expect_err("rawr refuses this program");
     let evidence = Source::new("main.rs", source).expect("a test source has an identity");
-    render(&Report::from_parse(evidence, &error).expect("the error is in the source"))
+    render(&error.report(evidence).expect("the error is in the source"))
 }
 
 /// A `use` in a block is in scope in that block alone: outside it the
@@ -1309,7 +1318,7 @@ fn a_blocks_use_is_out_of_scope_outside_the_block() {
     let mut engine = Engine::new();
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    engine
+    Compiler::new(&engine)
         .run(&format!(
             "{color}mod m {{\n    pub fn one() -> i32 {{\n        1\n    }}\n}}\nfn first() -> bool \
              {{\n    use Color::*;\n    let check = || {{ Red != Green }};\n    fn inner() -> Color \
@@ -1428,7 +1437,7 @@ fn a_value_where_a_box_dyn_error_is_expected_is_e0308() {
     let mut engine = Engine::new();
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    engine
+    Compiler::new(&engine)
         .run(&format!(
             "{error}fn parse() -> Result<i32, Box<dyn Error>> {{\n    let n: i32 = \"5\".parse()?;\n    \
              Ok(n)\n}}\nfn fail() -> Result<(), Box<dyn Error>> {{\n    Err(\"bad\".into())\n}}\nfn \
@@ -1497,7 +1506,7 @@ fn a_write_with_no_write_trait_in_scope_is_e0599() {
          self, s: &str) -> fmt::Result {\n        self.0.push_str(s);\n        Ok(())\n    }\n}\nfn \
          main() {\n    let mut w = W(String::new());\n    writeln!(w, \"{}\", 2).unwrap();\n}\n",
     ] {
-        Engine::new()
+        Compiler::new(&Engine::new())
             .compile(source)
             .unwrap_or_else(|error| panic!("{source}: {error}"));
     }
@@ -1867,12 +1876,12 @@ fn an_operation_known_to_overflow_or_panic_is_rustcs_deny_lint() {
     ];
     for (body, message, label, lint) in cases {
         let source = format!("fn main() {{\n    {body}\n}}\n");
-        let error = Engine::new()
+        let error = Compiler::new(&Engine::new())
             .compile(&source)
             .map(|_| ())
             .expect_err("rawr refuses this program");
         let evidence = Source::new("main.rs", &source).expect("a test source has an identity");
-        let report = Report::from_parse(evidence, &error).expect("the error is in the source");
+        let report = error.report(evidence).expect("the error is in the source");
         assert_eq!(report.code().as_str(), "", "{body}");
         assert_eq!(report.message(), message, "{body}");
         assert_eq!(
@@ -1893,7 +1902,7 @@ fn an_operation_known_to_overflow_or_panic_is_rustcs_deny_lint() {
     let program = "fn main() {\n    let a = -128i8;\n    let b = 0xFFu8 & 0x0F;\n    let c = \
                    255u8 << 1;\n    let d = (3 + 4) * 2;\n    let f: u64 = 1 << 40;\n    let g = \
                    [1, 2, 3][2];\n    let h = -(5 - 2);\n    let _ = (a, b, c, d, f, g, h);\n}\n";
-    Engine::new()
+    Compiler::new(&Engine::new())
         .compile(program)
         .unwrap_or_else(|error| panic!("{error}"));
 }
@@ -1995,9 +2004,12 @@ fn assigning_through_a_shared_reference_is_e0594() {
     assert_eq!(assigned("r.v[0] = 1;"), borrowed("r.v"));
     // rustc marks the whole assignment, and for `IndexMut` the container.
     let rendered = |source: &str| {
-        let error = Engine::new().compile(source).map(|_| ()).unwrap_err();
+        let error = Compiler::new(&Engine::new())
+            .compile(source)
+            .map(|_| ())
+            .unwrap_err();
         let source = Source::new("main.rs", source).unwrap();
-        render(&Report::from_parse(source, &error).unwrap())
+        render(&error.report(source).unwrap())
     };
     let bump = rendered("fn bump(shared: &u64) { *shared = 5; }\nfn main() {}\n");
     assert!(
@@ -2109,7 +2121,7 @@ fn an_assignment_to_a_field_of_a_temporary_is_no_e0070() {
     assert!(!field.contains("E0070"), "{field}");
     // `*f(..)` is the place a call's `&mut` refers to, though it ends where
     // the call does.
-    let dereferenced = Engine::new()
+    let dereferenced = Compiler::new(&Engine::new())
         .compile(
             "fn f(n: &mut i64) -> &mut i64 { n }\nfn main() {\n    let mut n = 1;\n    *f(&mut \
              n) = 2;\n}\n",
@@ -2835,7 +2847,7 @@ fn an_arms_mut_reference_pattern_on_a_shared_reference_notes_a_mut_binding() {
     // A `&` pattern on a `&` value matches the value below it.
     let program = "fn main() {\n    let x = 5;\n    match &x {\n        &1 => {}\n        &n => \
                    println!(\"{n}\"),\n    }\n}\n";
-    assert!(Engine::new().compile(program).is_ok());
+    assert!(Compiler::new(&Engine::new()).compile(program).is_ok());
 }
 
 /// A path to a private item from outside its module: rustc's E0603 notes
@@ -3044,7 +3056,7 @@ fn a_type_through_modules_takes_its_generic_arguments() {
     let program = "mod m {\n    pub mod q {\n        pub struct S<T>(pub T);\n    }\n    pub \
                    struct E<T>(pub T);\n}\nfn main() {\n    let _: m::E<i32>;\n    let _: \
                    m::q::S<i32>;\n    let _x: m::q::S<i32> = m::q::S(1);\n}\n";
-    assert!(Engine::new().compile(program).is_ok());
+    assert!(Compiler::new(&Engine::new()).compile(program).is_ok());
     assert_eq!(
         refused(
             "mod m {\n    pub mod q {\n        pub struct S<T>(pub T);\n    }\n}\nfn main() {\n    \
@@ -3878,7 +3890,7 @@ fn a_function_another_module_declares_suggests_its_import() {
 /// span is the whole expression.
 #[test]
 fn a_parenthesized_place_is_borrowed_whole() {
-    Engine::new()
+    Compiler::new(&Engine::new())
         .compile(
             "fn main() {\n    let mut c = 1;\n    let r = &mut (c);\n    *r = 2;\n    \
              println!(\"{c}\");\n}\n",
@@ -3965,7 +3977,7 @@ fn a_crate_traits_method_out_of_scope_is_e0599() {
          for S {}\nfn f() -> i32 {\n    S.t()\n}\n",
     ] {
         let source = format!("{traits}{caller}fn main() {{\n    f();\n}}\n");
-        Engine::new()
+        Compiler::new(&Engine::new())
             .compile(&source)
             .unwrap_or_else(|error| panic!("{source}: {error}"));
     }
@@ -4028,7 +4040,7 @@ fn a_mut_borrow_of_a_local_not_declared_mut_is_e0596() {
         "cannot borrow `v` as mutable, as it is not declared as mutable"
     );
     // Below a `&mut` local, the referent is changed.
-    Engine::new()
+    Compiler::new(&Engine::new())
         .compile(
             "struct S {\n    a: i32,\n}\nfn main() {\n    let mut v = S { a: 1 };\n    let r = \
              &mut v;\n    let q = &mut r.a;\n    *q = 3;\n    let w = &mut *r;\n    w.a += 1;\n    \
@@ -4924,7 +4936,7 @@ fn a_bare_std_thread_type_nothing_binds_is_e0425() {
         "use std::sync;\nfn main() {\n    let _m = sync::Mutex::new(1);\n}\n",
         "struct Mutex(i32);\nfn f(_x: Mutex) {}\nfn main() {\n    f(Mutex(1));\n}\n",
     ] {
-        Engine::new()
+        Compiler::new(&Engine::new())
             .compile(source)
             .unwrap_or_else(|error| panic!("{error}\n{source}"));
     }
@@ -4981,7 +4993,7 @@ fn a_std_type_resolves_only_through_a_use_or_its_std_path() {
         "struct HashMap {\n    n: i32,\n}\nfn main() {\n    let m = HashMap { n: 1 };\n    let _ = m.n;\n}\n",
         "struct Ordering;\nfn main() {\n    let _o = Ordering;\n}\n",
     ] {
-        Engine::new()
+        Compiler::new(&Engine::new())
             .compile(source)
             .unwrap_or_else(|error| panic!("{error}\n{source}"));
     }

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use rawr::package::Compiler;
 use rawr::{Access, Engine};
 
 /// A directory of its own under the temporary directory, removed on drop.
@@ -31,7 +32,7 @@ fn printed(access: Access, source: &str) -> Result<String, String> {
     engine.set_access(access);
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    engine.run(source).map_err(|error| error.to_string())?;
+    Compiler::new(&engine).run(source).map_err(|error| error.to_string())?;
     Ok(lines.lock().unwrap().clone())
 }
 

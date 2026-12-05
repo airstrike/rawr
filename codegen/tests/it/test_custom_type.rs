@@ -1,3 +1,4 @@
+use rawr::package::Compiler;
 use rawr::{CustomType, Engine, TypeBuilder, INT};
 
 // Sanity check to make sure everything compiles
@@ -47,7 +48,7 @@ fn test() {
     engine.build_type::<Foo>().build_type::<Bar>();
 
     assert_eq!(
-        engine
+        Compiler::new(&engine)
             .eval::<INT>(
                 "
                     let foo = new_foo();

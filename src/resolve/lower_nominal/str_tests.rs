@@ -4,6 +4,7 @@
 //! table. Each program's expected output is what rustc's build of it
 //! prints, and each refused one is refused by rustc with the same error.
 
+use crate::package::Compiler;
 use crate::Engine;
 
 /// What `source` prints.
@@ -12,13 +13,15 @@ fn printed(source: &str) -> String {
     let mut engine = Engine::new();
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    engine.run(source).unwrap_or_else(|error| panic!("{error}"));
+    Compiler::new(&engine)
+        .run(source)
+        .unwrap_or_else(|error| panic!("{error}"));
     lines.lock().unwrap().clone()
 }
 
 /// The report `rawr` prints for `source`, which rustc refuses.
 fn refused(source: &str) -> String {
-    Engine::new()
+    Compiler::new(&Engine::new())
         .compile(source)
         .map(|_| ())
         .expect_err("rustc refuses this program")

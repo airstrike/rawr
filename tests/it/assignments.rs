@@ -1,15 +1,17 @@
-use rawr::{Engine, INT, ParseErrorType, resolve::Error};
+use rawr::package::Compiler;
+use rawr::resolve::compile;
+use rawr::{Engine, INT, resolve::Error};
 
 #[test]
 fn test_assignments() {
     let engine = Engine::new();
 
-    assert_eq!(engine.eval::<INT>("let mut x = 42; x = 123; x").unwrap(), 123);
-    assert_eq!(engine.eval::<INT>("let mut x = 42; x += 123; x").unwrap(), 165);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let mut x = 42; x = 123; x").unwrap(), 123);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let mut x = 42; x += 123; x").unwrap(), 165);
 
-    assert_eq!(engine.eval::<INT>("let mut x = vec![42]; x[0] += 123; x[0]").unwrap(), 165);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("let mut x = vec![42]; x[0] += 123; x[0]").unwrap(), 165);
 
-    assert_eq!(engine.eval::<INT>("struct Point { a: i64 } let mut x = Point { a: 42 }; x.a += 123; x.a").unwrap(), 165);
+    assert_eq!(Compiler::new(&engine).eval::<INT>("struct Point { a: i64 } let mut x = Point { a: 42 }; x.a += 123; x.a").unwrap(), 165);
 }
 
 #[test]
@@ -18,8 +20,8 @@ fn test_assignments_bad_lhs() {
 
     // rustc's E0070: the left side is a value, not a place.
     let bad_target = |script: &str| {
-        let err = engine.compile(script).expect_err(script);
-        matches!(err.err_type(), ParseErrorType::Resolution(Error::InvalidAssignee { compound: false, .. }))
+        let err = Compiler::new(&engine).compile(script).expect_err(script);
+        matches!(err.kind(), compile::Kind::Resolution(Error::InvalidAssignee { compound: false, .. }))
     };
 
     assert!(bad_target("let x = 1; let y = 2; (x + y) = 42;"));
@@ -30,11 +32,11 @@ fn test_assignments_bad_lhs() {
     assert!(bad_target("struct S { y: i64 } impl S { fn foo(&self) -> i64 { self.y } } let x = S { y: 1 }; x.foo() = 42;"));
 
     // A compound assignment to one is rustc's E0067.
-    assert!(matches!(engine.compile("let x = 1; let y = 2; (x + y) += 1;").unwrap_err().err_type(), ParseErrorType::Resolution(Error::InvalidAssignee { compound: true, .. })));
+    assert!(matches!(Compiler::new(&engine).compile("let x = 1; let y = 2; (x + y) += 1;").unwrap_err().kind(), compile::Kind::Resolution(Error::InvalidAssignee { compound: true, .. })));
 
     // Assigning to a binding that isn't `mut` is an error too.
     assert!(matches!(
-        engine.compile("let x = 1; x = 2;").unwrap_err().err_type(),
-        ParseErrorType::Resolution(Error::ImmutableBinding { binding, .. }) if binding == "x"
+        Compiler::new(&engine).compile("let x = 1; x = 2;").unwrap_err().kind(),
+        compile::Kind::Resolution(Error::ImmutableBinding { binding, .. }) if binding == "x"
     ));
 }

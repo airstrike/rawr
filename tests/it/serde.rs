@@ -11,6 +11,7 @@ use std::sync::Arc;
 use rawr::Array;
 use rawr::FLOAT;
 use rawr::Map;
+use rawr::package::Compiler;
 #[cfg(feature = "decimal")]
 use rust_decimal::Decimal;
 
@@ -647,7 +648,7 @@ fn nominal_values_require_an_explicit_serialization_capability() {
     let engine = Engine::new();
 
     for source in ["struct Value { inner: i64 } Value { inner: 42 }", "enum Message { Value(i64) } Message::Value(42)"] {
-        let value = engine.eval::<Dynamic>(source).unwrap();
+        let value = Compiler::new(&engine).eval::<Dynamic>(source).unwrap();
         let error = serde_json::to_string(&value).unwrap_err().to_string();
 
         assert!(error.contains("Rawr"), "{error}");

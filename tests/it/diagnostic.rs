@@ -1,5 +1,7 @@
 use rawr::diagnostic::{Error, ExternalPosition, LabelKind, Report, Source, code};
-use rawr::{Engine, ParseErrorType, Position, Span};
+use rawr::package::Compiler;
+use rawr::resolve::compile;
+use rawr::{Engine, Position, Span};
 
 #[test]
 fn report_validates_owned_cross_source_evidence() {
@@ -63,21 +65,21 @@ fn unpositioned_report_still_retains_its_exact_source_context() {
 #[test]
 fn duplicate_item_adapter_preserves_both_exact_spans() {
     let text = "struct Counter {}\nstruct Counter {}\n";
-    let error = Engine::new().compile(text).unwrap_err();
-    let report = Report::from_parse(Source::new("main.rs", text).unwrap(), &error).unwrap();
+    let error = Compiler::new(&Engine::new()).compile(text).unwrap_err();
+    let report = error.report(Source::new("main.rs", text).unwrap()).unwrap();
 
     assert_eq!(report.code(), code::RESOLVE_DUPLICATE_ITEM);
     assert_eq!(report.labels().len(), 2);
     assert_eq!(report.labels()[0].span(), error.primary_span());
     assert_eq!(report.labels()[1].span(), error.secondary_span().unwrap());
-    assert!(matches!(error.err_type(), ParseErrorType::Resolution(rawr::resolve::Error::DuplicateItem { .. })));
+    assert!(matches!(error.kind(), compile::Kind::Resolution(rawr::resolve::Error::DuplicateItem { .. })));
 }
 
 #[test]
 fn unknown_type_adapter_reads_as_rustcs_e0425() {
     let text = "struct Counter { value: Missing }\n";
-    let error = Engine::new().compile(text).unwrap_err();
-    let report = Report::from_parse(Source::new("main.rs", text).unwrap(), &error).unwrap();
+    let error = Compiler::new(&Engine::new()).compile(text).unwrap_err();
+    let report = error.report(Source::new("main.rs", text).unwrap()).unwrap();
 
     assert_eq!(report.code().as_str(), "E0425");
     assert_eq!(report.message(), "cannot find type `Missing` in this scope");
@@ -106,8 +108,8 @@ fn self_outside_a_method_reads_as_rustcs() {
             vec![],
         ),
     ] {
-        let error = Engine::new().compile(text).unwrap_err();
-        let report = Report::from_parse(Source::new("main.rs", text).unwrap(), &error).unwrap();
+        let error = Compiler::new(&Engine::new()).compile(text).unwrap_err();
+        let report = error.report(Source::new("main.rs", text).unwrap()).unwrap();
         assert_eq!(report.code().as_str(), code, "{text}");
         assert_eq!(report.message(), message, "{text}");
         assert_eq!(report.labels()[0].message(), Some(label), "{text}");
@@ -159,8 +161,8 @@ fn unresolved_paths_read_as_rustcs() {
             None,
         ),
     ] {
-        let error = Engine::new().compile(text).unwrap_err();
-        let report = Report::from_parse(Source::new("main.rs", text).unwrap(), &error).unwrap();
+        let error = Compiler::new(&Engine::new()).compile(text).unwrap_err();
+        let report = error.report(Source::new("main.rs", text).unwrap()).unwrap();
         let primary = &report.labels()[0];
         let at = (primary.span().start().position(), primary.span().end().position());
         let labeled = report.labels().iter().find_map(|label| label.message());
@@ -195,14 +197,14 @@ fn std_path_errors_carry_rustcs_codes() {
         ("use std::intrinsics::abort;\n", "E0658", "use of unstable library feature `core_intrinsics`"),
         ("struct S { lock: std::sync::RwLock<i64> }\n", "RAWR-NOT-YET", "rawr doesn't run `std::sync::RwLock` yet"),
     ] {
-        let error = Engine::new().compile(text).unwrap_err();
-        let report = Report::from_parse(Source::new("main.rs", text).unwrap(), &error).unwrap();
+        let error = Compiler::new(&Engine::new()).compile(text).unwrap_err();
+        let report = error.report(Source::new("main.rs", text).unwrap()).unwrap();
         assert_eq!(report.code().as_str(), code, "{text}");
         assert!(report.message().starts_with(message), "{text}: {}", report.message());
     }
     let text = "struct S { values: Vec<i64, std::alloc::Global> }\n";
-    let error = Engine::new().compile(text).unwrap_err();
-    let report = Report::from_parse(Source::new("main.rs", text).unwrap(), &error).unwrap();
+    let error = Compiler::new(&Engine::new()).compile(text).unwrap_err();
+    let report = error.report(Source::new("main.rs", text).unwrap()).unwrap();
     assert_eq!(report.code().as_str(), "E0658");
     assert_eq!(report.notes().collect::<Vec<_>>(), ["see issue #32838 <https://github.com/rust-lang/rust/issues/32838> for more information"]);
 }

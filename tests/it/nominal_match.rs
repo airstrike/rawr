@@ -1,12 +1,14 @@
+use rawr::package::Compiler;
 use rawr::resolve::Category;
+use rawr::resolve::compile;
 #[cfg(feature = "internals")]
 use rawr::{ASTNode, EnumCase, Expr, Stmt};
-use rawr::{Dynamic, Engine, ParseError, ParseErrorType, Position, Scope, host};
+use rawr::{Dynamic, Engine, Position, Scope, host};
 
 #[test]
 fn rust_shaped_counter_update_matches_unit_variants() {
     let engine = Engine::new();
-    let ast = engine.compile(include_str!("../../examples/scripts/nominal_counter.rs")).unwrap();
+    let ast = Compiler::new(&engine).compile(include_str!("../../examples/scripts/nominal_counter.rs")).unwrap();
 
     assert_eq!(engine.eval_ast::<i64>(&ast).unwrap(), 42);
 }
@@ -14,7 +16,7 @@ fn rust_shaped_counter_update_matches_unit_variants() {
 #[test]
 fn payloads_discards_guards_blocks_and_shadowing_are_case_local() {
     let engine = Engine::new();
-    let value = engine
+    let value = Compiler::new(&engine)
         .eval::<i64>(
             r#"
                 enum Message { Move(i64, i64), Idle }
@@ -42,7 +44,7 @@ fn payloads_discards_guards_blocks_and_shadowing_are_case_local() {
 
 #[test]
 fn nominal_match_branch_calls_are_lazy_and_execute_once() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<i64>(
             r#"
                 enum Choice { First, Second }
@@ -74,7 +76,7 @@ fn nominal_match_branch_calls_are_lazy_and_execute_once() {
 
 #[test]
 fn nominal_match_assigns_a_selected_enum_variant_to_state() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<i64>(
             r#"
                 enum Tab { Start, TextInput }
@@ -106,7 +108,7 @@ fn nominal_match_assigns_a_selected_enum_variant_to_state() {
 
 #[test]
 fn nominal_match_scrutinee_and_selected_arm_execute_once() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<i64>(
             r#"
                 enum Choice { Selected, Unselected }
@@ -136,7 +138,7 @@ fn nominal_match_scrutinee_and_selected_arm_execute_once() {
 
 #[test]
 fn nested_if_and_match_values_compose_on_both_sides() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<i64>(
             r#"
                 enum Choice { First, Second }
@@ -181,7 +183,7 @@ fn nested_if_and_match_values_compose_on_both_sides() {
 #[test]
 fn a_guarded_variant_can_decline_to_a_later_arm() {
     let engine = Engine::new();
-    let value = engine
+    let value = Compiler::new(&engine)
         .eval::<i64>(
             r#"
                 enum Message { Value(i64) }
@@ -203,7 +205,7 @@ fn a_guarded_variant_can_decline_to_a_later_arm() {
 
 #[test]
 fn zero_payload_variants_accept_empty_parentheses() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<i64>(
             r#"
                 enum Message { Tick }
@@ -218,7 +220,7 @@ fn zero_payload_variants_accept_empty_parentheses() {
 
 #[test]
 fn recursive_enum_patterns_bind_discard_guard_and_fall_through_atomically() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<i64>(
             r#"
                 enum Child { Keep(i64), Skip(i64) }
@@ -243,7 +245,7 @@ fn recursive_enum_patterns_bind_discard_guard_and_fall_through_atomically() {
 
 #[test]
 fn recursively_irrefutable_single_variant_patterns_are_exhaustive() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<i64>(
             r#"
                 enum Leaf { Value(i64) }
@@ -263,7 +265,7 @@ fn recursively_irrefutable_single_variant_patterns_are_exhaustive() {
 
 #[test]
 fn recursive_constructor_matrix_proves_nested_unions_and_cross_products() {
-    let value = Engine::new()
+    let value = Compiler::new(&Engine::new())
         .eval::<i64>(
             r#"
                 enum Child { First, Second }
@@ -365,7 +367,7 @@ fn recursive_constructor_matrix_accepts_arms_a_binding_or_discard_subsumes() {
     ];
 
     for source in cases {
-        assert_eq!(Engine::new().eval::<i64>(source).unwrap(), 11, "{source}");
+        assert_eq!(Compiler::new(&Engine::new()).eval::<i64>(source).unwrap(), 11, "{source}");
     }
 }
 
@@ -414,7 +416,7 @@ fn recursive_pattern_owner_variant_arity_type_and_binding_failures_are_positione
 #[test]
 fn stale_recursive_payload_schema_is_rejected_before_nested_bindings() {
     let engine = Engine::new();
-    let stale = engine
+    let stale = Compiler::new(&engine)
         .eval::<Dynamic>(
             r#"
                 enum Inner { Value(i64) }
@@ -423,7 +425,7 @@ fn stale_recursive_payload_schema_is_rejected_before_nested_bindings() {
             "#,
         )
         .unwrap();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 enum Inner { Value(bool) }
@@ -447,7 +449,7 @@ fn stale_recursive_payload_schema_is_rejected_before_nested_bindings() {
 #[test]
 fn stale_recursive_variant_shape_is_rejected_before_nested_bindings() {
     let engine = Engine::new();
-    let stale = engine
+    let stale = Compiler::new(&engine)
         .eval::<Dynamic>(
             r#"
                 enum Inner { Old }
@@ -456,7 +458,7 @@ fn stale_recursive_variant_shape_is_rejected_before_nested_bindings() {
             "#,
         )
         .unwrap();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 enum Inner { New }
@@ -480,8 +482,8 @@ fn stale_recursive_variant_shape_is_rejected_before_nested_bindings() {
 #[test]
 fn wildcard_is_a_runtime_fallthrough_for_a_different_nominal_identity() {
     let engine = Engine::new();
-    let other = engine.eval::<Dynamic>("enum Other { Tick } Other::Tick").unwrap();
-    let ast = engine
+    let other = Compiler::new(&engine).eval::<Dynamic>("enum Other { Tick } Other::Tick").unwrap();
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 enum Message { Tick }
@@ -502,8 +504,8 @@ fn wildcard_is_a_runtime_fallthrough_for_a_different_nominal_identity() {
 #[test]
 fn same_identity_with_a_stale_schema_is_a_runtime_error() {
     let engine = Engine::new();
-    let stale = engine.eval::<Dynamic>("enum Message { Value(i64) } Message::Value(42)").unwrap();
-    let ast = engine
+    let stale = Compiler::new(&engine).eval::<Dynamic>("enum Message { Value(i64) } Message::Value(42)").unwrap();
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 enum Message { Value(i64, i64) }
@@ -521,7 +523,7 @@ fn same_identity_with_a_stale_schema_is_a_runtime_error() {
     assert!(error.to_string().contains("Message"));
     assert!(error.to_string().contains("stale schema"));
 
-    let wildcard_ast = engine
+    let wildcard_ast = Compiler::new(&engine)
         .compile(
             r#"
                 enum Message { Value(i64, i64) }
@@ -532,7 +534,7 @@ fn same_identity_with_a_stale_schema_is_a_runtime_error() {
         )
         .unwrap();
     let error = engine
-        .call_fn::<i64>(&mut Scope::new(), &wildcard_ast, "inspect_any", (engine.eval::<Dynamic>("enum Message { Value(i64) } Message::Value(1)").unwrap(),))
+        .call_fn::<i64>(&mut Scope::new(), &wildcard_ast, "inspect_any", (Compiler::new(&engine).eval::<Dynamic>("enum Message { Value(i64) } Message::Value(1)").unwrap(),))
         .unwrap_err();
     assert!(error.to_string().contains("stale schema"));
 }
@@ -540,7 +542,7 @@ fn same_identity_with_a_stale_schema_is_a_runtime_error() {
 #[test]
 fn stale_nested_payload_schema_is_rejected_before_binding() {
     let engine = Engine::new();
-    let stale = engine
+    let stale = Compiler::new(&engine)
         .eval::<Dynamic>(
             r#"
                 struct Payload { value: i64 }
@@ -549,7 +551,7 @@ fn stale_nested_payload_schema_is_rejected_before_binding() {
             "#,
         )
         .unwrap();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 struct Payload { value: bool }
@@ -609,14 +611,14 @@ pub fn choose(choice: Choice) {
     ()
 }
 "#;
-    let error = engine.compile(source).unwrap_err();
-    let ParseErrorType::Resolution(resolution) = error.err_type() else {
+    let error = Compiler::new(&engine).compile(source).unwrap_err();
+    let compile::Kind::Resolution(resolution) = error.kind() else {
         panic!("expected resolution error, got {error:?}");
     };
     assert_eq!(resolution.category(), Category::UnsupportedNominalSyntax);
     assert!(error.to_string().contains("more than one common host projection"), "{error}");
 
-    engine
+    Compiler::new(&engine)
         .compile(
             r#"
 use ambiguous::left;
@@ -630,7 +632,7 @@ pub fn exact() -> ambiguous::Left { left() }
 fn fresh_projection_arguments_are_per_site_and_context_inferred() {
     let mut engine = Engine::new();
     engine.register_host_facade(fresh_projection_facade(false)).unwrap();
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             r#"
 use poly::{Element, text, space};
@@ -657,15 +659,15 @@ pub fn ambiguous(flag: bool) {
     ()
 }
 "#;
-    let error = engine.compile_executable(source).unwrap_err();
-    let ParseErrorType::Resolution(resolution) = error.err_type() else {
+    let error = Compiler::new(&engine).compile_executable(source).unwrap_err();
+    let compile::Kind::Resolution(resolution) = error.kind() else {
         panic!("expected resolution error, got {error:?}");
     };
     assert_eq!(resolution.category(), Category::UnsupportedNominalSyntax);
     assert!(error.to_string().contains("more than one common host projection"));
     assert!(!error.primary_span().is_none());
 
-    engine
+    Compiler::new(&engine)
         .compile_executable(
             r#"
 use poly::{Element, text};
@@ -680,10 +682,10 @@ use poly::{Element, text};
 enum Message { Tick }
 pub fn invalid() -> Element<Message> { if true { text() } else { false } }
 "#;
-    let error = engine.compile_executable(incompatible).unwrap_err();
+    let error = Compiler::new(&engine).compile_executable(incompatible).unwrap_err();
     assert!(matches!(
-        error.err_type(),
-        ParseErrorType::Resolution(resolution)
+        error.kind(),
+        compile::Kind::Resolution(resolution)
             if resolution.category() == Category::TypeMismatch
     ));
     assert_eq!(error.primary_span().start(), position_of(incompatible, "false"));
@@ -727,7 +729,7 @@ fn compiler_only_match_sentinels_cannot_be_authored() {
 
 #[test]
 fn successful_nominal_match_ast_debug_contains_only_stable_pattern_names() {
-    let ast = Engine::new()
+    let ast = Compiler::new(&Engine::new())
         .compile(
             r#"
                 enum Message { Value(i64) }
@@ -766,7 +768,7 @@ fn nominal_pattern_walk_positions_and_hashes_retain_the_private_proof() {
     }
 
     let engine = Engine::new();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             r#"
                 enum Message { Value(i64) }
@@ -793,7 +795,7 @@ fn nominal_pattern_walk_positions_and_hashes_retain_the_private_proof() {
     });
     assert!(visited.iter().any(|(name, position)| name == "value" && !position.is_none()));
 
-    let changed_schema = engine
+    let changed_schema = Compiler::new(&engine)
         .compile(
             r#"
                 enum Message { Value(i64), Idle }
@@ -890,15 +892,15 @@ fn grain_wildcard_match_rejects_stale_nested_schema() {
     assert!(message.contains("stale schema"), "{message}");
 }
 
-fn assert_resolution(source: &str, category: Category, message: &str) -> ParseError {
-    let error = Engine::new().compile(source).unwrap_err();
-    let ParseErrorType::Resolution(resolution) = error.err_type() else {
+fn assert_resolution(source: &str, category: Category, message: &str) -> compile::Error {
+    let error = Compiler::new(&Engine::new()).compile(source).unwrap_err();
+    let compile::Kind::Resolution(resolution) = error.kind() else {
         panic!("expected resolution error, got {error:?}");
     };
 
     assert_eq!(resolution.category(), category, "{error}");
     // The structured message: Display prints the rustc-style report.
-    assert!(error.err_type().to_string().contains(message), "diagnostic `{error}` did not contain `{message}`");
+    assert!(error.kind().to_string().contains(message), "diagnostic `{error}` did not contain `{message}`");
     assert!(!error.primary_span().is_none());
     error
 }

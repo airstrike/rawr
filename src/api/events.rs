@@ -49,7 +49,8 @@ impl Engine {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::{Engine, Scope};
     ///
     /// let mut engine = Engine::new();
@@ -65,7 +66,7 @@ impl Engine {
     /// let mut scope = Scope::new();
     /// scope.push("MYSTIC_NUMBER", 0_i64);
     ///
-    /// assert_eq!(engine.eval_with_scope::<i64>(&mut scope, "MYSTIC_NUMBER")?, 42);
+    /// assert_eq!(Compiler::new(&engine).eval_with_scope::<i64>(&mut scope, "MYSTIC_NUMBER")?, 42);
     ///
     /// # Ok(())
     /// # }
@@ -111,7 +112,8 @@ impl Engine {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// use rawr::package::Compiler;
     /// use rawr::Engine;
     ///
     /// let mut engine = Engine::new();
@@ -127,10 +129,10 @@ impl Engine {
     /// });
     ///
     /// // The following runs fine:
-    /// engine.run("let mut mystic_number = 42;")?;
+    /// Compiler::new(&engine).run("let mut mystic_number = 42;")?;
     ///
     /// // The following causes an error:
-    /// assert!(engine.run("let mystic_number = 42;").is_err());
+    /// assert!(Compiler::new(&engine).run("let mystic_number = 42;").is_err());
     ///
     /// # Ok(())
     /// # }
@@ -221,9 +223,10 @@ impl Engine {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// # use std::sync::RwLock;
     /// # use std::sync::Arc;
+    /// use rawr::package::Compiler;
     /// use rawr::Engine;
     ///
     /// let result = Arc::new(RwLock::new(0_u64));
@@ -242,7 +245,7 @@ impl Engine {
     ///     }
     /// });
     ///
-    /// engine.run("let mut sum = 0; for x in 0..5000 { sum += x; }")
+    /// Compiler::new(&engine).run("let mut sum = 0; for x in 0..5000 { sum += x; }")
     ///       .expect_err("should error");
     ///
     /// let last = *result.read().unwrap();
@@ -266,8 +269,9 @@ impl Engine {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
     /// # use std::sync::{Arc, RwLock};
+    /// use rawr::package::Compiler;
     /// use rawr::{Engine, Output};
     ///
     /// let result = Arc::new(RwLock::new(String::new()));
@@ -281,7 +285,7 @@ impl Engine {
     ///     }
     /// });
     ///
-    /// engine.eval::<()>(r#"fn main() { let n = 42; print!("n = "); println!("{n}"); } main()"#)?;
+    /// Compiler::new(&engine).eval::<()>(r#"fn main() { let n = 42; print!("n = "); println!("{n}"); } main()"#)?;
     ///
     /// assert_eq!(*result.read().unwrap(), "n = 42\n");
     /// # Ok(())
@@ -319,7 +323,8 @@ impl Engine {
     /// # Example
     ///
     /// ```
-    /// # fn main() -> Result<(), Box<rawr::EvalAltResult>> {
+    /// # fn main() -> Result<(), rawr::package::eval::Error> {
+    /// # use rawr::package::Compiler;
     /// # use rawr::{Engine, Dynamic, EvalAltResult, Position};
     /// # use std::convert::TryInto;
     /// let mut engine = Engine::new();
@@ -344,7 +349,7 @@ impl Engine {
     ///          ).into()),
     /// });
     ///
-    /// let r = engine.eval::<i64>("
+    /// let r = Compiler::new(&engine).eval::<i64>("
     ///             let mut a = vec![1, 2, 3];
     ///             a[3] += 1;
     ///             a[3] + a[100]

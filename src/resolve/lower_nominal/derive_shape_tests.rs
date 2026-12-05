@@ -2,16 +2,17 @@
 //! programs that use only std. Each expected value is what rustc's build of
 //! the same program gives.
 
+use crate::package::Compiler;
 use crate::Engine;
 
 fn run_string(source: &str) -> String {
-    Engine::new()
+    Compiler::new(&Engine::new())
         .eval::<String>(source)
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
 fn rejected(source: &str) -> String {
-    match Engine::new().eval::<String>(source) {
+    match Compiler::new(&Engine::new()).eval::<String>(source) {
         Ok(value) => panic!("Rust rejects this program, but it evaluated to {value}: {source}"),
         Err(error) => error.to_string(),
     }

@@ -1,7 +1,9 @@
 //! `#[rawr::export]`: an app's struct, methods, fields and free functions,
 //! called from typed scripts through `Engine::compile` and `call_fn`.
 
-use rawr::{Engine, EvalAltResult, Exports, Scope};
+use rawr::package::Compiler;
+use rawr::resolve::compile;
+use rawr::{Engine, Exports, Scope};
 
 #[derive(Clone)]
 #[rawr::export]
@@ -63,7 +65,7 @@ fn order() -> Order {
 
 fn call<T: Clone + Send + Sync + 'static>(source: &str, name: &str, args: impl rawr::FuncArgs) -> T {
     let engine = engine();
-    let ast = engine.compile(source).unwrap_or_else(|error| panic!("{error}"));
+    let ast = Compiler::new(&engine).compile(source).unwrap_or_else(|error| panic!("{error}"));
     engine.call_fn::<T>(&mut Scope::new(), &ast, name, args).unwrap_or_else(|error| panic!("{error}"))
 }
 
@@ -134,7 +136,7 @@ fn export_free_functions_borrow_their_arguments() {
 fn export_hides_private_items() {
     let engine = engine();
     for source in ["use shop::Order; fn f(order: Order) -> i64 { order.hidden() }", "use shop::Order; fn f(order: Order) -> f64 { order.discount }"] {
-        let _ = engine.compile(source).expect_err("a private item is not exported");
+        let _ = Compiler::new(&engine).compile(source).expect_err("a private item is not exported");
     }
     // Rust code still calls it.
     assert_eq!(order().hidden(), 2);
@@ -143,7 +145,7 @@ fn export_hides_private_items() {
 #[test]
 fn export_rejects_the_wrong_receiver() {
     let engine = engine();
-    let _ = engine
+    let _ = Compiler::new(&engine)
         .compile("use shop::Order; fn f(order: Order) { order.add(1); }")
         .expect_err("`add` takes `&mut self`, and `order` is not mutable");
 }
@@ -151,19 +153,19 @@ fn export_rejects_the_wrong_receiver() {
 #[test]
 fn export_unknown_members_read_like_rustc() {
     let engine = engine();
-    let error = engine.compile("use shop::Order;\nfn f(order: Order) -> i64 {\n    order.itmes\n}\n").unwrap_err();
-    assert!(matches!(error.err_type(), rawr::ParseErrorType::Resolution(rawr::resolve::Error::UnknownMember { .. })));
+    let error = Compiler::new(&engine).compile("use shop::Order;\nfn f(order: Order) -> i64 {\n    order.itmes\n}\n").unwrap_err();
+    assert!(matches!(error.kind(), compile::Kind::Resolution(rawr::resolve::Error::UnknownMember { .. })));
     let display = error.to_string();
     assert!(display.starts_with("error[E0609]: no field `itmes` on type `Order`\n --> <script>:3:11"), "{display}");
     assert_eq!(format!("{error:?}"), display);
 
-    let error = engine.compile("use shop::Order;\nfn f(order: Order) -> f64 {\n    order.totl(1.0)\n}\n").unwrap_err();
+    let error = Compiler::new(&engine).compile("use shop::Order;\nfn f(order: Order) -> f64 {\n    order.totl(1.0)\n}\n").unwrap_err();
     assert!(error.to_string().starts_with("error[E0599]: no method named `totl` found for `Order` in the current scope"), "{error}");
 
-    // `?` in `fn main() -> Result<(), Box<EvalAltResult>>` prints the Debug.
-    let boxed: Box<EvalAltResult> = error.clone().into();
-    assert_eq!(format!("{boxed:?}"), error.to_string());
-    assert_eq!(boxed.to_string(), error.to_string());
+    // `?` in `fn main() -> Result<(), eval::Error>` prints the Debug.
+    let failed: rawr::package::eval::Error = error.clone().into();
+    assert_eq!(format!("{failed:?}"), error.to_string());
+    assert_eq!(failed.to_string(), error.to_string());
 }
 
 #[test]
@@ -212,12 +214,12 @@ fn counting(root: &str) -> Engine {
 fn export_freezes_at_the_first_compile_that_calls_it() {
     let mut engine = engine();
     // A compile that calls no export leaves the exports open.
-    engine.compile("fn f() -> i64 { 1 }").unwrap();
+    Compiler::new(&engine).compile("fn f() -> i64 { 1 }").unwrap();
     let mut more = Exports::new("more");
     more.add::<counted>();
     engine.export(more).unwrap();
 
-    engine.compile("use shop::tax_rate; fn f() -> f64 { tax_rate(\"NY\") }").unwrap();
+    Compiler::new(&engine).compile("use shop::tax_rate; fn f() -> f64 { tax_rate(\"NY\") }").unwrap();
     let mut late = Exports::new("late");
     late.add::<counted>();
     let error = engine.export(late).expect_err("the exports are frozen");
@@ -227,7 +229,7 @@ fn export_freezes_at_the_first_compile_that_calls_it() {
 #[test]
 fn export_binding_fails_before_a_callback_on_another_engine() {
     let compiler = guarding();
-    let ast = compiler.compile("use count::guarded; fn f() -> i64 { guarded() }").unwrap();
+    let ast = Compiler::new(&compiler).compile("use count::guarded; fn f() -> i64 { guarded() }").unwrap();
     let before = GUARDED.load(std::sync::atomic::Ordering::SeqCst);
     let runner = guarding();
     let _ = runner.call_fn::<i64>(&mut Scope::new(), &ast, "f", ()).expect_err("the program was compiled by another engine");
@@ -247,7 +249,7 @@ fn export_binding_fails_before_a_callback_when_a_facade_is_missing() {
     other.add::<counted>();
     engine.export(other).unwrap();
 
-    let ast = engine.compile("use count::guarded; fn f() -> i64 { guarded() }").unwrap();
+    let ast = Compiler::new(&engine).compile("use count::guarded; fn f() -> i64 { guarded() }").unwrap();
     let before = GUARDED.load(std::sync::atomic::Ordering::SeqCst);
     let error = engine.call_fn::<i64>(&mut Scope::new(), &ast, "f", ()).expect_err("`count` has no runtime facade");
     assert!(error.to_string().contains("count"), "{error}");
@@ -262,7 +264,7 @@ fn export_without_a_registry_reports_the_missing_binding() {
     signature.output(rawr::host::type_ref::Type::builtin(rawr::host::type_ref::Builtin::I64));
     builder.item(rawr::host::item::Definition::function("counted", signature.finish()).unwrap()).unwrap();
     engine.register_host_facade(builder.finish().unwrap()).unwrap();
-    let ast = engine.compile("use count::counted; fn f() -> i64 { counted() }").unwrap();
+    let ast = Compiler::new(&engine).compile("use count::counted; fn f() -> i64 { counted() }").unwrap();
     let error = engine.call_fn::<i64>(&mut Scope::new(), &ast, "f", ()).expect_err("nothing implements `count::counted`");
     assert!(error.to_string().contains("missing runtime binding"), "{error}");
 }
@@ -270,8 +272,8 @@ fn export_without_a_registry_reports_the_missing_binding() {
 #[test]
 fn export_programs_on_one_engine_share_its_host() {
     let engine = counting("count");
-    let first = engine.compile("use count::counted; fn f() -> i64 { counted() }").unwrap();
-    let second = engine.compile("use count::counted; fn g() -> i64 { counted() + 100 }").unwrap();
+    let first = Compiler::new(&engine).compile("use count::counted; fn f() -> i64 { counted() }").unwrap();
+    let second = Compiler::new(&engine).compile("use count::counted; fn g() -> i64 { counted() + 100 }").unwrap();
     let a = engine.call_fn::<i64>(&mut Scope::new(), &first, "f", ()).unwrap();
     let b = engine.call_fn::<i64>(&mut Scope::new(), &second, "g", ()).unwrap();
     assert!(b > 100 && a < b, "{a} {b}");
@@ -300,7 +302,7 @@ fn tallying() -> Engine {
 
 #[test]
 fn export_field_called_like_a_method_is_rustc_e0599() {
-    let error = engine().compile("use shop::Order;\nfn f(order: Order) -> i64 {\n    order.items()\n}\n").unwrap_err();
+    let error = Compiler::new(&engine()).compile("use shop::Order;\nfn f(order: Order) -> i64 {\n    order.items()\n}\n").unwrap_err();
     let text = error.to_string();
     assert!(text.starts_with("error[E0599]: no method named `items` found for `Order` in the current scope\n --> <script>:3:11"), "{text}");
     assert!(text.contains("  |           ^^^^^-- help: remove the arguments\n"), "{text}");
@@ -309,7 +311,7 @@ fn export_field_called_like_a_method_is_rustc_e0599() {
 
 #[test]
 fn export_method_read_like_a_field_is_rustc_e0615() {
-    let error = engine().compile("use shop::Order;\nfn f(order: Order) -> f64 {\n    order.total\n}\n").unwrap_err();
+    let error = Compiler::new(&engine()).compile("use shop::Order;\nfn f(order: Order) -> f64 {\n    order.total\n}\n").unwrap_err();
     let text = error.to_string();
     assert!(text.starts_with("error[E0615]: attempted to take value of method `total` on type `Order`\n --> <script>:3:11"), "{text}");
     assert!(text.ends_with("help: use parentheses to call the method\n  |\n3 |     order.total()\n  |                ++"), "{text}");
@@ -318,7 +320,7 @@ fn export_method_read_like_a_field_is_rustc_e0615() {
 #[test]
 fn export_field_and_method_of_one_name_both_work() {
     let engine = tallying();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile(
             "use tally::Tally;
              fn f(mut tally: Tally) -> i64 {

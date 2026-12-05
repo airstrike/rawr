@@ -4,6 +4,7 @@
 //! item from outside is rustc's E0603 or E0624. Each expected output and
 //! error is what rustc gives for the same file.
 
+use crate::package::Compiler;
 use crate::Engine;
 
 /// What `source`'s `main` prints, compiled as one file with its inline
@@ -15,7 +16,7 @@ fn printed(source: &str) -> String {
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
     let unit = engine.parse_unit(source).unwrap();
     let evidence = crate::diagnostic::Source::new("main.rs", source).unwrap();
-    let ast = engine
+    let ast = Compiler::new(&engine)
         .compile_unit(unit, evidence)
         .unwrap_or_else(|error| panic!("{error}"));
     engine
@@ -29,13 +30,11 @@ fn rejected(source: &str) -> String {
     let engine = Engine::new();
     let unit = engine.parse_unit(source).unwrap();
     let evidence = crate::diagnostic::Source::new("main.rs", source).unwrap();
-    let error = engine
+    let error = Compiler::new(&engine)
         .compile_unit(unit, evidence)
         .map(|_| ())
         .expect_err("rustc rejects this program");
-    crate::resolve::compile::Error::from(error)
-        .rendered("main.rs", source)
-        .to_string()
+    error.rendered("main.rs", source).to_string()
 }
 
 /// rustlings' `mod tests { use super::*; }` calls the root's private
@@ -479,7 +478,7 @@ fn main() {
 "#;
     let unit = engine.parse_unit(source).unwrap();
     let evidence = crate::diagnostic::Source::new("main.rs", source).unwrap();
-    engine
+    Compiler::new(&engine)
         .compile_unit(unit, evidence)
         .unwrap_or_else(|error| panic!("{error}"));
 }
