@@ -653,6 +653,108 @@ pub fn outline(circle: &Circle) -> f64 {
         assert!(marked, "some unit's resolution binds an alias");
     }
 
+    /// A crate-source module's path from `crate` names its own crate's
+    /// module, never the program root's binding of that name: the
+    /// resolution of a crate-source module whose `use crate::row::Row;`
+    /// names its crate's `row` reads nothing of the root's `row`, which
+    /// M1's `use iced::widget::{row, ..}` binds (D1167.6).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_crate_source_path_from_crate_never_reads_the_programs_root() {
+        use crate::package::crate_source::{keep_in, program_item, program_items, Cause};
+        use crate::ImmutableString;
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/graph-tests")
+            .join(format!("crate-source-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let main = "// rawr\nfn helper() -> (i32, i32) { parts::shapes::twice(1) }\n\
+                    fn main() { println!(\"{:?}\", helper()); }\n";
+        let files = [
+            (
+                "Cargo.toml",
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                 [dependencies]\nparts = { path = \"parts\" }\n\n[workspace]\n",
+            ),
+            ("src/main.rs", main),
+            (
+                "parts/Cargo.toml",
+                "[package]\nname = \"parts\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            ("parts/src/lib.rs", "pub mod row;\npub mod shapes;\n"),
+            ("parts/src/row.rs", "pub struct Row;\n"),
+            (
+                "parts/src/shapes.rs",
+                "use crate::row::Row;\n\
+                 pub fn twice<T: Clone>(value: T) -> (T, T) { let _ = Row; (value.clone(), value) }\n",
+            ),
+        ];
+        for (path, text) in files {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let root = std::fs::canonicalize(root).unwrap();
+        let entry = root.join("src/main.rs");
+        // A check found that `helper`'s call runs `twice` from source.
+        let rawr = rawr_import::location::rawr_directory_here(&root);
+        let helper = program_item(&entry, main, main.find("twice").unwrap()).unwrap();
+        let shapes = ["parts", "shapes"].map(ImmutableString::from);
+        assert!(keep_in(
+            &rawr,
+            &program_items([(entry.as_path(), main)].into_iter()),
+            &Cause::Item(helper),
+            &[(shapes.into(), "parts|shapes|twice".to_owned())],
+        ));
+        // The crate's concrete items are native, as its facade declares.
+        let mut engine = Engine::new();
+        let abi = crate::host::facade::Abi::new(1).unwrap();
+        let mut parts = crate::host::facade::Builder::new("parts", abi).unwrap();
+        parts.module("row").unwrap();
+        parts.module("shapes").unwrap();
+        parts.module("__rawr_registry").unwrap();
+        parts.module("__rawr_registry::shapes").unwrap();
+        parts.module("__rawr_registry::row").unwrap();
+        parts
+            .type_::<()>("__rawr_registry::row::Row", &[], &[])
+            .unwrap();
+        parts.type_::<()>("row::Row", &[], &[]).unwrap();
+        engine
+            .register_host_facade(parts.finish().unwrap())
+            .unwrap();
+        let mut kept = Resolutions::new();
+        let resolve = |kept: &mut Resolutions| {
+            let mut answers = crate::project::cargo::Answers::new();
+            let target = crate::project::Target::discover(&root, &mut answers).unwrap();
+            let graph = crate::package::Graph::load(&engine, &target, &mut answers).unwrap();
+            let mut allocation = crate::host::TestImportAllocation::default();
+            let native =
+                crate::resolve::native::Capture::from_graph(&graph, &mut allocation).unwrap();
+            package::resolve_kept(graph, &engine.host_registry, Some(native), kept)
+                .unwrap_or_else(|failure| panic!("kept resolution: {:?}", failure.error));
+        };
+        resolve(&mut kept);
+        let crate_source = kept
+            .units
+            .values_mut()
+            .find(|unit| {
+                unit.context
+                    .namespace
+                    .modules
+                    .first()
+                    .is_some_and(|module| crate::package::crate_source::is_name(module))
+            })
+            .expect("the program holds `shapes` as a crate-source module");
+        let resolved = crate_source
+            .resolved
+            .as_ref()
+            .expect("its resolution is kept");
+        assert!(
+            !resolved.trace.reads.names(&[], "row"),
+            "the crate-source module reads nothing of the root's `row`"
+        );
+    }
+
     /// An empty facade at `root`.
     fn facade(root: &str) -> crate::host::facade::Definition {
         crate::host::facade::Builder::new(root, crate::host::facade::Abi::new(1).unwrap())

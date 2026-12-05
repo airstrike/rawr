@@ -187,6 +187,30 @@ impl Declared {
     }
 }
 
+#[cfg(test)]
+impl Reads {
+    /// Whether one of these reads the name `name` of the entry package's
+    /// module `modules`, by any kind of read of an address.
+    pub(super) fn names(&self, modules: &[&str], name: &str) -> bool {
+        self.0.keys().any(|read| match read {
+            Read::Declaration(address)
+            | Read::Export(address)
+            | Read::Alias(address)
+            | Read::OtherAlias(address)
+            | Read::Glob(address)
+            | Read::BesideGlob(address) => {
+                address.name == name
+                    && address
+                        .modules
+                        .iter()
+                        .map(ImmutableString::as_str)
+                        .eq(modules.iter().copied())
+            }
+            _ => false,
+        })
+    }
+}
+
 impl Tables {
     pub(super) fn new(packages: Box<[graph::Package]>, prelude: Option<Prelude>) -> Self {
         Self {

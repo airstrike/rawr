@@ -2493,6 +2493,9 @@ impl<'a> Resolver<'a> {
 
     /// The modules of this crate a glob import's prefix names: `super`,
     /// `super::super`, `crate`, `crate::a`, `self::a` or a child module.
+    /// A crate-source module's `crate` and `super` are its own crate's
+    /// modules, which the program holds as the module's siblings, never
+    /// the program's root (D1167.6).
     fn local_glob_module(
         &self,
         context: &Context,
@@ -2505,6 +2508,23 @@ impl<'a> Resolver<'a> {
             .iter()
             .take_while(|segment| *segment == "super")
             .count();
+        let crate_source = matches!(
+            modules,
+            [module] if crate::package::crate_source::is_name(module)
+        );
+        let program_path = first == "crate"
+            && segments
+                .get(1)
+                .is_some_and(|next| crate::package::crate_source::is_name(next));
+        if crate_source && (supers > 0 || first == "crate") && !program_path {
+            return self.crate_source_sibling(context, segments);
+        }
+        if crate_source
+            && first == "self"
+            && let Some(sibling) = self.crate_source_sibling(context, segments)
+        {
+            return Some(sibling);
+        }
         let mut absolute = Vec::new();
         if supers > 0 {
             absolute.extend_from_slice(&modules[..modules.len().checked_sub(supers)?]);
