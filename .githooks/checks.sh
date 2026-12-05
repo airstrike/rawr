@@ -1,14 +1,13 @@
 #!/bin/sh
-# The checks pre-commit and pre-push share (D507). Sourced by them with
-# CHECK_FILES set to the files to check (added files for the layout rules)
-# and CHECK_RUST set when Rust code changed.
+# The checks pre-commit and pre-push share (D507, D1168). Sourced by them
+# with CHECK_FILES set to the files to check (added files for the layout
+# rules).
 #
 #   RAWR_CLIPPY_TOOLCHAIN  toolchain for Clippy (default: the pinned nightly)
 #   RAWR_FMT_TOOLCHAIN     toolchain for rustfmt (default: stable)
 
 clippy_toolchain=${RAWR_CLIPPY_TOOLCHAIN:-nightly-2026-07-11}
 fmt_toolchain=${RAWR_FMT_TOOLCHAIN:-stable}
-export CARGO_INCREMENTAL=0
 
 # Advisories cargo audit may report without failing. Each needs a reason and
 # goes when its reason does. None at present.
@@ -60,6 +59,10 @@ check_layout() {
 }
 
 check_rust() {
+    check_fmt && check_clippy "$@"
+}
+
+check_fmt() {
     # With FMT_FILES set (pre-commit), check only those files, so another
     # agent's unformatted work elsewhere in a shared checkout doesn't block
     # this commit. Without it (pre-push), check the whole workspace.
@@ -80,14 +83,16 @@ check_rust() {
             return 1
         fi
     fi
-    # Clippy compiles the working tree as a whole, so another agent's
-    # unfinished code in a shared checkout can still fail it. It runs through
-    # scripts/cargo.mjs, which records its units and removes the ones a
-    # newer build supersedes (#2314).
+}
+
+check_clippy() {
+    # Clippy over the packages "$@" selects. It compiles the working tree as
+    # a whole, so another agent's unfinished code in a shared checkout can
+    # still fail it. It runs through scripts/cargo.mjs, which records its
+    # units and removes the ones a newer build supersedes (#2314).
     echo "Running cargo clippy $* ..."
     if ! node "$(git rev-parse --show-toplevel)/scripts/cargo.mjs" "+$clippy_toolchain" clippy -q "$@" --all-targets -- -D warnings; then
         echo "ERROR: Clippy found issues (D114: fix them; only narrow, named, documented exceptions)."
         return 1
     fi
 }
-
