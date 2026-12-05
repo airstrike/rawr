@@ -474,6 +474,11 @@ pub(crate) fn reveal<A: crate::host::ImportAllocation>(
     kept: Option<&mut kept::Lowerings>,
 ) -> Result<(), crate::resolve::ImportedFailure> {
     instance_templates(program);
+    // The instances the runner's earlier compiles added, which its rounds
+    // add again (D1165.1).
+    if let Some(kept) = kept.as_deref() {
+        program.instances.carried = kept.carried().to_vec();
+    }
     // A reveal lent a compiler's lowerings reads again only the bodies
     // whose reading reads something that changed (#1646).
     let mut readings = kept.map(|kept| kept::Readings::open(engine, kept));
@@ -1115,15 +1120,71 @@ pub(super) enum Added {
     Method(usize),
 }
 
+/// What names an instance among its template's: a digest of the names of
+/// the types its parameters take, so one instance has one name in every
+/// generation, whatever order a generation adds its instances in (D1141.3,
+/// D1165.1). A held value's call reaches it by that name.
+#[cfg(feature = "rust-import")]
+pub(super) fn identity_suffix(names: &[ImmutableString]) -> String {
+    use sha2::Digest as _;
+    let mut digest = sha2::Sha256::new();
+    for name in names {
+        digest.update(name.as_bytes());
+        digest.update([0]);
+    }
+    digest.finalize()[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// An instance a compile's rounds added (D1165.1): its template and the
+/// type each of its parameters took, as that round had them, so a later
+/// generation's rounds add it again at the same types, under the same
+/// name, and lower it as it was unless what it reads changed (D1165.4).
+#[cfg(feature = "rust-import")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct CarriedInstance {
+    template: crate::item::Key,
+    types: Box<[Ty]>,
+}
+
+/// Whether `program` still has each script type and named function `ty`
+/// holds: a carried instance at a type a save removed is no instance of
+/// the new generation's (D1165.1).
+#[cfg(feature = "rust-import")]
+fn held_by(ty: &Ty, program: &Program) -> bool {
+    !super::ty::contains(ty, &|leaf| match leaf {
+        Ty::Script(id, _) => !program
+            .types()
+            .iter()
+            .any(|definition| definition.id() == *id),
+        Ty::FnItem { key, .. } => {
+            !program
+                .items
+                .iter()
+                .any(|shell| shell.key.as_ref() == Some(key.as_ref()))
+                && !program
+                    .methods
+                    .iter()
+                    .any(|definition| definition.key() == key.as_ref())
+        }
+        _ => false,
+    })
+}
+
 /// The names of `types`, which key an instance, when each is a type a
-/// signature can name.
+/// signature can name: each written by what it is, whichever path reaches
+/// it, as rustc compiles one instance per type and not per spelling. One
+/// type reached as `iced::Theme` and as `__rawr_source_iced_widget::Theme`
+/// is one instance, under one name in every generation (D1118, D1141.3).
 #[cfg(feature = "rust-import")]
 pub(super) fn instance_names(types: &[Ty], models: &Models) -> Option<Vec<ImmutableString>> {
     types
         .iter()
         .map(|ty| {
             named_type(ty, models, Span::NONE)?;
-            Some(callable_stand_in(ty).name(models).to_string().into())
+            Some(callable_stand_in(ty).spelled(models, super::ty::Spelling::Identity))
         })
         .collect()
 }
@@ -1709,7 +1770,7 @@ pub(super) fn method_instance(
     // is named by the key its trampoline calls it by (D869).
     let name: ImmutableString = match keyed {
         Some(key) => format!("{}#{key}", template.name()).into(),
-        None => format!("{}#{}", template.name(), listed.len() + 1).into(),
+        None => format!("{}#{}", template.name(), identity_suffix(&names)).into(),
     };
     let key = template.renamed(name.clone());
     listed.push((names.into_boxed_slice(), key.clone()));
@@ -2281,11 +2342,61 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
                     arguments,
                 });
         }
+        // Each instance the runner's earlier compiles added whose template
+        // and types the program still has, at the types the generation that
+        // added it lowered it at (D1165.1, D1152.2), after the round's own
+        // uses, which come first.
+        for carried in &program.instances.carried {
+            let Some(instances) = program.instances.templates.get(&carried.template) else {
+                continue;
+            };
+            if !carried.types.iter().all(|ty| held_by(ty, program)) {
+                continue;
+            }
+            let Some(names) = instance_names(&carried.types, &models) else {
+                continue;
+            };
+            let known = instances
+                .iter()
+                .any(|(written, _)| written.as_ref() == names.as_slice())
+                || added
+                    .iter()
+                    .any(|(key, written, _)| *key == carried.template && *written == names);
+            if !known {
+                added.push((carried.template.clone(), names, carried.types.to_vec()));
+            }
+        }
+        // One instance is added once, however many uses reach it, in this
+        // round or an earlier one: a carried impl function and the impl's
+        // use alike, as its name is its identity (D1141.3).
+        let mut once = BTreeSet::new();
+        added.retain(|(template, names, _)| {
+            let listed = program
+                .instances
+                .templates
+                .get(template)
+                .is_some_and(|listed| {
+                    listed
+                        .iter()
+                        .any(|(written, _)| written.as_ref() == names.as_slice())
+                });
+            !listed && once.insert((template.clone(), names.clone()))
+        });
         if added.is_empty() {
             return Ok(Vec::new());
         }
+        // What a runner whose compile succeeds carries (D1165.1).
+        for (template, _, types) in &added {
+            let carried = CarriedInstance {
+                template: template.clone(),
+                types: types.clone().into_boxed_slice(),
+            };
+            if !program.instances.added.contains(&carried) {
+                program.instances.added.push(carried);
+            }
+        }
         // A function of an impl for a crate's type has its instances beside
-        // it, numbered as such impls' functions are.
+        // it, named as such impls' functions are.
         let (added_builtin, added): (Vec<_>, Vec<_>) = added.into_iter().partition(|(key, ..)| {
             program
                 .builtin_methods
@@ -2367,7 +2478,7 @@ pub(super) fn instance_round<A: crate::host::ImportAllocation>(
                 .expect("each template is listed");
             let name: ImmutableString = match keyed.get(&(template.clone(), names.clone())) {
                 Some(key) => format!("{}#{key}", definition.name.text).into(),
-                None => format!("{}#{}", definition.name.text, instances.len() + 1).into(),
+                None => format!("{}#{}", definition.name.text, identity_suffix(&names)).into(),
             };
             let key = crate::item::Key::new(
                 template.package().into(),

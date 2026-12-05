@@ -244,6 +244,8 @@ use imported::imported_result;
 #[cfg(feature = "rust-import")]
 use imported::instance_names;
 #[cfg(feature = "rust-import")]
+pub(crate) use imported::CarriedInstance;
+#[cfg(feature = "rust-import")]
 use imported::UseArguments;
 #[cfg(feature = "rust-import")]
 pub(crate) use imported::{reveal, Dropped, ImportedOutput, NativeImpl};

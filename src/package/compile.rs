@@ -124,6 +124,11 @@ pub(crate) fn snapshot_generation_plain(
         (crate::reload::source::Graph::from_package(graph), declared)
     })?;
     let tests = declared.map(|declared| super::test::Declared::compiled_in(declared, &executable));
+    // The start compiled: what it ran from source, the runner carries
+    // (D1165.1).
+    if let Some(cache) = cache.as_deref_mut() {
+        cache.carry();
+    }
     let parses = cache.and_then(|cache| cache.parses());
     Ok(
         crate::reload::Candidate::from_package_plain(executable, source, engine, snapshot, parses)

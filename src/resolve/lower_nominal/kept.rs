@@ -71,6 +71,7 @@ use crate::ast::{NominalEnumPattern, NominalPattern, NominalPayloadType};
 use crate::program::source;
 use crate::resolve::package::Resolutions;
 use crate::resolve::Program;
+use crate::ImmutableString;
 use crate::{host, Engine, Scope, Span};
 use rawr_import::expand::kept::Named;
 use sha2::{Digest as _, Sha256};
@@ -412,6 +413,21 @@ pub(crate) struct Lowerings {
     /// The kept expansion sources each lowering its compiles made or
     /// reused read, which its owner prunes by once a check passes.
     named: Named,
+    /// The instances this compiler's successful compiles added, which each
+    /// later compile adds again (D1165.1): a from-source crate item belongs
+    /// to the runner, its instances included.
+    carried: Vec<crate::resolve::InstanceDemand>,
+    /// The instances the last compile's rounds added, carried once that
+    /// compile succeeds.
+    added: Option<Vec<crate::resolve::InstanceDemand>>,
+    /// Each crate operation this compiler's successful compiles registered,
+    /// by its name, which each later compile registers too (D1165.1): a
+    /// value a native holder keeps may call it, as a held container's
+    /// class calls the `container::rounded_box` it was styled by.
+    carried_ops: BTreeMap<ImmutableString, ExecutableOp>,
+    /// The crate operations the last compile registered, carried once that
+    /// compile succeeds.
+    registered: Option<BTreeMap<ImmutableString, ExecutableOp>>,
 }
 
 impl Lowerings {
@@ -432,6 +448,32 @@ impl Lowerings {
             disk: None,
             resolutions: Resolutions::new(),
             named: Named::new(),
+            carried: Vec::new(),
+            added: None,
+            carried_ops: BTreeMap::new(),
+            registered: None,
+        }
+    }
+
+    /// The instances this compiler's earlier successful compiles added
+    /// (D1165.1).
+    pub(crate) fn carried(&self) -> &[crate::resolve::InstanceDemand] {
+        &self.carried
+    }
+
+    /// Carry the instances the last compile's rounds added to the next
+    /// compiles, now that the compile succeeded (D1165.1).
+    pub(crate) fn carry(&mut self) {
+        if let Some(registered) = self.registered.take() {
+            self.carried_ops.extend(registered);
+        }
+        let Some(added) = self.added.take() else {
+            return;
+        };
+        for demand in added {
+            if !self.carried.contains(&demand) {
+                self.carried.push(demand);
+            }
         }
     }
 
@@ -700,6 +742,7 @@ impl<'e> Readings<'e> {
     /// keeps its readings on disk.
     pub(super) fn succeeded(&mut self, program: &Program) {
         self.earlier.clear();
+        self.lowerings.added = Some(program.instances.added.clone());
         for kept in self.kept.values_mut() {
             kept.retain(|scanned| scanned.used);
             for scanned in kept.iter_mut() {
@@ -986,6 +1029,29 @@ impl<'e> Session<'e> {
         let _ = write!(written, "{instance:?}");
         framed(&mut written.0, text);
         Some(written.0.finalize().into())
+    }
+
+    /// Each crate operation an earlier successful compile registered that
+    /// `ops`, the compile's own by their names, lack (D1165.1). The crate
+    /// operations among both are what this compile registers, which the
+    /// runner carries once it succeeds.
+    pub(super) fn carried_ops<'o>(
+        &mut self,
+        ops: impl Iterator<Item = (&'o ImmutableString, &'o ExecutableOp)>,
+    ) -> Vec<(ImmutableString, ExecutableOp)> {
+        let mut registered = ops
+            .filter(|(_, op)| matches!(op, ExecutableOp::Intrinsic { .. }))
+            .map(|(name, op)| (name.clone(), op.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let mut carried = Vec::new();
+        for (name, op) in &self.lowerings.carried_ops {
+            if !registered.contains_key(name) {
+                registered.insert(name.clone(), op.clone());
+                carried.push((name.clone(), op.clone()));
+            }
+        }
+        self.lowerings.registered = Some(registered);
+        carried
     }
 
     /// What the earlier compile kept of a body under `key`, when each of

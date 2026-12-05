@@ -1857,7 +1857,9 @@ fn main_text(text: &str) -> Option<String> {
 /// - A script type that was removed while a live value of it is held:
 ///   the running program's state, a value native code holds as a handle,
 ///   a pending task or a captured closure (#1746), or a static the value
-///   its first read made (#2519). One whose
+///   its first read made (#2519). A crate type run from source is
+///   never removed by what the program names, as the runner carries it
+///   (D1165): one missing is rawr's fault, said as such. One whose
 ///   fields or variants changed is left to [`admit`], which rewrites its
 ///   live values in place or says why it can't (#2026), and checks again
 ///   with the callables native code holds. Its derives aren't its
@@ -2116,9 +2118,31 @@ fn departure(
         let Some(held) = hold(identity, schema) else {
             continue;
         };
+        // A crate type run from source is never removed by what the
+        // program names: the runner carries it (D1165.1, D1165.3). One a
+        // save still lacks is rawr's fault, never the program's.
+        let from_crate = key
+            .modules()
+            .first()
+            .is_some_and(|module| crate::package::crate_source::is_name(module));
         match (schema, held) {
             (Some(_), held) => {
                 changed.get_or_insert((key, held));
+            }
+            (None, Hold::Value) if from_crate => {
+                return Some(format!(
+                    "`{}`, a crate type run from source that a live value holds, is missing \
+                     from the save's generation: rawr carried too little, a fault of rawr's",
+                    path(key)
+                ));
+            }
+            (None, Hold::Code) if from_crate => {
+                return Some(format!(
+                    "`{}`, a crate type run from source that a closure native code holds can \
+                     make, is missing from the save's generation: rawr carried too little, a \
+                     fault of rawr's",
+                    path(key)
+                ));
             }
             (None, Hold::Value) => {
                 return Some(format!(
