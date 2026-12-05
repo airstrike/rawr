@@ -383,8 +383,7 @@ pub(crate) fn resolve_captured(
 
 /// [`resolve_captured`], reusing each unit's resolution that `kept` holds
 /// while what it reads is as it was, and keeping each one it resolves
-/// again (#1876). `registry` is the engine's registry, `host`, with how
-/// many times it was changed.
+/// again (#1876).
 #[cfg(feature = "rust-import")]
 pub(crate) fn resolve_kept(
     graph: Graph,
@@ -394,8 +393,7 @@ pub(crate) fn resolve_kept(
 ) -> Result<Program, Failure> {
     crate::package::compile::steps::next("resolve › declaring units");
     let cell = RefCell::new(std::mem::take(kept));
-    let resolved = Resolver::new(graph, registry, native, Some((&cell, registry.changes())))
-        .and_then(Resolver::resolve);
+    let resolved = Resolver::new(graph, registry, native, Some(&cell)).and_then(Resolver::resolve);
     *kept = cell.into_inner();
     resolved
 }
@@ -404,12 +402,12 @@ impl<'a> Resolver<'a> {
     /// The resolver of `graph`, its units declared and their globs bound,
     /// which records misses against native code in `native`. One that
     /// keeps its resolutions in `kept` reads what the last one kept there,
-    /// which read the registry as it was after so many changes (#1876).
+    /// with what it read of the registry (#1876, #2698).
     fn new(
         graph: Graph,
         host: &'a host::Registry,
         #[cfg(feature = "rust-import")] native: Option<std::rc::Rc<super::native::Capture>>,
-        kept: Option<(&'a RefCell<Resolutions>, u64)>,
+        kept: Option<&'a RefCell<Resolutions>>,
     ) -> Result<Self, Failure> {
         #[cfg(feature = "rust-import")]
         let roots = native.as_ref().map(|capture| capture.roots().into());
@@ -556,7 +554,7 @@ impl<'a> Resolver<'a> {
             entry_source,
             hosted,
             tables: Tables::new(packages, prelude),
-            kept: kept.map(|(kept, _)| kept),
+            kept,
             type_declarations: Vec::new(),
             block_modules: BTreeMap::new(),
             expansions: BTreeMap::new(),
@@ -577,8 +575,8 @@ impl<'a> Resolver<'a> {
         resolver.predeclare()?;
         resolver.trait_names = resolver.shared_trait_names();
         resolver.trait_spellings = resolver.trait_spellings();
-        if let Some((kept, changes)) = kept {
-            kept.borrow_mut().refresh(&resolver, changes, roots);
+        if let Some(kept) = kept {
+            kept.borrow_mut().refresh(&resolver, host.declared(), roots);
         }
         resolver.predeclare_globs();
         #[cfg(feature = "rust-import")]
