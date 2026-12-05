@@ -414,36 +414,35 @@ fn lower<A: host::ImportAllocation, T>(
             // compilation proves nothing, so the host's full preparation
             // does.
             #[cfg(feature = "rust-import")]
-            if let crate::ParseErrorType::Resolution(
+            if let resolve::compile::Kind::Resolution(
                 resolve::Error::ImportedApplicationRequired {
                     miss: Some(miss), ..
                 },
-            ) = error.err_type()
+            ) = error.kind()
             {
-                let miss = crate::ParseErrorType::Resolution((**miss).clone());
-                error = crate::ParseError(Box::new(miss), error.position(), error.2.clone());
+                error = resolve::compile::Error::from((**miss).clone()).at(error.position());
             }
-            let resident = match (&evidence, error.err_type()) {
+            let resident = match (&evidence, error.kind()) {
                 (
                     resolve::LoweringEvidence::Original(source),
-                    crate::ParseErrorType::Resolution(error),
+                    resolve::compile::Kind::Resolution(error),
                 ) => native
                     .resident(*source, error)
                     .map(|used| resident_miss(used, error)),
                 _ => None,
             };
-            let missed = match (&evidence, error.err_type()) {
+            let missed = match (&evidence, error.kind()) {
                 // A crate macro's call an edit made: preparation
                 // expands it (#1125).
                 (
                     _,
-                    crate::ParseErrorType::Resolution(resolve::Error::MacroExpansionRequired {
+                    resolve::compile::Kind::Resolution(resolve::Error::MacroExpansionRequired {
                         ..
                     }),
                 ) => true,
                 (
                     resolve::LoweringEvidence::Original(source),
-                    crate::ParseErrorType::Resolution(error),
+                    resolve::compile::Kind::Resolution(error),
                 ) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     if (settled(source.index(), error) || package::import::grows_import(error))

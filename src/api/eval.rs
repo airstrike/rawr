@@ -67,8 +67,9 @@ impl Engine {
         scope: &mut Scope,
         script: &str,
     ) -> RawrResultOf<T> {
-        let ast =
-            self.compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level())?;
+        let ast = self
+            .compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level())
+            .map_err(compile_failure)?;
         self.eval_ast_with_scope(scope, &ast)
     }
     /// Evaluate a string containing an expression, returning the result value or an error.
@@ -385,4 +386,18 @@ impl Engine {
 #[inline(always)]
 pub fn eval<T: Variant + Clone>(script: &str) -> RawrResultOf<T> {
     Engine::new().eval(script)
+}
+
+/// A compile failure as an evaluation returns it.
+pub(super) fn compile_failure(error: crate::resolve::compile::Error) -> Box<ERR> {
+    let rendered = error
+        .kept()
+        .map_or_else(crate::types::Rendered::default, |report| {
+            crate::types::Rendered::new(crate::diagnostic::render(report).trim_end())
+        });
+    let kind = match error.kind().clone() {
+        crate::resolve::compile::Kind::Parse(error) => *error.0,
+        crate::resolve::compile::Kind::Resolution(error) => crate::PERR::Resolution(error),
+    };
+    ERR::ErrorParsing(kind, error.position(), rendered).into()
 }

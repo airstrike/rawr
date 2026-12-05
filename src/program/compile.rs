@@ -1,6 +1,7 @@
 //! Structured failures while compiling and authorizing a program.
 
-use crate::{program, ParseError};
+use crate::program;
+use crate::resolve::compile;
 use std::error::Error as StdError;
 use std::fmt;
 
@@ -8,7 +9,7 @@ use std::fmt;
 #[derive(Debug)]
 pub enum Error {
     /// Source parsing, resolution, or lowering failed.
-    Compilation(ParseError),
+    Compilation(compile::Error),
     /// The compiled executable could not be authorized by the host engine.
     Authorization(program::Error),
 }
@@ -31,8 +32,8 @@ impl StdError for Error {
     }
 }
 
-impl From<ParseError> for Error {
-    fn from(error: ParseError) -> Self {
+impl From<compile::Error> for Error {
+    fn from(error: compile::Error) -> Self {
         Self::Compilation(error)
     }
 }

@@ -33,7 +33,9 @@ fn rejected(source: &str) -> String {
         .compile_unit(unit, evidence)
         .map(|_| ())
         .expect_err("rustc rejects this program");
-    error.rendered("main.rs", source).to_string()
+    crate::resolve::compile::Error::from(error)
+        .rendered("main.rs", source)
+        .to_string()
 }
 
 /// rustlings' `mod tests { use super::*; }` calls the root's private

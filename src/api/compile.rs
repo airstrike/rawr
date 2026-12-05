@@ -1,6 +1,7 @@
 //! Module that defines the public compilation API of [`Engine`].
 
 use crate::parser::{ParseResult, ParseState};
+use crate::resolve::compile;
 use crate::tokenizer::Token;
 use crate::{program, Engine, Scope, Shared, AST};
 
@@ -149,6 +150,7 @@ impl Engine {
             (Some(&Scope::new()), self.optimization_level()),
         )
         .map(program::Executable::into_hosted_ast)
+        .map_err(parse_failure)
     }
 
     /// [`Engine::compile_unit`], with the [`program::Positions`] that map a
@@ -166,6 +168,7 @@ impl Engine {
             (Some(&Scope::new()), self.optimization_level()),
         )
         .map(program::Executable::into_ast_with_positions)
+        .map_err(parse_failure)
     }
 
     /// Compile source into an opaque authority-eligible executable bundle.
@@ -190,6 +193,7 @@ impl Engine {
             None,
             self.optimization_level(),
         )
+        .map_err(parse_failure)
     }
 
     /// Compile and authorize one program using this shared host engine.
@@ -201,7 +205,12 @@ impl Engine {
         self: &Shared<Self>,
         script: impl AsRef<str>,
     ) -> Result<program::Authority, program::compile::Error> {
-        let executable = self.compile_executable(script)?;
+        let executable = self.compile_executable_scripts_with_scope_raw(
+            Some(&Scope::new()),
+            &[script],
+            None,
+            self.optimization_level(),
+        )?;
         self.authorize(executable).map_err(Into::into)
     }
 
@@ -335,6 +344,7 @@ impl Engine {
         scripts: impl AsRef<[S]>,
     ) -> ParseResult<AST> {
         self.compile_scripts_named(scope, scripts, "<script>")
+            .map_err(parse_failure)
     }
 
     /// Compile scripts whose error, if any, prints as rustc prints it, with
@@ -344,7 +354,7 @@ impl Engine {
         scope: &Scope,
         scripts: impl AsRef<[S]>,
         identity: &str,
-    ) -> ParseResult<AST> {
+    ) -> Result<AST, compile::Error> {
         let compiled =
             self.compile_scripts_with_scope_raw(Some(scope), &scripts, self.optimization_level());
 
@@ -366,7 +376,7 @@ impl Engine {
         scope: Option<&Scope>,
         scripts: impl AsRef<[S]>,
         optimization_level: crate::OptimizationLevel,
-    ) -> ParseResult<AST> {
+    ) -> Result<AST, compile::Error> {
         self.compile_executable_scripts_with_scope_raw(scope, scripts, None, optimization_level)
             .map(|executable| {
                 self.freeze_exports(executable.host_dependencies());
@@ -388,7 +398,7 @@ impl Engine {
         &self,
         text: &str,
         identity: &str,
-    ) -> ParseResult<(AST, program::signatures::Signatures)> {
+    ) -> Result<(AST, program::signatures::Signatures), compile::Error> {
         self.compile_executable_scripts_with_scope_raw(
             None,
             [text],
@@ -413,7 +423,7 @@ impl Engine {
         scripts: impl AsRef<[S]>,
         evidence: Option<crate::diagnostic::Source>,
         optimization_level: crate::OptimizationLevel,
-    ) -> ParseResult<program::Executable> {
+    ) -> Result<program::Executable, compile::Error> {
         let source = scripts
             .as_ref()
             .iter()
@@ -537,6 +547,7 @@ impl Engine {
     ) -> ParseResult<AST> {
         self.expression_only(script.as_ref())?;
         self.compile_scripts_with_scope_raw(Some(scope), [script], self.optimization_level())
+            .map_err(parse_failure)
     }
 
     /// Refuse a script that is not one expression: a statement ends with
@@ -581,6 +592,20 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// A compile failure as the parse-error API returns it.
+fn parse_failure(error: compile::Error) -> crate::ParseError {
+    let rendered = error
+        .kept()
+        .map_or_else(crate::types::Rendered::default, |report| {
+            crate::types::Rendered::new(crate::diagnostic::render(report).trim_end())
+        });
+    let kind = match error.kind().clone() {
+        compile::Kind::Parse(error) => *error.0,
+        compile::Kind::Resolution(error) => crate::PERR::Resolution(error),
+    };
+    crate::ParseError(Box::new(kind), error.position(), rendered)
 }
 
 /// Whether `token` starts an item, which is not an expression.

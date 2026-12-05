@@ -654,7 +654,7 @@ fn executable_use_collection_rejects_imported_entry_errors_before_legacy_fallbac
         assert!(
             matches!(evidence, resolve::LoweringEvidence::Original(source) if source == original_source)
         );
-        let crate::ParseErrorType::Resolution(resolution) = error.err_type() else {
+        let crate::resolve::compile::Kind::Resolution(resolution) = error.kind() else {
             panic!("expected a typed imported diagnostic for {source}: {error:?}");
         };
         assert_eq!(resolution.category(), expected, "{source}: {error:?}");

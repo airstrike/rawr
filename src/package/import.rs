@@ -591,9 +591,9 @@ impl crate::Engine {
                 // expansions (#1125, #2151). What the pass missed, the
                 // call's own macro among it (`rust_miss`), is demanded
                 // before that.
-                if let crate::ParseErrorType::Resolution(
+                if let crate::resolve::compile::Kind::Resolution(
                     own @ crate::resolve::Error::MacroExpansionRequired { .. },
-                ) = error.err_type()
+                ) = error.kind()
                 {
                     if let Some(Miss::Demand(path, through_alias, member)) =
                         rust_miss(contract, own)
@@ -617,9 +617,9 @@ impl crate::Engine {
                 // A miss a proof may settle is reported and demanded as
                 // the ordinary miss, carrying the call to prove first.
                 let mut proving = None;
-                if let crate::ParseErrorType::Resolution(
+                if let crate::resolve::compile::Kind::Resolution(
                     crate::resolve::Error::ImportedApplicationRequired { call, miss, .. },
-                ) = error.err_type()
+                ) = error.kind()
                 {
                     let call = call.clone();
                     match miss {
@@ -632,12 +632,8 @@ impl crate::Engine {
                             .with_rust_application(call));
                         }
                         Some(miss) => {
-                            let miss = crate::ParseErrorType::Resolution((**miss).clone());
-                            error = crate::ParseError(
-                                Box::new(miss),
-                                error.position(),
-                                error.2.clone(),
-                            );
+                            error = crate::resolve::compile::Error::from((**miss).clone())
+                                .at(error.position());
                             proving = Some(call);
                         }
                     }
@@ -646,11 +642,11 @@ impl crate::Engine {
                     Some(call) => error.with_rust_application(call.clone()),
                     None => error,
                 };
-                if let crate::ParseErrorType::Resolution(resolution) = error.err_type() {
+                if let crate::resolve::compile::Kind::Resolution(resolution) = error.kind() {
                     misses.extend(hidden_member_misses(contract, resolution));
                 }
-                let demand = match error.err_type() {
-                    crate::ParseErrorType::Resolution(resolution) => {
+                let demand = match error.kind() {
+                    crate::resolve::compile::Kind::Resolution(resolution) => {
                         match rust_miss(contract, resolution) {
                             Some(Miss::Demand(path, through_alias, member)) => {
                                 Some((path, through_alias, member))
@@ -662,8 +658,10 @@ impl crate::Engine {
                 };
                 said_misses("lowering", demand.iter().chain(&misses));
                 #[cfg(not(target_arch = "wasm32"))]
-                if let (Some(crate_program), crate::ParseErrorType::Resolution(resolution)) =
-                    (&crate_program, error.err_type())
+                if let (
+                    Some(crate_program),
+                    crate::resolve::compile::Kind::Resolution(resolution),
+                ) = (&crate_program, error.kind())
                 {
                     let source = match &evidence {
                         crate::resolve::LoweringEvidence::Original(source)
@@ -2865,12 +2863,12 @@ fn refuses(
 
 fn imported_lowering_report(
     evidence: &crate::resolve::LoweringEvidence,
-    error: &crate::ParseError,
+    error: &crate::resolve::compile::Error,
     sources: &[diagnostic::Source],
     paths: &ImportedPaths<'_>,
     project: &std::path::Path,
 ) -> Result<Option<diagnostic::Report>, diagnostic::Error> {
-    let crate::ParseErrorType::Resolution(resolution) = error.err_type() else {
+    let crate::resolve::compile::Kind::Resolution(resolution) = error.kind() else {
         return Ok(None);
     };
     let outcomes = resolution_outcomes(resolution, paths)?;
@@ -2882,13 +2880,13 @@ fn imported_lowering_report(
             let source = sources
                 .get(source.index())
                 .ok_or(diagnostic::Error::EmptySourceIdentity)?;
-            diagnostic::Report::from_parse(source.clone(), error)?
+            error.report(source.clone())?
         }
         crate::resolve::LoweringEvidence::Generated { source, span } => {
             let source = sources
                 .get(source.index())
                 .ok_or(diagnostic::Error::EmptySourceIdentity)?;
-            diagnostic::Report::from_parse_at(source.clone(), error, *span)?
+            error.report_at(source.clone(), *span)?
         }
         crate::resolve::LoweringEvidence::Unmapped(_) => return Ok(None),
     };

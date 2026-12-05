@@ -162,7 +162,7 @@ impl Body {
             .map_err(|error| {
                 let report = Source::new(IDENTITY, self.spliced.text())
                     .ok()
-                    .and_then(|source| Report::from_parse(source, &error).ok());
+                    .and_then(|source| error.report(source).ok());
                 self.rendered(report, || error.to_string())
             })
     }

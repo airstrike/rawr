@@ -462,11 +462,13 @@ fn semantic_imported_returns_defer_alias_selection_in_both_install_orders() {
         let error = symbolic_imported(&engine, &program)
             .expect_err("a member no alias has selects no exact alias")
             .into_error();
-        let ParseErrorType::Resolution(crate::resolve::Error::InvalidHostOperation {
-            item,
-            reason,
-            operation,
-        }) = error.err_type()
+        let crate::resolve::compile::Kind::Resolution(
+            crate::resolve::Error::InvalidHostOperation {
+                item,
+                reason,
+                operation,
+            },
+        ) = error.kind()
         else {
             panic!("alias ambiguity is a positioned host operation error: {error}");
         };
@@ -513,8 +515,8 @@ fn a_type_of_several_paths_prints_by_one_of_them() {
             .expect_err("an i64 can't hold a Vector")
             .into_error();
         // The `let`'s value against its written type.
-        let ParseErrorType::Resolution(crate::resolve::Error::LetMismatch(mismatch)) =
-            error.err_type()
+        let crate::resolve::compile::Kind::Resolution(crate::resolve::Error::LetMismatch(mismatch)) =
+            error.kind()
         else {
             panic!("a type mismatch: {error}");
         };
@@ -582,17 +584,15 @@ fn a_type_behind_a_hidden_crate_segment_prints_by_a_public_path() {
             .expect_err("an i64 can't hold a Vector")
             .into_error();
         assert!(!error.to_string().contains("__rawr"), "{error}");
-        let ParseErrorType::Resolution(crate::resolve::Error::LetMismatch(mismatch)) =
-            error.err_type()
+        let crate::resolve::compile::Kind::Resolution(crate::resolve::Error::LetMismatch(mismatch)) =
+            error.kind()
         else {
             panic!("a type mismatch: {error}");
         };
         let actual = &mismatch.actual;
-        let report = crate::diagnostic::Report::from_parse(
-            crate::diagnostic::Source::new("main.rs", source).unwrap(),
-            &error,
-        )
-        .expect("the error reports at its span");
+        let report = error
+            .report(crate::diagnostic::Source::new("main.rs", source).unwrap())
+            .expect("the error reports at its span");
         assert!(!report.message().contains("__rawr"), "{}", report.message());
         (error.to_string(), actual.to_string())
     }
@@ -2432,8 +2432,9 @@ fn a_let_on_a_crate_enums_only_variant_is_irrefutable() {
         ("Key", "Pressed(label)", &["Key::Released"][..]),
     ] {
         let error = lowered(ty, pattern).expect_err("the pattern misses some values");
-        let ParseErrorType::Resolution(resolve::Error::Refutable { witnesses, .. }) =
-            error.err_type()
+        let crate::resolve::compile::Kind::Resolution(resolve::Error::Refutable {
+            witnesses, ..
+        }) = error.kind()
         else {
             panic!("{ty}::{pattern}: {error}");
         };
@@ -2486,8 +2487,10 @@ fn a_match_on_a_non_exhaustive_crate_enum_needs_a_wildcard() {
         ),
     ] {
         let error = lowered(parameter, arms).expect_err("no arm matches anything");
-        let ParseErrorType::Resolution(resolve::Error::NonExhaustive { witnesses, .. }) =
-            error.err_type()
+        let crate::resolve::compile::Kind::Resolution(resolve::Error::NonExhaustive {
+            witnesses,
+            ..
+        }) = error.kind()
         else {
             panic!("{parameter}: {error}");
         };
@@ -2530,8 +2533,8 @@ fn an_or_pattern_over_crate_variants_below_a_program_variant_binds_no_names() {
     .expect_err("one alternative binds `n`");
     assert!(
         matches!(
-            error.err_type(),
-            ParseErrorType::Resolution(resolve::Error::UnboundAlternative { name, .. })
+            error.kind(),
+            crate::resolve::compile::Kind::Resolution(resolve::Error::UnboundAlternative { name, .. })
                 if name.as_str() == "n"
         ),
         "{error}"

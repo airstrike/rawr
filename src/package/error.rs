@@ -4,6 +4,7 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use crate::resolve::compile;
 use crate::{diagnostic, ImmutableString, ParseError, Span};
 
 /// Stable package-compilation failure family.
@@ -71,7 +72,7 @@ enum Kind {
     },
     Compilation {
         evidence: crate::resolve::LoweringEvidence,
-        error: ParseError,
+        error: compile::Error,
     },
     #[cfg(feature = "rust-import")]
     Import(super::import::Error),
@@ -200,7 +201,7 @@ impl Error {
     pub(crate) fn compilation(
         sources: Box<[diagnostic::Source]>,
         evidence: crate::resolve::LoweringEvidence,
-        error: ParseError,
+        error: compile::Error,
     ) -> Self {
         Self {
             sources,
@@ -386,9 +387,9 @@ impl Error {
     fn rust_macro_call(&self) -> Option<rawr_import::expand::call::Call> {
         let error = match &self.kind {
             Kind::Resolution { error, .. } => error,
-            Kind::Compilation { error, .. } => match error.err_type() {
-                crate::ParseErrorType::Resolution(error) => error,
-                _ => return None,
+            Kind::Compilation { error, .. } => match error.kind() {
+                compile::Kind::Resolution(error) => error,
+                compile::Kind::Parse(_) => return None,
             },
             _ => return None,
         };
@@ -508,36 +509,32 @@ impl Error {
     /// file's positions, so the error's position is the file's. A module
     /// the file can't supply (`mod util;` inside an inline module) is the
     /// single-file compiler's refusal of a file module.
-    pub(crate) fn into_file_error(self) -> ParseError {
+    pub(crate) fn into_file_error(self) -> compile::Error {
         let refused = |span: Span| {
-            ParseError::from(crate::resolve::Error::UnsupportedNominalSyntax {
+            compile::Error::from(crate::resolve::Error::UnsupportedNominalSyntax {
                 construct: "file modules require project/package compilation".into(),
                 source: span,
             })
         };
         match self.kind {
-            Kind::Parse { error, .. } => error,
+            Kind::Parse { error, .. } => error.into(),
             Kind::Resolution { error, .. } => error.into(),
             Kind::Compilation { evidence, error } => match evidence {
                 crate::resolve::LoweringEvidence::Original(_) => error,
-                crate::resolve::LoweringEvidence::Generated { span, .. } => {
-                    ParseError(error.0, span.start(), error.2)
-                }
-                crate::resolve::LoweringEvidence::Unmapped(_) => {
-                    ParseError(error.0, crate::Position::NONE, error.2)
-                }
+                crate::resolve::LoweringEvidence::Generated { span, .. } => error.at(span.start()),
+                crate::resolve::LoweringEvidence::Unmapped(_) => error.at(crate::Position::NONE),
             },
             Kind::Resource { primary, .. } => {
                 refused(primary.map_or(Span::NONE, |label| label.span))
             }
             Kind::Module {
                 message, primary, ..
-            } => ParseError::from(crate::resolve::Error::UnsupportedNominalSyntax {
+            } => compile::Error::from(crate::resolve::Error::UnsupportedNominalSyntax {
                 construct: crate::resolve::Unsupported::said(message),
                 source: primary.span,
             }),
             Kind::Manifest { message, span, .. } => {
-                ParseError::from(crate::resolve::Error::UnsupportedNominalSyntax {
+                compile::Error::from(crate::resolve::Error::UnsupportedNominalSyntax {
                     construct: crate::resolve::Unsupported::said(message),
                     source: span,
                 })
@@ -601,18 +598,14 @@ impl Error {
             ),
             Kind::Compilation { evidence, error } => match evidence {
                 crate::resolve::LoweringEvidence::Original(source) => {
-                    diagnostic::Report::from_parse(self.sources[source.index()].clone(), error)
+                    error.report(self.sources[source.index()].clone())
                 }
                 crate::resolve::LoweringEvidence::Generated { source, span } => {
-                    diagnostic::Report::from_parse_at(
-                        self.sources[source.index()].clone(),
-                        error,
-                        *span,
-                    )
+                    error.report_at(self.sources[source.index()].clone(), *span)
                 }
-                crate::resolve::LoweringEvidence::Unmapped(reason) => Ok(
-                    diagnostic::Report::from_parse_unpositioned(error, reason.clone()),
-                ),
+                crate::resolve::LoweringEvidence::Unmapped(reason) => {
+                    Ok(error.report_unpositioned(reason.clone()))
+                }
             },
             #[cfg(feature = "rust-import")]
             Kind::Import(error) => Ok(diagnostic::Report::error(
@@ -651,8 +644,8 @@ impl Error {
 
 /// A failure with no position in the file, as the single-file compiler
 /// reports it.
-fn refused_message(message: String) -> ParseError {
-    ParseError::from(crate::resolve::Error::UnsupportedNominalSyntax {
+fn refused_message(message: String) -> compile::Error {
+    compile::Error::from(crate::resolve::Error::UnsupportedNominalSyntax {
         construct: crate::resolve::Unsupported::said(message),
         source: Span::NONE,
     })
@@ -739,7 +732,7 @@ mod tests {
             crate::resolve::LoweringEvidence::Unmapped(
                 "generated diagnostic has no origin proof".into(),
             ),
-            error,
+            error.into(),
         );
 
         let report = failure

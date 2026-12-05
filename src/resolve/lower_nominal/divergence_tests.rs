@@ -4384,7 +4384,7 @@ fn crate_facade() -> crate::host::facade::Definition {
 }
 
 fn crate_lowered(source: &str) -> String {
-    use crate::diagnostic::{render, Report, Source};
+    use crate::diagnostic::{render, Source};
     let mut engine = Engine::new();
     engine.register_host_facade(crate_facade()).unwrap();
     let program = crate::resolve::resolve(
@@ -4405,7 +4405,7 @@ fn crate_lowered(source: &str) -> String {
         Err(failure) => {
             let error = failure.into_error();
             let evidence = Source::new("main.rs", source).expect("a test source has an identity");
-            render(&Report::from_parse(evidence, &error).expect("the error is in the source"))
+            render(&error.report(evidence).expect("the error is in the source"))
         }
     }
 }

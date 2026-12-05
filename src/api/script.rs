@@ -15,8 +15,8 @@ use crate::host::export::Value;
 use crate::program::signatures::{self, Signatures, Ty};
 use crate::types::{ParseErrorType, Rendered};
 use crate::{
-    host, resolve, CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, ParseError,
-    Position, RawrResult, Scope, Shared, AST, ERR,
+    host, resolve, CallFnOptions, Dynamic, Engine, EvalAltResult, ImmutableString, Position,
+    RawrResult, Scope, Shared, AST, ERR,
 };
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
@@ -64,7 +64,7 @@ struct Inner {
 /// handle didn't match.
 struct Refused {
     source: diagnostic::Source,
-    compiled: Result<Shared<Program>, ParseError>,
+    compiled: Result<Shared<Program>, resolve::compile::Error>,
 }
 
 /// One compile of the script.
@@ -192,7 +192,7 @@ impl Engine {
     pub fn load(self, path: impl AsRef<Path>) -> Result<Script, Box<EvalAltResult>> {
         let path = path.as_ref();
         let source = source(read(path)?, Some(path))?;
-        let program = compile(&self, source, Some(path))?;
+        let program = compile(&self, source, Some(path)).map_err(super::eval::compile_failure)?;
         Ok(Script::new(self, Some(path.to_path_buf()), program))
     }
 
@@ -203,7 +203,8 @@ impl Engine {
     ///
     /// Returns the script's compile error, printed as rustc prints it.
     pub fn script(self, text: impl Into<String>) -> Result<Script, Box<EvalAltResult>> {
-        let program = compile(&self, source(text.into(), None)?, None)?;
+        let program = compile(&self, source(text.into(), None)?, None)
+            .map_err(super::eval::compile_failure)?;
         Ok(Script::new(self, None, program))
     }
 
@@ -249,7 +250,7 @@ fn compile(
     engine: &Engine,
     source: diagnostic::Source,
     path: Option<&Path>,
-) -> Result<Program, ParseError> {
+) -> Result<Program, resolve::compile::Error> {
     let (mut ast, signatures) = engine.compile_script(source.text(), source.identity())?;
     if path.is_some() {
         ast.set_source(source.identity());
@@ -407,7 +408,7 @@ impl Script {
         };
         let published = match &compiled {
             Ok(program) => self.inner.publish(program.clone()),
-            Err(error) => Err(error.clone().into()),
+            Err(error) => Err(super::eval::compile_failure(error.clone())),
         };
         if published.is_err() {
             *refused = Some(Refused { source, compiled });

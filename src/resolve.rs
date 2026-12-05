@@ -3,6 +3,7 @@
 pub(crate) mod attribute;
 pub(crate) mod block;
 pub(crate) mod borrowck;
+pub mod compile;
 mod default_check;
 mod error;
 pub(crate) mod extern_prelude;
@@ -340,7 +341,7 @@ pub(crate) struct Script {
 
 pub(crate) struct LoweringFailure {
     evidence: LoweringEvidence,
-    error: crate::ParseError,
+    error: compile::Error,
     /// What else the same pass missed (`miss_of`): the crates are asked for
     /// it all at once (#662).
     unknowns: Vec<Error>,
@@ -371,7 +372,7 @@ impl LoweringEvidence {
 }
 
 impl LoweringFailure {
-    fn original(source: program::source::Id, error: crate::ParseError) -> Self {
+    fn original(source: program::source::Id, error: compile::Error) -> Self {
         Self {
             evidence: LoweringEvidence::Original(source),
             error,
@@ -383,7 +384,7 @@ impl LoweringFailure {
     fn generated(source: program::source::Id, span: Span, error: crate::ParseError) -> Self {
         Self {
             evidence: LoweringEvidence::Generated { source, span },
-            error,
+            error: error.into(),
             unknowns: Vec::new(),
             others: Vec::new(),
         }
@@ -392,13 +393,13 @@ impl LoweringFailure {
     fn unmapped(reason: impl Into<ImmutableString>, error: crate::ParseError) -> Self {
         Self {
             evidence: LoweringEvidence::Unmapped(reason.into()),
-            error,
+            error: error.into(),
             unknowns: Vec::new(),
             others: Vec::new(),
         }
     }
 
-    pub(crate) fn into_parts(self) -> (LoweringEvidence, crate::ParseError) {
+    pub(crate) fn into_parts(self) -> (LoweringEvidence, compile::Error) {
         (self.evidence, self.error)
     }
 
@@ -431,14 +432,14 @@ impl LoweringFailure {
     /// proof-backed application included.
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     pub(crate) fn missed(&self) -> bool {
-        matches!(self.error.err_type(), crate::ParseErrorType::Resolution(error) if Self::miss_of(error).is_some())
+        matches!(self.error.kind(), compile::Kind::Resolution(error) if Self::miss_of(error).is_some())
     }
 
     /// Keep what `other`, a later body's failure, missed beside this one's
     /// own miss (#662).
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     pub(crate) fn also(&mut self, other: Self) {
-        if let crate::ParseErrorType::Resolution(error) = other.error.err_type() {
+        if let compile::Kind::Resolution(error) = other.error.kind() {
             self.keep([error.clone()]);
             if let Some(source) = other.evidence.source() {
                 self.others.push((source, error.clone()));
@@ -476,8 +477,8 @@ impl LoweringFailure {
     #[cfg_attr(not(feature = "rust-import"), allow(dead_code))]
     pub(crate) fn names_unknown(&self) -> bool {
         matches!(
-            self.error.err_type(),
-            crate::ParseErrorType::Resolution(
+            self.error.kind(),
+            compile::Kind::Resolution(
                 Error::UnknownType { .. }
                     | Error::UnknownMember { .. }
                     | Error::NoItem { .. }
@@ -489,15 +490,11 @@ impl LoweringFailure {
     }
 
     #[cfg(all(test, feature = "rust-import"))]
-    pub(crate) fn into_error(self) -> crate::ParseError {
+    pub(crate) fn into_error(self) -> compile::Error {
         match self.evidence {
             LoweringEvidence::Original(_) => self.error,
-            LoweringEvidence::Generated { span, .. } => {
-                crate::ParseError(self.error.0, span.start(), self.error.2)
-            }
-            LoweringEvidence::Unmapped(_) => {
-                crate::ParseError(self.error.0, crate::Position::NONE, self.error.2)
-            }
+            LoweringEvidence::Generated { span, .. } => self.error.at(span.start()),
+            LoweringEvidence::Unmapped(_) => self.error.at(crate::Position::NONE),
         }
     }
 }
@@ -682,7 +679,7 @@ pub(crate) enum ImportedFailure {
 #[cfg(feature = "rust-import")]
 impl ImportedFailure {
     #[cfg(test)]
-    pub(crate) fn into_error(self) -> crate::ParseError {
+    pub(crate) fn into_error(self) -> compile::Error {
         match self {
             Self::Lowering(failure) => failure.into_error(),
             Self::Surface(error) => {

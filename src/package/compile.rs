@@ -48,7 +48,7 @@ pub(crate) fn one_file(
     unit: crate::parse::Unit,
     (identity, text): (&str, &str),
     (scope, optimization_level): (Option<&Scope>, crate::OptimizationLevel),
-) -> crate::parser::ParseResult<program::Executable> {
+) -> Result<program::Executable, resolve::compile::Error> {
     for item in unit.items() {
         if let crate::item::Parsed::Module(module) = item
             && module.inline.is_none()

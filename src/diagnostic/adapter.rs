@@ -323,11 +323,11 @@ fn parse_code(error: &ParseErrorType) -> (code::Code, Option<&'static str>) {
     }
 }
 
-fn resolution_report(source: Source, error: &resolve::Error) -> Result<Report, Error> {
+pub(crate) fn resolution_report(source: Source, error: &resolve::Error) -> Result<Report, Error> {
     resolution_report_with_sources(source, None, error)
 }
 
-fn resolution_report_at(
+pub(crate) fn resolution_report_at(
     source: Source,
     error: &resolve::Error,
     primary: Span,
@@ -2375,7 +2375,7 @@ fn mismatch_label(expected: &str, actual: &str) -> String {
     )
 }
 
-fn resolution_builder(error: &resolve::Error) -> Builder {
+pub(crate) fn resolution_builder(error: &resolve::Error) -> Builder {
     // A member used as the other kind, which rustc reports apart.
     match error {
         resolve::Error::MemberKind {
