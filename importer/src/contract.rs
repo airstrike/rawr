@@ -60,8 +60,53 @@ pub struct Contract<P: Phase> {
     phase: std::marker::PhantomData<fn() -> P>,
 }
 
-/// The index of each outcome under which each binding is found.
-type Bindings = std::collections::HashMap<crate::surface::identity::Binding, Vec<u32>>;
+/// The outcomes each binding is found under, each set of ledgers read
+/// once (D1162.3).
+#[derive(Default)]
+struct Bindings {
+    /// Each binding of an outcome or an item of its own ledgers, with the
+    /// index of each outcome it is under.
+    own: std::collections::HashMap<crate::surface::identity::Binding, Vec<u32>>,
+    /// Each set item's definition and implementation, at no path, with the
+    /// sets that hold it, by their index in `readers`' keys.
+    shared: std::collections::HashMap<
+        (
+            Option<crate::surface::identity::Definition>,
+            Option<crate::surface::identity::Implementation>,
+        ),
+        Vec<u32>,
+    >,
+    /// The outcomes that read each set, by the set and the export they
+    /// read it at.
+    readers: std::collections::HashMap<(u32, crate::surface::identity::Export), Vec<u32>>,
+    /// Each implementation an outcome's ledgers hold.
+    implementations: std::collections::HashSet<crate::surface::identity::Implementation>,
+}
+
+impl Bindings {
+    /// The index of each outcome `identity`'s binding may be under, in
+    /// order.
+    fn candidates(&self, identity: &crate::surface::identity::Identity) -> Vec<u32> {
+        let mut found = self
+            .own
+            .get(&identity.binding())
+            .cloned()
+            .unwrap_or_default();
+        for set in self
+            .shared
+            .get(&(identity.definition(), identity.implementation()))
+            .into_iter()
+            .flatten()
+        {
+            if let Some(readers) = self.readers.get(&(*set, identity.export())) {
+                found.extend_from_slice(readers);
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
 
 /// A path's root alias and its first segment, a crate's hidden one.
 type Segment = (Box<str>, Box<str>);
@@ -401,9 +446,10 @@ impl Contract<Classified> {
         &self,
         implementation: crate::surface::identity::Implementation,
     ) -> Option<crate::classify::SupportOutcomes<'_>> {
-        self.outcomes()
-            .flat_map(|outcome| outcome.implementations())
-            .find(|outcome| outcome.identity() == implementation)?;
+        let bindings = self.bindings.get_or_init(|| self.index_bindings());
+        if !bindings.implementations.contains(&implementation) {
+            return None;
+        }
         Some(
             self.support
                 .implementation_outcomes(implementation)
@@ -471,7 +517,7 @@ impl Contract<Classified> {
     ) -> Option<crate::classify::Outcome<'_>> {
         let bindings = self.bindings.get_or_init(|| self.index_bindings());
         bindings
-            .get(&identity.binding())?
+            .candidates(identity)
             .iter()
             .filter_map(|index| self.outcomes.get(*index as usize))
             .map(|outcome| crate::classify::Outcome::new(outcome, &self.definitions))
@@ -486,7 +532,7 @@ impl Contract<Classified> {
     ) -> Option<crate::classify::Outcome<'_>> {
         let bindings = self.bindings.get_or_init(|| self.index_bindings());
         bindings
-            .get(&identity.binding())?
+            .candidates(identity)
             .iter()
             .filter_map(|index| self.outcomes.get(*index as usize))
             .map(|outcome| crate::classify::Outcome::new(outcome, &self.definitions))
@@ -500,10 +546,15 @@ impl Contract<Classified> {
 
     /// Each binding the outcomes and their associated outcomes have, with
     /// the outcomes, in order, it is found under: one walk of the contract
-    /// in place of one per lookup.
+    /// in place of one per lookup. A set's items are walked once, at no
+    /// path, and found at each path that reads the set (D1162.3).
     fn index_bindings(&self) -> Bindings {
-        fn walk(outcome: crate::classify::Outcome<'_>, index: u32, bindings: &mut Bindings) {
-            let found = bindings.entry(outcome.identity().binding()).or_default();
+        fn walk(
+            outcome: crate::classify::Outcome<'_>,
+            index: u32,
+            own: &mut std::collections::HashMap<crate::surface::identity::Binding, Vec<u32>>,
+        ) {
+            let found = own.entry(outcome.identity().binding()).or_default();
             if found.last() != Some(&index) {
                 found.push(index);
             }
@@ -511,15 +562,47 @@ impl Contract<Classified> {
                 .implementations()
                 .flat_map(crate::classify::ImplementationOutcome::associated)
             {
-                walk(associated, index, bindings);
+                walk(associated, index, own);
             }
         }
-        let mut bindings = Bindings::new();
+        let mut bindings = Bindings::default();
+        let mut sets = std::collections::HashMap::<[u8; 32], u32>::new();
         for (index, outcome) in self.outcomes().enumerate() {
             let Ok(index) = u32::try_from(index) else {
                 break;
             };
-            walk(outcome, index, &mut bindings);
+            bindings
+                .implementations
+                .extend(outcome.implementations().map(|ledger| ledger.identity()));
+            let Some(set) = outcome.set() else {
+                walk(outcome, index, &mut bindings.own);
+                continue;
+            };
+            let own = bindings
+                .own
+                .entry(outcome.identity().binding())
+                .or_default();
+            if own.last() != Some(&index) {
+                own.push(index);
+            }
+            let next = u32::try_from(sets.len()).unwrap_or(u32::MAX);
+            let held = *sets.entry(*set.digest()).or_insert_with(|| {
+                set.items(&mut |identity| {
+                    let found = bindings
+                        .shared
+                        .entry((identity.definition(), identity.implementation()))
+                        .or_default();
+                    if found.last() != Some(&next) {
+                        found.push(next);
+                    }
+                });
+                next
+            });
+            let readers = bindings
+                .readers
+                .entry((held, outcome.identity().export()))
+                .or_default();
+            readers.push(index);
         }
         bindings
     }
@@ -589,6 +672,7 @@ impl Usage {
                     items.checked_add(outcome.retained_items()?)
                 })
             })
+            .and_then(|items| items.checked_add(crate::classify::shared_items(outcomes)?))
             .ok_or(crate::classify::Error::Limit {
                 resource: "classified retained items",
                 limit: item_limit,
@@ -773,7 +857,7 @@ mod tests {
             contract
                 .outcomes()
                 .find_map(|outcome| super::binding_outcome(outcome, identity))
-                .map(|outcome| outcome.identity().clone())
+                .map(|outcome| outcome.identity().to_identity())
         };
         let mut checked = 0;
         for outcome in contract.outcomes() {
@@ -781,12 +865,12 @@ mod tests {
                 .implementations()
                 .flat_map(crate::classify::ImplementationOutcome::associated);
             for each in std::iter::once(outcome).chain(associated) {
-                let identity = each.identity();
+                let identity = each.identity().to_identity();
                 assert_eq!(
                     contract
-                        .outcome(identity)
-                        .map(|found| found.identity().clone()),
-                    walked(identity),
+                        .outcome(&identity)
+                        .map(|found| found.identity().to_identity()),
+                    walked(&identity),
                 );
                 checked += 1;
             }

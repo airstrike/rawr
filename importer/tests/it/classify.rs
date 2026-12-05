@@ -64,7 +64,7 @@ fn real_exports_share_definition_plans_and_nest_associated_outcomes() {
         second.identity().definition()
     );
     assert_ne!(first.identity().export(), second.identity().export());
-    assert_ne!(first.identity().as_bytes(), second.identity().as_bytes());
+    assert_ne!(first.identity().semantic(), second.identity().semantic());
 
     let mut associated_by_impl = BTreeMap::new();
     for implementation in p2::outcome(contract, "facade_a", &["ImplSurface"]).implementations() {

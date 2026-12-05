@@ -37,14 +37,14 @@ mod wanted;
 
 use std_binding::Std;
 
-const CONTRACT_SCHEMA: u32 = 7;
+const CONTRACT_SCHEMA: u32 = 8;
 /// The classification's version: what this module decides about each path
 /// of an API. Bump it when a change alters a classified outcome or its
 /// encoding. A bump classifies each API again, and with the contract's
 /// fingerprint, selects its bindings plan again and rebuilds its runners.
 /// A runner-only change bumps `GENERATOR_VERSION` instead, and a bindings
 /// plan change the facade's `SCHEMA` (#1766).
-const CLASSIFIER_VERSION: u32 = 351;
+const CLASSIFIER_VERSION: u32 = 352;
 
 /// The contract schema and classifier version every contract fingerprint
 /// carries.
@@ -85,7 +85,13 @@ pub(crate) struct OutcomeRecord {
     name: Box<str>,
     origin: Option<representability::origin::Set>,
     evidence: OutcomeEvidence,
+    /// The outcome's own ledgers, none when it reads a set's (`shared`).
     implementations: Box<[ImplementationRecord]>,
+    /// The set of ledgers every path to the outcome's target shares, as
+    /// this path reads it (`sets`, D1162). An outcome a record keeps names
+    /// its set apart (`items::Export`).
+    #[serde(skip)]
+    shared: Option<sets::Placed>,
     /// The variant of its enum this path re-exports, as `pub use
     /// Alignment::Center;` does.
     variant: Option<Box<str>>,
@@ -121,8 +127,20 @@ enum OutcomeEvidence {
 #[derive(Clone, Copy, Debug)]
 pub struct Outcome<'contract> {
     record: &'contract OutcomeRecord,
+    /// Where the record, an item of a set, is read (D1162.3).
+    at: Option<At<'contract>>,
     representability: &'contract representability::Representability,
     definitions: &'contract [DefinitionPlan],
+}
+
+/// Where an item of a set is read: the outcome of the path that reads
+/// the set, the items of it that path rejects, and the item's place
+/// there (`sets::Rejections`).
+#[derive(Clone, Copy, Debug)]
+struct At<'contract> {
+    owner: &'contract OutcomeRecord,
+    rejected: &'contract sets::Rejections,
+    place: u32,
 }
 
 /// One alias-neutral representability proof shared by every export of a definition.
@@ -239,6 +257,24 @@ pub(crate) struct ImplementationRecord {
 #[derive(Clone, Copy, Debug)]
 pub struct ImplementationOutcome<'contract> {
     record: &'contract ImplementationRecord,
+    /// Where its items are read, the place before its first item.
+    at: Option<At<'contract>>,
+    definitions: &'contract [DefinitionPlan],
+}
+
+/// An outcome's implementation ledgers, each read where the outcome is.
+struct Ledgers<'contract> {
+    records: std::slice::Iter<'contract, ImplementationRecord>,
+    /// Where the next ledger's items are read, the place before its first.
+    at: Option<At<'contract>>,
+    definitions: &'contract [DefinitionPlan],
+}
+
+/// A ledger's associated items, each read where the ledger is.
+struct Associated<'contract> {
+    records: std::slice::Iter<'contract, OutcomeRecord>,
+    /// Where the next item is read, the place before it.
+    at: Option<At<'contract>>,
     definitions: &'contract [DefinitionPlan],
 }
 
@@ -254,7 +290,17 @@ struct Canonical<'a> {
     compiler_abi: u32,
     support: CanonicalSupport<'a>,
     definitions: Spliced<'a>,
+    sets: HeldSets<'a>,
     outcomes: Drained,
+}
+
+/// The sets of ledgers the outcomes read, as the store writes them: each
+/// once, in the order the outcomes first name them, its ledgers in the
+/// order `implementations` gives (`layout`), and its digest, which an
+/// outcome names it by (D1162.2).
+struct HeldSets<'a> {
+    sets: Vec<&'a sets::Held>,
+    implementations: &'a layout::Implementations,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -267,7 +313,16 @@ struct StoredCanonical {
     compiler_abi: u32,
     support: Box<[StoredSupportOutcome]>,
     definitions: Box<[DefinitionPlan]>,
+    sets: Box<[StoredSet]>,
     outcomes: Box<[StoredOutcome]>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StoredSet {
+    #[serde(with = "crate::hex")]
+    digest: [u8; 32],
+    implementations: Box<[StoredImplementation]>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -296,6 +351,10 @@ struct StoredOutcome {
     definition_plan: Option<crate::surface::identity::Definition>,
     representability: Option<representability::Representability>,
     implementations: Box<[StoredImplementation]>,
+    /// The digest of the set of ledgers the outcome reads, in place of its
+    /// own, and the places of the set's items its path rejects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    set: Option<StoredShared>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     variant: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -304,6 +363,15 @@ struct StoredOutcome {
     trait_of: Option<crate::surface::identity::Definition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     outputs: Option<Box<representability::signature::Outputs>>,
+}
+
+#[derive(Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StoredShared {
+    #[serde(with = "crate::hex")]
+    digest: [u8; 32],
+    #[serde(default, skip_serializing_if = "<[u32]>::is_empty")]
+    rejected: Box<[u32]>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -4126,14 +4194,23 @@ impl Default for Policy {
 impl<'contract> Outcome<'contract> {
     /// Borrow the exact reversible export path proved by this classified entry.
     #[must_use]
-    pub const fn export(&self) -> &'contract api::identity::Export {
-        &self.record.export
+    pub fn export(&self) -> &'contract api::identity::Export {
+        match self.at {
+            Some(at) if self.record.export == sets::nowhere_export() => &at.owner.export,
+            _ => &self.record.export,
+        }
     }
 
-    /// Borrow the stable symbolic entry identity.
+    /// The stable symbolic entry identity, at the path that reads it.
     #[must_use]
-    pub const fn identity(&self) -> &'contract crate::surface::identity::Identity {
-        &self.record.identity
+    pub fn identity(&self) -> crate::surface::identity::Placed<'contract> {
+        use crate::surface::identity::{Export, Placed};
+        match self.at {
+            Some(at) if self.record.identity.export() == Export::NOWHERE => {
+                Placed::at(&self.record.identity, at.owner.identity.export())
+            }
+            _ => Placed::own(&self.record.identity),
+        }
     }
 
     /// Return the unchanged Rust declaration name.
@@ -4177,23 +4254,54 @@ impl<'contract> Outcome<'contract> {
         self.record.outputs.as_deref()
     }
 
-    /// Return the export/declaration positions for a definition-backed outcome.
+    /// Return the export/declaration positions for a definition-backed
+    /// outcome, at the path that reads it.
     #[must_use]
-    pub const fn origin(&self) -> Option<&'contract representability::origin::Set> {
-        self.record.origin.as_ref()
+    pub fn origin(&self) -> Option<representability::origin::At<'contract>> {
+        use representability::origin::At as Origin;
+        let origin = self.record.origin.as_ref()?;
+        Some(match self.at {
+            Some(At {
+                owner:
+                    OutcomeRecord {
+                        origin: Some(owner),
+                        ..
+                    },
+                ..
+            }) if *origin.source() == sets::nowhere_source() => {
+                Origin::placed(origin, owner.source())
+            }
+            _ => Origin::own(origin),
+        })
     }
 
-    /// Iterate over every implementation retained for this exact export.
+    /// Iterate over every implementation retained for this exact export,
+    /// each read at it.
     pub fn implementations(
         self,
     ) -> impl ExactSizeIterator<Item = ImplementationOutcome<'contract>> + 'contract {
-        self.record
-            .implementations
-            .iter()
-            .map(|record| ImplementationOutcome {
-                record,
-                definitions: self.definitions,
-            })
+        let (records, at) = match &self.record.shared {
+            Some(shared) => (
+                shared.records(),
+                Some(At {
+                    owner: self.record,
+                    rejected: &shared.rejected,
+                    place: 0,
+                }),
+            ),
+            None => (&*self.record.implementations, self.at),
+        };
+        Ledgers {
+            records: records.iter(),
+            at,
+            definitions: self.definitions,
+        }
+    }
+
+    /// The set this outcome's ledgers are, when every path to its target
+    /// shares them: what an index of its items keys them by (D1162.3).
+    pub(crate) fn set(&self) -> Option<&'contract sets::Held> {
+        self.record.shared.as_ref().map(|shared| &*shared.set)
     }
 }
 
@@ -4204,11 +4312,82 @@ impl<'contract> Outcome<'contract> {
     ) -> Self {
         Self {
             record,
+            at: None,
             representability: record.representability(definitions),
             definitions,
         }
     }
+
+    /// `record`, an item read `at`.
+    fn item(
+        record: &'contract OutcomeRecord,
+        at: Option<At<'contract>>,
+        definitions: &'contract [DefinitionPlan],
+    ) -> Self {
+        let representability = at
+            .and_then(|at| at.rejected.get(at.place))
+            .unwrap_or_else(|| record.representability(definitions));
+        Self {
+            record,
+            at,
+            representability,
+            definitions,
+        }
+    }
 }
+
+impl<'contract> Iterator for Ledgers<'contract> {
+    type Item = ImplementationOutcome<'contract>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let record = self.records.next()?;
+        let at = self.at;
+        if let Some(next) = &mut self.at
+            && !next.rejected.is_empty()
+        {
+            next.place = record
+                .associated
+                .iter()
+                .map(sets::places)
+                .fold(next.place, u32::saturating_add);
+        }
+        Some(ImplementationOutcome {
+            record,
+            at,
+            definitions: self.definitions,
+        })
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.records.size_hint()
+    }
+}
+
+impl ExactSizeIterator for Ledgers<'_> {}
+
+impl<'contract> Iterator for Associated<'contract> {
+    type Item = Outcome<'contract>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let record = self.records.next()?;
+        let at = self.at.map(|at| At {
+            place: at.place.saturating_add(1),
+            ..at
+        });
+        if let Some(next) = &mut self.at
+            && !next.rejected.is_empty()
+        {
+            next.place = next.place.saturating_add(sets::places(record));
+        }
+        Some(Outcome::item(record, at, self.definitions))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.records.size_hint()
+    }
+}
+
+impl ExactSizeIterator for Associated<'_> {}
 
 impl OutcomeRecord {
     /// The implementation ledgers and associated outcomes the outcome
@@ -4216,26 +4395,49 @@ impl OutcomeRecord {
     /// trait's method gives has its members under that method
     /// (`method_opaque_implementations`).
     pub(crate) fn ledgers(&self) -> Option<(usize, usize)> {
-        self.implementations
-            .iter()
-            .flat_map(|implementation| implementation.associated.iter())
-            .try_fold(
-                (self.implementations.len(), 0_usize),
-                |(implementations, associated), member| {
-                    let (inner, below) = member.ledgers()?;
-                    Some((
-                        implementations.checked_add(inner)?,
-                        associated.checked_add(below)?.checked_add(1)?,
-                    ))
-                },
-            )
+        ledgers(&self.implementations)
     }
 
-    /// The items the outcome retains: itself and its `ledgers`.
+    /// The items the outcome retains: itself and its `ledgers`. A set it
+    /// reads is retained once for every outcome that reads it
+    /// ([`shared_items`]).
     pub(crate) fn retained_items(&self) -> Option<usize> {
         let (implementations, associated) = self.ledgers()?;
         implementations.checked_add(associated)?.checked_add(1)
     }
+}
+
+/// The implementation ledgers and associated outcomes `implementations`
+/// hold, at any depth.
+fn ledgers(implementations: &[ImplementationRecord]) -> Option<(usize, usize)> {
+    implementations
+        .iter()
+        .flat_map(|implementation| implementation.associated.iter())
+        .try_fold(
+            (implementations.len(), 0_usize),
+            |(implementations, associated), member| {
+                let (inner, below) = member.ledgers()?;
+                Some((
+                    implementations.checked_add(inner)?,
+                    associated.checked_add(below)?.checked_add(1)?,
+                ))
+            },
+        )
+}
+
+/// The items the sets `outcomes` read retain, each set once.
+pub(crate) fn shared_items(outcomes: &[OutcomeRecord]) -> Option<usize> {
+    held_sets(outcomes)
+        .iter()
+        .flat_map(|set| set.records.iter())
+        .try_fold(0_usize, |items, implementation| {
+            implementation
+                .associated
+                .iter()
+                .try_fold(items.checked_add(1)?, |items, associated| {
+                    items.checked_add(associated.retained_items()?)
+                })
+        })
 }
 
 impl DefinitionPlan {
@@ -4274,6 +4476,7 @@ fn recount_retained_usage(
     for outcome in outcomes {
         audit.outcome(outcome)?;
     }
+    audit.sets(outcomes)?;
     audit.support(support)?;
     audit.add(0, canonical_bytes)?;
     Some((audit.items, audit.bytes))
@@ -4302,16 +4505,22 @@ pub(crate) fn classification_evidence(
         return None;
     }
     let transaction = graph.transaction();
-    let (implementation_ledgers, associated) = outcomes.iter().try_fold(
-        (0_usize, 0_usize),
-        |(implementations, associated), outcome| {
-            let (inner, below) = outcome.ledgers()?;
-            Some((
-                implementations.checked_add(inner)?,
-                associated.checked_add(below)?,
-            ))
-        },
-    )?;
+    // Each set is counted once, with the outcomes' own ledgers.
+    let sets = held_sets(outcomes);
+    let (implementation_ledgers, associated) = outcomes
+        .iter()
+        .map(OutcomeRecord::ledgers)
+        .chain(sets.iter().map(|set| ledgers(&set.records)))
+        .try_fold(
+            (0_usize, 0_usize),
+            |(implementations, associated), counted| {
+                let (inner, below) = counted?;
+                Some((
+                    implementations.checked_add(inner)?,
+                    associated.checked_add(below)?,
+                ))
+            },
+        )?;
 
     let classifier_new_items = 1_usize
         .checked_add(definitions.len())?
@@ -4345,6 +4554,7 @@ pub(crate) fn classification_evidence(
     for outcome in outcomes {
         outcome_audit.outcome(outcome)?;
     }
+    outcome_audit.sets(outcomes)?;
     let mut support_audit = DriverAudit { items: 0, bytes: 0 };
     support_audit.support(support)?;
     let expected_final_bytes = graph_usage
@@ -4561,11 +4771,15 @@ impl DriverAudit {
             self.add(0, std::mem::size_of::<representability::Representability>())?;
             self.representability(representability)?;
         }
+        self.ledger(&outcome.implementations)
+    }
+
+    fn ledger(&mut self, implementations: &[ImplementationRecord]) -> Option<()> {
         self.add(
-            outcome.implementations.len(),
-            std::mem::size_of_val(outcome.implementations.as_ref()),
+            implementations.len(),
+            std::mem::size_of_val(implementations),
         )?;
-        for implementation in &outcome.implementations {
+        for implementation in implementations {
             self.span(&implementation.span)?;
             self.add(
                 implementation.associated.len(),
@@ -4573,6 +4787,30 @@ impl DriverAudit {
             )?;
             for associated in &implementation.associated {
                 self.outcome(associated)?;
+            }
+        }
+        Some(())
+    }
+
+    /// The sets `outcomes` read, each once, and the items of each that
+    /// paths reject, each list of them once.
+    fn sets(&mut self, outcomes: &[OutcomeRecord]) -> Option<()> {
+        for set in held_sets(outcomes) {
+            self.add(0, std::mem::size_of::<sets::Held>())?;
+            self.ledger(&set.records)?;
+        }
+        let mut seen = std::collections::HashSet::new();
+        for shared in outcomes
+            .iter()
+            .filter_map(|outcome| outcome.shared.as_ref())
+        {
+            if !seen.insert(std::sync::Arc::as_ptr(&shared.rejected)) {
+                continue;
+            }
+            for place in shared.rejected.places() {
+                let representability = shared.rejected.get(place)?;
+                self.add(0, std::mem::size_of::<representability::Representability>())?;
+                self.representability(representability)?;
             }
         }
         Some(())
@@ -4763,6 +5001,99 @@ impl Serialize for Drained {
     }
 }
 
+impl Serialize for HeldSets<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut sequence = serializer.serialize_seq(Some(self.sets.len()))?;
+        for set in &self.sets {
+            sequence.serialize_element(&LaidSet {
+                set,
+                implementations: self.implementations,
+            })?;
+        }
+        sequence.end()
+    }
+}
+
+/// One set as the store writes it.
+struct LaidSet<'a> {
+    set: &'a sets::Held,
+    implementations: &'a layout::Implementations,
+}
+
+impl Serialize for LaidSet<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let records = self
+            .implementations
+            .order(&self.set.records)
+            .map_err(serde::ser::Error::custom)?;
+        let mut state = serializer.serialize_struct("Set", 2)?;
+        /// A digest as the store writes it.
+        struct Written<'a>(&'a [u8; 32]);
+        impl Serialize for Written<'_> {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                crate::hex::serialize(self.0, serializer)
+            }
+        }
+        state.serialize_field("digest", &Written(&self.set.digest))?;
+        state.serialize_field(
+            "implementations",
+            &Laid {
+                records: records.as_slice(),
+                implementations: self.implementations,
+            },
+        )?;
+        state.end()
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// Whether a classification on this thread shares each target's
+    /// ledgers: a test turns it off to classify each path's own, the copy
+    /// a set's view at the path equals (`sets`).
+    pub(super) static SHARING: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Whether a classification shares each target's ledgers (D1162.1).
+fn sharing() -> bool {
+    #[cfg(test)]
+    return SHARING.get();
+    #[cfg(not(test))]
+    true
+}
+
+/// The digest of `set`'s canonical bytes, its ledgers in the order
+/// `implementations` gives.
+fn set_digest(
+    set: &[ImplementationRecord],
+    implementations: &layout::Implementations,
+) -> Result<premise::Digest, Error> {
+    let records = implementations.order(set)?;
+    let bytes = serde_json::to_vec(&Laid {
+        records: records.as_slice(),
+        implementations,
+    })
+    .map_err(|_| Error::Encoding)?;
+    Ok(Sha256::digest(&bytes).into())
+}
+
+/// The sets `outcomes` read, each once, in the order they first name them.
+fn held_sets(outcomes: &[OutcomeRecord]) -> Vec<&sets::Held> {
+    let mut seen = std::collections::HashSet::new();
+    outcomes
+        .iter()
+        .filter_map(|outcome| outcome.shared.as_ref())
+        .filter(|shared| seen.insert(*shared.digest()))
+        .map(|shared| &*shared.set)
+        .collect()
+}
+
 impl Serialize for DefinitionPlan {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -4781,7 +5112,7 @@ impl Serialize for Laid<'_, OutcomeRecord> {
         S: Serializer,
     {
         let record = self.records;
-        let mut state = serializer.serialize_struct("Outcome", 11)?;
+        let mut state = serializer.serialize_struct("Outcome", 12)?;
         state.serialize_field("export", &record.export)?;
         state.serialize_field("identity", &record.identity)?;
         state.serialize_field("name", &record.name)?;
@@ -4807,6 +5138,16 @@ impl Serialize for Laid<'_, OutcomeRecord> {
                 implementations: self.implementations,
             },
         )?;
+        match &record.shared {
+            Some(shared) => state.serialize_field(
+                "set",
+                &StoredShared {
+                    digest: *shared.digest(),
+                    rejected: shared.rejected.places().collect(),
+                },
+            )?,
+            None => state.skip_field("set")?,
+        }
         match &record.variant {
             Some(variant) => state.serialize_field("variant", variant)?,
             None => state.skip_field("variant")?,
@@ -4840,13 +5181,14 @@ impl<'contract> ImplementationOutcome<'contract> {
         &self.record.span
     }
 
-    /// Iterate every associated item outcome retained by this implementation.
+    /// Iterate every associated item outcome retained by this
+    /// implementation, each read where the implementation is.
     pub fn associated(self) -> impl ExactSizeIterator<Item = Outcome<'contract>> + 'contract {
-        self.record.associated.iter().map(|record| Outcome {
-            record,
-            representability: record.representability(self.definitions),
+        Associated {
+            records: self.record.associated.iter(),
+            at: self.at,
             definitions: self.definitions,
-        })
+        }
     }
 }
 
@@ -5021,6 +5363,8 @@ impl<P: api::Phase> api::Graph<P> {
             let seed = context.seed();
             let checked = check.as_ref();
             let sets = gathered.sets();
+            sets.lay_out(layout::Implementations::of(self)?);
+            let shared = sharing().then_some(sets);
             let (outcomes, workers_done) = crate::parallel::try_map_with_on(
                 workers,
                 &exports,
@@ -5031,13 +5375,13 @@ impl<P: api::Phase> api::Graph<P> {
                         checked.and_then(|check| check.export(path.key(), own, worker))
                     {
                         worker.carry(carried.record.charged)?;
-                        let outcome = carried.record.outcome_in(&definitions)?;
+                        let outcome = carried.record.outcome_in(&definitions, sets)?;
                         return Ok((outcome, own, items::Found::Carried(carried)));
                     }
                     worker.start_item();
                     let (outcome, keys, charged) =
-                        worker.measured(|| worker.classify(path, &definitions))?;
-                    let (record, outcome) = items::Export::new(outcome, charged, sets)?;
+                        worker.measured(|| worker.classify(path, &definitions, shared))?;
+                    let record = items::Export::new(&outcome, charged);
                     Ok((outcome, own, items::Found::Fresh { record, keys }))
                 },
             );
@@ -5056,7 +5400,13 @@ impl<P: api::Phase> api::Graph<P> {
                     outcome
                 })
                 .collect::<Vec<_>>();
-            let rejected = enforce_nameability(&context, &definitions, &mut outcomes)?;
+            let rejected =
+                enforce_nameability(&context, &definitions, &mut outcomes, gathered.sets())?;
+            // Each set is charged once, with the items of it each root
+            // rejects (`ledgers`).
+            let mut shared = DriverAudit { items: 0, bytes: 0 };
+            shared.sets(&outcomes).ok_or(Error::Cardinality)?;
+            context.retain(shared.items, shared.bytes)?;
             let support_order = layout::support(self)?;
             let definition_order = layout::definitions(self, &definitions)?;
             let implementations = layout::Implementations::of(self)?;
@@ -5103,13 +5453,17 @@ impl<P: api::Phase> api::Graph<P> {
             let outcome_fragments = outcome_fragments?;
             encoded.exports = outcome_fragments.len();
             gathered.encoded(encoded);
+            let mut resolved_sets = resolved::Sets::default();
             let resolved = outcomes
                 .iter()
                 .zip(&outcome_fragments)
                 .map(|(outcome, fragment)| {
-                    resolved::digest(outcome, fragment, |index| {
-                        plan_fragments.get(index as usize).map(|plan| plan.digest)
-                    })
+                    resolved::digest(
+                        outcome,
+                        fragment,
+                        |index| plan_fragments.get(index as usize).map(|plan| plan.digest),
+                        &mut resolved_sets,
+                    )
                 })
                 .collect::<std::sync::Arc<[_]>>();
             let canonical_value = Canonical {
@@ -5124,6 +5478,10 @@ impl<P: api::Phase> api::Graph<P> {
                 definitions: Spliced {
                     fragments: &plan_fragments,
                     order: &definition_order,
+                },
+                sets: HeldSets {
+                    sets: held_sets(&outcomes),
+                    implementations: &implementations,
                 },
                 outcomes: Drained {
                     fragments: std::cell::RefCell::new(outcome_fragments.into_iter()),
@@ -5222,6 +5580,7 @@ pub(crate) fn encoded_whole(
         compiler_abi: u32,
         support: CanonicalSupport<'a>,
         definitions: Plans<'a>,
+        sets: HeldSets<'a>,
         outcomes: Laid<'a, [OutcomeRecord]>,
     }
 
@@ -5240,6 +5599,10 @@ pub(crate) fn encoded_whole(
         definitions: Plans {
             plans: &parts.definitions,
             order: &definitions,
+        },
+        sets: HeldSets {
+            sets: held_sets(&parts.outcomes),
+            implementations: &implementations,
         },
         outcomes: Laid {
             records: &*parts.outcomes,
@@ -5323,14 +5686,36 @@ impl ClassifiedParts {
             }
 
             let definitions = stored.definitions;
+            let layout = layout::Implementations::of(graph)?;
+            // Each set is read once, and each outcome that names it shares
+            // it (D1162.2).
+            let mut held = Held::default();
+            for set in stored.sets {
+                let mut records = Vec::new();
+                records
+                    .try_reserve_exact(set.implementations.len())
+                    .map_err(|_| Error::Allocation)?;
+                for implementation in set.implementations {
+                    records.push(implementation.into_record(&definitions)?);
+                }
+                let mut records = records.into_boxed_slice();
+                layout.restore_ledgers(&mut records);
+                let set = std::sync::Arc::new(sets::Held {
+                    digest: set.digest,
+                    records,
+                });
+                if held.sets.insert(set.digest, set).is_some() {
+                    return Err(Error::Canonical);
+                }
+            }
             let mut outcomes = Vec::new();
             outcomes
                 .try_reserve_exact(stored.outcomes.len())
                 .map_err(|_| Error::Allocation)?;
             for outcome in stored.outcomes {
-                outcomes.push(outcome.into_record(&definitions)?);
+                outcomes.push(outcome.into_shared(&definitions, &mut held)?);
             }
-            layout::Implementations::of(graph)?.restore(&mut outcomes);
+            layout.restore(&mut outcomes);
             let outcomes = outcomes.into_boxed_slice();
             let support = SupportLedger::decode(stored.support, graph)?;
             let retained =
@@ -5360,8 +5745,72 @@ impl ClassifiedParts {
     }
 }
 
+/// `evidence`, an item's of an impl, naming `rejection`, the impl's
+/// earlier item's rejection, when it is that rejection: an impl with no
+/// member of the target holds its rejection once (D1162.4).
+fn shared_rejection(
+    evidence: OutcomeEvidence,
+    rejection: &mut Option<std::sync::Arc<representability::Representability>>,
+) -> OutcomeEvidence {
+    let OutcomeEvidence::Inline(this) = evidence else {
+        return evidence;
+    };
+    if !matches!(*this, representability::Representability::Rejected(_)) {
+        return OutcomeEvidence::Inline(this);
+    }
+    match rejection {
+        Some(kept) if *kept == this => OutcomeEvidence::Inline(std::sync::Arc::clone(kept)),
+        _ => {
+            *rejection = Some(std::sync::Arc::clone(&this));
+            OutcomeEvidence::Inline(this)
+        }
+    }
+}
+
+/// The sets a stored classification holds, by digest, and the rejections
+/// its outcomes read them with, each held once.
+#[derive(Default)]
+struct Held {
+    sets: HashMap<[u8; 32], sets::Set>,
+    rejections: HashMap<StoredShared, std::sync::Arc<sets::Rejections>>,
+}
+
 impl StoredOutcome {
+    /// The outcome, its set found in `held`.
+    fn into_shared(
+        mut self,
+        definitions: &[DefinitionPlan],
+        held: &mut Held,
+    ) -> Result<OutcomeRecord, Error> {
+        let shared = self.set.take();
+        let mut record = self.into_record(definitions)?;
+        if let Some(shared) = shared {
+            if !record.implementations.is_empty() {
+                return Err(Error::Canonical);
+            }
+            let set = held.sets.get(&shared.digest).ok_or(Error::Canonical)?;
+            let rejected = match held.rejections.entry(shared) {
+                std::collections::hash_map::Entry::Occupied(found) => {
+                    std::sync::Arc::clone(found.get())
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let rejections =
+                        sets::Rejections::of_places(&set.records, &entry.key().rejected)?;
+                    std::sync::Arc::clone(entry.insert(std::sync::Arc::new(rejections)))
+                }
+            };
+            record.shared = Some(sets::Placed {
+                set: std::sync::Arc::clone(set),
+                rejected,
+            });
+        }
+        Ok(record)
+    }
+
     fn into_record(self, definitions: &[DefinitionPlan]) -> Result<OutcomeRecord, Error> {
+        if self.set.is_some() {
+            return Err(Error::Canonical);
+        }
         let evidence = match (self.definition_plan, self.representability) {
             (Some(definition), None) => {
                 let index = definitions
@@ -5391,6 +5840,7 @@ impl StoredOutcome {
             origin: self.origin,
             evidence,
             implementations: implementations.into_boxed_slice(),
+            shared: None,
             variant: self.variant,
             member: self.member,
             trait_of: self.trait_of,
@@ -5405,8 +5855,11 @@ impl StoredImplementation {
         associated
             .try_reserve_exact(self.associated.len())
             .map_err(|_| Error::Allocation)?;
+        let mut rejection = None;
         for outcome in self.associated {
-            associated.push(outcome.into_record(definitions)?);
+            let mut outcome = outcome.into_record(definitions)?;
+            outcome.evidence = shared_rejection(outcome.evidence, &mut rejection);
+            associated.push(outcome);
         }
         Ok(ImplementationRecord {
             identity: self.identity,
@@ -5982,6 +6435,7 @@ fn enforce_nameability(
     context: &Context<'_>,
     plans: &[DefinitionPlan],
     outcomes: &mut [OutcomeRecord],
+    sets: &sets::Sets,
 ) -> Result<Vec<Vec<u32>>, Error> {
     context.scratch_arrays::<crate::surface::identity::Definition>(plans.len(), 2)?;
     let mut names = Names::new(context, plans);
@@ -5998,9 +6452,77 @@ fn enforce_nameability(
         .map(|outcome| {
             let mut rejected = Vec::new();
             enforce_outcome_nameability(context, &mut names, outcome, &mut 0, &mut rejected)?;
+            // A set's items are read once for each root and whether the
+            // path's own segments are nameable: all a placed item's
+            // nameability reads of its path.
+            let export = &outcome.export;
+            if let Some(shared) = &mut outcome.shared {
+                shared.rejected = sets.rejections(
+                    &shared.set,
+                    export.root_alias(),
+                    path_nameable(export),
+                    || set_rejections(&mut names, &shared.set.records, export),
+                )?;
+                rejected.extend(shared.rejected.places());
+            }
             Ok(rejected)
         })
         .collect()
+}
+
+/// Whether Rawr code can name each segment of `export`.
+fn path_nameable(export: &api::identity::Export) -> bool {
+    facade_segment_nameable(export.root_alias()) && export.path().all(facade_segment_nameable)
+}
+
+/// Whether Rawr code can name `outcome`, read at `export`.
+fn outcome_nameable(
+    names: &mut Names<'_>,
+    outcome: &OutcomeRecord,
+    export: &api::identity::Export,
+) -> bool {
+    names.visiting.clear();
+    names.resolved.clear();
+    path_nameable(export)
+        && (!matches!(outcome.evidence, OutcomeEvidence::Plan { .. })
+            || representability_nameable(
+                outcome.representability(names.plans),
+                export.root_alias(),
+                names,
+            )
+            .0)
+}
+
+/// The items of `set` a path at `export` rejects as unnameable, each read
+/// at that path. They are charged with their set, once
+/// (`DriverAudit::sets`).
+fn set_rejections(
+    names: &mut Names<'_>,
+    set: &[ImplementationRecord],
+    export: &api::identity::Export,
+) -> Result<sets::Rejections, Error> {
+    let nowhere = sets::nowhere_export();
+    let mut rejected = Vec::new();
+    sets::walk(set, &mut 0, &mut |place, item| {
+        let at = if item.export == nowhere {
+            export
+        } else {
+            &item.export
+        };
+        if !outcome_nameable(names, item, at) {
+            let span = item
+                .origin
+                .as_ref()
+                .ok_or(Error::Cardinality)?
+                .declaration();
+            rejected.push(sets::Rejection {
+                place,
+                representability: sets::unnameable(span),
+            });
+        }
+        Ok(())
+    })?;
+    Ok(sets::Rejections::new(rejected))
 }
 
 /// Reject `outcome`, and each associated outcome under it, whose types
@@ -6014,18 +6536,7 @@ fn enforce_outcome_nameability(
     place: &mut u32,
     rejected: &mut Vec<u32>,
 ) -> Result<(), Error> {
-    names.visiting.clear();
-    names.resolved.clear();
-    let exported_path = facade_segment_nameable(outcome.export.root_alias())
-        && outcome.export.path().all(facade_segment_nameable);
-    let nameable = exported_path
-        && (!matches!(outcome.evidence, OutcomeEvidence::Plan { .. })
-            || representability_nameable(
-                outcome.representability(names.plans),
-                outcome.export.root_alias(),
-                names,
-            )
-            .0);
+    let nameable = outcome_nameable(names, outcome, &outcome.export);
     if !nameable {
         let span = outcome
             .origin
@@ -6302,6 +6813,7 @@ impl<'graph> Context<'graph> {
         &self,
         path: &ledger::Path,
         definitions: &[DefinitionPlan],
+        sets: Option<&sets::Sets>,
     ) -> Result<OutcomeRecord, Error> {
         match path {
             ledger::Path::Excluded {
@@ -6331,6 +6843,7 @@ impl<'graph> Context<'graph> {
                         ),
                     )),
                     implementations: Box::default(),
+                    shared: None,
                     variant: None,
                     member: None,
                     trait_of: None,
@@ -6354,6 +6867,7 @@ impl<'graph> Context<'graph> {
                         ),
                     )),
                     implementations: Box::default(),
+                    shared: None,
                     variant: None,
                     member: None,
                     trait_of: None,
@@ -6378,6 +6892,7 @@ impl<'graph> Context<'graph> {
                     .alias_target(definition)
                     .or_else(|| self.sole_alias_target(definition));
                 let retargeted = aliased.map(|target| export.retargeted(target.id().clone()));
+                let target = export.target();
                 let export = retargeted.as_ref().unwrap_or(export);
                 let definition = aliased.unwrap_or(definition);
                 let implementation = match definition.owner() {
@@ -6430,25 +6945,38 @@ impl<'graph> Context<'graph> {
                     .then(|| self.passed_on_target(definition))
                     .flatten()
                     .map(|target| export.retargeted(target.id().clone()));
-                let implementations = if variant.is_some() {
-                    Box::default()
-                } else if let Some(passed_on) = &passed_on {
-                    self.implementations(passed_on, definitions)?
+                let here = sets::Place::new(
+                    export.key().clone(),
+                    identity.export(),
+                    Some(export.span().clone()),
+                );
+                let (implementations, shared) = if variant.is_some() {
+                    (Box::default(), None)
                 } else {
-                    // A function's members are only those of the opaque type
-                    // it gives (`opaque_implementations`). An impl an
-                    // obligation of the function selects is relevant to it,
-                    // as `impl Meta for Grid<W>` is to iced's `grid`, which
-                    // gives a `Grid<W>`, but is no member of the function.
-                    let mut records = match definition.kind() {
-                        model::Kind::Function { .. } => Vec::new(),
-                        _ => self.implementations(export, definitions)?.into_vec(),
-                    };
-                    records.extend(self.opaque_implementations(export, definition)?);
-                    records.extend(self.self_member_implementations(export, definition)?);
-                    records.extend(self.object_member_implementations(export, definition)?);
-                    records.into_boxed_slice()
+                    self.ledgers(target, sets, &here, || match &passed_on {
+                        Some(passed_on) => self.implementations(passed_on, definitions),
+                        None => {
+                            // A function's members are only those of the
+                            // opaque type it gives (`opaque_implementations`).
+                            // An impl an obligation of the function selects
+                            // is relevant to it, as `impl Meta for Grid<W>`
+                            // is to iced's `grid`, which gives a `Grid<W>`,
+                            // but is no member of the function.
+                            let mut records = match definition.kind() {
+                                model::Kind::Function { .. } => Vec::new(),
+                                _ => self.implementations(export, definitions)?.into_vec(),
+                            };
+                            records.extend(self.opaque_implementations(export, definition)?);
+                            records.extend(self.self_member_implementations(export, definition)?);
+                            records.extend(self.object_member_implementations(export, definition)?);
+                            Ok(records.into_boxed_slice())
+                        }
+                    })?
                 };
+                // What the trait's outputs read is the outcome's own, not
+                // what its ledgers left, which a path that takes them
+                // never classified.
+                self.start_item();
                 Ok(OutcomeRecord {
                     export: export.key().clone(),
                     identity,
@@ -6456,11 +6984,53 @@ impl<'graph> Context<'graph> {
                     origin: Some(origin),
                     evidence,
                     implementations,
+                    shared,
                     variant,
                     member: None,
                     trait_of: None,
                     outputs: self.trait_outputs(definition)?.map(Box::new),
                 })
+            }
+        }
+    }
+
+    /// The ledgers of `target` at `here`: the set every path to the target
+    /// shares, taken from `sets` when another path classified it and noting
+    /// what classifying it read, else classified by `ledger` and given to
+    /// `sets` for the other paths, unless they name this path apart
+    /// (D1162.1). A set is charged once, when every outcome is in.
+    fn ledgers(
+        &self,
+        target: &api::identity::Definition,
+        sets: Option<&sets::Sets>,
+        here: &sets::Place,
+        ledger: impl FnOnce() -> Result<Box<[ImplementationRecord]>, Error>,
+    ) -> Result<(Box<[ImplementationRecord]>, Option<sets::Placed>), Error> {
+        let Some(sets) = sets else {
+            return Ok((ledger()?, None));
+        };
+        match sets.target(target) {
+            Some(sets::Target::Shared(set, reads)) => {
+                premise::replay(&reads);
+                Ok((Box::default(), Some(sets::Placed::whole(set))))
+            }
+            Some(sets::Target::Empty(reads)) => {
+                premise::replay(&reads);
+                Ok((Box::default(), None))
+            }
+            Some(sets::Target::Own) => Ok((ledger()?, None)),
+            None => {
+                let retained = (self.retained_items.get(), self.retained_bytes.get());
+                let (records, reads) = premise::part(ledger);
+                let records = records?;
+                match sets.share(target, &records, here, reads)? {
+                    Some(set) => {
+                        self.retained_items.set(retained.0);
+                        self.retained_bytes.set(retained.1);
+                        Ok((Box::default(), Some(sets::Placed::whole(set))))
+                    }
+                    None => Ok((records, None)),
+                }
             }
         }
     }
@@ -6631,6 +7201,9 @@ impl<'graph> Context<'graph> {
             outcomes.try_reserve(1).map_err(|_| Error::Allocation)?;
             let identity = crate::surface::identity::Implementation::of(implementation);
             let mut associated = Vec::new();
+            // An impl with no member of the target rejects each of its
+            // items alike: one rejection, which each item names (D1162.4).
+            let mut rejection = None;
             self.retain_array::<OutcomeRecord>(implementation.associated().len())?;
             associated
                 .try_reserve_exact(implementation.associated().len())
@@ -6757,6 +7330,7 @@ impl<'graph> Context<'graph> {
                         export.target(),
                     )?,
                 };
+                let evidence = shared_rejection(evidence, &mut rejection);
                 let implementations = match &substitutions {
                     Some(_) => Box::default(),
                     None => {
@@ -6770,6 +7344,7 @@ impl<'graph> Context<'graph> {
                     origin: Some(origin),
                     evidence,
                     implementations,
+                    shared: None,
                     variant: None,
                     member: trait_member(implementation, definition)
                         .then(|| self.graph.surface_definition(definition.id())),
@@ -7111,6 +7686,7 @@ impl<'graph> Context<'graph> {
                         origin: Some(origin),
                         evidence,
                         implementations: Box::default(),
+                        shared: None,
                         variant: None,
                         member: None,
                         trait_of: None,
@@ -7293,6 +7869,7 @@ impl<'graph> Context<'graph> {
                 origin: Some(origin),
                 evidence,
                 implementations,
+                shared: None,
                 variant: None,
                 member: None,
                 trait_of: None,
@@ -7466,6 +8043,7 @@ impl<'graph> Context<'graph> {
                 origin: Some(origin),
                 evidence,
                 implementations: Box::default(),
+                shared: None,
                 variant: None,
                 member: None,
                 trait_of: None,
@@ -7723,6 +8301,7 @@ impl<'graph> Context<'graph> {
             origin: Some(origin),
             evidence,
             implementations,
+            shared: None,
             variant: None,
             member: None,
             trait_of: None,
@@ -19297,18 +19876,24 @@ mod tests {
                 .id(),
         );
         assert!(contract
-            .select(function.identity(), Selector::Function { item: *item })
+            .select(
+                &function.identity().to_identity(),
+                Selector::Function { item: *item }
+            )
             .expect("exact selector seals")
             .is_some());
         assert!(contract
-            .select(function.identity(), Selector::Function { item: wrong_item })
+            .select(
+                &function.identity().to_identity(),
+                Selector::Function { item: wrong_item }
+            )
             .expect("wrong selector remains a semantic miss")
             .is_none());
 
         let structure = outcomes[0];
         assert!(contract
             .select(
-                structure.identity(),
+                &structure.identity().to_identity(),
                 Selector::StructField(Field::new(99, "missing".into()))
             )
             .expect("wrong member remains a semantic miss")
@@ -19329,7 +19914,7 @@ mod tests {
         };
         assert!(methods
             .select(
-                method.identity(),
+                &method.identity().to_identity(),
                 Selector::Method {
                     item: *item,
                     receiver: wrong_receiver,

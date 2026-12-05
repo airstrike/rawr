@@ -38,7 +38,7 @@ fn consuming_builder_generates_one_ordered_single_invocation_replay() {
         Origin::checked("application.rs", start, start + 1).expect("the builder origin is bounded")
     };
     let plan = Plan::new(
-        finish.identity().clone(),
+        finish.identity().to_identity(),
         Box::from([
             Step::construct(new, origin(0), Box::from([Value::argument(0)])),
             Step::consume(add, origin(1), Box::from([Value::argument(1)])),

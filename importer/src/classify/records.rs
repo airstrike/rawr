@@ -57,8 +57,10 @@ use crate::surface::facade::contribution::{Contributions, Owner};
 /// from a root the project keeps is kept in the root's entry, never in a
 /// shared crate's (`Owners::export`). 6: an export's record keeps its
 /// outcome once, with no canonical bytes, and its ledgers in a set every
-/// path to its target shares (`sets`, D1145.2).
-const RECORDS_SCHEMA: u32 = 6;
+/// path to its target shares (`sets`, D1145.2). 7: a set is at no path
+/// at any depth, and a record of a path that takes its target's set is
+/// charged none of it (`sets`, D1162).
+const RECORDS_SCHEMA: u32 = 7;
 /// The format of a facade entry's file: bump it when what a contribution
 /// or a header unit holds changes. 2: the entry keeps its plan's header
 /// units (#2222). 3: an entry is a stack of layers (#2224), and a

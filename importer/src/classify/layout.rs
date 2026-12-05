@@ -161,13 +161,18 @@ impl Implementations {
     /// it, in the order the classification keeps.
     pub(super) fn restore(&self, outcomes: &mut [OutcomeRecord]) {
         for outcome in outcomes {
-            // Stable: the others keep their order.
-            outcome
-                .implementations
-                .sort_by_cached_key(|record| self.index(record.identity).ok_or(()));
-            for implementation in &mut outcome.implementations {
-                self.restore(&mut implementation.associated);
-            }
+            self.restore_ledgers(&mut outcome.implementations);
+        }
+    }
+
+    /// Put `records`, one list of implementation ledgers, and the lists of
+    /// their associated outcomes, in the order the classification keeps:
+    /// a set's, which every path to its target reads (`sets`).
+    pub(super) fn restore_ledgers(&self, records: &mut [ImplementationRecord]) {
+        // Stable: the others keep their order.
+        records.sort_by_cached_key(|record| self.index(record.identity).ok_or(()));
+        for implementation in records {
+            self.restore(&mut implementation.associated);
         }
     }
 }

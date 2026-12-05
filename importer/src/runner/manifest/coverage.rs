@@ -1214,7 +1214,10 @@ mod tests {
         compiler
             .require_selected(
                 contract
-                    .accept(structure.identity(), &identity::Selector::Declaration)
+                    .accept(
+                        &structure.identity().to_identity(),
+                        &identity::Selector::Declaration,
+                    )
                     .unwrap(),
                 "/fixture/main.rs",
                 0,
@@ -1284,7 +1287,10 @@ mod tests {
             compiler
                 .require_instance(
                     contract
-                        .accept(consumer.identity(), &consumer.identity().selector().clone())
+                        .accept(
+                            &consumer.identity().to_identity(),
+                            &consumer.identity().selector().clone(),
+                        )
                         .unwrap(),
                     arguments,
                     "/fixture/main.rs",
@@ -1294,8 +1300,8 @@ mod tests {
                 .unwrap();
             compiler.seal().unwrap().into_request()
         };
-        let original = compile(0, callback.identity());
-        let moved = compile(100, callback.identity());
+        let original = compile(0, &callback.identity().to_identity());
+        let moved = compile(100, &callback.identity().to_identity());
         // A moved operand names the same item: the same runner covers it.
         assert_eq!(
             original.entries[0].identity().as_bytes(),
@@ -1335,7 +1341,7 @@ mod tests {
 
         // The alternate callback is independently accepted by the same real
         // classifier and static-operand checker, but is absent from this native generation.
-        let changed = compile(100, alternate.identity());
+        let changed = compile(100, &alternate.identity().to_identity());
         let changed_functions =
             changed.entries[0]
                 .identity()
@@ -1374,7 +1380,10 @@ mod tests {
             compiler
                 .require_instance(
                     contract
-                        .accept(selected.identity(), &selected.identity().selector().clone())
+                        .accept(
+                            &selected.identity().to_identity(),
+                            &selected.identity().selector().clone(),
+                        )
                         .unwrap(),
                     arguments,
                     "/fixture/main.rs",

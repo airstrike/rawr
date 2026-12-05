@@ -53,7 +53,7 @@ pub(crate) enum Ledger {
 }
 
 /// What a recorded piece of work read, by position in the graph it read.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Noted {
     pub(crate) definitions: Vec<u32>,
     pub(crate) absent_definitions: Vec<identity::Definition>,
@@ -135,6 +135,23 @@ pub(crate) fn record<T>(work: impl FnOnce() -> T) -> (T, Noted) {
     );
     drop(outer);
     (done, noted)
+}
+
+/// Note `noted` again, what a piece of work read whose result this
+/// thread takes rather than doing the work, when it records and is not
+/// paused.
+pub(crate) fn replay(noted: &Noted) {
+    note(|into| {
+        into.definitions.extend_from_slice(&noted.definitions);
+        into.absent_definitions
+            .extend_from_slice(&noted.absent_definitions);
+        into.implementations
+            .extend_from_slice(&noted.implementations);
+        into.absent_implementations
+            .extend_from_slice(&noted.absent_implementations);
+        into.groups.extend_from_slice(&noted.groups);
+        into.ledgers.extend_from_slice(&noted.ledgers);
+    });
 }
 
 /// What a thread noted and how before a [`record`], put back when it ends.

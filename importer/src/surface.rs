@@ -813,8 +813,8 @@ impl Contract<Classified> {
 impl<'contract, B> Compiler<'contract, B> {
     /// Whether `identity` is a trait's member through its `Self`
     /// ([`self_members`]).
-    fn needs_instance(&self, identity: &identity::Identity) -> bool {
-        identity.implementation().is_some_and(|implementation| {
+    fn needs_instance(&self, implementation: Option<identity::Implementation>) -> bool {
+        implementation.is_some_and(|implementation| {
             self.self_members
                 .get_or_init(|| self_members(self.contract))
                 .contains(&implementation)
@@ -863,7 +863,7 @@ impl<'contract, B> Compiler<'contract, B> {
         outcome: crate::classify::Outcome<'contract>,
         origin: Origin,
     ) -> Result<(), Error> {
-        let identity = outcome.identity().clone();
+        let identity = outcome.identity().to_identity();
         if !outcome
             .representability()
             .contains_selector(identity.selector(), identity.selector())
@@ -871,7 +871,7 @@ impl<'contract, B> Compiler<'contract, B> {
             return Err(Error::NotDemandable);
         }
         if has_unresolved_structural_parameters(outcome.representability())
-            || self.needs_instance(&identity)
+            || self.needs_instance(identity.implementation())
         {
             return Err(Error::UnconstrainedGeneric);
         }
@@ -922,7 +922,7 @@ impl<'contract, B> Compiler<'contract, B> {
         let (outcome, selector) = accepted.into_parts();
         let base = outcome.identity();
         if has_unresolved_structural_parameters(outcome.representability())
-            || self.needs_instance(base)
+            || self.needs_instance(base.implementation())
         {
             return Err(Error::UnconstrainedGeneric);
         }
@@ -2311,7 +2311,7 @@ mod tests {
             .next()
             .expect("fixture has a struct")
             .identity()
-            .clone();
+            .to_identity();
         let origin = Origin::checked("/fixture/main.rs", 0, 4).expect("origin is bounded");
         let mut first = contract
             .compiler((), snapshot(b"Pair", &limits), &limits)
@@ -2342,7 +2342,7 @@ mod tests {
             .find(|outcome| outcome.representability().is_demandable())
             .expect("the fixture has one demandable outcome")
             .identity()
-            .clone();
+            .to_identity();
         let source = snapshot(b"Pair", &limits);
         let origin = Origin::checked("/fixture/main.rs", 0, 4).expect("origin is bounded");
         let mut compiler = contract
@@ -2413,7 +2413,9 @@ mod tests {
             .unwrap();
         compiler
             .require_selected(
-                contract.accept(structure.identity(), &constructor).unwrap(),
+                contract
+                    .accept(&structure.identity().to_identity(), &constructor)
+                    .unwrap(),
                 "/fixture/main.rs",
                 2,
                 3,
@@ -2421,7 +2423,9 @@ mod tests {
             .unwrap();
         compiler
             .require_selected(
-                contract.accept(structure.identity(), &field).unwrap(),
+                contract
+                    .accept(&structure.identity().to_identity(), &field)
+                    .unwrap(),
                 "/fixture/main.rs",
                 4,
                 5,
@@ -2429,7 +2433,9 @@ mod tests {
             .unwrap();
         compiler
             .require_selected(
-                contract.accept(enumeration.identity(), &variant).unwrap(),
+                contract
+                    .accept(&enumeration.identity().to_identity(), &variant)
+                    .unwrap(),
                 "/fixture/main.rs",
                 6,
                 7,
@@ -2571,7 +2577,10 @@ mod tests {
         assert!(matches!(
             compiler.require_selected(
                 contract
-                    .accept(outcome.identity(), &field.try_clone().unwrap())
+                    .accept(
+                        &outcome.identity().to_identity(),
+                        &field.try_clone().unwrap()
+                    )
                     .unwrap(),
                 "/fixture/main.rs",
                 2,
@@ -2590,7 +2599,10 @@ mod tests {
         assert!(matches!(
             compiler.require_instance(
                 contract
-                    .accept(outcome.identity(), &field.try_clone().unwrap())
+                    .accept(
+                        &outcome.identity().to_identity(),
+                        &field.try_clone().unwrap()
+                    )
                     .unwrap(),
                 empty,
                 "/fixture/main.rs",
@@ -2600,7 +2612,7 @@ mod tests {
             Err(Error::UnconstrainedGeneric)
         ));
         assert!(matches!(
-            super::adapter::Plan::try_new(&contract, outcome, outcome.identity()),
+            super::adapter::Plan::try_new(&contract, outcome, &outcome.identity().to_identity()),
             Err(Error::AdapterPlan {
                 reason: "generic structural adapter requires concrete substitution proof",
             })
@@ -2650,7 +2662,7 @@ mod tests {
             .nth(3)
             .expect("fixture function exists")
             .identity()
-            .clone();
+            .to_identity();
         let seal = |limits: &crate::limits::Limits| {
             let mut compiler = contract
                 .compiler((), snapshot(b"plan allocation", limits), limits)
@@ -2676,7 +2688,7 @@ mod tests {
         let identities = contract
             .outcomes()
             .take(2)
-            .map(|outcome| outcome.identity().clone())
+            .map(|outcome| outcome.identity().to_identity())
             .collect::<Vec<_>>();
         let late = Origin::checked("/fixture/main.rs", 8, 12).unwrap();
         let early = Origin::checked("/fixture/main.rs", 0, 4).unwrap();

@@ -56,7 +56,7 @@ impl Serialize for Items {
                     .set
                     .as_deref()
                     .ok_or_else(|| serde::ser::Error::custom("an export's set was not read"))?;
-                sets.insert(Digested(shared.digest), set);
+                sets.insert(Digested(shared.digest), &set.records);
             }
         }
         let mut state = serializer.serialize_struct("Items", 4)?;
@@ -292,7 +292,13 @@ impl Items {
     pub(super) fn resolve(&mut self, sets: BTreeMap<Digested, Box<[ImplementationRecord]>>) {
         let sets = sets
             .into_iter()
-            .map(|(digest, set)| (digest, sets::Set::from(set)))
+            .map(|(digest, records)| {
+                let set = Arc::new(sets::Held {
+                    digest: digest.0,
+                    records,
+                });
+                (digest, set)
+            })
             .collect::<BTreeMap<_, _>>();
         self.exports.retain(|_, records| {
             records.retain_mut(|record| match &mut record.implementations {
@@ -645,47 +651,64 @@ impl Definition {
 
 impl Export {
     /// A fresh record of `outcome`, its own digest and premises given when
-    /// gathered: its ledgers are a set of `sets`, when they move. The
-    /// outcome comes back with its ledgers placed from that set, so every
-    /// path to the target shares their plans rather than holding its own
-    /// (#2698).
-    pub(super) fn new(
-        mut outcome: OutcomeRecord,
-        charged: Charged,
-        sets: &Sets,
-    ) -> Result<(Self, OutcomeRecord), Error> {
-        let implementations = sets.share(&outcome)?;
-        let record = match implementations
-            .as_ref()
-            .and_then(|shared| shared.set.as_deref())
-        {
-            Some(set) => {
-                outcome.implementations = sets::place(set, &outcome);
-                sets::bare(&outcome)
-            }
-            None => outcome.clone(),
+    /// gathered: the outcome without its ledgers and the set it names, when
+    /// it reads its target's set (`sets`), so every path to the target
+    /// shares the set rather than holding its own (#2698, D1162).
+    pub(super) fn new(outcome: &OutcomeRecord, charged: Charged) -> Self {
+        let (record, implementations) = match &outcome.shared {
+            Some(shared) => (
+                sets::bare(outcome),
+                Some(Shared {
+                    digest: *shared.digest(),
+                    set: Some(Arc::clone(&shared.set)),
+                }),
+            ),
+            None => (outcome.clone(), None),
         };
-        let record = Self {
+        Self {
             own: [0; 32],
             outcome: record,
             implementations,
             charged,
             premises: Box::default(),
             fresh: false,
-        };
-        Ok((record, outcome))
+        }
     }
 
     /// The outcome again, each plan it names found in `plans`, the plans of
-    /// the graph it is carried into.
-    pub(super) fn outcome_in(&self, plans: &[DefinitionPlan]) -> Result<OutcomeRecord, Error> {
+    /// the graph it is carried into, and the set it reads held once in
+    /// `sets`, its plans found there too.
+    pub(super) fn outcome_in(
+        &self,
+        plans: &[DefinitionPlan],
+        sets: &Sets,
+    ) -> Result<OutcomeRecord, Error> {
         let mut outcome = self.outcome.clone();
         if let Some(shared) = &self.implementations {
-            let set = shared.set.as_deref().ok_or(Error::Canonical)?;
-            outcome.implementations = sets::place(set, &outcome);
+            let set = shared.set.as_ref().ok_or(Error::Canonical)?;
+            let set = match sets.get(&shared.digest) {
+                Some(held) => held,
+                None => {
+                    let seated = seated(&set.records, plans)?;
+                    sets.intern(shared.digest, || match seated {
+                        Some(records) => Arc::new(sets::Held {
+                            digest: shared.digest,
+                            records,
+                        }),
+                        None => Arc::clone(set),
+                    })
+                }
+            };
+            outcome.shared = Some(sets::Placed::whole(set));
         }
         reseat(&mut outcome, plans)?;
         Ok(outcome)
+    }
+
+    /// The indices of the keys the record read, in its items' keys.
+    #[cfg(test)]
+    pub(super) fn premises(&self) -> &[u32] {
+        &self.premises
     }
 
     /// The definition the export's path names, for an imported path.
@@ -696,6 +719,48 @@ impl Export {
             OutcomeEvidence::Inline(_) => None,
         }
     }
+}
+
+/// `set` with each plan it names at its index in `plans`, when one is
+/// elsewhere there: the set of a record carried into another graph.
+fn seated(
+    set: &[ImplementationRecord],
+    plans: &[DefinitionPlan],
+) -> Result<Option<Box<[ImplementationRecord]>>, Error> {
+    fn moves(outcome: &OutcomeRecord, plans: &[DefinitionPlan]) -> Result<bool, Error> {
+        if let OutcomeEvidence::Plan { definition, index } = &outcome.evidence {
+            let found = plans
+                .binary_search_by_key(definition, DefinitionPlan::definition)
+                .map_err(|_| Error::Cardinality)?;
+            if found != *index as usize {
+                return Ok(true);
+            }
+        }
+        for implementation in &outcome.implementations {
+            for associated in &implementation.associated {
+                if moves(associated, plans)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+    let mut moved = false;
+    for implementation in set {
+        for associated in &implementation.associated {
+            moved |= moves(associated, plans)?;
+        }
+    }
+    if !moved {
+        return Ok(None);
+    }
+    let mut set = set.to_vec().into_boxed_slice();
+    for implementation in &mut set {
+        for associated in &mut implementation.associated {
+            reseat(associated, plans)?;
+        }
+    }
+    Ok(Some(set))
 }
 
 /// Point each plan `outcome` names at its index in `plans`.

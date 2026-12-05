@@ -561,7 +561,7 @@ mod tests {
             .find(|outcome| outcome.representability().is_demandable())
             .expect("the checked fixture has a demandable outcome")
             .identity()
-            .clone();
+            .to_identity();
         let mut compiler = contract
             .compiler((), source, limits)
             .expect("the checked fixture compiler starts");

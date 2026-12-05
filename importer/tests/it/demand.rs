@@ -8,7 +8,7 @@ fn demand_is_snapshot_bound_but_surface_is_position_and_multiplicity_neutral() {
     let contract = p2::contract();
     let identity = p2::outcome(contract, "facade_a", &["integer_only"])
         .identity()
-        .clone();
+        .to_identity();
     let first_snapshot = snapshot("/app/Cargo.toml", b"integer_only()", &limits);
     let second_snapshot = snapshot("/app/Cargo.toml", b"integer_only();", &limits);
     assert_ne!(first_snapshot, second_snapshot);
