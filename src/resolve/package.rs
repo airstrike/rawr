@@ -395,6 +395,7 @@ pub(crate) fn resolve_kept(
     let cell = RefCell::new(std::mem::take(kept));
     let resolved = Resolver::new(graph, registry, native, Some(&cell)).and_then(Resolver::resolve);
     *kept = cell.into_inner();
+    kept.said();
     resolved
 }
 

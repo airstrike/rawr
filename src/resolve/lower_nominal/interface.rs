@@ -65,6 +65,7 @@
 use super::disk::{self, Disk};
 use super::memo::Memo;
 use super::models::Models;
+use super::parts::{Input, Parts};
 use crate::host::image;
 use crate::program::source;
 use crate::resolve::{item, type_ref, Program};
@@ -79,21 +80,21 @@ use std::fmt::Write as _;
 /// bodies aside.
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(super) struct Interface {
-    /// What every source's lowering reads.
-    every: [u8; 32],
+    /// What every source's lowering reads, by its named inputs (D1167.1).
+    every: Parts,
     /// What reveal's reading of every body reads.
-    every_revealed: [u8; 32],
+    every_revealed: Parts,
     /// What each source's lowering reads, `every` among it.
-    sources: BTreeMap<source::Id, [u8; 32]>,
+    sources: BTreeMap<source::Id, Parts>,
     /// What reveal's reading of each source's bodies reads, `every` among
     /// it, but for the instance each body's calls take, which a reading's
     /// key writes body by body (`Calls`), and the private fields of
     /// another module's struct, which its bodies can't name
     /// (`Declaration::outside`).
-    revealed: BTreeMap<source::Id, [u8; 32]>,
+    revealed: BTreeMap<source::Id, Parts>,
     /// What reveal's reading of each crate-source module's bodies reads of
     /// the crate-source modules, `every_revealed` among it (`opened`).
-    opened: BTreeMap<source::Id, [u8; 32]>,
+    opened: BTreeMap<source::Id, Parts>,
     /// Each name a program type has, the crate-source modules' aside, with
     /// what reveal reads of the declarations of that name, the type and
     /// its impls among them (`types`).
@@ -102,17 +103,14 @@ pub(super) struct Interface {
 
 impl Interface {
     /// What `source`'s lowering reads of the program.
-    pub(super) fn of(&self, source: source::Id) -> [u8; 32] {
-        self.sources.get(&source).copied().unwrap_or(self.every)
+    pub(super) fn of(&self, source: source::Id) -> &Parts {
+        self.sources.get(&source).unwrap_or(&self.every)
     }
 
     /// What reveal's reading of a body of `source` reads of the program,
     /// but for the instances its calls take (`Calls`).
-    pub(super) fn revealed(&self, source: source::Id) -> [u8; 32] {
-        self.revealed
-            .get(&source)
-            .copied()
-            .unwrap_or(self.every_revealed)
+    pub(super) fn revealed(&self, source: source::Id) -> &Parts {
+        self.revealed.get(&source).unwrap_or(&self.every_revealed)
     }
 
     /// What reveal's reading of a body of the crate-source module `source`
@@ -123,10 +121,9 @@ impl Interface {
     /// items only through their parameters (D1166.3). A path a module's
     /// text starts with `crate` may lead to any module's declaration of a
     /// name, as the program's `use` of `row`, which `revealed` reads.
-    pub(super) fn opened(&self, source: source::Id) -> [u8; 32] {
+    pub(super) fn opened(&self, source: source::Id) -> &Parts {
         self.opened
             .get(&source)
-            .copied()
             .unwrap_or_else(|| self.revealed(source))
     }
 
@@ -201,8 +198,10 @@ impl Interface {
             [own.get(&None), calls.get(&None)],
             native,
         )?;
-        let every = with(compiler, declarations.everywhere);
-        let every_revealed = with(compiler, declarations.revealed);
+        let every = compiler
+            .clone()
+            .with(Input::UnnamedDeclarations, declarations.everywhere);
+        let every_revealed = compiler.with(Input::UnnamedDeclarations, declarations.revealed);
         // A program with an `impl Drop` writes each drop's glue by its
         // value's fields, private ones too: each source's lowering reads
         // every struct whole (#1885).
@@ -251,25 +250,39 @@ impl Interface {
             }
             written.0.update(own.get(&Some(source)).unwrap_or(&[0; 32]));
             let resolved: [u8; 32] = written.0.finalize().into();
-            let mut lowering = Sha256::new();
-            lowering.update(every);
-            declarations.read(lowering_walk, Reader::Lowering, &mut lowering);
-            lowering.update(resolved);
-            lowering.update(calls.get(&Some(source)).unwrap_or(&[0; 32]));
-            sources.insert(source, lowering.finalize().into());
-            let mut reading = Sha256::new();
-            reading.update(every_revealed);
-            declarations.read(reveal_walk, Reader::Reveal, &mut reading);
-            reading.update(resolved);
-            revealed.insert(source, reading.finalize().into());
+            let kind = |declared: Option<source::Id>| match declared {
+                None => Input::NativeDeclarations,
+                Some(declared) if opened_sources.contains(&declared) => {
+                    Input::CrateSourceDeclarations
+                }
+                Some(_) => Input::ProgramDeclarations,
+            };
+            let lowering = declarations.read(lowering_walk, Reader::Lowering, kind);
+            sources.insert(
+                source,
+                every
+                    .clone()
+                    .and(&lowering)
+                    .with(Input::Resolved, resolved)
+                    .with(Input::Calls, *calls.get(&Some(source)).unwrap_or(&[0; 32])),
+            );
+            let reading = declarations.read(reveal_walk, Reader::Reveal, kind);
+            revealed.insert(
+                source,
+                every_revealed
+                    .clone()
+                    .and(&reading)
+                    .with(Input::Resolved, resolved),
+            );
             if opened_sources.contains(&source) {
-                let mut reading = Sha256::new();
-                reading.update(every_revealed);
-                declarations.read_of(reveal_walk, Reader::Reveal, &mut reading, |declared| {
-                    declared.is_some_and(|declared| opened_sources.contains(&declared))
-                });
-                reading.update(resolved);
-                opened.insert(source, reading.finalize().into());
+                let crate_source = reading.only(Input::CrateSourceDeclarations);
+                opened.insert(
+                    source,
+                    every_revealed
+                        .clone()
+                        .and(&crate_source)
+                        .with(Input::Resolved, resolved),
+                );
             }
         }
         let types = declarations.types(program, &opened_sources);
@@ -547,7 +560,8 @@ impl Native {
 }
 
 /// What every source's lowering reads: the compiler, what the program holds
-/// for all its sources, and the impls of a type parameter.
+/// for all its sources, and the impls of a type parameter, each section by
+/// what it is (D1167.1).
 fn every(
     program: &Program,
     registered: Option<usize>,
@@ -555,72 +569,98 @@ fn every(
     outlines: &Outlines,
     own: [Option<&[u8; 32]>; 2],
     native: &Native,
-) -> Option<[u8; 32]> {
-    let mut written = Written(Sha256::new());
-    written.0.update(b"rawr.lowering.interface/v13");
-    // The compiler: the facades its host registry holds, and its options.
-    if let Some(registered) = registered {
-        write!(written, "{registered}").ok()?;
+) -> Option<Parts> {
+    /// The digest of what `write` writes, `None` when it can't write.
+    fn section(write: impl FnOnce(&mut Written) -> std::fmt::Result) -> Option<[u8; 32]> {
+        let mut written = Written(Sha256::new());
+        written.0.update(b"rawr.lowering.interface/v14");
+        write(&mut written).ok()?;
+        Some(written.0.finalize().into())
     }
-    write!(
-        written,
-        "|{:?}|{:?}|{:?}",
-        models.access, models.features, models.std_traits,
-    )
-    .ok()?;
+    // The compiler: the facades its host registry holds, and its options.
+    let registrations = section(|written| match registered {
+        Some(registered) => write!(written, "{registered}"),
+        None => Ok(()),
+    })?;
+    let options = section(|written| {
+        write!(
+            written,
+            "|{:?}|{:?}|{:?}",
+            models.access, models.features, models.std_traits,
+        )
+    })?;
     // The native surface: each registry crate's facade whole, by its
     // proof, and what no name reaches of the others (#1725, #1735).
-    for facade in models.host.facades() {
-        framed(&mut written.0, facade.root());
-        if !native
-            .roots
-            .iter()
-            .any(|root| root.as_ref() == facade.root())
-        {
-            written.0.update(facade.fingerprint().content());
+    let facades = section(|written| {
+        for facade in models.host.facades() {
+            framed(&mut written.0, facade.root());
+            if !native
+                .roots
+                .iter()
+                .any(|root| root.as_ref() == facade.root())
+            {
+                written.0.update(facade.fingerprint().content());
+            }
         }
-    }
-    if let Some(outline) = &native.outline {
-        written.0.update(outline.everywhere());
-    }
+        Ok(())
+    })?;
+    let outline = section(|written| {
+        if let Some(outline) = &native.outline {
+            written.0.update(outline.everywhere());
+        }
+        Ok(())
+    })?;
     // Which source each index is.
-    for index in 0..outlines.sources.len() {
-        framed(
-            &mut written.0,
-            program.source.identity_at(source::Id::from_index(index)),
-        );
-    }
-    write!(
-        written,
-        "{:?}|{:?}|{:?}|{:?}",
-        program.package, program.std_traits, program.entry_crate, program.crates,
-    )
-    .ok()?;
+    let identities = section(|written| {
+        for index in 0..outlines.sources.len() {
+            framed(
+                &mut written.0,
+                program.source.identity_at(source::Id::from_index(index)),
+            );
+        }
+        Ok(())
+    })?;
+    let crates = section(|written| {
+        write!(
+            written,
+            "{:?}|{:?}|{:?}|{:?}",
+            program.package, program.std_traits, program.entry_crate, program.crates,
+        )
+    })?;
     // Each source's statements outside its items, its items blank: by its
     // tokens, as a body's length changes how many blanks it is, and a
     // comment is none.
-    for (script, outline) in program.scripts.iter().zip(&outlines.scripts) {
-        write!(written, "{:?}|{:?}|", script.source, script.namespace).ok()?;
-        written.0.update(outline.tokens);
-    }
+    let scripts = section(|written| {
+        for (script, outline) in program.scripts.iter().zip(&outlines.scripts) {
+            write!(written, "{:?}|{:?}|", script.source, script.namespace)?;
+            written.0.update(outline.tokens);
+        }
+        Ok(())
+    })?;
     // What every macro lookup reads (#1730), and the `IndexMut` bodies,
     // which a body's lowering reads with their places: at those places.
-    program.macros.write_interface(&mut written).ok()?;
-    write!(written, "{:?}", models.index_mut).ok()?;
+    let macros = section(|written| program.macros.write_interface(written))?;
+    let index_mut = section(|written| write!(written, "{:?}", models.index_mut))?;
     // What a call whose body isn't one of the program's resolved.
-    for own in own {
-        written.0.update(own.unwrap_or(&[0; 32]));
-    }
-    Some(written.0.finalize().into())
-}
-
-/// `compiler`, what every source reads of the compiler and the program, with
-/// `declarations`, what it reads of the declarations no name reaches.
-fn with(compiler: [u8; 32], declarations: [u8; 32]) -> [u8; 32] {
-    let mut written = Sha256::new();
-    written.update(compiler);
-    written.update(declarations);
-    written.finalize().into()
+    let unowned = section(|written| {
+        for own in own {
+            written.0.update(own.unwrap_or(&[0; 32]));
+        }
+        Ok(())
+    })?;
+    Some(
+        Parts::new()
+            .with(Input::Registrations, registrations)
+            .with(Input::Options, options)
+            .with(Input::RegistryFacades, facades)
+            .with(Input::NativeOutline, outline)
+            .with(Input::SourceIdentities, identities)
+            .with(Input::Crates, crates)
+            .with(Input::Scripts, scripts)
+            .with(Input::MacroLookup, macros)
+            .with(Input::IndexMut, index_mut)
+            .with(Input::UnownedCalls, unowned),
+    )
 }
 
 /// Which reader a declaration's digest is written for.
@@ -1216,34 +1256,35 @@ impl<'p> Declarations<'p> {
         Reached(found.into())
     }
 
-    /// Write what `reached`, a walk's, reads of the declarations as they
-    /// are now into `digest`: how many, and their digests summed lane by
-    /// lane, which no order of the walk changes. Reveal's reading of a
-    /// body reads each as `Digest::revealed`. A struct the walk's source
-    /// doesn't see the private items of reads as `Digest::outside` or, for
+    /// What `reached`, a walk's, reads of the declarations as they are
+    /// now, by the kind of input `kind` says each declaration's source is
+    /// (`None` for a facade's entry or a mirror): for each, how many, and
+    /// their digests summed lane by lane, which no order of the walk
+    /// changes. Reveal's reading of a body reads each as
+    /// `Digest::revealed`. A struct the walk's source doesn't see the
+    /// private items of reads as `Digest::outside` or, for
     /// `Reader::Lowering`, `Digest::lowered`.
-    fn read(&self, reached: &Reached, reader: Reader, digest: &mut Sha256) {
-        self.read_of(reached, reader, digest, |_| true);
-    }
-
-    /// What `read` reads of the declarations whose source `keep` keeps,
-    /// `None` for a facade's entry or a mirror.
-    fn read_of(
+    fn read(
         &self,
         reached: &Reached,
         reader: Reader,
-        digest: &mut Sha256,
-        keep: impl Fn(Option<source::Id>) -> bool,
-    ) {
-        let mut sum = [0_u64; 4];
-        let mut count = 0_u64;
+        kind: impl Fn(Option<source::Id>) -> Input,
+    ) -> Parts {
+        const KINDS: [Input; 3] = [
+            Input::ProgramDeclarations,
+            Input::CrateSourceDeclarations,
+            Input::NativeDeclarations,
+        ];
+        let mut sums = [[0_u64; 4]; 3];
+        let mut counts = [0_u64; 3];
         for &entry in reached.0.iter() {
             let (index, unseen) = Reached::split(entry);
             let declaration = &self.declarations[index];
-            if !keep(declaration.source) {
+            let input = kind(declaration.source);
+            let Some(at) = KINDS.iter().position(|kind| *kind == input) else {
                 continue;
-            }
-            count += 1;
+            };
+            counts[at] += 1;
             let found = declaration.digest;
             let read = match reader {
                 Reader::Lowering => found.lowered.filter(|_| unseen).unwrap_or(found.lowering),
@@ -1254,14 +1295,21 @@ impl<'p> Declarations<'p> {
                     .unwrap_or(found.lowering),
             };
             let (lanes, _) = read.as_chunks::<8>();
-            for (lane, bytes) in sum.iter_mut().zip(lanes) {
+            for (lane, bytes) in sums[at].iter_mut().zip(lanes) {
                 *lane = lane.wrapping_add(u64::from_le_bytes(*bytes));
             }
         }
-        digest.update(count.to_le_bytes());
-        for lane in sum {
-            digest.update(lane.to_le_bytes());
-        }
+        KINDS.into_iter().zip(sums.into_iter().zip(counts)).fold(
+            Parts::new(),
+            |parts, (input, (sum, count))| {
+                parts.written(input, |digest| {
+                    digest.update(count.to_le_bytes());
+                    for lane in sum {
+                        digest.update(lane.to_le_bytes());
+                    }
+                })
+            },
+        )
     }
 
     /// Each name a struct or an enum of a source outside `opened` has,
@@ -2677,10 +2725,34 @@ mod tests {
         Interface::new(engine, &program, &models, remembered, disk, &native).unwrap()
     }
 
+    /// A key that misses names the first of its inputs that differs: a
+    /// field a declaration the source names gains is the program's
+    /// declarations it reaches, and an unchanged program differs in none
+    /// (D1167.1).
+    #[test]
+    fn a_miss_names_the_input_that_changed() {
+        let engine = Engine::new();
+        let root = source::Id::from_index(0);
+        let mut remembered = Remembered::new();
+        let before = interface(&engine, SOURCE, &mut remembered, None);
+        let again = interface(&engine, SOURCE, &mut remembered, None);
+        assert_eq!(before.of(root).first_difference(again.of(root)), None);
+        let field = SOURCE
+            .replace("title: String }", "title: String, seen: bool }")
+            .replace("String::new() }", "String::new(), seen: false }");
+        let after = interface(&engine, &field, &mut remembered, None);
+        assert_eq!(
+            before.of(root).first_difference(after.of(root)),
+            Some(super::Input::ProgramDeclarations)
+        );
+    }
+
     /// What the root's lowering reads of `text`'s program, what an earlier
     /// interface made reused from `remembered` where it is as it was.
     fn read(engine: &Engine, text: &str, remembered: &mut Remembered) -> [u8; 32] {
-        interface(engine, text, remembered, None).of(source::Id::from_index(0))
+        interface(engine, text, remembered, None)
+            .of(source::Id::from_index(0))
+            .key(b"")
     }
 
     /// A runner's files in a directory of their own, for the test `name`.

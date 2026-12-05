@@ -82,6 +82,74 @@ enum Imports {
     Globs,
 }
 
+/// A kept resolution's read that finds otherwise than it found
+/// (`Tables::hold`): it says which, by what it reads.
+pub(super) struct Changed<'r>(&'r Read);
+
+impl std::fmt::Display for Changed<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let module = |package: &str, modules: &[ImmutableString]| {
+            std::iter::once(package)
+                .chain(modules.iter().map(ImmutableString::as_str))
+                .collect::<Vec<_>>()
+                .join("::")
+        };
+        let at = |address: &Address| {
+            format!(
+                "{}::{}",
+                module(&address.package, &address.modules),
+                address.name
+            )
+        };
+        match self.0 {
+            Read::Declaration(address) => write!(formatter, "the declaration {}", at(address)),
+            Read::Export(address) => write!(formatter, "the re-export {}", at(address)),
+            Read::Alias(address) => write!(formatter, "the use {}", at(address)),
+            Read::OtherAlias(address) => {
+                write!(formatter, "the use in the other namespace {}", at(address))
+            }
+            Read::Glob(address) => write!(formatter, "the glob binding {}", at(address)),
+            Read::BesideGlob(address) => {
+                write!(
+                    formatter,
+                    "the glob binding beside a re-export {}",
+                    at(address)
+                )
+            }
+            Read::Declared(package, modules) => write!(
+                formatter,
+                "the declarations of the module {}",
+                module(package, modules)
+            ),
+            Read::Bound(imports, package, modules) => write!(
+                formatter,
+                "the {} of the module {}",
+                match imports {
+                    Imports::Exports => "re-exports",
+                    Imports::Aliases => "uses",
+                    Imports::Globs => "glob bindings",
+                },
+                module(package, modules)
+            ),
+            Read::Variants(definition) => write!(formatter, "the variants of {definition:?}"),
+            Read::Walk => formatter.write_str("the number of imports"),
+            Read::Native(package, path) => write!(
+                formatter,
+                "whether {package:?}'s path {} is native",
+                path.join("::")
+            ),
+            Read::NamesNative(package, path) => write!(
+                formatter,
+                "whether {package:?}'s path {} names native code",
+                path.join("::")
+            ),
+            Read::Crate(package) => write!(formatter, "the crate of {package:?}"),
+            Read::Name(package) => write!(formatter, "the name of {package:?}"),
+            Read::Reach(root) => write!(formatter, "whether the extern prelude has {root}"),
+        }
+    }
+}
+
 /// What a [`Read`] found.
 #[derive(Clone, PartialEq)]
 enum Answer {
@@ -161,14 +229,15 @@ impl Tables {
 
     /// Whether each of `reads` finds what it found: the resolution that
     /// read them gives what it gave. A resolution under way that reuses it
-    /// reads them too.
-    pub(super) fn hold(&self, reads: &Reads) -> bool {
-        if !reads
+    /// reads them too. Else the first read that finds otherwise
+    /// (D1167.1).
+    pub(super) fn hold<'r>(&self, reads: &'r Reads) -> Result<(), Changed<'r>> {
+        if let Some((read, _)) = reads
             .0
             .iter()
-            .all(|(read, answer)| self.finds(read, answer))
+            .find(|(read, answer)| !self.finds(read, answer))
         {
-            return false;
+            return Err(Changed(read));
         }
         for reader in self.readers.borrow_mut().iter_mut() {
             for (read, answer) in &reads.0 {
@@ -177,7 +246,7 @@ impl Tables {
                 }
             }
         }
-        true
+        Ok(())
     }
 
     /// Note `read` for each resolution under way that is kept.

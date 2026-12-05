@@ -231,9 +231,10 @@ impl<'p> Templates<'p> {
 pub(super) struct Node {
     /// Each fixed parameter's name and its type's identity.
     types: [u8; 32],
-    /// The template's selections and the program's marks, which the read
-    /// and the trait cells it binds read.
-    reads: [u8; 32],
+    /// The program's marks, which the trait cells the read binds read.
+    marks: [u8; 32],
+    /// The template's selections, which the read reads.
+    selections: [u8; 32],
     /// The names of the program's types among the fixed types, whose
     /// declarations and impls the read reads though the template's text
     /// never names them (D1166.3).
@@ -250,9 +251,8 @@ impl Node {
     ) -> Self {
         let mut types = Sha256::new();
         types.update(format!("{names:?}"));
-        let mut reads = Sha256::new();
-        reads.update(marks);
-        reads.update(format!("{:?}", program.instances.selections.get(key)));
+        let mut selections = Sha256::new();
+        selections.update(format!("{:?}", program.instances.selections.get(key)));
         let found = std::cell::RefCell::new(BTreeSet::new());
         for (_, ty) in fixed {
             super::ty::contains(ty, &|ty| {
@@ -268,7 +268,8 @@ impl Node {
         }
         Self {
             types: types.finalize().into(),
-            reads: reads.finalize().into(),
+            marks,
+            selections: selections.finalize().into(),
             declaring: found.into_inner().into_iter().collect(),
         }
     }
@@ -277,8 +278,12 @@ impl Node {
         self.types
     }
 
-    pub(super) fn reads(&self) -> [u8; 32] {
-        self.reads
+    /// What the read reads besides its template's text and its fixed
+    /// types' declarations, each by what it is (D1167.1).
+    pub(super) fn reads(&self) -> super::parts::Parts {
+        super::parts::Parts::new()
+            .with(super::parts::Input::Marks, self.marks)
+            .with(super::parts::Input::Selections, self.selections)
     }
 
     pub(super) fn declaring(&self) -> &[ImmutableString] {

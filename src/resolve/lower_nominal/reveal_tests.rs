@@ -131,7 +131,10 @@ fn reads(snapshot: &package::snapshot::Snapshot, file: &str) -> ([u8; 32], [u8; 
         .map(crate::program::source::Id::from_index)
         .find(|source| program.source.identity_at(*source).ends_with(file))
         .unwrap();
-    (interface.of(source), interface.revealed(source))
+    (
+        interface.of(source).key(b""),
+        interface.revealed(source).key(b""),
+    )
 }
 
 /// The widget names a `State` of its own, alone, so it never reaches the
@@ -252,8 +255,8 @@ fn demand_reads(snapshot: &package::snapshot::Snapshot) -> ([u8; 32], [u8; 32], 
     )
     .unwrap();
     (
-        interface.opened(held),
-        interface.revealed(held),
+        interface.opened(held).key(b""),
+        interface.revealed(held).key(b""),
         interface.types("Message"),
     )
 }

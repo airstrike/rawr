@@ -19,15 +19,21 @@
 //! a host module's children among them. So is each re-export a compile
 //! found valid, by its address.
 //!
+//! Under `RAWR_VERBOSE`, a compile says which unit resolutions it reused,
+//! and for each that missed, the first input that differed: a field of
+//! `Every`, what the unit is, or the first read of the tables that finds
+//! otherwise (D1167.1).
+//!
 //! [`Tables`]: super::tables::Tables
 
 use std::collections::BTreeMap;
 
-use super::tables::Reads;
+use super::tables::{Changed, Reads};
 use super::{
     Address, BlockItems, Context, Export, Failure, PatternOwners, ResolvedQualifiedCalls, Resolver,
 };
 use crate::package::source;
+use crate::resolve::miss::{Family, Misses};
 use crate::resolve::{item, std_trait, type_ref};
 use crate::{program, ImmutableString, Span};
 
@@ -45,6 +51,11 @@ pub(crate) struct Resolutions {
     exports: BTreeMap<Address, Memo<Export>>,
     /// Those the compile before it found valid.
     valid: BTreeMap<Address, Memo<Export>>,
+    /// Why this compile keeps no resolution of each unit it resolves
+    /// afresh, by the unit: the first of its inputs that differed.
+    fresh: BTreeMap<source::Id, &'static str>,
+    /// What this compile reused and missed (D1167.1).
+    misses: std::cell::RefCell<Misses>,
 }
 
 /// A glob import of a unit, by its prefix, read where misses against
@@ -62,6 +73,27 @@ struct Every {
     /// The crates a miss against native code is recorded for.
     roots: Option<Box<[ImmutableString]>>,
     trait_names: BTreeMap<Address, ImmutableString>,
+}
+
+impl Every {
+    /// The first field of `self` that `now` holds otherwise, by what it
+    /// is (D1167.1).
+    fn first_difference(&self, now: &Self) -> Option<&'static str> {
+        let fields = [
+            (self.registry == now.registry, "what the registry declares"),
+            (self.package == now.package, "the program's package"),
+            (self.entry == now.entry, "the entry source"),
+            (self.hosted == now.hosted, "whether the program is hosted"),
+            (self.roots == now.roots, "the native roots"),
+            (
+                self.trait_names == now.trait_names,
+                "the names of the traits two modules declare",
+            ),
+        ];
+        fields
+            .into_iter()
+            .find_map(|(same, field)| (!same).then_some(field))
+    }
 }
 
 /// One unit as it was resolved, and what its resolutions gave.
@@ -120,7 +152,21 @@ impl Resolutions {
             earlier: BTreeMap::new(),
             exports: BTreeMap::new(),
             valid: BTreeMap::new(),
+            fresh: BTreeMap::new(),
+            misses: std::cell::RefCell::new(Misses::new(Family::Resolution)),
         }
+    }
+
+    /// Say what this compile reused and missed, under `RAWR_VERBOSE`.
+    #[cfg_attr(
+        not(feature = "rust-import"),
+        allow(
+            dead_code,
+            reason = "a compile keeps resolutions only with rust-import"
+        )
+    )]
+    pub(super) fn said(&self) {
+        self.misses.borrow_mut().said();
     }
 
     /// Keep what `resolver` resolves: what every resolution reads, what
@@ -143,7 +189,13 @@ impl Resolutions {
         };
         self.earlier = std::mem::take(&mut self.globs);
         self.valid = std::mem::take(&mut self.exports);
+        self.fresh.clear();
+        let mut changed = None;
         if self.every.as_ref() != Some(&every) {
+            changed = self
+                .every
+                .as_ref()
+                .and_then(|kept| kept.first_difference(&every));
             self.units.clear();
             self.earlier.clear();
             self.valid.clear();
@@ -164,12 +216,14 @@ impl Resolutions {
             {
                 self.earlier.retain(|(at, ..), _| *at != source);
             }
-            let kept = kept.filter(|kept| {
-                kept.context == unit.context
-                    && *kept.keys == *keys
-                    && kept.blocks == unit.blocks
-                    && *kept.items == *unit.parsed.items()
-            });
+            let differs = match &kept {
+                None => changed.or(Some("no unit kept at its place")),
+                Some(kept) => kept.first_difference(unit, &keys),
+            };
+            let kept = kept.filter(|_| differs.is_none());
+            if let Some(differs) = differs {
+                self.fresh.insert(source, differs);
+            }
             let kept = kept.unwrap_or_else(|| Unit {
                 context: unit.context.clone(),
                 items: unit.parsed.items().into(),
@@ -191,6 +245,39 @@ impl Default for Resolutions {
 }
 
 impl Unit {
+    /// The first of what `unit`, whose items' keys are `keys`, is that the
+    /// kept unit isn't, by what it is (D1167.1).
+    fn first_difference(
+        &self,
+        unit: &super::Unit,
+        keys: &[Option<Option<crate::item::Key>>],
+    ) -> Option<&'static str> {
+        let context = &unit.context;
+        let parts = [
+            (
+                self.context.namespace == context.namespace,
+                "the module at its place",
+            ),
+            (self.context.source == context.source, "its source"),
+            (self.context.package == context.package, "its package"),
+            (*self.keys == *keys, "its items' keys"),
+            (self.blocks == unit.blocks, "the items its blocks declare"),
+            (*self.items == *unit.parsed.items(), "its items"),
+        ];
+        parts
+            .into_iter()
+            .find_map(|(same, part)| (!same).then_some(part))
+    }
+
+    /// The module the unit is, written out.
+    fn module(&self) -> String {
+        let namespace = &self.context.namespace;
+        std::iter::once(namespace.package.as_str())
+            .chain(namespace.modules.iter().map(ImmutableString::as_str))
+            .collect::<Vec<_>>()
+            .join("::")
+    }
+
     pub(super) fn calls(&mut self) -> &mut Option<Memo<ResolvedQualifiedCalls>> {
         &mut self.calls
     }
@@ -220,15 +307,30 @@ impl Resolver<'_> {
         };
         {
             let mut kept = kept.borrow_mut();
-            if let Some(found) = kept
-                .units
-                .get_mut(&source)
-                .and_then(|unit| memo(unit).as_ref())
-                && fits(&found.output)
-                && self.replayed(&found.trace)
-            {
-                return Ok(found.output.clone());
-            }
+            let kept = &mut *kept;
+            let unit = kept.units.get_mut(&source);
+            let module = unit.as_ref().map(|unit| unit.module());
+            let input = match unit.and_then(|unit| memo(unit).as_ref()) {
+                None => kept
+                    .fresh
+                    .get(&source)
+                    .copied()
+                    .unwrap_or("no resolution kept")
+                    .to_owned(),
+                Some(found) if !fits(&found.output) => {
+                    "the names the blocks around it bind".to_owned()
+                }
+                Some(found) => match self.replayed(&found.trace) {
+                    Ok(()) => {
+                        kept.misses.borrow_mut().reused();
+                        return Ok(found.output.clone());
+                    }
+                    Err(changed) => changed.to_string(),
+                },
+            };
+            kept.misses
+                .borrow_mut()
+                .missed(&input, &module.unwrap_or_default());
         }
         let (resolved, trace) = self.traced(resolve);
         let output = resolved?;
@@ -259,10 +361,17 @@ impl Resolver<'_> {
             if let Some(earlier) = kept.earlier.remove(&key) {
                 kept.globs.insert(key.clone(), earlier);
             }
-            if let Some(found) = kept.globs.get(&key)
-                && self.replayed(&found.trace)
-            {
-                return found.output.clone();
+            if let Some(found) = kept.globs.get(&key) {
+                match self.replayed(&found.trace) {
+                    Ok(()) => {
+                        kept.misses.borrow_mut().reused();
+                        return found.output.clone();
+                    }
+                    Err(changed) => kept
+                        .misses
+                        .borrow_mut()
+                        .missed(&changed, &format_args!("the glob {}", segments.join("::"))),
+                }
             }
         }
         let (names, trace) = self.traced(|| self.names_of_glob(context, segments));
@@ -292,7 +401,7 @@ impl Resolver<'_> {
             let kept = &mut *kept;
             if let Some(valid) = kept.valid.remove(address)
                 && valid.output == *export
-                && self.replayed(&valid.trace)
+                && self.replayed(&valid.trace).is_ok()
             {
                 kept.exports.insert(address.clone(), valid);
                 return Ok(());
@@ -332,10 +441,9 @@ impl Resolver<'_> {
     }
 
     /// Whether `trace` reads as it did; it does again what it did then.
-    fn replayed(&self, trace: &Trace) -> bool {
-        if !self.tables.hold(&trace.reads) {
-            return false;
-        }
+    /// Else the first read that finds otherwise.
+    fn replayed<'t>(&self, trace: &'t Trace) -> Result<(), Changed<'t>> {
+        self.tables.hold(&trace.reads)?;
         for (name, definition) in &trace.written {
             std_trait::written(name, definition);
         }
@@ -343,7 +451,7 @@ impl Resolver<'_> {
         if let Some((capture, miss)) = self.native.as_deref().zip(trace.miss.as_ref()) {
             capture.replay(miss);
         }
-        true
+        Ok(())
     }
 
     /// Whether a lookup that misses native code records it.

@@ -80,6 +80,8 @@ mod opaque_bound;
 mod operator;
 mod origin;
 mod overflow;
+#[cfg(feature = "rust-import")]
+mod parts;
 mod path;
 mod pattern;
 mod places;

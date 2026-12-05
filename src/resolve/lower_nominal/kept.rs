@@ -57,6 +57,11 @@
 //! [`Named`], so a check that reuses a lowering names each source the
 //! lowering read as a check that lowers it again does, and a passing check
 //! keeps them (`rawr_import::expand::kept::prune`).
+//!
+//! Each key is made of named inputs (`Parts`), and each kept result keeps
+//! them, so under `RAWR_VERBOSE` a compile says, for each family, how
+//! many it reused and the first input that differed for each that missed
+//! (D1167.1).
 
 use super::constant::{included, Place};
 use super::disk::{self, Disk};
@@ -65,12 +70,14 @@ use super::imported::ImplUse;
 use super::interface::{framed, Calls, Instances, Interface, Looked, Native, Remembered, Written};
 use super::models::{Models, Nominal};
 use super::op::ExecutableOp;
+use super::parts::{Input, Parts};
 use super::splice::Parsed;
 use super::surface::ImportedUse;
 use super::ty::Ty;
 use super::Parser;
 use crate::ast::{NominalEnumPattern, NominalPattern, NominalPayloadType};
 use crate::program::source;
+use crate::resolve::miss::{self, Family, Misses};
 use crate::resolve::package::Resolutions;
 use crate::resolve::Program;
 use crate::ImmutableString;
@@ -251,6 +258,9 @@ impl Parser<'_> {
 #[derive(serde::Deserialize, serde::Serialize)]
 pub(super) struct Kept {
     key: [u8; 32],
+    /// The key's named inputs (D1167.1).
+    #[serde(default)]
+    parts: Parts,
     pub(super) lowered: Box<[Lowered]>,
     pub(super) uses: Box<[ImportedUse]>,
     pub(super) dependencies: BTreeSet<host::facade::Dependency>,
@@ -306,6 +316,20 @@ impl Outside {
     /// Whether each of its reads reads the same again, from `models`.
     fn holds(&self, models: &Models) -> bool {
         self.reads.iter().all(|read| read.holds(models))
+    }
+
+    /// What the first of its reads that reads otherwise now reads, by
+    /// what it is (D1167.1).
+    fn changed(&self, models: &Models) -> &'static str {
+        match self.reads.iter().find(|read| !read.holds(models)) {
+            Some(Read::File { .. }) => "a file it included",
+            Some(Read::Variable { .. }) => "a variable it read",
+            Some(Read::Expansion { .. }) => "a crate macro's kept expansion",
+            Some(Read::Fields { .. }) => "a struct's fields it read whole",
+            Some(Read::Field { .. }) => "whether a struct has a field",
+            Some(Read::Application { .. }) => "an application the registry admits",
+            None => "nothing it read outside the program",
+        }
     }
 
     /// Name in `named` each kept expansion source the lowering read.
@@ -429,6 +453,10 @@ pub(crate) struct Lowerings {
     disk: Option<Disk>,
     /// What this compiler's compiles resolved of each unit (#1876).
     resolutions: Resolutions,
+    /// Under `RAWR_VERBOSE`, the inputs of each reading's key and stamp
+    /// as the reveals before read them, by the reading's identity, which
+    /// a reading that misses is told apart from (D1167.1).
+    readings_read: BTreeMap<[u8; 32], Vec<Parts>>,
     /// The kept expansion sources each lowering its compiles made or
     /// reused read, which its owner prunes by once a check passes.
     named: Named,
@@ -466,6 +494,7 @@ impl Lowerings {
             checked: 0,
             disk: None,
             resolutions: Resolutions::new(),
+            readings_read: BTreeMap::new(),
             named: Named::new(),
             carried: Vec::new(),
             added: None,
@@ -595,6 +624,13 @@ pub(super) struct Readings<'e> {
     loaded: BTreeSet<source::Id>,
     /// The keys of each source's readings this reveal.
     keys: BTreeMap<source::Id, BTreeSet<[u8; 32]>>,
+    /// Under `RAWR_VERBOSE`, the inputs of each reading this reveal read,
+    /// by its identity (`Lowerings::readings_read`).
+    parts: BTreeMap<[u8; 32], Vec<Parts>>,
+    /// What this reveal's readings reused and missed (D1167.1).
+    misses: Misses,
+    /// What this reveal's demand reads reused and missed.
+    demand_misses: Misses,
 }
 
 /// A source's readings on disk hold each one's own key (`Readings::read`).
@@ -608,11 +644,11 @@ struct Pass {
     /// Each template's instances, which a reading reads of each template
     /// its calls bind.
     instances: Instances,
-    /// Each source's digest so far: what its bodies' readings read of it.
-    sources: BTreeMap<source::Id, [u8; 32]>,
-    /// Each source's digest so far as a demand read reads it: its text and
+    /// Each source's inputs so far: what its bodies' readings read of it.
+    sources: BTreeMap<source::Id, Parts>,
+    /// Each source's inputs so far as a demand read reads it: its text and
     /// what its bodies read of the program, not where it is in it.
-    texts: BTreeMap<source::Id, [u8; 32]>,
+    texts: BTreeMap<source::Id, Parts>,
 }
 
 /// What a reveal's pass reads its bodies for.
@@ -644,6 +680,9 @@ impl<'e> Readings<'e> {
             read: BTreeSet::new(),
             loaded: BTreeSet::new(),
             keys: BTreeMap::new(),
+            parts: BTreeMap::new(),
+            misses: Misses::new(Family::Reading),
+            demand_misses: Misses::new(Family::Demand),
         }
     }
 
@@ -689,8 +728,13 @@ impl<'e> Readings<'e> {
             name(&reads, &mut self.lowerings.named);
             return found;
         };
-        let key = pass.key(body);
-        let stamp = pass.stamp(body);
+        let (key, parts) = pass.key(body);
+        let stamped = pass.stamp(body);
+        let stamp = if stamped == Parts::new() {
+            [0; 32]
+        } else {
+            stamped.key(b"rawr.reveal.demand.stamp/v2")
+        };
         if self.first && self.loaded.insert(body.source) {
             let entry = disk::Entry {
                 identity: body.program.source.identity_at(body.source),
@@ -723,11 +767,60 @@ impl<'e> Readings<'e> {
                         .all(|(template, instances)| pass.instances.of(template) == *instances)
                     && pass.instances.holds(&scanned.looked)
             });
+        let misses = match body.purpose {
+            Purpose::Demand(_) => &mut self.demand_misses,
+            Purpose::Calls | Purpose::Erased => &mut self.misses,
+        };
         if let Some(scanned) = found.filter(|scanned| scanned.outside.holds(models)) {
+            misses.reused();
             scanned.outside.charge(allocation)?;
             scanned.outside.name(&mut self.lowerings.named);
             scanned.used = true;
             return Ok(scanned.found.clone());
+        }
+        if miss::verbose() {
+            let identity = match body.purpose {
+                Purpose::Demand(_) => key,
+                Purpose::Calls | Purpose::Erased => {
+                    let mut digest = Sha256::new();
+                    framed(&mut digest, body.program.source.identity_at(body.source));
+                    framed(&mut digest, &format!("{:?}", body.key));
+                    digest.update([u8::from(matches!(body.purpose, Purpose::Erased))]);
+                    digest.finalize().into()
+                }
+            };
+            let now = parts.and(&stamped);
+            let under_key = self.kept.get(&key).into_iter().flatten();
+            let input = match under_key.clone().find(|scanned| scanned.stamp == stamp) {
+                Some(scanned) => {
+                    if scanned
+                        .instances
+                        .iter()
+                        .any(|(template, instances)| pass.instances.of(template) != *instances)
+                    {
+                        "the instances of a template its calls bind".to_owned()
+                    } else if !pass.instances.holds(&scanned.looked) {
+                        "an instance it looked up".to_owned()
+                    } else {
+                        scanned.outside.changed(models).to_owned()
+                    }
+                }
+                None => self
+                    .lowerings
+                    .readings_read
+                    .get(&identity)
+                    .and_then(|earlier| earlier.iter().max_by_key(|earlier| earlier.shared(&now)))
+                    .and_then(|earlier| earlier.first_difference(&now))
+                    .map_or_else(
+                        || "nothing kept of it".to_owned(),
+                        |input| input.to_string(),
+                    ),
+            };
+            misses.missed(&input, &format_args!("{:?}", body.key));
+            let read = self.parts.entry(identity).or_default();
+            if !read.contains(&now) {
+                read.push(now);
+            }
         }
         let mut recording = Recording {
             inner: allocation,
@@ -806,6 +899,9 @@ impl Drop for Readings<'_> {
         let mut kept = std::mem::take(&mut self.earlier);
         kept.append(&mut self.kept);
         self.lowerings.scanned = kept;
+        self.lowerings
+            .readings_read
+            .append(&mut std::mem::take(&mut self.parts));
         self.lowerings.revealed += self.read.len();
     }
 }
@@ -822,77 +918,102 @@ pub(super) struct Reading<'a> {
 }
 
 impl Pass {
-    /// The key of `body`'s reading: what it reads of the program, of its
-    /// source, and the instances its own calls take, so a round that gives
-    /// another body's calls their instances keeps it (#1755).
-    fn key(&mut self, body: Reading<'_>) -> [u8; 32] {
+    /// The key of `body`'s reading, with its named inputs: what it reads
+    /// of the program, of its source, and the instances its own calls
+    /// take, so a round that gives another body's calls their instances
+    /// keeps it (#1755).
+    fn key(&mut self, body: Reading<'_>) -> ([u8; 32], Parts) {
         let Reading {
             program,
             source,
             key,
             purpose,
         } = body;
-        let mut written = Written(Sha256::new());
         // A demand read is named by what it reads, never by where its
         // template is in the program (D1166.3).
         if let Purpose::Demand(node) = purpose {
+            let mut written = Written(Sha256::new());
             written.0.update(b"rawr.reveal.demand/v2");
             written.0.update(node.types());
             let _ = write!(written, "{key:?}");
-            return written.0.finalize().into();
+            return (written.0.finalize().into(), Parts::new());
         }
         let interface = &self.interface;
-        let of_source = *self.sources.entry(source).or_insert_with(|| {
-            let mut digest = Sha256::new();
-            digest.update(b"rawr.reveal.source/v4");
-            digest.update(interface.revealed(source));
-            digest.update(source.index().to_le_bytes());
-            framed(&mut digest, program.source.text_at(source));
-            digest.finalize().into()
+        let of_source = self.sources.entry(source).or_insert_with(|| {
+            Parts::new()
+                .written(Input::Identity, |digest| {
+                    framed(digest, program.source.identity_at(source));
+                })
+                .written(Input::Text, |digest| {
+                    framed(digest, program.source.text_at(source));
+                })
+                .with(Input::Index, index(source))
+                .and(interface.revealed(source))
         });
-        written.0.update(of_source);
-        written.0.update(self.calls.of(key));
-        written.0.update([match purpose {
-            Purpose::Calls => 0,
-            Purpose::Erased | Purpose::Demand(_) => 1,
-        }]);
-        // A key's `Debug` can't fail to write.
-        let _ = write!(written, "{key:?}");
-        written.0.finalize().into()
+        let parts = of_source
+            .clone()
+            .with(Input::BodyCalls, self.calls.of(key))
+            .written(Input::Purpose, |digest| {
+                digest.update([match purpose {
+                    Purpose::Calls => 0,
+                    Purpose::Erased | Purpose::Demand(_) => 1,
+                }]);
+            })
+            .written(Input::Item, |digest| framed(digest, &format!("{key:?}")));
+        (parts.key(b"rawr.reveal.source/v5"), parts)
     }
 
     /// What `body`'s reading reads of the program beyond its key and the
-    /// instances it binds. A demand read reads its template's source and
-    /// what its bodies read of the crate-source modules (`Interface::
-    /// opened`), the declarations and impls of the program's types among
-    /// its fixed types (`Interface::types`), and its node's other reads
-    /// (`demand::Node`): a save that changes another of the program's
-    /// declarations, as a `use` of `row` where one of `container` was,
-    /// keeps it.
-    fn stamp(&mut self, body: Reading<'_>) -> [u8; 32] {
+    /// instances it binds, by its named inputs. A demand read reads its
+    /// template's source and what its bodies read of the crate-source
+    /// modules (`Interface::opened`), the declarations and impls of the
+    /// program's types among its fixed types (`Interface::types`), and its
+    /// node's other reads (`demand::Node`): a save that changes another of
+    /// the program's declarations, as a `use` of `row` where one of
+    /// `container` was, keeps it. Other readings read nothing beyond.
+    fn stamp(&mut self, body: Reading<'_>) -> Parts {
         let Purpose::Demand(node) = body.purpose else {
-            return [0; 32];
+            return Parts::new();
         };
         let interface = &self.interface;
         let program = body.program;
-        let mut text = |source: source::Id| {
-            *self.texts.entry(source).or_insert_with(|| {
-                let mut digest = Sha256::new();
-                digest.update(b"rawr.reveal.demand.source/v1");
-                digest.update(interface.opened(source));
-                framed(&mut digest, program.source.text_at(source));
-                digest.finalize().into()
+        let text = self.texts.entry(body.source).or_insert_with(|| {
+            Parts::new()
+                .written(Input::Text, |digest| {
+                    framed(digest, program.source.text_at(body.source));
+                })
+                .and(interface.opened(body.source))
+        });
+        text.clone()
+            .and(&node.reads())
+            .written(Input::FixedTypeDeclarations, |digest| {
+                for name in node.declaring() {
+                    digest.update(interface.types(name).unwrap_or_default());
+                }
             })
-        };
-        let mut digest = Sha256::new();
-        digest.update(b"rawr.reveal.demand.stamp/v1");
-        digest.update(text(body.source));
-        digest.update(node.reads());
-        for name in node.declaring() {
-            digest.update(interface.types(name).unwrap_or_default());
-        }
-        digest.finalize().into()
     }
+}
+
+/// The inputs of a part of `source` its own text gives: the source at its
+/// place, its text and its bodies `bodies`, each by its key and place.
+fn own(program: &Program, source: source::Id, bodies: &[Body<'_>]) -> Parts {
+    let mut written = Written(Sha256::new());
+    for body in bodies {
+        body.write_key(&mut written);
+    }
+    Parts::new()
+        .written(Input::Identity, |digest| {
+            framed(digest, program.source.identity_at(source));
+        })
+        .written(Input::Text, |digest| {
+            framed(digest, program.source.text_at(source));
+        })
+        .with(Input::Bodies, written.0.finalize().into())
+}
+
+/// The digest of `source`'s place in the program.
+fn index(source: source::Id) -> [u8; 32] {
+    Sha256::digest(source.index().to_le_bytes()).into()
 }
 
 /// One compile's use of its compiler's kept lowerings. What it keeps goes
@@ -915,6 +1036,10 @@ pub(super) struct Session<'e> {
     earlier_bodies: BTreeMap<[u8; 32], Kept>,
     bodies: BTreeMap<[u8; 32], Kept>,
     bodies_lowered: usize,
+    /// The named inputs of each part's key this compile made (D1167.1).
+    parts: std::cell::RefCell<BTreeMap<(source::Id, Part), Parts>>,
+    /// What this compile's parts reused and missed.
+    misses: Misses,
 }
 
 /// The key `part` of `source` is kept under (`Session::key`).
@@ -966,6 +1091,8 @@ impl<'e> Session<'e> {
             earlier_bodies,
             bodies: BTreeMap::new(),
             bodies_lowered: 0,
+            parts: std::cell::RefCell::new(BTreeMap::new()),
+            misses: Misses::new(Family::Lowering),
         }
     }
 
@@ -980,22 +1107,23 @@ impl<'e> Session<'e> {
         bodies: &[Body<'_>],
     ) -> Option<Key<'p>> {
         let interface = self.interface.as_ref()?;
-        let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.source/v6");
-        written.0.update(interface.of(source));
-        // A level's `Debug` can't fail to write.
-        let _ = write!(written, "{:?}", self.level);
-        written.0.update([u8::from(part == Part::Script)]);
-        written.0.update(source.index().to_le_bytes());
-        framed(&mut written.0, program.source.text_at(source));
-        for body in bodies {
-            body.write_key(&mut written);
-        }
+        let parts = own(program, source, bodies)
+            .written(Input::Level, |digest| {
+                // A level's `Debug` can't fail to write.
+                framed(digest, &format!("{:?}", self.level));
+            })
+            .written(Input::Part, |digest| {
+                digest.update([u8::from(part == Part::Script)]);
+            })
+            .with(Input::Index, index(source))
+            .and(interface.of(source));
+        let digest = parts.key(b"rawr.lowering.source/v7");
+        self.parts.borrow_mut().insert((source, part), parts);
         Some(Key {
             part,
             source,
             identity: program.source.identity_at(source),
-            digest: written.0.finalize().into(),
+            digest,
         })
     }
 
@@ -1014,9 +1142,30 @@ impl<'e> Session<'e> {
                 .and_then(|disk| disk.read::<Kept>(self.engine, key.entry())),
             None => None,
         };
-        let kept = earlier.filter(|kept| {
-            kept.key == key.digest && kept.outside.holds(models) && kept.admitted(&models.host)
-        })?;
+        let parts = self.parts.borrow();
+        let input = match &earlier {
+            None => Some("nothing kept at its place".to_owned()),
+            Some(kept) if kept.key != key.digest => Some(
+                parts
+                    .get(&place)
+                    .and_then(|now| kept.parts.first_difference(now))
+                    .map_or_else(|| "its key".to_owned(), |input| input.to_string()),
+            ),
+            Some(kept) if !kept.outside.holds(models) => {
+                Some(kept.outside.changed(models).to_owned())
+            }
+            Some(kept) if !kept.admitted(&models.host) => {
+                Some("an adapter or application the runner lacks".to_owned())
+            }
+            Some(_) => None,
+        };
+        drop(parts);
+        if let Some(input) = input {
+            self.misses.missed(&input, &key.identity);
+            return None;
+        }
+        self.misses.reused();
+        let kept = earlier?;
         kept.outside.name(&mut self.lowerings.named);
         Some(self.kept.entry(place).or_insert(kept))
     }
@@ -1039,6 +1188,12 @@ impl<'e> Session<'e> {
         };
         let kept = Kept {
             key: key.digest,
+            parts: self
+                .parts
+                .borrow()
+                .get(&(source, key.part))
+                .cloned()
+                .unwrap_or_default(),
             lowered: lowered.to_vec().into_boxed_slice(),
             uses: uses.to_vec().into_boxed_slice(),
             dependencies: dependencies.clone(),
@@ -1087,8 +1242,8 @@ impl<'e> Session<'e> {
         let part_key = part_key?;
         let interface = self.interface.as_ref()?;
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.lowering.body/v1");
-        written.0.update(interface.of(part_key.source));
+        written.0.update(b"rawr.lowering.body/v2");
+        interface.of(part_key.source).write(&mut written.0);
         // A level's `Debug` can't fail to write.
         let _ = write!(written, "{:?}", self.level);
         written.0.update([u8::from(part_key.part == Part::Script)]);
@@ -1156,6 +1311,7 @@ impl<'e> Session<'e> {
             key,
             Kept {
                 key,
+                parts: Parts::new(),
                 lowered: lowered.to_vec().into_boxed_slice(),
                 uses: uses.to_vec().into_boxed_slice(),
                 dependencies: dependencies.clone(),
@@ -1195,6 +1351,9 @@ impl Drop for Session<'_> {
 #[derive(serde::Deserialize, serde::Serialize)]
 pub(super) struct Checked {
     key: [u8; 32],
+    /// The key's named inputs (D1167.1).
+    #[serde(default)]
+    parts: Parts,
     pub(super) uses: Box<[ImportedUse]>,
     pub(super) dependencies: BTreeSet<host::facade::Dependency>,
     pub(super) outside: Outside,
@@ -1212,6 +1371,11 @@ pub(super) struct Checks<'e> {
     interface: Interface,
     earlier: BTreeMap<Box<str>, Checked>,
     kept: BTreeMap<Box<str>, Checked>,
+    /// The named inputs of each source's key this check made, by the
+    /// source's identity (D1167.1).
+    parts: std::cell::RefCell<BTreeMap<Box<str>, Parts>>,
+    /// What this check's sources reused and missed.
+    misses: Misses,
 }
 
 impl<'e> Checks<'e> {
@@ -1231,6 +1395,8 @@ impl<'e> Checks<'e> {
             interface,
             earlier,
             kept: BTreeMap::new(),
+            parts: std::cell::RefCell::new(BTreeMap::new()),
+            misses: Misses::new(Family::Check),
         })
     }
 
@@ -1245,16 +1411,22 @@ impl<'e> Checks<'e> {
         bodies: impl Iterator<Item = (Option<&'b crate::item::Key>, &'b Body<'b>)>,
     ) -> [u8; 32] {
         let mut written = Written(Sha256::new());
-        written.0.update(b"rawr.check.source/v3");
-        written.0.update(self.interface.of(source));
-        framed(&mut written.0, program.source.identity_at(source));
-        framed(&mut written.0, program.source.text_at(source));
         for (key, body) in bodies {
             // A key's `Debug` can't fail to write.
             let _ = write!(written, "{key:?}");
             body.write_key(&mut written);
         }
-        written.0.finalize().into()
+        let identity = program.source.identity_at(source);
+        let parts = Parts::new()
+            .written(Input::Identity, |digest| framed(digest, identity))
+            .written(Input::Text, |digest| {
+                framed(digest, program.source.text_at(source));
+            })
+            .with(Input::Bodies, written.0.finalize().into())
+            .and(self.interface.of(source));
+        let key = parts.key(b"rawr.check.source/v4");
+        self.parts.borrow_mut().insert(identity.into(), parts);
+        key
     }
 
     /// What the earlier check found of the source `identity` under `key`,
@@ -1265,9 +1437,18 @@ impl<'e> Checks<'e> {
         key: [u8; 32],
         models: &Models,
     ) -> Option<&Checked> {
-        let earlier = self
-            .earlier
-            .remove(identity)
+        let parts = self.parts.borrow();
+        let now = parts.get(identity);
+        let earlier = self.earlier.remove(identity);
+        let input = earlier.as_ref().map(|earlier| {
+            match now.and_then(|now| earlier.parts.first_difference(now)) {
+                Some(input) => input.to_string(),
+                None if earlier.key != key => "its key".to_owned(),
+                None => earlier.outside.changed(models).to_owned(),
+            }
+        });
+        drop(parts);
+        let earlier = earlier
             .filter(|earlier| earlier.key == key)
             .or_else(|| {
                 let entry = disk::Entry {
@@ -1280,7 +1461,13 @@ impl<'e> Checks<'e> {
                     .as_mut()?
                     .read::<Checked>(self.engine, entry)
             })
-            .filter(|earlier| earlier.key == key && earlier.outside.holds(models))?;
+            .filter(|earlier| earlier.key == key && earlier.outside.holds(models));
+        let Some(earlier) = earlier else {
+            let input = input.unwrap_or_else(|| "nothing kept of it".to_owned());
+            self.misses.missed(&input, &identity);
+            return None;
+        };
+        self.misses.reused();
         earlier.outside.name(&mut self.lowerings.named);
         Some(self.kept.entry(identity.into()).or_insert(earlier))
     }
@@ -1296,6 +1483,12 @@ impl<'e> Checks<'e> {
     ) {
         let checked = Checked {
             key,
+            parts: self
+                .parts
+                .borrow()
+                .get(identity)
+                .cloned()
+                .unwrap_or_default(),
             uses: uses.into_boxed_slice(),
             dependencies,
             outside,
@@ -1700,6 +1893,7 @@ mod tests {
         }];
         Kept {
             key: [0; 32],
+            parts: super::Parts::new(),
             adapters: adapters(&lowered),
             applications: applications(&lowered),
             lowered: lowered.into(),
@@ -1843,6 +2037,7 @@ mod tests {
             identity.into(),
             super::Checked {
                 key,
+                parts: super::Parts::new(),
                 uses: Box::default(),
                 dependencies: BTreeSet::new(),
                 outside: Outside::new(Vec::new(), vec![super::Read::expansion(read.clone(), text)]),
