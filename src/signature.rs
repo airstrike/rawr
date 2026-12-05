@@ -156,6 +156,26 @@ impl Ord for Fingerprint {
 }
 
 impl Fingerprint {
+    /// The parts in order, for a verbose report of why two generations'
+    /// items differ (#2698): each marker by name, each count, each text in
+    /// quotes, each script type by its key and each host type by its path.
+    #[must_use]
+    pub fn written(&self) -> String {
+        self.0
+            .atoms
+            .iter()
+            .map(|atom| match atom {
+                Atom::Marker(marker) => format!("{marker:?}"),
+                Atom::Count(count) => count.to_string(),
+                Atom::Text(text) => format!("{:?}", text.as_str()),
+                Atom::Script(key) => format!("script {key:?}"),
+                Atom::Host(path) => format!("host {path}"),
+                Atom::OpaqueHost => "host ?".to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     pub(crate) fn function(
         associated: bool,
         receiver: Option<receiver::Mode>,

@@ -2519,6 +2519,14 @@ impl Fingerprint {
 }
 
 impl Fingerprint {
+    /// Hash the facade's root and ABI into `state`, and not its contract,
+    /// which a save that registers more of a crate's items changes: what
+    /// keeps an operation's name across generations (#2698).
+    pub(crate) fn hash_root_and_abi<H: Hasher>(&self, state: &mut H) {
+        self.root.hash(state);
+        self.abi.hash(state);
+    }
+
     /// The root of the facade it proves.
     #[cfg(feature = "rust-import")]
     pub(crate) fn root(&self) -> &str {

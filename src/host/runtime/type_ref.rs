@@ -83,6 +83,91 @@ pub(crate) enum Type {
     Constant(ImmutableString),
 }
 
+impl Type {
+    /// Hash what the type is, as rustc knows it, into `state`: a crate's
+    /// type by its identity and its arguments, never by the path or the
+    /// facade this generation reaches it through. One type reached as
+    /// `iced::Theme` in one generation and through
+    /// `__rawr_source_iced_widget` in the next, once a crate's modules run
+    /// from source, hashes alike (D1118, #2698).
+    pub(crate) fn hash_identity<H: std::hash::Hasher>(&self, state: &mut H) {
+        use std::hash::Hash;
+        std::mem::discriminant(self).hash(state);
+        let all = |types: &[Self], state: &mut H| {
+            types.len().hash(state);
+            for ty in types {
+                ty.hash_identity(state);
+            }
+        };
+        match self {
+            Self::Unit => {}
+            Self::Array { element, length } => {
+                element.hash_identity(state);
+                length.hash(state);
+            }
+            Self::Option(element) => element.hash_identity(state),
+            Self::Result(ok, err) => {
+                ok.hash_identity(state);
+                err.hash_identity(state);
+            }
+            Self::Tuple(members) => all(members, state),
+            Self::Callable {
+                inputs,
+                output,
+                item,
+            } => {
+                all(inputs, state);
+                output.hash_identity(state);
+                item.hash(state);
+            }
+            Self::Builtin { name, runtime } => {
+                name.hash(state);
+                runtime.hash(state);
+            }
+            Self::Object(name) | Self::Constant(name) => name.hash(state),
+            Self::Counted { name, element } => {
+                name.hash(state);
+                all(element, state);
+            }
+            Self::Joined { runtime, element } => {
+                runtime.hash(state);
+                all(element, state);
+            }
+            Self::Script {
+                identity,
+                schema,
+                kind,
+                runtime,
+                arguments,
+            } => {
+                identity.hash(state);
+                schema.hash(state);
+                kind.hash(state);
+                runtime.hash(state);
+                all(arguments, state);
+            }
+            // A linked type is its runtime identity.
+            Self::Host {
+                identity,
+                arguments,
+                ..
+            } => {
+                identity.hash(state);
+                all(arguments, state);
+            }
+            #[cfg(feature = "rust-import")]
+            Self::Imported {
+                identity,
+                arguments,
+                ..
+            } => {
+                identity.hash(state);
+                all(arguments, state);
+            }
+        }
+    }
+}
+
 /// One exact local runtime witness with an optional private semantic marker.
 ///
 /// The marker changes hashing only on the cloned, non-authoritative application

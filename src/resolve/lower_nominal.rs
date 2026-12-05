@@ -354,7 +354,7 @@ use ty::{host_ty_proof_allocations, reset_host_ty_proof_allocations};
 use ty::{
     host_type_name, literal_fallback, numeric_type, same_head, same_host_definition, same_inferred,
     CellKind, Counter, Float, FnCandidate, HostTyProof, Int, Keyed, Parameter, PartialEqImpl,
-    Pointer, Time, Ty, Unassignable, Unplaced, UNSIGNED_SOURCE, WIDE_I128, WIDE_U128,
+    Pointer, Spelling, Time, Ty, Unassignable, Unplaced, UNSIGNED_SOURCE, WIDE_I128, WIDE_U128,
 };
 use unmovable::Unmovable;
 use wide::{

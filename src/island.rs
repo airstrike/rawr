@@ -1751,7 +1751,11 @@ fn difference(was: &item::Value, now: &item::Value) -> Option<(&'static str, Str
         return part("receiver", &was.receiver(), &now.receiver());
     }
     if was.signature() != now.signature() {
-        return part("signature", was.signature(), now.signature());
+        return Some((
+            "signature",
+            was.signature().written(),
+            now.signature().written(),
+        ));
     }
     if was.capabilities() != now.capabilities() {
         return part("capabilities", was.capabilities(), now.capabilities());
@@ -1939,6 +1943,14 @@ pub fn refusal(
                         .and_then(|enclosing| closures.get(enclosing))
                         .map_or(0, |closures| closures.len()),
                 );
+                // The held item's own part that differs, and how.
+                if let Some((part, left, right)) = next.and_then(|next| difference(&function, next))
+                {
+                    eprintln!(
+                        "rawr: held `{}` differs in its {part}: {left} then {right}",
+                        key.name()
+                    );
+                }
                 // The first of the function's closures that differs, and how.
                 if let (Some(held), Some(next)) = (
                     program.closures(key),
@@ -2038,6 +2050,23 @@ fn crate_frame_changed(
                 .map(|function| crate::eval::machine::body_hash(function))
         };
         let same = body(from).is_some_and(|before| body(to) == Some(before));
+        // Under `RAWR_VERBOSE`, the first statement that differs (#2698).
+        if !same && std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
+            let cut = |text: String| text.chars().take(6000).collect::<String>();
+            match (from.get_script_fn(name, *arity), to.get_script_fn(name, *arity)) {
+                (Some(was), Some(now)) => {
+                    if let Some((left, right)) = crate::eval::machine::body_difference(was, now) {
+                        eprintln!(
+                            "rawr: live frame `{name}` differs in its lowering:\n  was {}\n  now {}",
+                            cut(left),
+                            cut(right)
+                        );
+                    }
+                }
+                (_, None) => eprintln!("rawr: live frame `{name}` has no lowering in the next generation"),
+                (None, _) => eprintln!("rawr: live frame `{name}` had no lowering"),
+            }
+        }
         (!same).then(|| {
             format!(
                 "`{}`, which a live frame of a crate runs from source, changed its lowering",

@@ -1539,10 +1539,17 @@ impl Ty {
     }
 
     pub(super) fn name(&self, models: &Models) -> ImmutableString {
+        self.spelled(models, Spelling::Display)
+    }
+
+    /// The type's name, with each crate type written as `spelling` says.
+    pub(super) fn spelled(&self, models: &Models, spelling: Spelling) -> ImmutableString {
         match self {
             Self::Never => "!".into(),
             Self::Unit => "()".into(),
-            Self::Callable { inputs, output, .. } => fn_type_name(inputs, output, models).into(),
+            Self::Callable { inputs, output, .. } => {
+                fn_type_spelled(inputs, output, models, spelling).into()
+            }
             // A crate's function item, as rustc writes one: `fn(Id) ->
             // Task<Message> {window::close}`.
             #[cfg(feature = "rust-import")]
@@ -1551,7 +1558,7 @@ impl Ty {
                 output,
                 item,
             } => {
-                let mut name = fn_type_name(parameters(input), output, models);
+                let mut name = fn_type_spelled(parameters(input), output, models, spelling);
                 if let Some(item) = item {
                     name += &format!(" {{{}}}", crate::host::path::public(&item.item.path()));
                 }
@@ -1559,10 +1566,10 @@ impl Ty {
             }
             #[cfg(feature = "rust-import")]
             Self::ProfileMapper { input, output, .. } => {
-                fn_type_name(parameters(input), output, models).into()
+                fn_type_spelled(parameters(input), output, models, spelling).into()
             }
             #[cfg(feature = "rust-import")]
-            Self::ProfileMessage { script, .. } => script.name(models),
+            Self::ProfileMessage { script, .. } => script.spelled(models, spelling),
             Self::Bool => "bool".into(),
             Self::Char => "char".into(),
             Self::Int(kind) => kind.name().into(),
@@ -1579,20 +1586,25 @@ impl Ty {
             | Self::Time(_)
             | Self::ParseError(_) => self.std_head(models).as_ref().into(),
             Self::Range(element) | Self::InclusiveOf(element) | Self::OpenRange(_, element) => {
-                format!("{}<{}>", self.std_head(models), element.name(models)).into()
+                format!(
+                    "{}<{}>",
+                    self.std_head(models),
+                    element.spelled(models, spelling)
+                )
+                .into()
             }
             Self::Arguments => format!("{}<'_>", self.std_head(models)).into(),
             Self::Fn { inputs, output }
             | Self::FnItem { inputs, output, .. }
             | Self::FnChoice { inputs, output, .. } => {
-                let mut name = fn_type_name(inputs, output, models);
+                let mut name = fn_type_spelled(inputs, output, models, spelling);
                 if let Self::FnItem { key, .. } = self {
                     name += &format!(" {{{key}}}");
                 }
                 name.into()
             }
             Self::Array { element, kind } => {
-                let element = element.name(models);
+                let element = element.spelled(models, spelling);
                 match kind {
                     sequence::Kind::Array(length) => format!("[{element}; {length}]"),
                     sequence::Kind::Slice => format!("[{element}]"),
@@ -1602,20 +1614,23 @@ impl Ty {
                 }
                 .into()
             }
-            Self::Option(element) => {
-                format!("{}<{}>", self.std_head(models), element.name(models)).into()
-            }
+            Self::Option(element) => format!(
+                "{}<{}>",
+                self.std_head(models),
+                element.spelled(models, spelling)
+            )
+            .into(),
             Self::Result(ok, err) => format!(
                 "{}<{}, {}>",
                 self.std_head(models),
-                ok.name(models),
-                err.name(models)
+                ok.spelled(models, spelling),
+                err.spelled(models, spelling)
             )
             .into(),
             Self::Tuple(members) => {
                 let names = members
                     .iter()
-                    .map(|member| member.name(models).to_string())
+                    .map(|member| member.spelled(models, spelling).to_string())
                     .collect::<Vec<_>>();
                 if names.len() == 1 {
                     format!("({},)", names[0]).into()
@@ -1626,40 +1641,51 @@ impl Ty {
             Self::Reference { mutable, target } => format!(
                 "&{}{}",
                 if *mutable { "mut " } else { "" },
-                pointee_name(target, models)
+                pointee_name(target, models, spelling)
             )
             .into(),
             Self::Boxed(target) | Self::Counted(_, target) => format!(
                 "{}<{}>",
                 self.std_head(models),
-                pointee_name(target, models)
+                pointee_name(target, models, spelling)
             )
             .into(),
-            Self::Weak(_, target) => {
-                format!("{}<{}>", self.std_head(models), target.name(models)).into()
-            }
+            Self::Weak(_, target) => format!(
+                "{}<{}>",
+                self.std_head(models),
+                target.spelled(models, spelling)
+            )
+            .into(),
             // rustc names a std iterator by its struct: `Chars<'_>`. One
             // whose type arguments rawr doesn't keep, as `Map<I, F>`'s
             // inner iterator and closure, by its items.
             Self::Iter(item, std, _) => {
                 match std.and_then(|std| super::trimmed::elided(std, models)) {
                     Some(name) => name.into(),
-                    None => format!("impl Iterator<Item = {}>", item.name(models)).into(),
+                    None => {
+                        format!("impl Iterator<Item = {}>", item.spelled(models, spelling)).into()
+                    }
                 }
             }
-            Self::Reverse(inner) | Self::Cell(_, inner) => {
-                format!("{}<{}>", self.std_head(models), inner.name(models)).into()
-            }
-            Self::Cow(borrowed) => {
-                format!("{}<'_, {}>", self.std_head(models), borrowed.name(models)).into()
-            }
-            Self::Thread(kind, inner) => kind.name(&inner.name(models), models).into(),
+            Self::Reverse(inner) | Self::Cell(_, inner) => format!(
+                "{}<{}>",
+                self.std_head(models),
+                inner.spelled(models, spelling)
+            )
+            .into(),
+            Self::Cow(borrowed) => format!(
+                "{}<'_, {}>",
+                self.std_head(models),
+                borrowed.spelled(models, spelling)
+            )
+            .into(),
+            Self::Thread(kind, inner) => kind.name(&inner.spelled(models, spelling), models).into(),
             Self::Keyed(_, arguments) => format!(
                 "{}<{}>",
                 self.std_head(models),
                 arguments
                     .iter()
-                    .map(|argument| argument.name(models).to_string())
+                    .map(|argument| argument.spelled(models, spelling).to_string())
                     .collect::<Vec<_>>()
                     .join(", ")
             )
@@ -1671,27 +1697,25 @@ impl Ty {
                 "dyn {trait_name}<{}>{}",
                 dyn_arguments(bindings)
                     .iter()
-                    .map(|ty| ty.name(models).to_string())
+                    .map(|ty| ty.spelled(models, spelling).to_string())
                     .chain(
                         bindings
                             .iter()
                             .filter(|(name, _)| name.parse::<usize>().is_err())
-                            .map(|(name, ty)| format!("{name} = {}", ty.name(models)))
+                            .map(|(name, ty)| format!("{name} = {}", ty.spelled(models, spelling)))
                     )
                     .collect::<Vec<_>>()
                     .join(", "),
                 auto.written()
             )
             .into(),
-            Self::Host { proof, arguments } if arguments.is_empty() => {
-                host_type_name(proof, models)
-            }
+            Self::Host { proof, arguments } if arguments.is_empty() => spelling.host(proof, models),
             Self::Host { proof, arguments } => format!(
                 "{}<{}>",
-                host_type_name(proof, models),
+                spelling.host(proof, models),
                 arguments
                     .iter()
-                    .map(|argument| argument.name(models))
+                    .map(|argument| argument.spelled(models, spelling))
                     .collect::<Vec<_>>()
                     .join(", ")
             )
@@ -1704,7 +1728,7 @@ impl Ty {
                 models.definition(*id).name(),
                 arguments
                     .iter()
-                    .map(|argument| argument.name(models))
+                    .map(|argument| argument.spelled(models, spelling))
                     .collect::<Vec<_>>()
                     .join(", ")
             )
@@ -1712,7 +1736,9 @@ impl Ty {
             Self::Param(name, _) => crate::item::type_ref::projection_parameter_name(name)
                 .map_or_else(|| name.clone(), ImmutableString::from),
             Self::Const(name) => name.clone(),
-            Self::Projection(base, _, name) => format!("{}::{name}", base.name(models)).into(),
+            Self::Projection(base, _, name) => {
+                format!("{}::{name}", base.spelled(models, spelling)).into()
+            }
             // rustc writes a type it has yet to infer as `_`. A value of any
             // type has no other name in Rust.
             Self::Infer(_) | Self::Unknown => "_".into(),
@@ -2004,27 +2030,54 @@ impl Ty {
 /// function value there is rustc's `dyn Fn(A) -> B`, as Rawr's one
 /// function type is `Box<dyn Fn>`'s pointee far more often than a `fn`
 /// pointer's box.
-fn pointee_name(target: &Ty, models: &Models) -> ImmutableString {
+fn pointee_name(target: &Ty, models: &Models, spelling: Spelling) -> ImmutableString {
     match target {
         Ty::Fn { inputs, output } => {
-            let name = fn_type_name(inputs, output, models);
+            let name = fn_type_spelled(inputs, output, models, spelling);
             let signature = name.strip_prefix("fn").unwrap_or(&name);
             format!("dyn Fn{signature}").into()
         }
-        target => target.name(models),
+        target => target.spelled(models, spelling),
     }
 }
 
-/// `fn(A, B) -> R`, leaving out `-> ()` as rustc does.
-pub(super) fn fn_type_name(inputs: &[Ty], output: &Ty, models: &Models) -> String {
+/// `fn(A, B) -> R`, leaving out `-> ()` as rustc does, with each crate
+/// type written as `spelling` says.
+fn fn_type_spelled(inputs: &[Ty], output: &Ty, models: &Models, spelling: Spelling) -> String {
     let inputs = inputs
         .iter()
-        .map(|input| input.name(models).to_string())
+        .map(|input| input.spelled(models, spelling).to_string())
         .collect::<Vec<_>>()
         .join(", ");
     match output {
         Ty::Unit => format!("fn({inputs})"),
-        output => format!("fn({inputs}) -> {}", output.name(models)),
+        output => format!("fn({inputs}) -> {}", output.spelled(models, spelling)),
+    }
+}
+
+/// How a type's name writes a crate's type.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Spelling {
+    /// By a path the program can name it by, as a message shows it.
+    Display,
+    /// By what the type is, whichever path reaches it (D1118): one type
+    /// reached as `iced::Theme` in one generation and as
+    /// `__rawr_source_iced_widget::Theme` in the next, once a crate's
+    /// modules run from source, is written alike. A held closure's
+    /// signature is written so (D553.5, #2698).
+    Identity,
+}
+
+impl Spelling {
+    fn host(self, proof: &HostTyProof, models: &Models) -> ImmutableString {
+        match self {
+            Self::Display => host_type_name(proof, models),
+            Self::Identity => {
+                crate::host::defined::Defined::of_type(&proof.definition, proof.owner.as_ref())
+                    .written()
+                    .into()
+            }
+        }
     }
 }
 
@@ -2098,6 +2151,7 @@ pub(super) fn host_type_name(proof: &HostTyProof, models: &Models) -> ImmutableS
     }
     #[cfg(feature = "rust-import")]
     if let Some(identity) = proof.definition.identity().imported() {
+        use crate::host::path::through_source_dependency;
         let imported = models
             .imports
             .range((models.context, ImmutableString::new())..)
@@ -2106,15 +2160,39 @@ pub(super) fn host_type_name(proof: &HostTyProof, models: &Models) -> ImmutableS
                 crate::resolve::item::Import::Type { definition, .. }
                     if definition.identity().imported() == Some(identity) =>
                 {
-                    Some(definition.path()).filter(|path| !is_hidden(path))
+                    Some(definition.path())
+                        .filter(|path| !is_hidden(path) && !through_source_dependency(path))
                 }
                 _ => None,
             });
+        // The shortest of the paths the facade that reached it gives, the
+        // first by its text among equals. A type reached through the
+        // program's hidden dependency on a crate run from source, which only
+        // some generations have, is named by a path of any other facade
+        // instead, so one type is named alike in each generation (#2698).
+        let rank = |path: &String| {
+            (
+                is_hidden(path),
+                through_source_dependency(path),
+                path.matches("::").count(),
+                path.clone(),
+            )
+        };
         let shortest = || {
-            models
-                .host
-                .imported_type_paths(identity, proof.owner.as_ref()?)?
-                .min_by_key(|path| (is_hidden(path), path.matches("::").count()))
+            let owned = proof
+                .owner
+                .as_ref()
+                .and_then(|owner| models.host.imported_type_paths(identity, owner))
+                .into_iter()
+                .flatten()
+                .filter(|path| !through_source_dependency(path))
+                .min_by_key(rank);
+            owned.or_else(|| {
+                models
+                    .host
+                    .imported_type_paths_anywhere(identity)
+                    .min_by_key(rank)
+            })
         };
         if let Some(path) = imported.or_else(shortest) {
             return public(&path).as_ref().into();
