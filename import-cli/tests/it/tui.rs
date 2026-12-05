@@ -464,7 +464,10 @@ impl Terminal {
     fn until(&self, what: &str, accept: impl Fn(&Screen) -> bool) {
         loop {
             if let Some(stop) = self.stops().get(self.heard) {
-                panic!("the run stopped before {what}:\n{stop}");
+                panic!(
+                    "the run stopped before {what}:\n{stop}\nthe main screen's text:\n{}",
+                    self.main_text()
+                );
             }
             {
                 let screen = self.screen.lock().unwrap();
