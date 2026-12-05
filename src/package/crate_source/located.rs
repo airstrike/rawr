@@ -1990,6 +1990,67 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A built crate keeps its hidden dependency on a crate a dropped one
+    /// names too: outer names `shared` itself, and so does `extra`, which
+    /// only a weak feature names, as ratatui and ratatui-termina both name
+    /// instability.
+    #[test]
+    fn a_built_crate_keeps_its_hidden_dependency_a_dropped_crate_shares() {
+        let root = std::env::temp_dir().join(format!("rawr-weak-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |path: &str, text: &str| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let package = |name: &str| {
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+        };
+        write(
+            "Cargo.toml",
+            &format!(
+                "{}[dependencies]\nouter = {{ path = \"outer\" }}\n[workspace]\n",
+                package("program")
+            ),
+        );
+        write("src/main.rs", "fn main() {}\n");
+        write(
+            "outer/Cargo.toml",
+            &format!(
+                "{}[dependencies]\nshared = {{ path = \"../shared\" }}\n\
+                 extra = {{ path = \"../extra\", optional = true }}\n\
+                 [features]\ndefault = [\"std\"]\nstd = [\"extra?/std\"]\n",
+                package("outer")
+            ),
+        );
+        write("outer/src/lib.rs", "");
+        write(
+            "extra/Cargo.toml",
+            &format!(
+                "{}[dependencies]\nshared = {{ path = \"../shared\" }}\n[features]\nstd = []\n",
+                package("extra")
+            ),
+        );
+        write("extra/src/lib.rs", "");
+        write("shared/Cargo.toml", &package("shared"));
+        write("shared/src/lib.rs", "");
+        let graph = super::Graph::read(&root.join("Cargo.toml")).unwrap();
+        let outer = graph
+            .packages
+            .iter()
+            .position(|package| package.name == "outer")
+            .unwrap();
+        let (externs, hidden) = graph.externs_of(&graph.packages[outer].id);
+        let named = externs
+            .iter()
+            .map(|(name, alias)| (name.as_str(), alias.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(named, [("shared", "__rawr_source_shared")]);
+        assert_eq!(hidden.len(), 1);
+        assert_eq!(hidden[0].alias.as_str(), "__rawr_source_shared");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A crate module's own dependency is named in it by the program's
     /// hidden name for that crate, which the program then depends on.
     #[test]
