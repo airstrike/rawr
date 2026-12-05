@@ -901,6 +901,206 @@ fn a_qualified_trait_call_takes_the_written_traits_member() {
     assert!(error.contains("widgets::rule::Catalog"), "{error}");
 }
 
+/// A crate trait's method called through a path that names the trait by
+/// a module, `<Renderer<A, B> as core::Renderer>::fill_quad(renderer, ..)`,
+/// as the floor's binding of iced's fallback renderer writes it where the
+/// module's own `Renderer` is the struct: the impl's method on the first
+/// argument, through the trait, where the call through the trait's last
+/// segment was refused and the binding bound nothing (#2698).
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_crate_traits_method_through_a_module_path_is_called_on_its_receiver() {
+    use rawr_import::surface::identity;
+    let painter = host::type_def::import::Identity::new([0x81; 32]);
+    let paint = [0x82; 32];
+    let mut builder = facade::Builder::new("widgets", facade::Abi::new(1).unwrap()).unwrap();
+    builder
+        .imported_type(
+            "Renderer",
+            painter,
+            &[],
+            Box::default(),
+            Box::default(),
+            Shared::new(host::type_def::Shape::Opaque),
+            &mut host::TestImportAllocation::default(),
+        )
+        .unwrap();
+    builder.module("core").unwrap();
+    builder.module("core::Renderer").unwrap();
+    builder
+        .trait_header(
+            "core::Renderer",
+            paint,
+            Box::default(),
+            Box::default(),
+            None,
+            None,
+            Box::default(),
+            Box::default(),
+        )
+        .unwrap();
+    let mut fill = signature::Builder::new();
+    fill.parameter(type_ref::Type::builtin(type_ref::Builtin::I64));
+    builder
+        .item(
+            item::Definition::method(
+                "Renderer::fill_quad",
+                receiver::Mode::Mutable,
+                fill.finish(),
+            )
+            .unwrap()
+            .imported(identity::Selector::Method {
+                item: identity::Definition::authenticated([9; 32]),
+                receiver: rawr_import::classify::representability::ownership::Receiver::Mutable,
+            })
+            .implementing(Some(paint)),
+        )
+        .unwrap();
+    let (facade, families) = builder
+        .finish_imported(Box::default(), &mut host::TestImportAllocation::default())
+        .unwrap();
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(facade)
+        .expect("the facade installs");
+    engine.host_registry.defer_imported(families).unwrap();
+    let program = imported_program(
+        &engine,
+        "use widgets::core; use widgets::Renderer; \
+         pub fn draw(renderer: &mut Renderer) { <Renderer as core::Renderer>::fill_quad(renderer, 3) }",
+    );
+    let uses = symbolic_imported(&engine, &program)
+        .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
+    assert!(
+        uses.iter().any(|used| used.selector
+            == identity::Selector::Method {
+                item: identity::Definition::authenticated([9; 32]),
+                receiver: rawr_import::classify::representability::ownership::Receiver::Mutable,
+            }),
+        "{:?}",
+        uses.iter().map(|used| &used.selector).collect::<Vec<_>>()
+    );
+}
+
+/// A crate trait impl's member is taken at a type only where the impl's
+/// where-clause holds, as rustc proves it before it selects the impl:
+/// iced's fallback `impl<A: svg::Renderer> svg::Renderer for Renderer<A>`
+/// gives `draw_svg` at a renderer whose `A` has an impl of `svg::Renderer`
+/// and at none other, so the floor binds no `draw_svg` rustc refuses
+/// where the configuration leaves svg out (D1159.1, #2698).
+#[cfg(feature = "rust-import")]
+#[test]
+fn a_trait_member_is_taken_only_where_its_impls_where_clause_holds() {
+    use rawr_import::surface::identity;
+    let renderer = host::type_def::import::Identity::new([0x91; 32]);
+    let skia = host::type_def::import::Identity::new([0x92; 32]);
+    let wgpu = host::type_def::import::Identity::new([0x93; 32]);
+    let svg = [0x94; 32];
+    let mut builder = facade::Builder::new("shell", facade::Abi::new(1).unwrap()).unwrap();
+    for (path, identity, parameters) in [
+        ("Renderer", renderer, Box::from(["A".into()])),
+        ("Skia", skia, Box::default()),
+        ("Wgpu", wgpu, Box::default()),
+    ] {
+        builder
+            .imported_type(
+                path,
+                identity,
+                &[],
+                parameters,
+                Box::default(),
+                Shared::new(host::type_def::Shape::Opaque),
+                &mut host::TestImportAllocation::default(),
+            )
+            .unwrap();
+    }
+    builder.module("svg").unwrap();
+    builder.module("svg::Renderer").unwrap();
+    builder
+        .trait_header(
+            "svg::Renderer",
+            svg,
+            Box::default(),
+            Box::default(),
+            None,
+            None,
+            Box::default(),
+            Box::default(),
+        )
+        .unwrap();
+    let a = type_ref::Type::parameter("A").unwrap();
+    for (parameters, self_type, bounds) in [
+        // `impl<A: svg::Renderer> svg::Renderer for Renderer<A>`.
+        (
+            Box::from(["A".into()]),
+            type_ref::Type::imported(renderer, [a.clone()]),
+            Box::from([facade::ImplBound {
+                ty: a.clone(),
+                trait_identity: svg,
+                arguments: Box::default(),
+            }]),
+        ),
+        // `impl svg::Renderer for Skia`, and none for `Wgpu`.
+        (
+            Box::default(),
+            type_ref::Type::imported(skia, []),
+            Box::default(),
+        ),
+    ] {
+        builder
+            .impl_header(facade::ImplHeader {
+                parameters,
+                trait_identity: svg,
+                arguments: Box::default(),
+                self_type,
+                bounds,
+                projections: Box::default(),
+                associated: Box::default(),
+                defaulted: Box::default(),
+            })
+            .unwrap();
+    }
+    let mut draw = signature::Builder::new();
+    draw.type_parameter("A", &[]).unwrap();
+    builder
+        .item(
+            item::Definition::method("Renderer::draw_svg", receiver::Mode::Mutable, draw.finish())
+                .unwrap()
+                .imported(identity::Selector::Method {
+                    item: identity::Definition::authenticated([10; 32]),
+                    receiver: rawr_import::classify::representability::ownership::Receiver::Mutable,
+                })
+                .implementing(Some(svg)),
+        )
+        .unwrap();
+    let (facade, families) = builder
+        .finish_imported(Box::default(), &mut host::TestImportAllocation::default())
+        .unwrap();
+    let mut engine = Engine::new();
+    engine
+        .register_host_facade(facade)
+        .expect("the facade installs");
+    engine.host_registry.defer_imported(families).unwrap();
+    let call = |backend: &str| {
+        format!(
+            "use shell::svg; use shell::{{Renderer, {backend}}}; \
+             pub fn draw(renderer: &mut Renderer<{backend}>) {{ \
+             <Renderer<{backend}> as svg::Renderer>::draw_svg(renderer) }}"
+        )
+    };
+    let held = symbolic_imported(&engine, &imported_program(&engine, &call("Skia")));
+    assert!(
+        held.is_ok(),
+        "{:?}",
+        held.err().map(|failure| failure.into_error().to_string())
+    );
+    let error = symbolic_imported(&engine, &imported_program(&engine, &call("Wgpu")))
+        .expect_err("no impl of svg::Renderer holds for Wgpu")
+        .into_error()
+        .to_string();
+    assert!(error.contains("where-clause"), "{error}");
+}
+
 #[cfg(feature = "rust-import")]
 #[test]
 fn imported_structure_and_receiver_failures_keep_rawr_positions() {

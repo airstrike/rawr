@@ -19671,7 +19671,11 @@ fn render_guard(
             output,
             "    if let Some(receiver) = arguments.values.first().and_then(|value| __rawr_internal::place::statics::lasting::<{container}>(value)) {{
         let witness = output_witness().ok_or(Error::Unwitnessed)?;
-        return Ok(__rawr_internal::place::statics::given(witness, receiver.{name}{turbofish}()));
+        #[allow(unused_imports)]
+        use __rawr_internal::place::statics::{{OfferedNone as _, OfferedPlace as _}};
+        if let Some(place) = (&__rawr_internal::place::statics::Offered(receiver.{name}{turbofish}())).offered(witness) {{
+            return Ok(place);
+        }}
     }}",
             name = plan.name()
         )
