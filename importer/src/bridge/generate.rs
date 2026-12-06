@@ -6475,7 +6475,7 @@ mod __rawr_profile {
         _contract: &ApplicationContract,
         _expected: &[u8; 32],
     ) -> std::io::Result<(Option<__rawr_internal::reload::Candidate>, __rawr_internal::AST)> {
-        let compiled = engine.compile_package_snapshot_generation_with_top_level(snapshot, Some(&mut *cache));
+        let compiled = __rawr_internal::package::Compiler::new(engine).compile_package_snapshot_generation_with_top_level(snapshot, Some(&mut *cache));
         // `RAWR_VERBOSE` says what the start's compile did, beside what an
         // earlier runner kept (#1638).
         if std::env::var_os("RAWR_VERBOSE").is_some_and(|value| !value.is_empty() && value != "0") {
@@ -33213,7 +33213,7 @@ mod tests {
         assert!(!neutral.contains("runner::install("));
         assert!(
             neutral.contains(
-                "engine.compile_package_snapshot_generation_with_top_level(snapshot, Some(&mut *cache))"
+                "__rawr_internal::package::Compiler::new(engine).compile_package_snapshot_generation_with_top_level(snapshot, Some(&mut *cache))"
             )
         );
         // A runner with no host profile starts its program by calling `main`

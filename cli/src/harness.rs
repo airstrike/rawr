@@ -63,10 +63,11 @@ fn run_tests(loaded: base::Loaded, options: &Options) -> ExitCode {
     if options.captures() {
         harness::capture(&mut engine);
     }
-    let (ast, tests, positions) = match engine.compile_package_tests(graph) {
-        Ok(compiled) => compiled,
-        Err(error) => return crate::failure(&base::compile_report(&error, &target)),
-    };
+    let (ast, tests, positions) =
+        match rawr::package::Compiler::new(&engine).compile_package_tests(graph) {
+            Ok(compiled) => compiled,
+            Err(error) => return crate::failure(&base::compile_report(&error, &target)),
+        };
     let positions = Arc::new(positions);
     base::locate_panics(&target, &positions);
     let mut scope = Scope::new();

@@ -119,7 +119,7 @@ pub(super) fn frontend(path: &Path) -> Verdict {
         Ok(graph) => graph,
         Err(verdict) => return verdict,
     };
-    match Engine::new().compile_package(graph) {
+    match crate::package::Compiler::new(&Engine::new()).compile_package(graph) {
         Ok(_) => Verdict::Accepted,
         Err(error) => verdict(&error),
     }
@@ -140,7 +140,7 @@ fn run(path: &Path) -> Result<String, String> {
     });
     // A program that runs away under rawr is a difference too.
     engine.set_max_operations(10_000_000);
-    let (ast, main) = engine
+    let (ast, main) = crate::package::Compiler::new(&engine)
         .compile_package(graph)
         .map_err(|error| error.to_string())?;
     let mut scope = Scope::new();

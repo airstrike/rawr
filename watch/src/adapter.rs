@@ -2125,7 +2125,7 @@ mod tests {
                 rawr::package::snapshot::Snapshot::new(entry.clone(), vec![(entry, MAIN.into())])
                     .unwrap();
             let engine = rawr::Engine::new();
-            let (candidate, _ast) = engine
+            let (candidate, _ast) = rawr::package::Compiler::new(&engine)
                 .compile_package_snapshot_generation_with_top_level(&snapshot, None)
                 .unwrap();
             let source = candidate.source().entry_source().path().to_path_buf();

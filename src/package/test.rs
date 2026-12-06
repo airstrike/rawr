@@ -317,7 +317,9 @@ impl Total {
             &mut crate::project::cargo::Answers::new(),
         )
         .unwrap();
-        let (ast, tests, _) = engine.compile_package_tests(graph).unwrap();
+        let (ast, tests, _) = crate::package::Compiler::new(&engine)
+            .compile_package_tests(graph)
+            .unwrap();
         (engine, ast, tests)
     }
 

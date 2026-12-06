@@ -394,10 +394,10 @@ fn main() {
             },
         );
         let engine = crate::Shared::new(engine);
-        let (ast, positions) = engine
+        let (ast, positions) = crate::package::Compiler::new(&engine)
             .compile_package_snapshot_with_positions(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
-        let (candidate, _) = engine
+        let (candidate, _) = crate::package::Compiler::new(&engine)
             .compile_package_snapshot_generation_with_top_level(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
         let entry = candidate

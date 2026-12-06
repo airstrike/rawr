@@ -1348,7 +1348,7 @@ mod tests {
                 ],
             )
             .unwrap();
-            Engine::new()
+            crate::package::Compiler::new(&Engine::new())
                 .compile_package_snapshot(&snapshot)
                 .map_err(|error| error.to_string())
         };

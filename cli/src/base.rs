@@ -166,7 +166,7 @@ pub fn engine(build: Build) -> Engine {
 
 /// Compile a base program; the source path checked.
 pub fn check(loaded: Loaded) -> Result<PathBuf, diagnostic::Report> {
-    engine(Build::Program)
+    rawr::package::Compiler::new(&engine(Build::Program))
         .compile_package(loaded.graph)
         .map_err(|error| compile_report(&error, &loaded.target))?;
     Ok(loaded.target.source().path().to_path_buf())
@@ -205,7 +205,7 @@ pub fn run(loaded: Loaded) -> Result<rawr::program::Termination, Failed> {
             .map_err(|error| eprintln!("rawr: code can't be evaluated in this run: {error}"))
             .ok()
     });
-    let (ast, main, positions) = engine
+    let (ast, main, positions) = rawr::package::Compiler::new(engine)
         .compile_package_with_positions(graph)
         .map_err(|error| Failed::Compile(compile_report(&error, target)))?;
     let ast = std::sync::Arc::new(ast);

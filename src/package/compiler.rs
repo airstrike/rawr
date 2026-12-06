@@ -877,9 +877,7 @@ impl<'engine> Compiler<'engine> {
         }
         Ok(())
     }
-}
 
-impl Engine {
     /// Compile one immutable runner snapshot without consulting live files.
     #[cfg(feature = "rust-import")]
     #[doc(hidden)]
@@ -887,7 +885,7 @@ impl Engine {
         &self,
         snapshot: &crate::package::snapshot::Snapshot,
     ) -> Result<AST, crate::package::Error> {
-        crate::package::compile::snapshot(self, snapshot)
+        crate::package::compile::snapshot(self.engine, snapshot)
     }
 
     /// Compile one immutable snapshot as a run compiles it, with the
@@ -904,7 +902,7 @@ impl Engine {
         snapshot: &crate::package::snapshot::Snapshot,
         parses: Option<&crate::package::Parses>,
     ) -> Result<(AST, program::Positions), crate::package::Error> {
-        crate::package::compile::snapshot_with_positions(self, snapshot, parses)
+        crate::package::compile::snapshot_with_positions(self.engine, snapshot, parses)
     }
 
     /// Compile one immutable snapshot as `rawr run` compiles a program with
@@ -920,10 +918,13 @@ impl Engine {
     ) -> Result<(AST, program::Positions), crate::package::Error> {
         let mut answers = crate::project::cargo::Answers::new();
         match parses {
-            Some(parses) => {
-                crate::package::Graph::load_snapshot_reading(self, snapshot, parses, &mut answers)
-            }
-            None => crate::package::Graph::load_snapshot(self, snapshot, &mut answers),
+            Some(parses) => crate::package::Graph::load_snapshot_reading(
+                self.engine,
+                snapshot,
+                parses,
+                &mut answers,
+            ),
+            None => crate::package::Graph::load_snapshot(self.engine, snapshot, &mut answers),
         }
         .and_then(|graph| self.compile_package_with_positions(graph))
         .map(|(ast, _, positions)| (ast, positions))
@@ -941,7 +942,7 @@ impl Engine {
         snapshot: &crate::package::snapshot::Snapshot,
         cache: Option<&mut crate::package::import::resident::Cache>,
     ) -> Result<(crate::reload::Candidate, AST), crate::package::Error> {
-        crate::package::compile::snapshot_generation_plain(self, snapshot, cache)
+        crate::package::compile::snapshot_generation_plain(self.engine, snapshot, cache)
             .map(crate::reload::Candidate::with_top_level)
     }
 
@@ -952,7 +953,7 @@ impl Engine {
         target: &crate::project::Target,
         answers: &mut crate::project::cargo::Answers,
     ) -> Result<program::Executable, crate::package::Error> {
-        crate::package::compile::executable(self, target, answers)
+        crate::package::compile::executable(self.engine, target, answers)
     }
 
     /// Compile one loaded package graph to run as a program: its [`AST`]
@@ -966,7 +967,7 @@ impl Engine {
             .map(|(ast, main, _)| (ast, main))
     }
 
-    /// [`Engine::compile_package`], with the [`program::Positions`] that map
+    /// [`Compiler::compile_package`], with the [`program::Positions`] that map
     /// a runtime error's position back to the entry source.
     #[doc(hidden)]
     pub fn compile_package_with_positions(
@@ -974,7 +975,8 @@ impl Engine {
         graph: crate::package::Graph,
     ) -> Result<(AST, Option<crate::ImmutableString>, program::Positions), crate::package::Error>
     {
-        let (executable, ..) = crate::package::compile::executable_from_graph(self, graph, false)?;
+        let (executable, ..) =
+            crate::package::compile::executable_from_graph(self.engine, graph, false)?;
         let main = executable
             .items()
             .find(|item| {
@@ -1001,7 +1003,8 @@ impl Engine {
         graph: crate::package::Graph,
     ) -> Result<(AST, Box<[crate::package::Test]>, program::Positions), crate::package::Error> {
         let declared = crate::package::test::Declared::of(&graph);
-        let (executable, ..) = crate::package::compile::executable_from_graph(self, graph, false)?;
+        let (executable, ..) =
+            crate::package::compile::executable_from_graph(self.engine, graph, false)?;
         let tests = crate::package::test::Declared::compiled_in(declared, &executable);
         let (ast, positions) = executable.into_ast_with_positions();
         Ok((ast, tests, positions))

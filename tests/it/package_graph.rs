@@ -61,7 +61,7 @@ fn package_import_retains_a_host_item_and_module_at_one_path() {
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    engine.compile_package_executable(&target, &mut answers).unwrap();
+    rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn aggregate_compile_resolves_module_types_and_stable_item_keys() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
 
-    let executable = Engine::new().compile_package_executable(&target, &mut answers).unwrap();
+    let executable = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap();
     let accept = executable.items().find(|item| item.key().name() == "accept").unwrap();
 
     assert_eq!(executable.type_count(), 1);
@@ -141,7 +141,7 @@ fn unit_and_tuple_structs_through_module_paths() {
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
     let engine = Shared::new(Engine::new());
 
-    let executable = engine.compile_package_executable(&target, &mut answers).unwrap();
+    let executable = rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
     let authority = engine.authorize(executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
 
@@ -168,7 +168,7 @@ fn public_type_aliases_are_read_across_modules() {
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
     let engine = Shared::new(Engine::new());
 
-    let executable = engine.compile_package_executable(&target, &mut answers).unwrap();
+    let executable = rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
     let authority = engine.authorize(executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
 
@@ -186,7 +186,7 @@ fn aggregate_compile_rejects_private_import_hops_with_both_sources() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
 
-    let error = Engine::new().compile_package_executable(&target, &mut answers).unwrap_err();
+    let error = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap_err();
     let report = error.report().unwrap();
 
     assert_eq!(error.category(), Category::Resolution);
@@ -213,7 +213,9 @@ fn rust_module_privacy_paths_and_constants() {
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
     let engine = Shared::new(Engine::new());
 
-    let executable = engine.compile_package_executable(&target, &mut answers).unwrap_or_else(|error| panic!("{error}"));
+    let executable = rawr::package::Compiler::new(&engine)
+        .compile_package_executable(&target, &mut answers)
+        .unwrap_or_else(|error| panic!("{error}"));
     let authority = engine.authorize(executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
 
@@ -232,7 +234,9 @@ fn crate_paths_reach_root_imports_from_inline_modules() {
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
     let engine = Shared::new(Engine::new());
 
-    let executable = engine.compile_package_executable(&target, &mut answers).unwrap_or_else(|error| panic!("{error}"));
+    let executable = rawr::package::Compiler::new(&engine)
+        .compile_package_executable(&target, &mut answers)
+        .unwrap_or_else(|error| panic!("{error}"));
     let authority = engine.authorize(executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
 
@@ -247,7 +251,7 @@ fn aggregate_compile_rejects_non_entry_statements_at_their_source() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
 
-    let error = Engine::new().compile_package_executable(&target, &mut answers).unwrap_err();
+    let error = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap_err();
     let report = error.report().unwrap();
 
     assert_eq!(error.category(), Category::Resolution);
@@ -264,7 +268,7 @@ fn imported_functions_lower_once_with_module_qualified_runtime_symbols() {
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
     let engine = Shared::new(Engine::new());
 
-    let executable = engine.compile_package_executable(&target, &mut answers).unwrap();
+    let executable = rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
     let authority = engine.authorize(executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
     let left = authority
@@ -291,7 +295,7 @@ fn lowering_failures_keep_the_exact_child_source() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
 
-    let error = Engine::new().compile_package_executable(&target, &mut answers).unwrap_err();
+    let error = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap_err();
     let report = error.report().unwrap();
 
     assert_eq!(error.category(), Category::Compilation);
@@ -307,7 +311,7 @@ fn duplicate_methods_retain_both_declaring_sources() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
 
-    let error = Engine::new().compile_package_executable(&target, &mut answers).unwrap_err();
+    let error = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap_err();
     let report = error.report().unwrap();
 
     assert_eq!(error.category(), Category::Resolution);
@@ -325,7 +329,7 @@ fn qualified_header_paths_resolve_without_an_import_binding() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
 
-    let executable = Engine::new().compile_package_executable(&target, &mut answers).unwrap();
+    let executable = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap();
 
     assert_eq!(executable.type_count(), 1);
 }
@@ -361,7 +365,7 @@ fn child_module_types_resolve_relatively_in_every_header_position() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
 
-    let executable = Engine::new().compile_package_executable(&target, &mut answers).unwrap();
+    let executable = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap();
 
     assert_eq!(executable.type_count(), 3);
 }
@@ -375,7 +379,7 @@ fn nested_child_module_types_resolve_from_their_containing_module() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
 
-    let executable = Engine::new().compile_package_executable(&target, &mut answers).unwrap();
+    let executable = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap();
 
     assert_eq!(executable.type_count(), 2);
 }
@@ -388,7 +392,7 @@ fn a_private_function_of_another_module_is_rustcs_e0603() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
 
-    let error = Engine::new().compile_package_executable(&target, &mut answers).unwrap_err();
+    let error = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap_err();
     let report = error.report().unwrap();
 
     assert_eq!(report.code(), code::RESOLVE_PRIVATE_ITEM);
@@ -407,7 +411,7 @@ fn relative_header_types_preserve_private_module_boundaries() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
 
-    let error = Engine::new().compile_package_executable(&target, &mut answers).unwrap_err();
+    let error = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap_err();
     let report = error.report().unwrap();
 
     assert_eq!(error.category(), Category::Resolution);
@@ -425,7 +429,7 @@ fn unknown_types_under_a_relative_module_are_rustcs_e0425() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
 
-    let error = Engine::new().compile_package_executable(&target, &mut answers).unwrap_err();
+    let error = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap_err();
     let report = error.report().unwrap();
 
     // rustc: E0425 cannot find type `Missing` in module `controls`.
@@ -444,7 +448,7 @@ fn super_imports_resolve_in_the_parent_module() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
 
-    let error = Engine::new().compile_package_executable(&target, &mut answers).unwrap_err();
+    let error = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap_err();
     let report = error.report().unwrap();
 
     assert_eq!(report.code(), code::RESOLVE_UNKNOWN_IMPORT);
@@ -461,7 +465,7 @@ fn cyclic_public_reexports_are_rejected_before_lowering() {
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
 
-    let error = Engine::new().compile_package_executable(&target, &mut answers).unwrap_err();
+    let error = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap_err();
     let report = error.report().unwrap();
 
     assert_eq!(error.category(), Category::Resolution);
@@ -623,7 +627,7 @@ fn marked_untyped_function_is_rejected() {
     project.write("src/main.rs", "fn sink(value) {}\nfn main() { sink(1); }\n");
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
-    let error = Engine::new().compile_package_executable(&target, &mut answers).unwrap_err();
+    let error = rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).unwrap_err();
     assert!(error.to_string().contains("expected one of `:`, `@`, or `|`, found `)`"), "{error}");
 }
 
@@ -686,7 +690,9 @@ fn rust_use_forms_and_qualified_types() {
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
     let engine = Shared::new(Engine::new());
 
-    let executable = engine.compile_package_executable(&target, &mut answers).unwrap_or_else(|error| panic!("{error}"));
+    let executable = rawr::package::Compiler::new(&engine)
+        .compile_package_executable(&target, &mut answers)
+        .unwrap_or_else(|error| panic!("{error}"));
     let authority = engine.authorize(executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
     assert_eq!(authority.invoke(&answer, &mut []).unwrap().as_int().unwrap(), 5 + 10);
@@ -695,7 +701,7 @@ fn rust_use_forms_and_qualified_types() {
     project.write("src/main.rs", "mod signal;\nuse signal::{self};\n");
     let mut answers = rawr::project::cargo::Answers::new();
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
-    assert!(Engine::new().compile_package_executable(&target, &mut answers).is_err());
+    assert!(rawr::package::Compiler::new(&Engine::new()).compile_package_executable(&target, &mut answers).is_err());
 }
 
 /// Items are identified by their module path, as rustc's are: two modules
@@ -721,7 +727,9 @@ fn two_modules_declare_their_own_trait_of_one_name() {
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
     let engine = Shared::new(Engine::new());
 
-    let executable = engine.compile_package_executable(&target, &mut answers).unwrap_or_else(|error| panic!("{error}"));
+    let executable = rawr::package::Compiler::new(&engine)
+        .compile_package_executable(&target, &mut answers)
+        .unwrap_or_else(|error| panic!("{error}"));
     let authority = engine.authorize(executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
     assert_eq!(authority.invoke(&answer, &mut []).unwrap().as_int().unwrap(), 9 + 8 + 1 + 25 + 7 + 100);
@@ -750,7 +758,9 @@ fn a_crate_traits_function_is_called_through_its_module_path() {
         let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
         let engine = Shared::new(Engine::new());
 
-        let executable = engine.compile_package_executable(&target, &mut answers).unwrap_or_else(|error| panic!("{case}: {error}"));
+        let executable = rawr::package::Compiler::new(&engine)
+            .compile_package_executable(&target, &mut answers)
+            .unwrap_or_else(|error| panic!("{case}: {error}"));
         let authority = engine.authorize(executable).unwrap();
         let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
         assert_eq!(authority.invoke(&answer, &mut []).unwrap().as_int().unwrap(), 9 + 4 + 1 + 7, "{case}");
@@ -773,7 +783,9 @@ fn an_imported_crate_trait_is_implemented_by_its_name() {
     let target = rawr::project::Target::discover(project.path(), &mut answers).unwrap();
     let engine = Shared::new(Engine::new());
 
-    let executable = engine.compile_package_executable(&target, &mut answers).unwrap_or_else(|error| panic!("{error}"));
+    let executable = rawr::package::Compiler::new(&engine)
+        .compile_package_executable(&target, &mut answers)
+        .unwrap_or_else(|error| panic!("{error}"));
     let authority = engine.authorize(executable).unwrap();
     let answer = authority.items().find(|value| value.key().name() == "answer").unwrap().clone();
     assert_eq!(authority.invoke(&answer, &mut []).unwrap().as_int().unwrap(), 4);

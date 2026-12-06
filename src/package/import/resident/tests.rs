@@ -153,12 +153,12 @@ fn initial_and_ordinary_generations_share_the_resident_account() {
     let baseline = owners(&engine);
     let pure =
         snapshot("#[preview] pub fn sample() -> iced::Element<()> { panic!(\"not invoked\") }");
-    let (initial, ast) = engine
+    let (initial, ast) = crate::package::Compiler::new(&engine)
         .compile_package_snapshot_generation_with_top_level(&pure, Some(&mut cache))
         .unwrap();
     let live = owners(&engine);
     assert!(live > baseline);
-    let ordinary = engine
+    let ordinary = crate::package::Compiler::new(&engine)
         .compile_package_snapshot_generation_with_top_level(&pure, Some(&mut cache))
         .unwrap();
     let overlapping = owners(&engine);
@@ -193,7 +193,7 @@ mod top_level {
     fn neutral_snapshot_retains_support_until_its_last_ast_copy_retires() {
         let engine = retained();
         let baseline = owners(&engine);
-        let ast = engine
+        let ast = crate::package::Compiler::new(&engine)
             .compile_package_snapshot(&snapshot(
                 "struct State { value: i64 }\n\
              #[preview] pub fn sample() -> iced::Element<()> {\n\
@@ -230,7 +230,9 @@ mod top_level {
              }\n\
              fn answer() -> i64 { 42 }",
         );
-        let ast = engine.compile_package_snapshot(&source).unwrap();
+        let ast = crate::package::Compiler::new(&engine)
+            .compile_package_snapshot(&source)
+            .unwrap();
         let first_support = Shared::downgrade(ast.shared_support());
         assert!(has_own_support(&ast));
         // A live AST copy keeps the first generation's support alive across
@@ -251,7 +253,9 @@ mod top_level {
         assert!(first_support.upgrade().is_some());
         let reconstructed = owners(&replacement);
 
-        let ast = replacement.compile_package_snapshot(&source).unwrap();
+        let ast = crate::package::Compiler::new(&replacement)
+            .compile_package_snapshot(&source)
+            .unwrap();
         let second_support = Shared::downgrade(ast.shared_support());
         let second_copy = ast.clone_functions_only();
         let mut program = Program {
@@ -279,7 +283,7 @@ mod top_level {
                 let state = State { value: 7 };\n\
                 panic!(\"not invoked\");\n\
             }";
-        let (initial, ast) = engine
+        let (initial, ast) = crate::package::Compiler::new(&engine)
             .compile_package_snapshot_generation_with_top_level(&snapshot(source), Some(&mut cache))
             .unwrap();
         assert!(has_own_support(&ast));
@@ -376,7 +380,7 @@ mod top_level {
             let callback = answer;\n\
             const LATER: i64 = 42;\n\
             callback";
-        let (candidate, ast) = engine
+        let (candidate, ast) = crate::package::Compiler::new(&engine)
             .compile_package_snapshot_generation_with_top_level(&snapshot(source), Some(&mut cache))
             .unwrap();
         assert!(has_own_support(&ast));
@@ -406,7 +410,7 @@ mod top_level {
                 let state = State { value: 7 };\n\
                 panic!(\"not invoked\");\n\
             }";
-        let (candidate, ast) = engine
+        let (candidate, ast) = crate::package::Compiler::new(&engine)
             .compile_package_snapshot_generation_with_top_level(&snapshot(source), Some(&mut cache))
             .unwrap();
         assert!(has_own_support(&ast));
@@ -447,7 +451,7 @@ mod top_level {
         let engine = retained();
         let mut cache = Cache::new();
         let baseline = owners(&engine);
-        let (candidate, ast) = engine
+        let (candidate, ast) = crate::package::Compiler::new(&engine)
             .compile_package_snapshot_generation_with_top_level(
                 &snapshot(
                     "#[preview] pub fn sample() -> iced::Element<()> { panic!(\"not invoked\") }",
@@ -772,7 +776,7 @@ fn an_evaluation_leaves_the_runner_s_cache_as_the_save_left_it() {
             &main.replace("    println!", "    { let _ = value + 1; }\n    println!"),
         )
         .unwrap();
-    engine
+    crate::package::Compiler::new(&engine)
         .compile_package_snapshot_with_positions(&spliced, Some(&parses))
         .unwrap_or_else(|error| panic!("the evaluated code compiles: {error}"));
     assert_eq!(counts(&cache), after_save, "the evaluation keeps nothing");

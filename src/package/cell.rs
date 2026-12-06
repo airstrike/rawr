@@ -1234,7 +1234,9 @@ pub fn main() -> iced::Result {
         let kept =
             crate::package::Graph::load_with_cells(&engine, &cart, &cells, &mut answers).unwrap();
         assert_eq!(cells.counts().parsed, 0);
-        engine.compile_package(kept).unwrap();
+        crate::package::Compiler::new(&engine)
+            .compile_package(kept)
+            .unwrap();
 
         // An edit misses its cell; a cell of another build is stale.
         std::fs::write(

@@ -147,10 +147,10 @@ fn a_path_into_a_rust_module_names_the_app_crate() {
     facade.item(host::item::Definition::function("model::answer", answer.finish()).unwrap()).unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    engine.compile_package_executable(&target, &mut answers).unwrap();
+    rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 
     project.write("src/view.rs", "// rawr\nuse crate::model::missing;\n\npub fn total() -> i64 {\n    missing()\n}\n");
-    let error = engine.compile_package_executable(&target, &mut answers).unwrap_err().to_string();
+    let error = rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap_err().to_string();
     // rustc's E0432 names the path as the `use` writes it.
     assert!(error.contains("unresolved import `crate::model::missing`"), "{error}");
 }
@@ -175,7 +175,7 @@ fn a_qualified_expression_path_into_a_rust_module_names_the_app_crate() {
     facade.item(host::item::Definition::function("model::answer", answer.finish()).unwrap()).unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    engine.compile_package_executable(&target, &mut answers).unwrap();
+    rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 
     #[cfg(feature = "rust-import")]
     {
@@ -210,7 +210,7 @@ fn a_qualified_type_path_into_a_rust_module_names_the_app_crate() {
     facade.item(host::item::Definition::function("model::make", make.finish()).unwrap()).unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    engine.compile_package_executable(&target, &mut answers).unwrap();
+    rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 }
 
 /// A `use` that binds a `.rs` module (`use crate::model;`, `use
@@ -254,7 +254,7 @@ fn a_use_bound_rust_module_names_the_app_crate() {
     }
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    engine.compile_package_executable(&target, &mut answers).unwrap();
+    rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 
     #[cfg(feature = "rust-import")]
     {
@@ -310,7 +310,7 @@ fn a_marked_module_names_its_native_roots_items_through_the_app_crate() {
         .unwrap();
     let mut engine = Engine::new();
     engine.register_host_facade(facade.finish().unwrap()).unwrap();
-    engine.compile_package_executable(&target, &mut answers).unwrap();
+    rawr::package::Compiler::new(&engine).compile_package_executable(&target, &mut answers).unwrap();
 
     #[cfg(feature = "rust-import")]
     {

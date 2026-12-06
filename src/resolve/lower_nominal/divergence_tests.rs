@@ -7815,7 +7815,7 @@ fn printed_package(name: &str, files: &[(&str, &str)]) -> String {
     let mut engine = Engine::new();
     let sink = lines.clone();
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    let (ast, main) = engine
+    let (ast, main) = crate::package::Compiler::new(&engine)
         .compile_package(graph)
         .unwrap_or_else(|error| panic!("{error}"));
     let mut scope = crate::Scope::new();
@@ -11349,7 +11349,7 @@ fn edition_printed(name: &str, edition: &str, main: &str) -> String {
 /// the build directory is.
 fn edition_rendered(name: &str, edition: &str, main: &str) -> String {
     let (root, graph) = edition_loaded(name, edition, main);
-    let error = Engine::new()
+    let error = crate::package::Compiler::new(&Engine::new())
         .compile_package(graph)
         .map(|_| ())
         .expect_err("rawr refuses this package");
@@ -11484,7 +11484,7 @@ fn main() {{
 "
     );
     let (root, graph) = edition_loaded("closure", "2021", &closure);
-    let refused = Engine::new()
+    let refused = crate::package::Compiler::new(&Engine::new())
         .compile_package(graph)
         .map(|_| ())
         .expect_err("rawr refuses this package")

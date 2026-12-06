@@ -393,8 +393,7 @@ fn evaluate(
     // generic call takes the types the run's lowering revealed, and a use
     // the runner's build lacks is refused where it is written (#2406). It
     // reads the generation's parses and keeps nothing in the run's caches.
-    let compiled = context
-        .engine()
+    let compiled = crate::package::Compiler::new(context.engine())
         .compile_package_snapshot_with_positions(&snapshot, program.parses.as_ref());
     let (ast, positions) = compiled.map_err(|error| match error.report() {
         Ok(report) => splice.rendered(&report, &identity),
@@ -621,12 +620,12 @@ mod tests {
         let snapshot = Snapshot::new(FILE.into(), vec![(FILE.into(), program.into())]).unwrap();
         let probe = Probe::register(&mut engine, at, codes);
         let engine = finish(engine);
-        let (ast, positions) = engine
+        let (ast, positions) = crate::package::Compiler::new(&engine)
             .compile_package_snapshot_with_positions(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
         // The entry as a run's debugger has it: with the expansions of the
         // macro calls among its items laid out past the file's own lines.
-        let (candidate, _) = engine
+        let (candidate, _) = crate::package::Compiler::new(&engine)
             .compile_package_snapshot_generation_with_top_level(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
         let entry = candidate
@@ -1107,7 +1106,7 @@ fn main() {
             .retain_imported_native(echo_native())
             .expect("a fresh compiler retains a native surface");
         let snapshot = Snapshot::new(FILE.into(), vec![(FILE.into(), program.into())]).unwrap();
-        let (candidate, ast) = engine
+        let (candidate, ast) = crate::package::Compiler::new(&engine)
             .compile_package_snapshot_generation_with_top_level(&snapshot, None)
             .unwrap_or_else(|error| panic!("{error}"));
         let located = Arc::clone(

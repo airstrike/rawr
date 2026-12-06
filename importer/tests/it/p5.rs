@@ -364,7 +364,7 @@ fn success_source() -> String {
         _contract: &ApplicationContract,
         _expected: &[u8; 32],
     ) -> std::io::Result<(Option<__rawr_internal::reload::Candidate>, __rawr_internal::AST)> {
-        engine.compile_package_snapshot(snapshot)
+        __rawr_internal::package::Compiler::new(engine).compile_package_snapshot(snapshot)
             .map(|ast| (None, ast))
             .map_err(|error| std::io::Error::other(error.to_string()))
     }
@@ -442,7 +442,7 @@ fn exclusive_source(path: &Path) -> String {
         _contract: &ApplicationContract,
         _expected: &[u8; 32],
     ) -> std::io::Result<(Option<__rawr_internal::reload::Candidate>, __rawr_internal::AST)> {{
-        engine.compile_package_snapshot(snapshot)
+        __rawr_internal::package::Compiler::new(engine).compile_package_snapshot(snapshot)
             .map(|ast| (None, ast))
             .map_err(|error| std::io::Error::other(error.to_string()))
     }}

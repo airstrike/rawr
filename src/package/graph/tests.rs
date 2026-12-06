@@ -210,7 +210,7 @@ fn a_macro_defined_before_a_mod_is_in_scope_in_its_files() {
     let mut engine = Engine::new();
     let sink = std::sync::Arc::clone(&printed);
     engine.on_output(move |_, text| sink.lock().unwrap().push_str(text));
-    let (ast, main) = engine
+    let (ast, main) = crate::package::Compiler::new(&engine)
         .compile_package(graph)
         .unwrap_or_else(|error| panic!("{error}"));
     let mut scope = crate::Scope::new();
