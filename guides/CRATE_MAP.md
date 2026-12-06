@@ -93,11 +93,19 @@ runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
   reads, stays in the runtime's `host` (D1170.4). The adapter tables' rows
   are the runtime's `host::structural::{Row, Kind}`, which prove nothing;
   `authenticate_structural` stays in `rawr-package` (done, D1176.4).
-- `island`, without `refusal`, `run_tests` and `publish`'s
-  `reload::installation::Bootstrap`, which go up (Phase 8).
-- `program`, without `compile` (to `rawr-package`, D1169.6),
-  `Executable::from_package_resolved`, `from_package_with_uses`, `located`,
-  and every read of `resolve::Program` (Phase 8 and
+- `island`, without `run_tests`, which is `rawr-package`'s
+  `package::test::published::run` (done, D1175.3). `island` holds the
+  published program as `Shared<dyn program::Bound>` (`Current`, `Shared`,
+  `publish`, `admit`), and `refusal` stays in it over the runtime facts
+  `island::{Facts, Next}`, which `reload::Candidate::refusal` supplies
+  (done, D1176.2).
+- `program`, without `executable`, `authority`, `signatures`, `compile` and
+  `Positions`, which go to `rawr-package` with `Executable`'s private
+  construction (D1175.1, D1169.6). It gains `bound`, the runtime's
+  `program::Bound` (under `rust-import`): a bound, authorized program's
+  reads and calls, which `island` holds and `reload::BoundCatalog`
+  implements (done, D1175.2). Every read of `resolve::Program` moved up
+  (Phase 8 and
   Phase 11). See "program's parts".
 
 **Symbols moved in (Phase 5).**
@@ -145,9 +153,6 @@ runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
 
 **Symbols still to move in.**
 
-- The lowering's `Output` (`entry::Output`, with `Location`) and
-  `closure::Callable` into `program::executable`, as runtime data
-  (Phase 8, D1170.2).
 - `host::ImportAllocation` keeps its place in `host` and returns a
   runtime-owned error, `host::Error::Allocation` (Phase 9, D1170.7).
 
@@ -208,11 +213,11 @@ lowering reads.
 - `capability`'s derive resolution (`capability::resolve`, `Derive`,
   `Expanded`) as `resolve::derive` (Phase 8).
 - `resolve::model` (Phase 8, D1170.2): the reads of `resolve::Program` that
-  leave `program`, as free functions. They are `Model::new`,
-  `Model::mirroring`, `schema::Manifest::from_program`,
-  `signatures::Signature::from_resolved`, `executable::collect_callables`,
-  and the lowering's `this_parameter`, which reads `resolve::item::Function`
-  and `resolve::direct_mutable_invocation`.
+  leave the runtime's `program`, as free functions: `Model::new`,
+  `Model::mirroring` and `schema::Manifest::from_program` (done).
+  `Signature::from_resolved`, `collect_callables` and `this_parameter` stay
+  with `Executable` and the lowering, above it (D1175.1). Its tests hold the
+  runtime's tests that need only `resolve::resolve` (D1176.5).
 - One function that runs the last passes (definitions, methods, functions)
   and builds `Program` (Phase 11, D1170.3). `resolve::package` calls it
   instead of building a `Program` literal, so `Program`'s fields stay
@@ -268,8 +273,11 @@ the modules together, the `Parser` struct and its constructors.
 
 **Modules.** `package`, with `import::runner::account` whole (D1170.7),
 `resolve::package` (with `kept`, `scope`, `tables`), `host::image` without
-its outline data, `program::compile` with `compile_authority` (D1169.6),
-and from `api` the `files` and `script` modules. The compile-from-source
+its outline data, `program::{executable, authority, signatures, compile}`
+with `Positions` and `compile_authority` (D1169.6, D1175.1), `reload`
+without `scheduler` (`Generation`, `Candidate`, `catalog`, `bound`,
+`installation`, `source`; D1175.1), and from `api` the `files` and
+`script` modules. The compile-from-source
 methods are `package::Compiler`'s, in `package::compiler`, beside the free
 functions `eval` and `run` (Phase 7). No `impl Engine` block is left in it:
 `compile_imported` and `compile_imported_with_applications` are
@@ -296,17 +304,33 @@ functions `eval` and `run` (Phase 7). No `impl Engine` block is left in it:
   and `account::Native::reconstruct` makes a replacement compiler's native.
   Runners and `universe::Universe` hold an `Owner`, and
   `universe::Bindings::engine` returns one.
-- `reload::Candidate` and `reload::source` (`Graph`, `Snapshot`, `Error`),
-  which the compile pipeline makes.
+- `reload::{Generation, Candidate, BoundCatalog, installation::Bootstrap,
+  source}`, which the compile pipeline makes and binds (D1175.1).
+  `Bootstrap::{publish, admit}` hand the runtime's `island` the bound
+  catalog as a `program::Bound` and set the panic locator through
+  `diagnostic::locate_panics_with`; `Candidate::refusal(&Generation)`
+  supplies `island::refusal`'s facts (done, D1175.3, D1176.2).
+- `program::Authority::new(engine, executable)`, which replaced
+  `Engine::authorize` (done, D1175.4). `Authority`'s body calls only the
+  runtime's execution surface (`api::hosted`, `ast::admission`,
+  `Engine::origin`).
 - `inspect::Located`, which `Executable::located` makes. It keeps the
   `account::Native` of the compile that placed it, which the
   `inspect::Program` it makes pairs with the engine a pause runs on
   (D1174.2).
-- The `Executable` constructors that drive the lowering (Phase 11). The
-  compile pipeline mints, in one place, the bundle the runtime assembles an
-  `Executable` from: the model, the schema manifest, the callables and the
-  lowered `Output` (Phase 8, D1170.2).
-- `island::refusal` and `island::run_tests`.
+- `Executable` and its private construction, whole: the lowering's
+  `Output`, `Location` and `closure::Callable` stay in `rawr-lower`, and
+  `collect_callables`, `retain_locations` and `Signature::from_resolved`
+  move with `Executable` (D1175.1, which cancels D1170.2's moves down and
+  its assembly bundle).
+- `package::test::published::run`, which was `island::run_tests`: it calls
+  the published program through `program::Bound::invoke` (done, D1175.3).
+- `package::runtime_tests`, the runtime's tests and doc examples that
+  compile their program, each in a module named for the runtime module it
+  tests (`examples`, `family`, `future`, `island`, `limits`, `parser`,
+  `site`, `slot`). The runtime's tests that need only `resolve::resolve`
+  are `rawr-resolve`'s, under `resolve::model` (`model_tests`,
+  `migration_tests`, `nominal_tests`, `registry_tests`) (done, D1176.5).
 - The free function that replaces
   `From<facade::Form> for host::type_def::Form` (`runner::form`), since an
   impl of neither crate's type can live here.
@@ -335,8 +359,8 @@ plus the declarations of the modules it gains.
 
 ### `rawr`
 
-**Modules.** `universe`, `reload` (without `live`, `source` and
-`Candidate`), `inspect` (without `Located` and the adapter hooks),
+**Modules.** `universe`, `reload::scheduler` (D1175.1), `inspect` (without
+`Located` and the adapter hooks),
 `repl`, `play`, `src/bin/*`, `tests/`, `benches/`.
 
 **Features.** `default`, `std`, and each feature above forwarded under the
@@ -351,30 +375,26 @@ The `extern crate` aliases live in generated code (see "Generated code").
 
 | Part | Tier | Why |
 |---|---|---|
-| `origin` | runtime | `Engine.origin` holds `origin::Slot`. |
+| `origin` | runtime | `Engine.origin` holds `origin::Slot`, and `Engine::origin` returns the opaque `Origin` (D1175.5). |
 | `path` | runtime | `item` and `type_def` build `program::Path`. |
 | `schema` | runtime | `KindParts.schema`, `host::projection`, `host::structural` and `future::runtime` hold `schema::Fingerprint`. `Manifest::from_program` moved up to `resolve::model::manifest`. |
 | `construction` | runtime | `types::nominal` returns `construction::Error`. |
 | `model` | runtime | `types::nominal`, `host::runtime`, `place::statics` and `island` read `Model` and `model::island`, and `Model` stores resolved types in its fields. `Model::new` and `Model::mirroring` moved up to `resolve::model` (done): the runtime's `Model::new` takes the declared types (`Declared`, `Layout`, `Field`, `Variant`) and the universe's `Crossed` names, then `with_associated`, `with_members`, `with_inputs` and `with_mirrored`, so the members read from the partly built model come after it. |
 | `hosted` | runtime | It names only `host`, `future::facade` and `origin`. `AST.host` then needs no cut. |
-| `authority` | runtime | `island::Shared` holds `Authority`. |
-| `executable` | runtime: the type, its readers and its assembly | `Authority` holds an `Executable`. The runtime assembles it from the one bundle the compile pipeline mints. `collect_callables` moves up to `resolve::model`, and the constructors that drive the lowering go to `rawr-package`. |
-| `signatures` | runtime | `Executable::into_hosted_parts` returns them. `Signature::from_resolved` moves up to `resolve::model`. |
-| `generation` | runtime | `GenerationId` is a counter that `Model` holds. |
+| `bound` | runtime | `program::Bound`, a bound, authorized program's reads and calls: `island` holds `Shared<dyn Bound>`, and `reload::BoundCatalog` implements it. It has no constructor and no downcast, and implementing it makes no executable (D1175.2). |
+| `authority` | `rawr-package` | It holds an `Executable` and is made by `Authority::new(engine, executable)` (D1175.4). Its body calls the runtime's execution surface: `Engine::{call_hosted, eval_hosted, next_hosted}`, `AST::{kept_statics, machine_body}`, `Engine::origin` (D1175.5). |
+| `executable` | `rawr-package` | Its fields and constructors stay private to the module that consumes one `resolve::Program`, with `collect_callables` and `retain_locations` (D1175.1). |
+| `signatures` | `rawr-package` | Only `api::script` and `package::compiler` read it. `Signature::from_resolved` moves with `Executable` (D1175.1). |
+| `generation` | runtime | `GenerationId` is a counter that `Model` holds. `GenerationId::issue` is plain `pub` (D1175.5). |
 | `source` | runtime | `type_ref::Opaque` and `Executable` hold `source::Id`. |
 | `error`, `termination` | runtime | They name only `ParseError`, `item` and `std_facade`. |
 | `compile` | `rawr-package` | After Phase 6 its `Compilation` variant holds a `resolve::compile::Error`. It moves with `compile_authority`, its only producer (D1169.6). |
 
-The plan's table put `executable`, `compile` and `generation` in
-`rawr-package`. The runtime holds `Authority`, which holds `Executable`, so
-the type stays down and only its reads of the compiler move up.
-
-The bundle keeps D27–D28's private construction: a lowering can't be paired
-with another compile's proofs. The runtime's assembly constructor is
-private to `rawr-runtime`, and no constructor is `#[doc(hidden)]`. If the
-bundle can't keep that pairing across the crate line, Phase 8 stops and the
-question returns to an Oracle with the option of moving `Executable` and
-`Authority` up behind a runtime execution interface (D1170.2).
+`Executable` and `Authority` live in `rawr-package` with their private
+construction, so D27–D28's pairing holds by type: no crate pairs a lowering
+with another compile's proofs. The runtime reaches a bound program only
+through `program::Bound`, which confers no authority (D1175, which amends
+D1170.2 after its stop condition fired).
 
 ## Other placements
 
@@ -391,8 +411,8 @@ question returns to an Oracle with the option of moving `Executable` and
   D1176.3).
 - **`harness`** is renamed for its concern when it becomes public beside
   `package::test::harness`, inside Phase 10's re-pathing (D1170.5).
-- **`item`** goes to `rawr-runtime`. Its `program` use is a doc link.
-  `program::Authority` is runtime too.
+- **`item`** goes to `rawr-runtime`. It names no `program::Authority`
+  (done, D1175).
 - **`diagnostic`** goes to `rawr-runtime`, split as "rawr-runtime" says.
 - **`From<facade::Form> for host::type_def::Form`** becomes the free
   function `package::import::runner::form` in `rawr-package` (Phase 9).
@@ -400,9 +420,11 @@ question returns to an Oracle with the option of moving `Executable` and
   type, so after the split no crate may hold the impl.
 - **`api::formatting`, `api::limits`, `api::options`, `api::deprecated`,
   `api::default_limits`** stay with `api` in the runtime.
-- **`reload`** splits: `live` down to the runtime, `Candidate` and `source`
-  down to `rawr-package`, the rest (`Generation`, `installation`,
-  `scheduler`, `bound`, `catalog`) stays in `rawr`.
+- **`reload`** splits: `live` down to the runtime, `Generation`,
+  `Candidate`, `catalog`, `bound`, `installation` and `source` down to
+  `rawr-package`, and `scheduler` stays in `rawr` (D1175.1). `Candidate`
+  holds `Arc<Generation>` and the catalog, and `Candidate::bind` returns
+  the `Bootstrap`, so they go together.
 - **`inspect`** stays in `rawr`, except `Located` (to `rawr-package`) and
   the adapter hooks (to the runtime).
 - **`signature`** goes to `rawr-runtime`, since `item::Value` holds a
@@ -439,7 +461,6 @@ Phase 8 moved `narrow` (D1176.1), and `Location` stays in the lowering
 | `builtin_method` | `slice_window` | `std_value::slice` | nothing |
 | `compare` | `equal_value` | `std_value::compare` | nothing |
 | `tokens` | `lex_rust`, `token_text_in`, `location_calls`, `location_origins` | `tokenizer`'s new child `rust` | `resolve::Unsupported` for one message; it becomes the caller's |
-| `entry`, `location`, `closure` | `Output`, `Location`, `Callable` | `program::executable` (Phase 8) | nothing; `Output` holds only runtime data |
 | `naming` | `function_display_name`, `private_function_name`, `PRIVATE_METHOD` | `naming` | `item::Key` |
 | `drops` | `GLUE` | `naming` | nothing |
 
@@ -495,19 +516,19 @@ accessor.
 | `host` (`ImportAllocation::support_owner`) | `package::import::runner::account::support::Owner` | done: it returns `Option<Keep>` (D1170.7) | 8 |
 | `capability` | `resolve::{item, std_path, type_ref, Error, Expansion, LocatedError, attribute::unknown, full_type_name}`, `package::{expansion_path, snapshot::Snapshot}` | done: derive resolution (`resolve`, `Request`, `Derive`, `Loaded`, `Expanded`, `type_supports`, `compares_with_self`, `builtin_supports`) and its tests are `resolve::derive`; `capability` keeps `Kind`, `Set` and `Fingerprint`, and `Set` gained `BitOrAssign` and `BitAnd` | 8 |
 | `item` | `signature::Fingerprint` | none: runtime | — |
-| `island` | `reload::installation::Bootstrap` | inversion: `publish` takes the runtime parts of a bootstrap (proof bundle) | 8 |
-| `island` | `reload::{Generation, Candidate}` (`refusal`) | move up to `rawr-package` | 8 |
-| `island` | `package::test::{harness, Test}` (`run_tests`) | move up to `rawr-package` | 8 |
+| `island` | `reload::installation::Bootstrap`, `inspect::Located`, `program::Authority` | done: `island` holds `Shared<dyn program::Bound>`; `Bootstrap::{publish, admit}` hand it over and set the panic locator through `diagnostic::locate_panics_with` (D1175.2, D1175.3) | 8 |
+| `island` | `reload::{Generation, Candidate}` (`refusal`) | done: `refusal` stays in `island` over `island::{Facts, Next}`, which `reload::Candidate::refusal` supplies (D1176.2) | 8 |
+| `island` | `package::test::{harness, Test}` (`run_tests`) | done: moved up to `package::test::published::run`, which calls the published program through `Bound::invoke` (D1175.3) | 8 |
 | `island`, `std_facade::panic` | `package::test::panic::{hook, print}` | move down (`harness`) | 5 |
 | `island` | `package::crate_source::is_name` | move down (`naming`) | 5 |
 | `island`, `program::authority` | `lower_nominal::{lazy, function_display_name, GLUE}` | move down | 5 |
-| `program::executable` | `lower_nominal::{Output, closure::Callable}` | move down (`program::executable`, D1170.2) | 8 |
-| `program::executable` | `lower_nominal::{reveal, with_uses, ImportedOutput, Lowerings}`, `package::compile::steps`, `package::import` | move up: the constructors that drive the lowering go to `rawr-package`, and the runtime assembles an `Executable` from the bundle they mint | 11 |
-| `program::executable` | `resolve::Program` (`from_resolved_at`, `collect_callables`) | move up: `collect_callables` goes to `resolve::model`, and the runtime's assembly takes the bundle instead of a `Program` (D1170.2) | 8 |
+| `program::executable` | `lower_nominal::{Output, closure::Callable}` | none: `executable` is `rawr-package`'s, above the lowering (D1175.1 cancels D1170.2's move down) | — |
+| `program::executable` | `lower_nominal::{reveal, with_uses, ImportedOutput, Lowerings}`, `package::compile::steps`, `package::import` | none: `executable` is `rawr-package`'s (D1175.1) | — |
+| `program::executable` | `resolve::Program` (`from_resolved_at`, `collect_callables`) | none: `collect_callables` stays with `Executable` in `rawr-package` (D1175.1) | — |
 | `program::executable` | `package::import::runner::account::support::{Owner, Completed}` | done: `Executable` keeps `Option<Keep>`, and `retain_imported` became `support::Completed::require(executable.kept())` in `rawr-package` (D1170.7) | 8 |
-| `program::executable` | `inspect::Located` | move down (`Located` to `rawr-package`) and move up (`located` to `rawr-package`) | 8 |
+| `program::executable` | `inspect::Located` | none: `Executable::located` and `Located` are both `rawr-package`'s (D1175.1) | — |
 | `program::executable` | `lower_nominal::private_function_name` | move down (`naming`) | 5 |
-| `program::signatures` | `resolve::item::Function` (`Signature::from_resolved`) | move up (`resolve::model`, D1170.2) | 8 |
+| `program::signatures` | `resolve::item::Function` (`Signature::from_resolved`) | none: `signatures` is `rawr-package`'s (D1175.1) | — |
 | `program::schema` | `resolve::Program` (`Manifest::from_program`) | done: `resolve::model::manifest` reads the program's members and calls the runtime's `Manifest::new(types, members)` (D1170.2) | 8 |
 | `program::schema` (`for_struct`, `for_enum`) | `resolve::item::{Struct, Enum}` | done: they take the key, the header and the members' names and types, and `resolve::model::{struct_schema, enum_schema}` read them from the items | 8 |
 | `program::compile` | `resolve::compile::Error` (once Phase 6 lands) | move up: the module goes to `rawr-package` with `compile_authority` (D1169.6) | 6 |
@@ -532,8 +553,8 @@ Phase 5 booked these and did not move them. Each is cut as below.
 |---|---|---|---|
 | `eval::slot::run` | `lower_nominal::narrow` | done: `std_value::narrow::narrow`, over `std_value::int::Kind` (D1176.1) | 8 |
 | — | `lower_nominal::compare_value` | none: it reads the lowering's `Models`, and no runtime module calls it | — |
-| `program::executable` (`locations`) | `lower_nominal::Location` | move down with `Output` (`program::executable`, D1170.2) | 8 |
-| `program::executable` (`collect_callables`) | `lower_nominal::this_parameter` | move up (`resolve::model`): it reads `resolve::item::Function` and `resolve::direct_mutable_invocation` (D1170.2) | 8 |
+| `program::executable` (`locations`) | `lower_nominal::Location` | none: `executable` is `rawr-package`'s (D1175.1) | — |
+| `program::executable` (`collect_callables`) | `lower_nominal::this_parameter` | none: `collect_callables` stays with `Executable` in `rawr-package`; `this_parameter` becomes `pub` in `rawr-lower` at Phase 13 (D1175.1) | 13 |
 | `parse` | `resolve::block::contains` | done: `parse::contains`, a span test | 8 |
 | `diagnostic::code` (`borrow`) | `resolve::borrowck::LIFETIME` | done: `diagnostic::code::LIFETIME`, a string constant | 6 |
 | `diagnostic::implemented` | `resolve::forced_trim::trimmed` | move up: `implemented` goes to `resolve::report` with `adapter`, its only user, and `forced_trim` stays in `rawr-resolve` | 6 |
@@ -559,7 +580,7 @@ Phase 5 booked these and did not move them. Each is cut as below.
 
 | From | To | Cut | Phase |
 |---|---|---|---|
-| `resolve` (`lower_resolved`, `imported`, `reveal`) | `lower_nominal::{lower, reveal, imported, Output, ImportedOutput, Lowerings, CarriedInstance, ImportedUse, runtime_entry}` | move up: the pipeline's driver goes to `rawr-package`; `ImportedUse` and `CarriedInstance` move down as data, and `Output` is runtime data from Phase 8 | 11 |
+| `resolve` (`lower_resolved`, `imported`, `reveal`) | `lower_nominal::{lower, reveal, imported, Output, ImportedOutput, Lowerings, CarriedInstance, ImportedUse, runtime_entry}` | move up: the pipeline's driver goes to `rawr-package`; `ImportedUse` and `CarriedInstance` move down as data, and `Output` stays in the lowering, which `rawr-package`'s `Executable` reads (D1175.1) | 11 |
 | `resolve` | `lower_nominal::cell::Cell` and `cell_*` re-exports | move down (`std_value::cell`) | 5 |
 | `resolve` | `lower_nominal::counted::std_weak` | move down | 5 |
 | `resolve::macro_rules` | `lower_nominal::lex_rust` | both move down | 5 |
@@ -677,11 +698,14 @@ prefix goes to one crate alias.
 | Prefix | Crate | Alias |
 |---|---|---|
 | `scope`, `place`, `host`, `crossing`, `island`, `future`, `option`, `result`, `object`, `teller`, `process`, `piece`, `hot`, `frames`, `field!`, `cow` (as `std_value::cow`), `features` (today `project::cargo::features`), `eval::debugger`'s hooks (today `inspect::{Unreadable, name_undebuggable_with}`), `Value`, `EvalAltResult`, `Position`, `Dynamic`, `Shared`, `Engine`, `AST`, `Array`, `Access`, `Output`, `self_cell` | `rawr-runtime` | `__rawr_runtime` |
-| `package::import::{resident, runner}`, `package::snapshot`, `package::test::harness`, `package::instances::identify`, `reload::Candidate` | `rawr-package` | `__rawr_package` |
-| `reload::{Generation, installation::Bootstrap}`, `inspect::{Inspector, menu::install}`, `universe`, `play::{SOCKET, serve}` | `rawr` | `__rawr` |
+| `package::import::{resident, runner}`, `package::snapshot`, `package::test::{harness, published}`, `package::instances::identify`, `reload::{Candidate, Generation, installation::Bootstrap}` | `rawr-package` | `__rawr_package` |
+| `inspect::{Inspector, menu::install}`, `universe`, `play::{SOCKET, serve}` | `rawr` | `__rawr` |
 
 Adapters (`bridge/generate.rs`'s per-crate code) name only
-`__rawr_runtime`. The root `main` and the runner's protocol name the other
+`__rawr_runtime`; their structural rows are `host::structural::{Row, Kind}`
+(D1176.4). The root `main` publishes and admits through the bootstrap's
+`publish` and `admit` and refuses through the candidate's `refusal`
+(D1175.6). The root `main` and the runner's protocol name the other
 two. codegen's `#[export]` and `#[rawr_type]` paths (`host::export`,
 `host::type_ref`, `host::Error`, `Dynamic`, `plugin`) are all runtime, so
 their default root becomes `::rawr_runtime`.
@@ -715,12 +739,14 @@ placement and its reason.
 1. **`resolve::type_ref`'s data is in the runtime's `resolved`** (D1170.1).
    `Model` stores resolved types in its fields, so their readers can't move
    up.
-2. **Most of `program` is runtime, `Executable` included, and only its
-   reads of `resolve::Program` go up** (D1170.2). `Authority` holds an
-   `Executable`, and the runtime assembles it from one bundle the pipeline
-   mints so a lowering can't meet another compile's proofs. If the bundle
-   can't keep that pairing across the crate line, Phase 8 stops and the
-   question returns to an Oracle.
+2. **`Executable` and `Authority` live in `rawr-package` with their private
+   construction, and the runtime's `island` holds a bound program through
+   `program::Bound`** (D1175, amending D1170.2 after its stop condition
+   fired). Rust privacy is per crate, so a runtime assembly would be plain
+   `pub` and pair any lowering with any compile's proofs. The rest of
+   `program` (`model`, `schema`, `construction`, `generation`, `origin`,
+   `hosted`, `bound`) is runtime, and its reads of `resolve::Program` went
+   up.
 3. **`resolve::package` goes to `rawr-package`, and `resolve::native` and
    `resolve::record` stay in `rawr-resolve`** (D1170.3). Package resolution
    reads loaded graphs, and moving the graph down would rebuild the
