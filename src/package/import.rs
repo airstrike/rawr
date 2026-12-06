@@ -1490,7 +1490,7 @@ impl Rounds {
     pub(crate) fn grew(
         &self,
         sources: &[diagnostic::Source],
-        uncovered: &[crate::resolve::lower_nominal::ImportedUse],
+        uncovered: &[crate::resolve::imported_use::ImportedUse],
         registry: &rawr_runtime::host::Registry,
     ) -> bool {
         let Some(program) = &self.program else {

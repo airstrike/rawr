@@ -18,7 +18,7 @@ use rawr_import::classify::representability::convert::Type;
 use super::fetch::{Configuration, Fetched};
 use super::index::package::Namespace;
 use super::index::scope::Crates;
-use crate::resolve::lower_nominal::ImportedUse;
+use crate::resolve::imported_use::ImportedUse;
 use rawr_runtime::{ImmutableString, Span};
 
 /// One use a round settled that the next round runs from source: its

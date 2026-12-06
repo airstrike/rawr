@@ -5,7 +5,7 @@ use rawr_identity::{Definition, Selector};
 use rawr_import::classify::representability::convert::{Builtin, Holder, Type};
 
 use super::{of_uses, Program};
-use crate::resolve::lower_nominal::ImportedUse;
+use crate::resolve::imported_use::ImportedUse;
 use rawr_runtime::Span;
 
 /// A use of the crate item at `path`, called at `types`.

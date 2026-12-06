@@ -10,6 +10,8 @@ mod error;
 pub(crate) mod extern_prelude;
 pub(crate) mod forced_trim;
 mod forward;
+#[cfg(feature = "rust-import")]
+pub(crate) mod imported_use;
 pub(crate) mod imports;
 mod infinite;
 mod intrinsic;
@@ -302,7 +304,7 @@ pub(crate) struct Instances {
     /// later needs no new runner for them, as iced's `Container::new`
     /// names `Length::Fit` at every instance (decision 4).
     #[cfg(feature = "rust-import")]
-    pub(crate) ahead: Vec<crate::resolve::lower_nominal::ImportedUse>,
+    pub(crate) ahead: Vec<imported_use::ImportedUse>,
     /// The opened templates read for demand at the runner's fixed
     /// arguments (decision 3), each by its key and the name of the type
     /// each fixed parameter takes: each is read once.

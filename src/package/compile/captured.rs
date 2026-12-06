@@ -597,7 +597,7 @@ fn names_crate_type(ty: &convert::Type) -> bool {
 /// What `carrier` holds for `used`, a native use of `imported`, or `None`
 /// when it doesn't cover it.
 fn matched<'c>(
-    used: &resolve::lower_nominal::ImportedUse,
+    used: &crate::resolve::imported_use::ImportedUse,
     imported: &resolve::lower_nominal::ImportedOutput,
     carrier: &'c manifest::Carrier,
 ) -> Option<coverage::Matched<'c>> {
@@ -643,7 +643,7 @@ fn matched<'c>(
 /// for no round. `None` when `carrier` holds it at no stand-in.
 #[cfg(not(target_arch = "wasm32"))]
 fn stands_in(
-    used: &resolve::lower_nominal::ImportedUse,
+    used: &crate::resolve::imported_use::ImportedUse,
     imported: &resolve::lower_nominal::ImportedOutput,
     carrier: &manifest::Carrier,
 ) -> Option<Box<[usize]>> {
@@ -687,7 +687,7 @@ fn stands_in(
 /// at, which are first used (D1152.5).
 #[cfg(not(target_arch = "wasm32"))]
 fn first_used(
-    used: &resolve::lower_nominal::ImportedUse,
+    used: &crate::resolve::imported_use::ImportedUse,
     positions: &[usize],
     registry: &host::Registry,
 ) -> Vec<package::crate_source::interpreted::FirstUsed> {

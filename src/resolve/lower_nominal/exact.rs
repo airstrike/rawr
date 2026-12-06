@@ -25,9 +25,10 @@
 //! This binds native items only and makes no instance of the program's.
 
 use super::demand::Asked;
-use super::surface::{fixed_parameter, fixed_surface_type, imported_surface_type, ImportedUse};
+use super::surface::{fixed_parameter, fixed_surface_type, imported_surface_type};
 use super::ty::{contains_inference, reaches_param, Spelling, Ty};
 use super::Parser;
+use crate::resolve::imported_use::ImportedUse;
 use rawr_runtime::host::defined::crate_item;
 use rawr_runtime::host::facade::{Dependency, ImplHeader};
 use rawr_runtime::host::type_ref::Shape;

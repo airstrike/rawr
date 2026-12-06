@@ -175,6 +175,8 @@ use super::{
     Imports, MoveCause, MovedPlace, OwningParameter, PatternOrigin, Unresolved,
 };
 use crate::method;
+#[cfg(feature = "rust-import")]
+use crate::resolve::imported_use::{ImportedFunctionUse, ImportedMapperUse, ImportedUse};
 use crate::resolve::runtime_entry;
 use builtin_method::default_value;
 #[cfg(feature = "rust-import")]
@@ -329,9 +331,7 @@ use surface::{
     unknown_const_argument, ImportedFunctionProof, ScopePaths,
 };
 #[cfg(feature = "rust-import")]
-pub(crate) use surface::{
-    imported_range, keyless_item, ImportedFunctionUse, ImportedMapperUse, ImportedUse,
-};
+pub(crate) use surface::{imported_range, keyless_item};
 use surface::{
     method_without_call, range_inclusive_element, range_type_id, unnamed_signature_type, unpassable,
 };
