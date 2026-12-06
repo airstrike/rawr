@@ -476,10 +476,10 @@ impl<B> GenerationRequestKey<B> {
     }
 }
 
-/// Build one deterministic generated-owner request under a supplied test DAG parent.
+/// The manifest of the deterministic runner harness under `project`, which
+/// the generation fixtures' native proof reads.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(feature = "test-fixtures")]
-#[doc(hidden)]
 pub fn fixture_runner_harness(
     project: &std::path::Path,
 ) -> Result<std::path::PathBuf, request::Error> {
@@ -489,7 +489,6 @@ pub fn fixture_runner_harness(
 /// Build one deterministic generated-owner request under a supplied test DAG parent.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(feature = "test-fixtures")]
-#[doc(hidden)]
 pub fn fixture_generation(
     chain: crate::node::Chain,
     project: &std::path::Path,
@@ -517,7 +516,6 @@ pub fn fixture_generation(
 /// Build one deterministic non-iced lifecycle request under a test DAG parent.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(feature = "test-fixtures")]
-#[doc(hidden)]
 pub fn fixture_lifecycle_generation<B: crate::surface::Runner>(
     chain: crate::node::Chain,
     project: &std::path::Path,
@@ -541,8 +539,7 @@ pub fn fixture_lifecycle_generation<B: crate::surface::Runner>(
 /// while its already-checked native application demand remains identical.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(feature = "test-fixtures")]
-#[doc(hidden)]
-pub fn fixture_lifecycle_generation_application<B: crate::surface::Runner>(
+fn fixture_lifecycle_generation_application<B: crate::surface::Runner>(
     chain: crate::node::Chain,
     project: &std::path::Path,
     brand: B,
@@ -573,7 +570,6 @@ pub fn fixture_lifecycle_generation_application<B: crate::surface::Runner>(
 /// runner harness used by the fresh-process full-DAG integration fixture.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(feature = "test-fixtures")]
-#[doc(hidden)]
 pub fn fixture_generation_from_demand<B: crate::surface::Runner>(
     demand: Demand<Sealed, B>,
     profile: crate::profile::Proof,
