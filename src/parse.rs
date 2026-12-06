@@ -1,6 +1,6 @@
 //! Parsed Rawr compilation units.
 
-use crate::{item, source, Position};
+use crate::{item, source, Position, Span};
 
 /// Parsed source items and the statements they surround.
 ///
@@ -145,7 +145,7 @@ impl Unit {
                 | item::Parsed::Enum(_)
                 | item::Parsed::TypeAlias(_) => &mut [],
             })
-            .filter(|function| crate::resolve::block::contains(function.body_span, at))
+            .filter(|function| contains(function.body_span, at))
             .max_by_key(|function| function.body_span.start());
         if let Some(function) = body {
             function.body_syntax = function.body_syntax.followed_by(syntax);
@@ -235,6 +235,11 @@ impl Unit {
     pub(crate) fn into_parts(self) -> (source::Map, Box<[item::Parsed]>, Option<Position>, String) {
         (self.source, self.items, self.statements, self.script_source)
     }
+}
+
+/// Whether `at` is inside `block`, its braces included.
+pub(crate) fn contains(block: Span, at: Position) -> bool {
+    block.start() <= at && at <= block.end()
 }
 
 #[cfg(test)]

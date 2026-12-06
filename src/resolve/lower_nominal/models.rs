@@ -1831,9 +1831,7 @@ impl Models {
         let known = self.trait_names.get(&(self.context, name.into()))?;
         known
             .iter()
-            .filter(|(block, _)| {
-                block.is_none_or(|block| crate::resolve::block::contains(block, at))
-            })
+            .filter(|(block, _)| block.is_none_or(|block| crate::parse::contains(block, at)))
             .max_by_key(|(block, _)| block.map(|block| block.start()))
             .map(|(_, path)| path)
     }
@@ -1972,7 +1970,7 @@ impl Models {
             && self
                 .macros
                 .sites(self.context, at)
-                .any(|at| crate::resolve::block::contains(block, at))
+                .any(|at| crate::parse::contains(block, at))
     }
 
     /// The edition the source being lowered is written in.

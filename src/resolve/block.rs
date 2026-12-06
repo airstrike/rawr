@@ -9,13 +9,8 @@
 //! `Point` wherever rustc prints the name.
 
 use crate::item::Parsed;
-use crate::{ImmutableString, Position, Span};
+use crate::{ImmutableString, Span};
 use std::collections::BTreeMap;
-
-/// Whether `at` is inside `block`, its braces included.
-pub(crate) fn contains(block: Span, at: Position) -> bool {
-    block.start() <= at && at <= block.end()
-}
 
 /// The blocks `items` are declared in, each once, outermost first: a block
 /// comes after every block it is nested in.
