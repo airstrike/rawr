@@ -240,8 +240,11 @@ tests (`language_tests`, `divergence_tests`, `rustc_code_tests`,
 
 **What it names in import accounting.** Nothing in `account` (D1170.7). The
 lowering's `Models` and `kept::Recording` hold the runtime's `Keep`
-(Phase 8). Its two reads of `Engine::imported_native()` (in `interface` and
-`disk`) become values the compile-API type passes in (Phase 7).
+(Phase 8). It reads no imported native metadata: `lower_package_with_uses`,
+`Executable::from_package_with_uses` and `lower_imported` receive the
+carrier's identity, `Option<[u8; 32]>`, from `package::Compiler` and lend it
+to the `Lowerings`, where `interface` asks `is_some()` and `Disk::known` keys
+its cache by the value (D1174.4).
 
 **Features.** `rust-import`, `debugging`, `decimal`.
 
@@ -259,7 +262,10 @@ the modules together, the `Parser` struct and its constructors.
 its outline data, `program::compile` with `compile_authority` (D1169.6),
 and from `api` the `files` and `script` modules. The compile-from-source
 methods are `package::Compiler`'s, in `package::compiler`, beside the free
-functions `eval` and `run` (Phase 7).
+functions `eval` and `run` (Phase 7). No `impl Engine` block is left in it:
+`compile_imported` and `compile_imported_with_applications` are
+`Compiler`'s, and the imported-native blocks became `resident::Owner`
+(D1174).
 
 **Symbols it gains.**
 
@@ -270,10 +276,23 @@ functions `eval` and `run` (Phase 7).
   (Phase 6, D1169.7). Phase 6 adds it with its final error types and moves
   the callers to it once. Phase 7 moves the bodies and the remaining
   high-tier `impl Engine` blocks without changing a caller-facing
-  signature.
+  signature. It lends `Option<&account::Native>` under `rust-import`:
+  `Compiler::new(&Engine)` lends none, and only `resident::Owner::compiler`
+  lends one (D1174.2).
+- `package::import::resident::Owner` (D1174.1), `Clone`: the shared engine
+  and its `account::Native`, made by `Owner::new(engine, native)`. It gives
+  `engine()`, `engine_mut()`, `native()` and `compiler()`, and compiles a
+  runner's saves (`compile_resident`) and a universe's snippets
+  (`compile_covered`). `runner::Runtime::begin(&Owner)` begins a runtime,
+  and `account::Native::reconstruct` makes a replacement compiler's native.
+  Runners and `universe::Universe` hold an `Owner`, and
+  `universe::Bindings::engine` returns one.
 - `reload::Candidate` and `reload::source` (`Graph`, `Snapshot`, `Error`),
   which the compile pipeline makes.
-- `inspect::Located`, which `Executable::located` makes.
+- `inspect::Located`, which `Executable::located` makes. It keeps the
+  `account::Native` of the compile that placed it, which the
+  `inspect::Program` it makes pairs with the engine a pause runs on
+  (D1174.2).
 - The `Executable` constructors that drive the lowering (Phase 11). The
   compile pipeline mints, in one place, the bundle the runtime assembles an
   `Executable` from: the model, the schema manifest, the callables and the
@@ -439,7 +458,7 @@ accessor.
 | `types::nominal::roots`, `future::runtime` | `reload::live::live` | move down (`live`) | 5 |
 | `ast::ast` | `program::hosted::Hosted` | none: runtime | — |
 | `engine` | `program::origin::{Origin, Slot}` | none: runtime | — |
-| `engine` | `package::import::runner::account::Native` (`imported_native`) | move up: the field goes to the compile-API type | 7 |
+| `engine` | `package::import::runner::account::Native` (`imported_native`) | done: the field is gone; `package::import::resident::Owner` holds the shared engine and its `Native`, and `package::Compiler` lends it only when an `Owner` made it (D1174) | 7 |
 | `engine` | `api::{limits, options, default_limits}` | none: runtime | — |
 | `eval::data_check` | `resolve::bundled_len` | move down | 5 |
 | `eval::stmt`, `eval::view` | `lower_nominal::{NARROW, slice_window, cow}` | move down | 5 |
@@ -487,7 +506,7 @@ accessor.
 | `diagnostic::report` | `resolve::macro_rules::written` | none after `macro_rules` moves | 5 |
 | `signature` | `resolve::type_ref::Type` | move down | 5 |
 | `api::{compile, eval, run, files, script}` | `package::compile`, `layer`, `parse`, `project`, `reload` | move up: the compile-from-source bodies are `package::Compiler`'s; `api::{compile, eval, run}` keep only `Engine`'s runtime methods, and `api::{files, script}` go to `rawr-package` whole | 7 |
-| 37 `impl Engine` blocks | — | the runtime keeps those in `api` (with the runtime methods of `api::{compile, eval, run}`), `eval`, `func`, `engine`, `optimizer`, `parser`, `tokenizer`, `serde::metadata`, `host::export`, `program::hosted`. Phase 6 added `package::Compiler` with the final error types; Phase 7 moved onto it the compile-from-source bodies of `api::{compile, eval, run, files}` and `compile_package`, `compile_package_with_positions`, `compile_package_tests`, `compile_package_executable` and the three `compile_package_snapshot*`, each caller moving once (D1169.7), and `api::script`'s block became `Program::call`. The blocks in `package::import`, `package::import::resident` (with `compile_package_snapshot_resident_plain`, `compile_package_snapshot_covered` and `compile_covered`), `package::import::runner` and `account` read the imported native metadata and move with it, once its owner is decided (D1170.7) | 6, 7 |
+| 37 `impl Engine` blocks | — | the runtime keeps those in `api` (with the runtime methods of `api::{compile, eval, run}`), `eval`, `func`, `engine`, `optimizer`, `parser`, `tokenizer`, `serde::metadata`, `host::export`, `program::hosted`. Phase 6 added `package::Compiler` with the final error types; Phase 7 moved onto it the compile-from-source bodies of `api::{compile, eval, run, files}` and `compile_package`, `compile_package_with_positions`, `compile_package_tests`, `compile_package_executable` and the three `compile_package_snapshot*`, each caller moving once (D1169.7), and `api::script`'s block became `Program::call`. The two blocks in `package::import` became `Compiler`'s (`compile_imported`, `compile_imported_with_applications` and the check's `installed`). The blocks in `package::import::resident`, `package::import::runner` and `account` became `resident::Owner`'s (`new`, `compile_resident`, `compile_covered`), `runner::Runtime::begin` and `account::Native::reconstruct` (D1174), so no package-tier `impl Engine` block remains | 6, 7 |
 | `engine`'s `pub(crate)` fields | read from other modules | accessor | 4 |
 
 ### Edges Phase 5 left in place
@@ -547,7 +566,7 @@ Phase 5 booked these and did not move them. Each is cut as below.
 | `entry`, `imported` | `package::compile::steps::next` | move down | 11 |
 | `imported`, `demand`, `interface`, `dispatch`, `models`, `body`, `provided` | `package::crate_source::{is_binding, is_inherent, is_name, is_provided, provided, provided::SELF_TYPE}` | move down (`naming`) | 5 |
 | `models` (`Models._imported_owner`), `kept` (`Recording::support_owner`) | `package::import::runner::account::support::Owner` | inversion: they hold `Keep` (D1170.7) | 8 |
-| `interface`, `disk` | `Engine::imported_native()` (`is_some`, `carrier().identity()`) | the compile-API type passes both facts in as values (D1170.7) | 7 |
+| `interface`, `disk` | `Engine::imported_native()` (`is_some`, `carrier().identity()`) | done: the lowering's entries take the carrier's identity, `Option<[u8; 32]>`, from `package::Compiler` and lend it to the `Lowerings` (D1170.7, D1174.4) | 7 |
 | `kept` | `package::Graph`, `resolve::package::{resolve_kept, resolve_captured, Failure}` | move up: the function that resolves a graph goes to `rawr-package` | 11 |
 | `kept` (`Lowerings.resolutions`) | `resolve::package::Resolutions` | move up: the field goes to a `rawr-package` holder beside `Lowerings` (D1170.3) | 11 |
 | `kept`, `interface` | `host::image::{Held, Outline::new, outline::Key::of}` | `Outline`, `Entry` and `Key` stay in the runtime's `host`; `Outline::new` and `Key::of`, which read `Held`, go up with `host::image`, and the lowering gets the outline through the runtime's `host::Source` trait object (D1170.4) | 9 |
