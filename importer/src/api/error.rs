@@ -45,6 +45,28 @@ pub enum Error {
     },
 }
 
+/// Bytes that don't hold a stored graph's form ([`StoredGraph::decode`]):
+/// the store kept them under another format, or they were cut short.
+///
+/// [`StoredGraph::decode`]: super::StoredGraph::decode
+#[derive(Debug, thiserror::Error)]
+#[error("{reason}")]
+pub struct Malformed {
+    reason: &'static str,
+}
+
+impl Malformed {
+    pub(super) const fn new(reason: &'static str) -> Self {
+        Self { reason }
+    }
+
+    /// What of the stored form the bytes break.
+    #[must_use]
+    pub const fn reason(&self) -> &'static str {
+        self.reason
+    }
+}
+
 impl Error {
     /// The invariant this failure breaks, when only a rawr bug can cause it.
     #[must_use]

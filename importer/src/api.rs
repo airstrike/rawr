@@ -38,7 +38,7 @@ pub(crate) mod schema;
 pub(crate) mod stored;
 
 pub use account::Account;
-pub use error::Error;
+pub use error::{Error, Malformed};
 #[cfg(not(target_arch = "wasm32"))]
 pub use selected::Places;
 #[cfg(not(target_arch = "wasm32"))]
@@ -401,8 +401,8 @@ pub struct StoredGraph {
     selected_usage: Usage,
 }
 
-pub(crate) const MAGIC: &[u8; 8] = b"RAWRAPI3";
-pub(crate) const HEADER_BYTES: usize = 40;
+const MAGIC: &[u8; 8] = b"RAWRAPI3";
+const HEADER_BYTES: usize = 40;
 
 /// Lay out captured semantic storage as its node payload: the header, the
 /// semantic canonical bytes, then the selected ledger `write` appends.
@@ -450,7 +450,21 @@ fn references<T>(values: &[T]) -> Result<Vec<&T>> {
     Ok(references)
 }
 
-pub(crate) fn header(usage: Usage, canonical: usize, selected: usize) -> [u8; HEADER_BYTES] {
+/// The stored form's header field at `start`, a count.
+fn stored_scalar(
+    bytes: &[u8],
+    start: usize,
+    field: &'static str,
+) -> std::result::Result<usize, Malformed> {
+    bytes
+        .get(start..start.saturating_add(8))
+        .and_then(|bytes| bytes.try_into().ok())
+        .map(u64::from_le_bytes)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or(Malformed::new(field))
+}
+
+fn header(usage: Usage, canonical: usize, selected: usize) -> [u8; HEADER_BYTES] {
     let mut header = [0; HEADER_BYTES];
     header[..8].copy_from_slice(MAGIC);
     for (index, value) in [usage.items, usage.bytes, canonical, selected]
@@ -476,6 +490,129 @@ impl StoredGraph {
             selected: self.selected.duplicate(),
             selected_usage: self.selected_usage,
         }
+    }
+
+    /// The stored form: the header, the semantic canonical body, then the
+    /// selected ledger. A graph laid out in one buffer, as one captured or
+    /// decoded is, lends it; another is copied into one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Allocation`] when the copy can't be allocated.
+    pub fn encode(&self) -> Result<std::borrow::Cow<'_, [u8]>> {
+        if self.contiguous() {
+            return Ok(std::borrow::Cow::Borrowed(&self.selected.buffer[..]));
+        }
+        let length = HEADER_BYTES
+            .checked_add(self.canonical.len())
+            .and_then(|length| length.checked_add(self.selected.len()))
+            .unwrap_or(usize::MAX);
+        let mut encoded = Vec::new();
+        encoded
+            .try_reserve_exact(length)
+            .map_err(|source| Error::Allocation {
+                operation: "stored API graph",
+                source,
+            })?;
+        encoded.extend_from_slice(&header(
+            self.selected_usage,
+            self.canonical.len(),
+            self.selected.len(),
+        ));
+        encoded.extend_from_slice(&self.canonical);
+        encoded.extend_from_slice(&self.selected);
+        Ok(std::borrow::Cow::Owned(encoded))
+    }
+
+    /// The stored form ([`encode`](Self::encode)), owned: a graph laid out
+    /// in one buffer hands it over.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Allocation`] when a copy can't be allocated.
+    pub fn into_encoded(self) -> Result<Box<[u8]>> {
+        if !self.contiguous() {
+            return Ok(self.encode()?.into_owned().into_boxed_slice());
+        }
+        let Self {
+            canonical,
+            selected,
+            ..
+        } = self;
+        drop(canonical);
+        match Arc::try_unwrap(selected.buffer) {
+            Ok(buffer) => Ok(buffer),
+            Err(buffer) => Ok((**buffer).into()),
+        }
+    }
+
+    /// The graph `bytes` hold in its stored form ([`encode`](Self::encode)),
+    /// whose body and selected ledger stay views of `bytes`. It checks the
+    /// form, not what the parts say: replay checks those.
+    ///
+    /// # Errors
+    ///
+    /// [`Malformed`] when `bytes` don't hold the stored form exactly.
+    pub fn decode(bytes: Box<[u8]>) -> std::result::Result<Self, Malformed> {
+        if bytes.get(..MAGIC.len()) != Some(MAGIC) {
+            return Err(Malformed::new("cached API graph magic changed"));
+        }
+        let items = stored_scalar(&bytes, 8, "API selected ownership item count")?;
+        let selected_bytes = stored_scalar(&bytes, 16, "API selected ownership byte count")?;
+        let canonical_length = stored_scalar(&bytes, 24, "API canonical length")?;
+        let selected_length = stored_scalar(&bytes, 32, "API selected length")?;
+        let canonical_end = HEADER_BYTES
+            .checked_add(canonical_length)
+            .ok_or(Malformed::new("API canonical length is invalid"))?;
+        let payload_end = canonical_end
+            .checked_add(selected_length)
+            .ok_or(Malformed::new("API selected length is invalid"))?;
+        if payload_end != bytes.len() {
+            return Err(Malformed::new("cached API graph payload is truncated"));
+        }
+        if canonical_length == 0 || selected_length == 0 {
+            return Err(Malformed::new("cached API graph payload is empty"));
+        }
+        let [canonical, selected] = Shared::split(
+            bytes,
+            [HEADER_BYTES..canonical_end, canonical_end..payload_end],
+        );
+        Ok(Self {
+            canonical,
+            selected,
+            selected_usage: Usage {
+                items,
+                bytes: selected_bytes,
+            },
+        })
+    }
+
+    /// A stored graph of `canonical` and `selected` recording `usage`,
+    /// unchecked, for tests of what replay refuses.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn fixture(canonical: Vec<u8>, selected: Vec<u8>, usage: Usage) -> Self {
+        Self {
+            canonical: canonical.into(),
+            selected: selected.into(),
+            selected_usage: usage,
+        }
+    }
+
+    /// Whether the body and the selected ledger are laid out after the
+    /// header in one buffer, as the stored form writes them.
+    fn contiguous(&self) -> bool {
+        Arc::ptr_eq(&self.canonical.buffer, &self.selected.buffer)
+            && self.canonical.range.start == HEADER_BYTES
+            && self.canonical.range.end == self.selected.range.start
+            && self.selected.range.end == self.selected.buffer.len()
+    }
+
+    /// The ownership the selected ledger records, which replay checks its
+    /// recount against.
+    #[must_use]
+    pub const fn usage(&self) -> Usage {
+        self.selected_usage
     }
 
     /// The semantic canonical body: the graph's encoding under its
