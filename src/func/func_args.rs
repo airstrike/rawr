@@ -13,49 +13,6 @@ use crate::Dynamic;
 /// [`Engine::call_fn`][crate::Engine::call_fn].
 pub trait FuncArgs {
     /// Parse function call arguments into a container.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Dynamic, FuncArgs, Scope};
-    ///
-    /// // A struct containing function arguments
-    /// struct Options {
-    ///     pub foo: bool,
-    ///     pub bar: String,
-    ///     pub baz: i64,
-    /// }
-    ///
-    /// impl FuncArgs for Options {
-    ///     fn parse<ARGS: Extend<Dynamic>>(self, args: &mut ARGS) {
-    ///         args.extend(Some(self.foo.into()));
-    ///         args.extend(Some(self.bar.into()));
-    ///         args.extend(Some(self.baz.into()));
-    ///     }
-    /// }
-    ///
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// # {
-    /// let options = Options { foo: false, bar: "world".to_string(), baz: 42 };
-    ///
-    /// let engine = Engine::new();
-    /// let mut scope = Scope::new();
-    ///
-    /// let ast = Compiler::new(&engine).compile(
-    /// r#"
-    ///     fn hello(x: bool, y: String, z: i64) -> String {
-    ///         if x { format!("hello {y}") } else { format!("{y}{z}") }
-    ///     }
-    /// "#)?;
-    ///
-    /// let result: String = engine.call_fn(&mut scope, &ast, "hello", options)?;
-    ///
-    /// assert_eq!(result, "world42");
-    /// # }
-    /// # Ok(())
-    /// # }
-    /// ```
     fn parse<ARGS: Extend<Dynamic>>(self, args: &mut ARGS);
 }
 

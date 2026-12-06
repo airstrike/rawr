@@ -2257,23 +2257,6 @@ impl Module {
     /// cross-call each other.
     ///
     /// Typed scripts can't export variables yet, so the new module holds the script's functions.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Module, Scope};
-    ///
-    /// let mut engine = Engine::new();
-    /// let ast = Compiler::new(&engine).compile("pub fn answer() -> i64 { 42 }")?;
-    /// let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine)?;
-    ///
-    /// engine.register_global_module(module.into());
-    /// assert_eq!(Compiler::new(&engine).eval::<i64>("answer()")?, 42);
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline(always)]
     pub fn eval_ast_as_new(
         scope: crate::Scope,

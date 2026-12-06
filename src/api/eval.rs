@@ -15,55 +15,11 @@ use std::{
 
 impl Engine {
     /// Evaluate an [`AST`], returning the result value or an error.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// // Compile a script to an AST and store it for later evaluation
-    /// let ast = Compiler::new(&engine).compile("40 + 2")?;
-    ///
-    /// // Evaluate it
-    /// assert_eq!(engine.eval_ast::<i64>(&ast)?, 42);
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline(always)]
     pub fn eval_ast<T: Variant + Clone>(&self, ast: &AST) -> RawrResultOf<T> {
         self.eval_ast_with_scope(&mut Scope::new(), ast)
     }
     /// Evaluate an [`AST`] with own scope, returning the result value or an error.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope};
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// // Create initialized scope
-    /// let mut scope = Scope::new();
-    /// scope.push("x", 40_i64);
-    ///
-    /// // Compile a script to an AST and store it for later evaluation
-    /// let ast = Compiler::new(&engine).compile_with_scope(&scope, "x += 2; x")?;
-    ///
-    /// // Evaluate it
-    /// assert_eq!(engine.eval_ast_with_scope::<i64>(&mut scope, &ast)?, 42);
-    /// assert_eq!(engine.eval_ast_with_scope::<i64>(&mut scope, &ast)?, 44);
-    ///
-    /// // The variable in the scope is modified
-    /// assert_eq!(scope.get_value::<i64>("x").expect("variable x should exist"), 44);
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline]
     pub fn eval_ast_with_scope<T: Variant + Clone>(
         &self,

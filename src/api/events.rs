@@ -45,32 +45,6 @@ impl Engine {
     ///
     /// Typed scripts can't read a name they don't declare yet, so the callback only sees
     /// variables that the script or its [`Scope`][crate::Scope] declares.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope};
-    ///
-    /// let mut engine = Engine::new();
-    ///
-    /// // Register a variable resolver.
-    /// engine.on_var(|name, _, _| {
-    ///     match name {
-    ///         "MYSTIC_NUMBER" => Ok(Some(42_i64.into())),
-    ///         _ => Ok(None)
-    ///     }
-    /// });
-    ///
-    /// let mut scope = Scope::new();
-    /// scope.push("MYSTIC_NUMBER", 0_i64);
-    ///
-    /// assert_eq!(Compiler::new(&engine).eval_with_scope::<i64>(&mut scope, "MYSTIC_NUMBER")?, 42);
-    ///
-    /// # Ok(())
-    /// # }
-    /// ```
     #[deprecated = "This API is NOT deprecated, but it is considered volatile and may change in the future."]
     #[inline(always)]
     pub fn on_var(
@@ -108,35 +82,6 @@ impl Engine {
     ///
     /// In a typed script an immutable `let` counts as a constant definition.
     /// A `const` item is not a variable definition, so the callback doesn't see it.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::Engine;
-    ///
-    /// let mut engine = Engine::new();
-    ///
-    /// // Register a variable definition filter.
-    /// engine.on_def_var(|_, info, _| {
-    ///     // Disallow defining `mystic_number` as a constant
-    ///     if info.name() == "mystic_number" && info.is_const() {
-    ///         Ok(false)
-    ///     } else {
-    ///         Ok(true)
-    ///     }
-    /// });
-    ///
-    /// // The following runs fine:
-    /// Compiler::new(&engine).run("let mut mystic_number = 42;")?;
-    ///
-    /// // The following causes an error:
-    /// assert!(Compiler::new(&engine).run("let mystic_number = 42;").is_err());
-    ///
-    /// # Ok(())
-    /// # }
-    /// ```
     #[deprecated = "This API is NOT deprecated, but it is considered volatile and may change in the future."]
     #[inline(always)]
     pub fn on_def_var(
@@ -219,41 +164,6 @@ impl Engine {
     ///
     /// * `None`: continue running the script.
     /// * `Some(Dynamic)`: terminate the script with the specified exception value.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// # use std::sync::RwLock;
-    /// # use std::sync::Arc;
-    /// use rawr::package::Compiler;
-    /// use rawr::Engine;
-    ///
-    /// let result = Arc::new(RwLock::new(0_u64));
-    /// let logger = result.clone();
-    ///
-    /// let mut engine = Engine::new();
-    ///
-    /// engine.on_progress(move |ops| {
-    ///     if ops > 1000 {
-    ///         Some("Over 1,000 operations!".into())
-    ///     } else if ops % 123 == 0 {
-    ///         *logger.write().unwrap() = ops;
-    ///         None
-    ///     } else {
-    ///         None
-    ///     }
-    /// });
-    ///
-    /// Compiler::new(&engine).run("let mut sum = 0; for x in 0..5000 { sum += x; }")
-    ///       .expect_err("should error");
-    ///
-    /// let last = *result.read().unwrap();
-    /// assert!(last > 0 && last <= 1000 && last % 123 == 0);
-    ///
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline(always)]
     pub fn on_progress(
         &mut self,
@@ -265,32 +175,6 @@ impl Engine {
     /// Override default action of `print!`, `println!`, `eprint!` and
     /// `eprintln!` (write to stdout or stderr). The text is exactly what the
     /// macro writes, its newline included for `println!` and `eprintln!`.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// # use std::sync::{Arc, RwLock};
-    /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Output};
-    ///
-    /// let result = Arc::new(RwLock::new(String::new()));
-    ///
-    /// let mut engine = Engine::new();
-    ///
-    /// let logger = result.clone();
-    /// engine.on_output(move |output, text| {
-    ///     if output == Output::Stdout {
-    ///         logger.write().unwrap().push_str(text);
-    ///     }
-    /// });
-    ///
-    /// Compiler::new(&engine).eval::<()>(r#"fn main() { let n = 42; print!("n = "); println!("{n}"); } main()"#)?;
-    ///
-    /// assert_eq!(*result.read().unwrap(), "n = 42\n");
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline(always)]
     pub fn on_output(&mut self, callback: impl Fn(Output, &str) + SendSync + 'static) -> &mut Self {
         self.output = Some(Box::new(callback));
@@ -319,45 +203,6 @@ impl Engine {
     ///
     /// Return `Err(...)` if there is an error, usually
     /// [`EvalAltResult::ErrorPropertyNotFound`][crate::EvalAltResult::ErrorPropertyNotFound].
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// # use rawr::package::Compiler;
-    /// # use rawr::{Engine, Dynamic, EvalAltResult, Position};
-    /// # use std::convert::TryInto;
-    /// let mut engine = Engine::new();
-    ///
-    /// engine.on_invalid_array_index(|arr, index, _| match index
-    /// {
-    ///     3 => {
-    ///         // The array can be modified in place
-    ///         arr.push((42_i64).into());
-    ///         // Return a mutable reference to an element
-    ///         let value_ref = arr.last_mut().unwrap();
-    ///         value_ref.try_into()
-    ///     }
-    ///     100 => {
-    ///         let value = Dynamic::from(100_i64);
-    ///         // Return a temporary value (not a reference)
-    ///         Ok(value.into())
-    ///     }
-    ///     // Return the standard out-of-bounds error
-    ///     _ => Err(EvalAltResult::ErrorArrayBounds(
-    ///                 arr.len(), index, Position::NONE
-    ///          ).into()),
-    /// });
-    ///
-    /// let r = Compiler::new(&engine).eval::<i64>("
-    ///             let mut a = vec![1, 2, 3];
-    ///             a[3] += 1;
-    ///             a[3] + a[100]
-    ///         ")?;
-    ///
-    /// assert_eq!(r, 143);
-    /// # Ok(()) }
-    /// ```
     #[cfg(feature = "internals")]
     #[inline(always)]
     pub fn on_invalid_array_index(

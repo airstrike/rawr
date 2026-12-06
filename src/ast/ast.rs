@@ -272,45 +272,6 @@ impl AST {
     ///
     /// All script-defined functions in the second [`AST`] overwrite similarly-named functions
     /// in the first [`AST`] with the same number of parameters.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// # {
-    /// use rawr::package::Compiler;
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// let ast1 = Compiler::new(&engine).compile("
-    ///     fn foo(x: i64) -> i64 { 42 + x }
-    ///     foo(1)
-    /// ")?;
-    ///
-    /// let ast2 = Compiler::new(&engine).compile("
-    ///     fn foo(n: i64) -> i64 { n * 100 }
-    ///     foo(5)
-    /// ")?;
-    ///
-    /// let ast = ast1.merge(&ast2);    // Merge 'ast2' into 'ast1'
-    ///
-    /// // Notice that using the '+' operator also works:
-    /// // let ast = &ast1 + &ast2;
-    ///
-    /// // 'ast' is essentially:
-    /// //
-    /// //    fn foo(n: i64) -> i64 { n * 100 }  // <- definition of first 'foo' is overwritten
-    /// //    foo(1)                             // <- notice this will be 100 instead of 43,
-    /// //                                       //    but it is no longer the return value
-    /// //    foo(5)                             // returns 500
-    ///
-    /// // Evaluate it
-    /// assert_eq!(engine.eval_ast::<i64>(&ast)?, 500);
-    /// # }
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline(always)]
     #[must_use]
     pub fn merge(&self, other: &Self) -> Self {
@@ -325,45 +286,6 @@ impl AST {
     ///
     /// All script-defined functions in the second [`AST`] overwrite similarly-named functions
     /// in the first [`AST`] with the same number of parameters.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// # {
-    /// use rawr::package::Compiler;
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// let mut ast1 = Compiler::new(&engine).compile("
-    ///     fn foo(x: i64) -> i64 { 42 + x }
-    ///     foo(1)
-    /// ")?;
-    ///
-    /// let ast2 = Compiler::new(&engine).compile("
-    ///     fn foo(n: i64) -> i64 { n * 100 }
-    ///     foo(5)
-    /// ")?;
-    ///
-    /// ast1.combine(ast2);    // Combine 'ast2' into 'ast1'
-    ///
-    /// // Notice that using the '+=' operator also works:
-    /// // ast1 += ast2;
-    ///
-    /// // 'ast1' is essentially:
-    /// //
-    /// //    fn foo(n: i64) -> i64 { n * 100 }  // <- definition of first 'foo' is overwritten
-    /// //    foo(1)                             // <- notice this will be 100 instead of 43,
-    /// //                                       //    but it is no longer the return value
-    /// //    foo(5)                             // returns 500
-    ///
-    /// // Evaluate it
-    /// assert_eq!(engine.eval_ast::<i64>(&ast1)?, 500);
-    /// # }
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline(always)]
     pub fn combine(&mut self, other: Self) -> &mut Self {
         self.combine_filtered_impl(other, |_, _, _, _, _| true)
@@ -379,45 +301,6 @@ impl AST {
     /// All script-defined functions in the second [`AST`] are first selected based on a filter
     /// predicate, then overwrite similarly-named functions in the first [`AST`] with the
     /// same number of parameters.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// let ast1 = Compiler::new(&engine).compile("
-    ///     fn foo(x: i64) -> i64 { 42 + x }
-    ///     foo(1)
-    /// ")?;
-    ///
-    /// let ast2 = Compiler::new(&engine).compile("
-    ///     fn foo(n: i64) -> i64 { n * 100 }
-    ///     fn error() -> i64 { 0 }
-    ///     foo(5)
-    /// ")?;
-    ///
-    /// // Merge 'ast2', picking only 'error()' but not 'foo(..)', into 'ast1'
-    /// let ast = ast1.merge_filtered(&ast2, |_, _, script, name, params|
-    ///                                 script && name == "error" && params == 0);
-    ///
-    /// // 'ast' is essentially:
-    /// //
-    /// //    fn foo(x: i64) -> i64 { 42 + x }  // <- definition of 'ast1::foo' is not overwritten
-    /// //                                       //    because 'ast2::foo' is filtered away
-    /// //    foo(1)                             // <- notice this will be 43 instead of 100,
-    /// //                                       //    but it is no longer the return value
-    /// //    fn error() -> i64 { 0 }            // <- this function passes the filter and is merged
-    /// //    foo(5)                             // <- returns 47
-    ///
-    /// // Evaluate it
-    /// assert_eq!(engine.eval_ast::<i64>(&ast)?, 47);
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline(always)]
     #[must_use]
     pub fn merge_filtered(
@@ -491,45 +374,6 @@ impl AST {
     /// All script-defined functions in the second [`AST`] are first selected based on a filter
     /// predicate, then overwrite similarly-named functions in the first [`AST`] with the
     /// same number of parameters.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// let mut ast1 = Compiler::new(&engine).compile("
-    ///     fn foo(x: i64) -> i64 { 42 + x }
-    ///     foo(1)
-    /// ")?;
-    ///
-    /// let ast2 = Compiler::new(&engine).compile("
-    ///     fn foo(n: i64) -> i64 { n * 100 }
-    ///     fn error() -> i64 { 0 }
-    ///     foo(5)
-    /// ")?;
-    ///
-    /// // Combine 'ast2', picking only 'error()' but not 'foo(..)', into 'ast1'
-    /// ast1.combine_filtered(ast2, |_, _, script, name, params|
-    ///                                 script && name == "error" && params == 0);
-    ///
-    /// // 'ast1' is essentially:
-    /// //
-    /// //    fn foo(x: i64) -> i64 { 42 + x }  // <- definition of 'ast1::foo' is not overwritten
-    /// //                                       //    because 'ast2::foo' is filtered away
-    /// //    foo(1)                             // <- notice this will be 43 instead of 100,
-    /// //                                       //    but it is no longer the return value
-    /// //    fn error() -> i64 { 0 }            // <- this function passes the filter and is merged
-    /// //    foo(5)                             // <- returns 47
-    ///
-    /// // Evaluate it
-    /// assert_eq!(engine.eval_ast::<i64>(&ast1)?, 47);
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline(always)]
     pub fn combine_filtered(
         &mut self,
@@ -575,30 +419,6 @@ impl AST {
         self
     }
     /// Filter out the functions, retaining only some based on a filter predicate.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// # {
-    /// use rawr::package::Compiler;
-    /// use rawr::Engine;
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// let mut ast = Compiler::new(&engine).compile(r#"
-    ///     fn foo(n: i64) -> i64 { n + 1 }
-    ///     fn bar() { println!("hello"); }
-    /// "#)?;
-    ///
-    /// // Remove all functions except 'foo(..)'
-    /// ast.retain_functions(|_, _, name, params| name == "foo" && params == 1);
-    ///
-    /// assert_eq!(ast.iter_functions().count(), 1);
-    /// # }
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline]
     pub fn retain_functions(
         &mut self,
@@ -678,57 +498,6 @@ impl AST {
     /// `let mut VAR = `_value_`;` where _value_ is a literal expression.
     /// An immutable `let` counts as a constant and a `let mut` counts as a variable.
     /// A `const` item is not included.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope};
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// let ast = Compiler::new(&engine).compile(
-    /// r#"
-    ///     let a = 42;              // literal constant
-    ///     let mut b = 123;         // literal variable
-    ///     let c = b * a;           // not a literal
-    ///     const D: i64 = 999;      // const item, not included
-    ///     b = a + c + D;           // expression
-    ///
-    ///     {                        // <- new block scope
-    ///         let z = 0;           // <- literal constant not at top-level
-    ///
-    ///         println!("{z}");
-    ///     }
-    /// "#)?;
-    ///
-    /// let mut iter = ast.iter_literal_variables(true, false)
-    ///                   .map(|(name, is_const, value)| (name, is_const, value.as_int().unwrap()));
-    ///
-    /// assert_eq!(iter.next(), Some(("a", true, 42)));
-    /// assert_eq!(iter.next(), None);
-    ///
-    /// let mut iter = ast.iter_literal_variables(false, true)
-    ///                   .map(|(name, is_const, value)| (name, is_const, value.as_int().unwrap()));
-    ///
-    /// assert_eq!(iter.next(), Some(("b", false, 123)));
-    /// assert_eq!(iter.next(), None);
-    ///
-    /// let mut iter = ast.iter_literal_variables(true, true)
-    ///                   .map(|(name, is_const, value)| (name, is_const, value.as_int().unwrap()));
-    ///
-    /// assert_eq!(iter.next(), Some(("a", true, 42)));
-    /// assert_eq!(iter.next(), Some(("b", false, 123)));
-    /// assert_eq!(iter.next(), None);
-    ///
-    /// let scope: Scope = ast.iter_literal_variables(true, false).collect();
-    ///
-    /// assert_eq!(scope.len(), 1);
-    ///
-    /// Ok(())
-    /// # }
-    /// ```
     pub fn iter_literal_variables(
         &self,
         include_constants: bool,

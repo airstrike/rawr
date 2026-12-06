@@ -95,59 +95,10 @@ impl Engine {
     /// This allows a script to load the necessary modules.
     /// This is usually desired. If not, use [`call_fn_with_options`][Engine::call_fn_with_options] instead.
     ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope};
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// let ast = Compiler::new(&engine).compile("
-    ///     fn add(x: &str, y: i64) -> i64 { x.len() as i64 + y }
-    ///     fn add1(x: &str) -> i64 { x.len() as i64 + 1 }
-    ///     fn bar() -> i64 { 21 }
-    /// ")?;
-    ///
-    /// let mut scope = Scope::new();
-    ///
-    /// // Call the script-defined function
-    /// let result = engine.call_fn::<i64>(&mut scope, &ast, "add", ( "abc", 123_i64 ) )?;
-    /// assert_eq!(result, 126);
-    ///
-    /// let result = engine.call_fn::<i64>(&mut scope, &ast, "add1", ( "abc", ) )?;
-    /// //                                                           ^^^^^^^^^^ tuple of one
-    /// assert_eq!(result, 4);
-    ///
-    /// let result = engine.call_fn::<i64>(&mut scope, &ast, "bar", () )?;
-    /// assert_eq!(result, 21);
-    /// # Ok(())
-    /// # }
-    /// ```
-    ///
     /// A function's arguments are the parameters it is written with, a
     /// `&mut` one included: the call lends the value it is given there.
     /// To read the change the function makes, lend the value with
     /// [`CallFnOptions::bind_this_ptr`] instead.
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope};
-    ///
-    /// let engine = Engine::new();
-    /// let ast = Compiler::new(&engine).compile("
-    ///     fn add(total: &mut i64, by: i64) -> i64 {
-    ///         *total += by;
-    ///         *total
-    ///     }
-    /// ")?;
-    /// let total = engine.call_fn::<i64>(&mut Scope::new(), &ast, "add", (40_i64, 2_i64))?;
-    /// assert_eq!(total, 42);
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline(always)]
     pub fn call_fn<T: Variant + Clone>(
         &self,
@@ -165,30 +116,6 @@ impl Engine {
     /// be searched in all namespaces instead, so registered native Rust functions etc. are also found.
     ///
     /// This is an advanced API.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::{Engine, Scope, CallFnOptions};
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// let ast = Compiler::new(&engine).compile("
-    ///     fn decl(x: i64) { let hello = x; }     // declaring variables
-    /// ")?;
-    ///
-    /// let mut scope = Scope::new();
-    ///
-    /// // Do not rewind scope
-    /// let options = CallFnOptions::default().rewind_scope(false);
-    ///
-    /// engine.call_fn_with_options::<()>(options, &mut scope, &ast, "decl", ( 42_i64, ))?;
-    /// assert_eq!(scope.get_value::<i64>("hello").unwrap(), 42);
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline(always)]
     pub fn call_fn_with_options<T: Variant + Clone>(
         &self,

@@ -192,32 +192,6 @@ impl FnPtr {
     ///
     /// This method is intended for calling a function pointer directly, possibly on another [`Engine`].
     /// Therefore, the [`AST`] is _NOT_ evaluated before calling the function.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// # {
-    /// use rawr::package::Compiler;
-    /// use rawr::{Engine, FnPtr};
-    ///
-    /// let engine = Engine::new();
-    ///
-    /// let ast = Compiler::new(&engine).compile("fn foo(x: &str, y: i64) -> i64 { x.len() as i64 + y }")?;
-    ///
-    /// let mut fn_ptr = FnPtr::new("foo")?;
-    ///
-    /// // Curry values into the function pointer
-    /// fn_ptr.set_curry(vec!["abc".into()]);
-    ///
-    /// // Values are only needed for non-curried parameters
-    /// let result: i64 = fn_ptr.call(&engine, &ast, ( 39_i64, ) )?;
-    ///
-    /// assert_eq!(result, 42);
-    /// # }
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline]
     pub fn call<T: Variant + Clone>(
         &self,

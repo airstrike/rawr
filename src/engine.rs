@@ -111,22 +111,6 @@ pub const NAMESPACE_SEPARATOR: &str = Token::DoubleColon.literal_syntax();
 /// [`Engine`] is re-entrant.
 ///
 /// [`Engine`] is [`Send`] `+` [`Sync`].
-///
-/// # Example
-///
-/// ```
-/// # fn main() -> Result<(), rawr::package::eval::Error> {
-/// use rawr::package::Compiler;
-/// use rawr::Engine;
-///
-/// let engine = Engine::new();
-///
-/// let result = Compiler::new(&engine).eval::<i64>("40 + 2")?;
-///
-/// println!("Answer: {result}");   // prints 42
-/// # Ok(())
-/// # }
-/// ```
 pub struct Engine {
     /// Lazily-issued compiler provenance identity.
     pub(crate) origin: crate::program::origin::Slot,

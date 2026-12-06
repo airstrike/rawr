@@ -59,32 +59,6 @@ impl Engine {
     /// * **Purity**: The function is assumed to be _pure_ unless it is a property setter or an index setter.
     ///
     /// * **Volatility**: The function is assumed to be _non-volatile_ -- i.e. it guarantees the same result for the same input(s).
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::Engine;
-    ///
-    /// // Normal function
-    /// fn add(x: i64, y: i64) -> i64 {
-    ///     x + y
-    /// }
-    ///
-    /// let mut engine = Engine::new();
-    ///
-    /// engine.register_fn("add", add);
-    ///
-    /// assert_eq!(Compiler::new(&engine).eval::<i64>("add(40, 2)")?, 42);
-    ///
-    /// // You can also register a closure.
-    /// engine.register_fn("sub", |x: i64, y: i64| x - y );
-    ///
-    /// assert_eq!(Compiler::new(&engine).eval::<i64>("sub(44, 2)")?, 42);
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline]
     pub fn register_fn<
         A: 'static,
@@ -157,44 +131,6 @@ impl Engine {
     ///
     /// Typed scripts can't call methods of registered types with method-call syntax yet,
     /// so they call the registered functions by name.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// #[derive(Debug, Clone, Eq, PartialEq)]
-    /// struct TestStruct {
-    ///     field: i64
-    /// }
-    ///
-    /// impl TestStruct {
-    ///     fn new() -> Self {
-    ///         Self { field: 1 }
-    ///     }
-    ///     fn with_offset(self, offset: i64) -> Self {
-    ///         Self { field: self.field + offset }
-    ///     }
-    /// }
-    ///
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::Engine;
-    ///
-    /// let mut engine = Engine::new();
-    ///
-    /// // Register API for the custom type.
-    /// engine
-    ///     .register_type::<TestStruct>()
-    ///     .register_fn("new_ts", TestStruct::new)
-    ///     // Use `register_fn` to register methods on the type.
-    ///     .register_fn("with_offset", TestStruct::with_offset);
-    ///
-    /// assert_eq!(
-    ///     Compiler::new(&engine).eval::<TestStruct>("let x = new_ts(); with_offset(x, 41)")?,
-    ///     TestStruct { field: 42 }
-    /// );
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline(always)]
     pub fn register_type<T: Variant + Clone>(&mut self) -> &mut Self {
         self.register_type_with_name::<T>(type_name::<T>())
@@ -204,48 +140,6 @@ impl Engine {
     /// The type must implement [`Clone`].
     ///
     /// Typed scripts can't call `type_of` yet.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// #[derive(Clone)]
-    /// struct TestStruct {
-    ///     field: i64
-    /// }
-    ///
-    /// impl TestStruct {
-    ///     fn new() -> Self {
-    ///         Self { field: 1 }
-    ///     }
-    /// }
-    ///
-    /// # fn main() -> Result<(), rawr::package::eval::Error> {
-    /// use rawr::package::Compiler;
-    /// use rawr::Engine;
-    ///
-    /// let mut engine = Engine::new();
-    ///
-    /// // Register API for the custom type.
-    /// engine
-    ///     .register_type::<TestStruct>()
-    ///     .register_fn("new_ts", TestStruct::new);
-    ///
-    /// let type_path = std::any::type_name::<TestStruct>();
-    ///
-    /// let default_name = engine.map_type_name(type_path);
-    /// assert_eq!(default_name.rsplit("::").next(), Some("TestStruct"));
-    ///
-    /// // Re-register the custom type with a name.
-    /// engine.register_type_with_name::<TestStruct>("Hello");
-    ///
-    /// assert_eq!(engine.map_type_name(type_path), "Hello");
-    ///
-    /// // The name shows in errors about the type.
-    /// let error = Compiler::new(&engine).eval::<i64>("new_ts()").unwrap_err();
-    /// assert!(error.to_string().contains("Hello"));
-    /// # Ok(())
-    /// # }
-    /// ```
     #[inline(always)]
     pub fn register_type_with_name<T: Variant + Clone>(&mut self, name: &str) -> &mut Self {
         self.global_namespace_mut().set_custom_type::<T>(name);

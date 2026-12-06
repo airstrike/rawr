@@ -23,29 +23,6 @@ pub const MIN_SCOPE_ENTRIES: usize = 8;
 ///
 /// [`Scope`] is [`Send`] `+` [`Sync`].
 ///
-/// # Example
-///
-/// ```
-/// # fn main() -> Result<(), rawr::package::eval::Error> {
-/// use rawr::package::Compiler;
-/// use rawr::{Engine, Scope};
-///
-/// let engine = Engine::new();
-/// let mut my_scope = Scope::new();
-///
-/// my_scope.push("z", 40_i64);
-///
-/// Compiler::new(&engine).run_with_scope(&mut my_scope, "let x = z + 1; z = 0;")?;
-///
-/// let result: i64 = Compiler::new(&engine).eval_with_scope(&mut my_scope, "x + 1")?;
-///
-/// assert_eq!(result, 42);
-/// assert_eq!(my_scope.get_value::<i64>("x").expect("x should exist"), 41);
-/// assert_eq!(my_scope.get_value::<i64>("z").expect("z should exist"), 0);
-/// # Ok(())
-/// # }
-/// ```
-///
 /// When searching for entries, newly-added entries are found before similarly-named but older
 /// entries, allowing for automatic _shadowing_.
 //

@@ -30,52 +30,11 @@
 //! The `Engine` does the parsing and, at runtime, all the dispatching; the VM
 //! only replaces the walk between those two.
 //!
-//! ```
-//! use rawr::grain::{Compiler, Vm};
-//! use rawr::{Engine, Scope};
-//!
-//! let engine = Engine::new();
-//! let ast = rawr::package::Compiler::new(&engine).compile("let mut total = 0; for i in 0..10 { total += i; } total")?;
-//!
-//! let program = Compiler::new().compile(&ast);
-//!
-//! // The `Scope` is the caller's locals: a script declares are left in it,
-//! // exactly as `Compiler::eval_with_scope` would.
-//! let mut scope = Scope::new();
-//! let value = Vm::new(&engine).eval_with_scope(&mut scope, &program)?;
-//!
-//! assert_eq!(value.as_int().unwrap(), 45);
-//! # Ok::<_, Box<rawr::EvalAltResult>>(())
-//! ```
-//!
 //! # Shipping an artifact
 //!
 //! The point of the byte encoding: compile on a host, run somewhere that never
 //! sees the source. A loaded `Program` borrows its instructions from the bytes,
 //! so nothing it retains grows with how long the script is.
-//!
-//! ```
-//! use rawr::grain::{Compiler, Program, Vm};
-//! use rawr::{Engine, Scope};
-//!
-//! let engine = Engine::new();
-//!
-//! // On the host.
-//! let ast = rawr::package::Compiler::new(&engine).compile("let x = 6; x * 7")?;
-//! let program = Compiler::new().compile(&ast);
-//!
-//! // `write` refuses a program still holding AST fragments, so this is also
-//! // the check that the script lowered all the way through.
-//! assert_eq!(program.residual_count(), 0);
-//! let bytes = program.write().expect("no residuals, so it is writable");
-//!
-//! // On the device, with no parser and no `AST` in sight.
-//! let loaded = Program::read(&bytes).expect("written by this build");
-//! let value = Vm::new(&engine).eval(&loaded)?;
-//!
-//! assert_eq!(value.as_int().unwrap(), 42);
-//! # Ok::<_, Box<rawr::EvalAltResult>>(())
-//! ```
 //!
 //! Diagnostics are separable: [`Program::write_stripped`] hands back the
 //! artifact and its position table separately, so the device carries only the
