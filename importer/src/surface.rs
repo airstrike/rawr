@@ -427,7 +427,6 @@ impl Snapshot {
     }
 
     /// Independently inspect retained snapshot entry and file ownership.
-    #[cfg(feature = "rustc-driver")]
     #[doc(hidden)]
     #[must_use]
     pub const fn driver_retained_usage(&self) -> (usize, usize) {
@@ -2084,8 +2083,9 @@ impl<B> Demand<Sealed, B> {
     }
 
     /// Borrow the exact private adapter plans consumed by Phase 3 generation.
-    #[cfg(any(test, feature = "rustc-driver"))]
-    pub(crate) fn adapter_plans(&self) -> &[adapter::Plan] {
+    /// The adapters' plans this demand holds.
+    #[must_use]
+    pub fn adapter_plans(&self) -> &[adapter::Plan] {
         &self.plans
     }
 
@@ -2118,7 +2118,6 @@ impl<B> Demand<Sealed, B> {
     }
 
     /// Inspect the cumulative sealed lineage at the driver audit boundary.
-    #[cfg(feature = "rustc-driver")]
     #[doc(hidden)]
     #[must_use]
     pub const fn driver_retained_usage(&self) -> (usize, usize) {

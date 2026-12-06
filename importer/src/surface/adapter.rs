@@ -13,7 +13,7 @@ use super::Error;
 
 /// One exact demanded operation, complete enough to generate a rooted thunk.
 #[derive(Deserialize, Serialize)]
-pub(crate) struct Plan {
+pub struct Plan {
     identity: EntryIdentity,
     #[serde(with = "crate::hex::option")]
     selector: Option<[u8; 32]>,

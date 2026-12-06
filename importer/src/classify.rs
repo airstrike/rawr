@@ -21741,7 +21741,6 @@ mod tests {
         assert_eq!(super::Authority::evidence().bytes, 3_221_225_472);
     }
 
-    #[cfg(feature = "rustc-driver")]
     #[test]
     fn function_item_audit_counts_callable_binders_and_zero_control() {
         let signature = super::representability::signature::Signature::new(
@@ -21880,7 +21879,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "rustc-driver")]
     #[test]
     fn transaction_history_cannot_change_classification_identity() {
         let limits = crate::limits::Limits::standard();

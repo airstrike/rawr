@@ -123,8 +123,9 @@ struct Reach {
     prefixes: Box<[Box<[Box<str>]>]>,
 }
 
+/// What a contract holds, in items and bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Usage {
+pub struct Usage {
     pub(crate) items: usize,
     pub(crate) bytes: usize,
 }
@@ -441,8 +442,8 @@ impl Contract<Classified> {
     }
 
     /// The sealed cumulative classified usage, without opening an allocation.
-    #[cfg(feature = "rustc-driver")]
-    pub(crate) const fn usage(&self) -> Usage {
+    #[must_use]
+    pub const fn usage(&self) -> Usage {
         self.allocation
     }
 
@@ -456,7 +457,6 @@ impl Contract<Classified> {
     }
 
     /// Inspect the sealed cumulative Contract usage at the driver audit boundary.
-    #[cfg(feature = "rustc-driver")]
     #[doc(hidden)]
     #[must_use]
     pub const fn driver_retained_usage(&self) -> (usize, usize) {
@@ -782,7 +782,6 @@ impl Allocation {
         (self.usage.items, self.usage.bytes)
     }
 
-    #[cfg(feature = "rustc-driver")]
     #[doc(hidden)]
     #[must_use]
     pub const fn driver_usage(&self) -> (usize, usize) {

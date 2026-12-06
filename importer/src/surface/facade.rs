@@ -24,8 +24,8 @@ const SCHEMA: u32 = 98;
 
 /// The bindings plan's version (`SCHEMA`), which what a plan keeps of each
 /// outcome is of.
-#[cfg(feature = "rustc-driver")]
-pub(crate) const fn schema() -> u32 {
+#[must_use]
+pub const fn schema() -> u32 {
     SCHEMA
 }
 const ALIAS_SITE_DOMAIN: &[u8] = b"rawr.import.surface.facade.alias-site/v2";
