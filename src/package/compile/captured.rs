@@ -401,7 +401,7 @@ fn lower<A: host::ImportAllocation, T>(
     #[cfg(target_arch = "wasm32")]
     let settled = |_: usize, _: &resolve::Error| false;
     crate::resolve::steps::next("lower");
-    let (executable, imported) = resolve::lower_package_with_uses(
+    let (executable, imported) = crate::program::Executable::from_package_with_uses(
         engine,
         cache.map(package::import::resident::Cache::lowerings),
         compiler.native().map(|native| *native.carrier().identity()),

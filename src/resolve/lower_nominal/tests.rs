@@ -374,7 +374,7 @@ fn fully_qualified_nested_imported_type_owner_remains_symbolic() {
             .collect::<Vec<_>>(),
         ["imported::domain::State", "imported::domain::State::new"]
     );
-    let (executable, collected) = resolve::lower_package_with_uses(
+    let (executable, collected) = crate::program::Executable::from_package_with_uses(
         &engine,
         None,
         None,

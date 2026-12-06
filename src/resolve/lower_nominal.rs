@@ -206,7 +206,7 @@ use dispatch::{lent_parameters, method_lent};
 #[cfg(feature = "rust-import")]
 #[cfg(feature = "rust-import")]
 use entry::body_source;
-pub(super) use entry::lower;
+pub(crate) use entry::lower;
 #[cfg(feature = "rust-import")]
 pub(crate) use entry::with_uses;
 pub(crate) use entry::Output;
@@ -230,7 +230,7 @@ use host_call::{host_number_accepts, macro_or_value, value_or_call, HostCheck};
 #[cfg(feature = "rust-import")]
 use host_call::{names_variant, unsupported_field, ImportedContext, UNSUPPORTED_MESSAGE_FUNCTION};
 #[cfg(feature = "rust-import")]
-pub(super) use imported::imported;
+pub(crate) use imported::imported;
 #[cfg(all(test, feature = "rust-import"))]
 use imported::imported_result;
 #[cfg(feature = "rust-import")]

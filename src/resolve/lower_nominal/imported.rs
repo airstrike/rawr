@@ -32,7 +32,7 @@ pub(super) type ImplArguments = Vec<(
 )>;
 
 #[cfg(feature = "rust-import")]
-pub(in crate::resolve) fn imported<A: rawr_runtime::host::ImportAllocation>(
+pub(crate) fn imported<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     program: &Program,
     host: &Shared<rawr_runtime::host::Registry>,

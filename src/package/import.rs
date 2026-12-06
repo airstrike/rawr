@@ -538,7 +538,7 @@ impl super::Compiler<'_> {
         if let Some(kept) = kept.as_deref_mut() {
             kept.named().append(&mut named);
         }
-        let symbolic = match crate::resolve::lower_imported(
+        let symbolic = match lower_imported(
             self.engine(),
             &mut program,
             &registry,
@@ -6998,6 +6998,23 @@ fn collect_modules(
         modules.remove(index);
     }
     Ok(())
+}
+
+/// The native uses `program`'s bodies make, its opaque outputs revealed
+/// first, reusing and keeping lowerings in `kept`, lent to a compile
+/// against `carrier`, its native carrier's identity.
+fn lower_imported<A: host::ImportAllocation>(
+    engine: &rawr_runtime::Engine,
+    program: &mut crate::resolve::Program,
+    host: &rawr_runtime::Shared<host::Registry>,
+    allocation: &mut A,
+    kept: Option<&mut crate::resolve::lower_nominal::Lowerings>,
+    carrier: Option<[u8; 32]>,
+    refused: &dyn Fn(&crate::resolve::Error) -> bool,
+) -> Result<crate::resolve::lower_nominal::ImportedOutput, crate::resolve::ImportedFailure> {
+    let mut kept = kept.map(|kept| kept.lend(carrier));
+    crate::resolve::lower_nominal::reveal(engine, program, host, allocation, kept.as_deref_mut())?;
+    crate::resolve::lower_nominal::imported(engine, program, host, allocation, kept, refused)
 }
 
 #[cfg(test)]

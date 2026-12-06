@@ -243,7 +243,7 @@ impl Executable {
         optimization_level: rawr_runtime::OptimizationLevel,
     ) -> Result<Self, resolve::LoweringFailure> {
         Self::from_lowering(engine, program, |program, model| {
-            resolve::lower_resolved(engine, program, model, scope, optimization_level)
+            resolve::lower_nominal::lower(engine, program, model, scope, optimization_level)
                 .map(|output| (output, ()))
         })
         .map(|(executable, ())| executable)

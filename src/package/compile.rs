@@ -189,7 +189,7 @@ fn snapshot_executable(
         let mut attempt = super::import::runner::account::support::Pending::transform(
             native.attempt().map_err(resource)?,
         );
-        let (executable, _uses) = resolve::lower_package_with_uses(
+        let (executable, _uses) = crate::program::Executable::from_package_with_uses(
             engine,
             kept,
             Some(*native.carrier().identity()),
@@ -208,7 +208,7 @@ fn snapshot_executable(
         attempt.finish().require(executable.kept());
         return Ok(executable);
     }
-    resolve::lower_package_with_engine(
+    crate::program::Executable::from_package_resolved(
         engine,
         program,
         Some(&Scope::new()),
@@ -256,10 +256,15 @@ fn lower_graph(
     let source = retain_source.then(|| crate::reload::source::Graph::from_package(&graph));
     let program = resolve::package::resolve(graph, engine.host_registry())
         .map_err(|failure| Error::resolution(sources.clone(), failure))?;
-    let executable = resolve::lower_package_with_engine(engine, program, scope, optimization_level)
-        .map_err(|failure| {
-            let (evidence, error) = failure.into_parts();
-            Error::compilation(sources.clone(), evidence, error)
-        })?;
+    let executable = crate::program::Executable::from_package_resolved(
+        engine,
+        program,
+        scope,
+        optimization_level,
+    )
+    .map_err(|failure| {
+        let (evidence, error) = failure.into_parts();
+        Error::compilation(sources.clone(), evidence, error)
+    })?;
     Ok((executable, sources, entry, source))
 }

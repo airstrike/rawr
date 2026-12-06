@@ -34,7 +34,7 @@ use rawr_runtime::{Engine, ImmutableString, Module, Position, Scope, Shared, Spa
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
-pub(in crate::resolve) fn lower(
+pub(crate) fn lower(
     engine: &Engine,
     program: &Program,
     runtime_model: &rawr_runtime::program::model::Model,

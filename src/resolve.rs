@@ -706,21 +706,6 @@ pub(crate) fn imported_refusal(error: host::Error) -> rawr_import::surface::Erro
     }
 }
 
-#[cfg(feature = "rust-import")]
-pub(crate) fn lower_imported<A: host::ImportAllocation>(
-    engine: &rawr_runtime::Engine,
-    program: &mut Program,
-    host: &rawr_runtime::Shared<host::Registry>,
-    allocation: &mut A,
-    kept: Option<&mut lower_nominal::Lowerings>,
-    carrier: Option<[u8; 32]>,
-    refused: &dyn Fn(&Error) -> bool,
-) -> Result<lower_nominal::ImportedOutput, ImportedFailure> {
-    let mut kept = kept.map(|kept| kept.lend(carrier));
-    lower_nominal::reveal(engine, program, host, allocation, kept.as_deref_mut())?;
-    lower_nominal::imported(engine, program, host, allocation, kept, refused)
-}
-
 /// Ship `files` with this process's programs: `include_bytes!` and
 /// `include_str!` of exactly one of their paths give its bytes, read from
 /// no disk, even for an engine that grants no file (`Access`). Every
@@ -1118,50 +1103,6 @@ fn resolve_with(
     let evidence = rawr_runtime::diagnostic::Source::new("<memory>", unit.source().text())
         .expect("the compiler-owned in-memory source identity is valid");
     resolve_with_evidence_and_namespace(unit, host, namespace, allocation_order, evidence)
-}
-
-pub(crate) fn lower_package_with_engine(
-    engine: &rawr_runtime::Engine,
-    program: Program,
-    scope: Option<&rawr_runtime::Scope>,
-    optimization_level: rawr_runtime::OptimizationLevel,
-) -> Result<crate::program::Executable, LoweringFailure> {
-    crate::program::Executable::from_package_resolved(engine, program, scope, optimization_level)
-}
-
-/// Consume a resolved package into its executable and same-pass
-/// imported-use evidence, reusing and keeping lowerings in `kept` when the
-/// compile is lent a runner's. `carrier` is the identity of the native
-/// carrier the compile is against, if any.
-#[cfg(feature = "rust-import")]
-pub(crate) fn lower_package_with_uses<A: host::ImportAllocation>(
-    engine: &rawr_runtime::Engine,
-    kept: Option<&mut lower_nominal::Lowerings>,
-    carrier: Option<[u8; 32]>,
-    program: Program,
-    allocation: &mut A,
-    scope: Option<&rawr_runtime::Scope>,
-    optimization_level: rawr_runtime::OptimizationLevel,
-) -> Result<(crate::program::Executable, lower_nominal::ImportedOutput), ImportedFailure> {
-    crate::program::Executable::from_package_with_uses(
-        engine,
-        kept,
-        carrier,
-        program,
-        allocation,
-        scope,
-        optimization_level,
-    )
-}
-
-pub(crate) fn lower_resolved(
-    engine: &rawr_runtime::Engine,
-    program: &Program,
-    model: &program::model::Model,
-    scope: Option<&rawr_runtime::Scope>,
-    optimization_level: rawr_runtime::OptimizationLevel,
-) -> Result<lower_nominal::Output, LoweringFailure> {
-    lower_nominal::lower(engine, program, model, scope, optimization_level)
 }
 
 /// A reference written without its lifetime in a struct's field or a

@@ -102,7 +102,7 @@ fn lower(
     program: resolve::Program,
     allocation: &mut impl host::ImportAllocation,
 ) -> Result<(crate::program::Executable, ImportedOutput), resolve::ImportedFailure> {
-    resolve::lower_package_with_uses(
+    crate::program::Executable::from_package_with_uses(
         engine,
         None,
         None,
