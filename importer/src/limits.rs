@@ -2,14 +2,16 @@
 //! and nesting levels a contract, a surface and a runner may hold.
 //!
 //! The model checks these figures wherever it runs. The host adds the
-//! physical bounds of the processes it starts ([`crate::process::Limits`]),
-//! which a runner on wasm has none of.
+//! physical bounds of the processes it starts ([`process::Limits`]), which
+//! a runner on wasm has none of.
+
+pub mod process;
 
 #[cfg(not(target_arch = "wasm32"))]
 use sha2::{Digest as _, Sha256};
 
 /// The standard Cargo JSON figure. It is distinct from the physical child
-/// capture bound `process::CAPTURE_BYTES`, which refuses.
+/// capture bound [`process::CAPTURE_BYTES`], which refuses.
 pub(crate) const JSON_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MANIFEST_BYTES: usize = 1024 * 1024;
 pub(crate) const PACKAGES: usize = 4_096;
@@ -50,7 +52,7 @@ pub struct Limits {
     pub(crate) string_bytes: usize,
     pub(crate) depth: usize,
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) process: crate::process::Limits,
+    pub(crate) process: process::Limits,
 }
 
 impl Limits {
@@ -90,12 +92,12 @@ impl Limits {
             string_bytes: STRING_BYTES,
             depth: DEPTH,
             #[cfg(not(target_arch = "wasm32"))]
-            process: crate::process::Limits::capture(),
+            process: process::Limits::capture(),
         }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) const fn process_limits(self) -> crate::process::Limits {
+    pub(crate) const fn process_limits(self) -> process::Limits {
         self.process
     }
 

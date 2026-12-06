@@ -10,7 +10,8 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use super::{Command, Limits, Output};
+use super::{Command, Output};
+use crate::limits::process::Limits;
 use crate::{Error, Result};
 
 mod files;
@@ -118,8 +119,8 @@ impl Expected {
                 self.command.environment == command.environment,
                 "environment",
             ),
-            (self.limits.stdout == limits.stdout, "stdout limit"),
-            (self.limits.stderr == limits.stderr, "stderr limit"),
+            (self.limits.stdout() == limits.stdout(), "stdout limit"),
+            (self.limits.stderr() == limits.stderr(), "stderr limit"),
         ];
         for (equal, field) in comparisons {
             if !equal {
@@ -293,10 +294,13 @@ pub(super) fn execute(
         // checks. Invalid fixture file effects are script failures.
         let stdout_length = reply.stdout.len();
         let stderr_length = reply.stderr.len();
-        let stdout =
-            super::bounded_bytes("child stdout", limits.stdout, (reply.stdout, stdout_length));
+        let stdout = super::bounded_bytes(
+            "child stdout",
+            limits.stdout(),
+            (reply.stdout, stdout_length),
+        );
         // A stderr past its bound is its tail (`process::launch`).
-        let stderr = reply.stderr[stderr_length.saturating_sub(limits.stderr)..]
+        let stderr = reply.stderr[stderr_length.saturating_sub(limits.stderr())..]
             .to_vec()
             .into_boxed_slice();
         let stdout = match stdout {

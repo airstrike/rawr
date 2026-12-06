@@ -378,17 +378,17 @@ impl Request {
                 let manifest = cargo::read_bounded(
                     "selected persisted manifest",
                     &placement.root.join(cargo::HARNESS_MANIFEST),
-                    crate::process::TAIL_BYTES,
+                    crate::limits::process::TAIL_BYTES,
                 )?;
                 let source = cargo::read_bounded(
                     "selected persisted source",
                     &placement.root.join("src/lib.rs"),
-                    crate::process::TAIL_BYTES,
+                    crate::limits::process::TAIL_BYTES,
                 )?;
                 let locked = cargo::read_bounded(
                     "selected persisted lock",
                     &placement.root.join("Cargo.lock"),
-                    crate::process::CAPTURE_BYTES,
+                    crate::limits::process::CAPTURE_BYTES,
                 )?;
                 receipt.preflight_files(
                     cargo::digest(&manifest),
@@ -418,7 +418,7 @@ impl Request {
                     "reserved persisted lock after metadata",
                     paths.lock(),
                     lock.bytes(),
-                    crate::process::CAPTURE_BYTES,
+                    crate::limits::process::CAPTURE_BYTES,
                 )?;
                 (bytes, lock, None)
             }
@@ -448,12 +448,12 @@ impl Request {
         let manifest = cargo::digest(&cargo::read_bounded(
             "final-form harness manifest",
             paths.manifest(),
-            crate::process::TAIL_BYTES,
+            crate::limits::process::TAIL_BYTES,
         )?);
         let source = cargo::digest(&cargo::read_bounded(
             "generated harness source",
             paths.source(),
-            crate::process::TAIL_BYTES,
+            crate::limits::process::TAIL_BYTES,
         )?);
         let lock = candidate_lock.digest();
         let workspace = self.capture_workspace(workspace, &metadata, limits)?;
@@ -465,7 +465,7 @@ impl Request {
             "reserved final lock after units",
             paths.lock(),
             candidate_lock.bytes(),
-            crate::process::CAPTURE_BYTES,
+            crate::limits::process::CAPTURE_BYTES,
         )?;
         if let (None, Some(candidate), Some(recipe)) = (&reuse, produced, internal.encode()) {
             remembered.remember(

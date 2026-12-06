@@ -2051,7 +2051,7 @@ fn rmeta_digest(
         source,
     })?;
     let length = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
-    limited(RESOURCE, crate::process::CAPTURE_BYTES, length)?;
+    limited(RESOURCE, crate::limits::process::CAPTURE_BYTES, length)?;
     allocation.items(1)?;
     allocation.bytes(length)?;
     let digest = freshness_digest(RESOURCE, path, length)?;

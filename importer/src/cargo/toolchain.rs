@@ -253,7 +253,7 @@ impl Requirement {
         native: &impl ToolPaths,
         current_dir: &Path,
         environment: Box<[(OsString, OsString)]>,
-        limits: process::Limits,
+        limits: crate::limits::process::Limits,
         target: &str,
     ) -> Result<Proof> {
         self.verify_in(native, current_dir, environment, limits, target, None)
@@ -264,7 +264,7 @@ impl Requirement {
         native: &impl ToolPaths,
         current_dir: &Path,
         environment: Box<[(OsString, OsString)]>,
-        limits: process::Limits,
+        limits: crate::limits::process::Limits,
         target: &str,
         budget: Option<&crate::node::GraphBudget>,
     ) -> Result<Proof> {
@@ -678,7 +678,7 @@ fn run(
     operation: process::Preflight,
     current_dir: &Path,
     environment: Box<[(OsString, OsString)]>,
-    limits: process::Limits,
+    limits: crate::limits::process::Limits,
 ) -> Result<Box<[u8]>> {
     let program = operation.program();
     let command = process::Command::preflight(operation, PathBuf::from(current_dir), environment);

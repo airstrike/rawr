@@ -3683,7 +3683,7 @@ mod tests {
     /// Sidecar documents append and read without a JSON bound.
     #[test]
     fn sidecar_documents_append_and_read_unbounded() {
-        assert_eq!(crate::process::CAPTURE_BYTES, 256 * 1024 * 1024);
+        assert_eq!(crate::limits::process::CAPTURE_BYTES, 256 * 1024 * 1024);
         let mut allocation = Allocation::new(&Limits::standard());
         let mut bytes = Vec::new();
         append(&mut bytes, b"]}", &mut allocation).expect("the document appends");

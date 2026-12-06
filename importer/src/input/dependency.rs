@@ -43,7 +43,11 @@ impl Dependency {
         let length = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
         allocation.items(1)?;
         allocation.bytes(length)?;
-        let bytes = super::read_file("rustc dep-info", path, crate::process::CAPTURE_BYTES)?;
+        let bytes = super::read_file(
+            "rustc dep-info",
+            path,
+            crate::limits::process::CAPTURE_BYTES,
+        )?;
         let text = std::str::from_utf8(&bytes).map_err(|error| Error::Input {
             code: "dep-info-utf8",
             reason: error.to_string().into_boxed_str(),

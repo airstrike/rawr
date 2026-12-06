@@ -14,15 +14,9 @@ use std::time::{Duration, Instant};
 use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt as _;
 
+use crate::limits::process::{Limits, TAIL_BYTES};
 use crate::{Error, Result};
 
-/// Physical child stdout capture bound. `read_bounded` retains at most
-/// this many bytes of one child's stdout and refuses a longer stream as
-/// truncated. It is the 256 MiB envelope held as a safety number: it is
-/// never configurable.
-pub(crate) const CAPTURE_BYTES: usize = 256 * 1024 * 1024;
-/// Physical child stderr tail (1 MiB stream tails).
-pub(crate) const TAIL_BYTES: usize = 1024 * 1024;
 #[cfg(feature = "rustc-driver")]
 const RUST_MIN_STACK_KEY: &str = "RUST_MIN_STACK";
 #[cfg(feature = "rustc-driver")]
@@ -112,13 +106,6 @@ pub(crate) struct Command {
     arguments: Box<[OsString]>,
     current_dir: PathBuf,
     environment: Box<[(OsString, OsString)]>,
-}
-
-/// Per-stream allocation limits for one child invocation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Limits {
-    stdout: usize,
-    stderr: usize,
 }
 
 /// Bounded bytes and status returned by a launcher.
@@ -586,41 +573,6 @@ impl CargoAction {
             }
             Self::Metadata | Self::Clean => None,
         }
-    }
-}
-
-impl Limits {
-    pub(crate) const fn stdout(self) -> usize {
-        self.stdout
-    }
-
-    pub(crate) const fn stderr(self) -> usize {
-        self.stderr
-    }
-
-    /// The physical capture bounds for a Cargo child: `CAPTURE_BYTES` of
-    /// stdout and a `TAIL_BYTES` stderr tail.
-    pub(crate) const fn capture() -> Self {
-        Self {
-            stdout: CAPTURE_BYTES,
-            stderr: TAIL_BYTES,
-        }
-    }
-
-    /// The physical bounds for a toolchain-discovery child (`rustup which`),
-    /// whose whole output is a short path: one stream tail on each side.
-    pub(crate) const fn discovery() -> Self {
-        Self {
-            stdout: TAIL_BYTES,
-            stderr: TAIL_BYTES,
-        }
-    }
-
-    /// Arbitrary stream bounds for fixtures only. Production physical slots are
-    /// filled by `capture()` and `discovery()`, never by an accounting number.
-    #[cfg(test)]
-    pub(crate) const fn fixed(stdout: usize, stderr: usize) -> Self {
-        Self { stdout, stderr }
     }
 }
 

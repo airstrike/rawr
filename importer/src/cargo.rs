@@ -61,7 +61,7 @@ const PROFILE_DEFAULT: &str = "dev";
 /// finite-work ceiling over a directory Rawr owns, not an input measure, so it
 /// never follows the `packages` figure.
 const HARNESS_ENTRIES: usize = 4_096;
-const _: () = assert!(JSON_BYTES <= process::CAPTURE_BYTES);
+const _: () = assert!(JSON_BYTES <= crate::limits::process::CAPTURE_BYTES);
 const LEASE_FILE: &str = ".resolution.lock";
 const AUTHORITATIVE_TARGET_DIRECTORY: &str = "authoritative-target";
 // 2: the build runs in the shared build directory and relocates what it reads.
@@ -794,8 +794,8 @@ impl Role {
     /// manifest class, and a lock is the lock class a large graph needs.
     const fn bytes(self) -> usize {
         match self {
-            Self::Manifest => process::TAIL_BYTES,
-            Self::Lock => process::CAPTURE_BYTES,
+            Self::Manifest => crate::limits::process::TAIL_BYTES,
+            Self::Lock => crate::limits::process::CAPTURE_BYTES,
         }
     }
 }
@@ -1408,7 +1408,11 @@ impl Request {
                 &mut cargo_allocation,
             )?;
             let lock_path = harness_root.join("Cargo.lock");
-            let lock_bytes = read_bounded("harness lock", &lock_path, process::CAPTURE_BYTES)?;
+            let lock_bytes = read_bounded(
+                "harness lock",
+                &lock_path,
+                crate::limits::process::CAPTURE_BYTES,
+            )?;
             let metadata = metadata.bind_lock(&lock_bytes, cargo_limits, &mut cargo_allocation)?;
             let selected = metadata.selections(&self.dependencies, &mut cargo_allocation)?;
             internal.revalidate(&metadata, &selected)?;
@@ -1420,14 +1424,17 @@ impl Request {
             // retention the 1 MiB manifest target used to impose; lock- and
             // JSON-class reads (locks, receipts, sidecars, plan files,
             // compiler artifacts, IPC frames) bind to `CAPTURE_BYTES`.
-            let manifest_bytes =
-                read_bounded("harness manifest", &manifest_path, process::TAIL_BYTES)?;
+            let manifest_bytes = read_bounded(
+                "harness manifest",
+                &manifest_path,
+                crate::limits::process::TAIL_BYTES,
+            )?;
             let manifest = digest(&manifest_bytes);
             let source_path = harness_root.join("src/lib.rs");
             let source = digest(&read_bounded(
                 "harness source",
                 &source_path,
-                process::TAIL_BYTES,
+                crate::limits::process::TAIL_BYTES,
             )?);
 
             let workspace = self.capture_workspace(workspace, &metadata, limits)?;
@@ -1571,13 +1578,13 @@ impl Request {
                     "persisted final-form harness manifest",
                     &manifest_path,
                     manifest.as_bytes(),
-                    process::TAIL_BYTES,
+                    crate::limits::process::TAIL_BYTES,
                 )?;
                 require_exact_file(
                     "persisted generated harness source",
                     &source_path,
                     HARNESS_SOURCE.as_bytes(),
-                    process::TAIL_BYTES,
+                    crate::limits::process::TAIL_BYTES,
                 )?;
                 (
                     metadata,
@@ -1678,7 +1685,7 @@ impl Request {
                             read_bounded(
                                 "reused candidate resolution lock",
                                 &lock_path,
-                                process::CAPTURE_BYTES,
+                                crate::limits::process::CAPTURE_BYTES,
                             )?
                             .into_boxed_slice(),
                         )?,
@@ -1707,13 +1714,13 @@ impl Request {
         let manifest_bytes = read_bounded(
             "final-form harness manifest",
             &manifest_path,
-            process::TAIL_BYTES,
+            crate::limits::process::TAIL_BYTES,
         )?;
         let manifest = digest(&manifest_bytes);
         let source = digest(&read_bounded(
             "generated harness source",
             &source_path,
-            process::TAIL_BYTES,
+            crate::limits::process::TAIL_BYTES,
         )?);
         let lock = candidate_lock.digest();
 
@@ -1851,7 +1858,7 @@ impl Request {
         let lock_bytes = read_bounded(
             "candidate resolution lock",
             lock_path,
-            process::CAPTURE_BYTES,
+            crate::limits::process::CAPTURE_BYTES,
         )?;
         let lock = definition.candidate(lock_bytes.into_boxed_slice())?;
         Ok(Materialized {
@@ -1916,13 +1923,13 @@ impl Request {
                     "reused final-form harness manifest",
                     paths.0,
                     render_manifest(self, Some(&internal))?.as_bytes(),
-                    process::TAIL_BYTES,
+                    crate::limits::process::TAIL_BYTES,
                 )?;
                 require_exact_file(
                     "reused generated harness source",
                     paths.1,
                     HARNESS_SOURCE.as_bytes(),
-                    process::TAIL_BYTES,
+                    crate::limits::process::TAIL_BYTES,
                 )?;
                 internal
             }
@@ -3020,19 +3027,19 @@ impl Resolution {
                 "final-form harness manifest",
                 self.harness_root.join(HARNESS_MANIFEST),
                 self.manifest,
-                process::TAIL_BYTES,
+                crate::limits::process::TAIL_BYTES,
             ),
             (
                 "generated harness source",
                 self.harness_root.join("src/lib.rs"),
                 self.source,
-                process::TAIL_BYTES,
+                crate::limits::process::TAIL_BYTES,
             ),
             (
                 "Rawr-owned lock authority",
                 self.harness_root.join("Cargo.lock"),
                 self.lock,
-                process::CAPTURE_BYTES,
+                crate::limits::process::CAPTURE_BYTES,
             ),
         ] {
             let bytes = read_bounded(field, &path, limit)?;
@@ -3139,7 +3146,11 @@ impl Authority {
                 lock: None,
             });
         };
-        let bytes = read_bounded("Cargo authority manifest", manifest, process::TAIL_BYTES)?;
+        let bytes = read_bounded(
+            "Cargo authority manifest",
+            manifest,
+            crate::limits::process::TAIL_BYTES,
+        )?;
         let document = std::str::from_utf8(&bytes)
             .map_err(|error| Error::Schema {
                 document: "Cargo authority manifest",
@@ -3321,12 +3332,12 @@ fn fixed_placement(
     let fixed_lock_bytes = read_bounded(
         "persisted final resolution lock",
         &fixed_lock_path,
-        process::CAPTURE_BYTES,
+        crate::limits::process::CAPTURE_BYTES,
     )?;
     let fixed_source = read_bounded(
         "persisted generated harness source",
         &fixed.join("src/lib.rs"),
-        process::TAIL_BYTES,
+        crate::limits::process::TAIL_BYTES,
     )?;
     if fixed_source != HARNESS_SOURCE.as_bytes() {
         return Ok(None);
@@ -3334,7 +3345,7 @@ fn fixed_placement(
     let fixed_manifest = read_bounded(
         "persisted final-form harness manifest",
         &fixed.join(HARNESS_MANIFEST),
-        process::TAIL_BYTES,
+        crate::limits::process::TAIL_BYTES,
     )?;
     let receipt_path = fixed.join(UNIVERSE_RECEIPT);
     if receipt_path.exists() {
@@ -3343,7 +3354,7 @@ fn fixed_placement(
         let bytes = read_bounded(
             "resolution universe receipt",
             &receipt_path,
-            process::CAPTURE_BYTES,
+            crate::limits::process::CAPTURE_BYTES,
         )?;
         let selected_identity = universe::Receipt::universe(&bytes)?;
         if selected_identity != *definition.identity() {
@@ -3449,23 +3460,23 @@ fn select_placement(
             let lock_bytes = read_bounded(
                 "persisted final resolution lock",
                 &candidate.join("Cargo.lock"),
-                process::CAPTURE_BYTES,
+                crate::limits::process::CAPTURE_BYTES,
             )?;
             let lock = definition.candidate(lock_bytes.into_boxed_slice())?;
             let manifest = read_bounded(
                 "candidate final-form harness manifest",
                 &candidate.join(HARNESS_MANIFEST),
-                process::TAIL_BYTES,
+                crate::limits::process::TAIL_BYTES,
             )?;
             let source = read_bounded(
                 "candidate generated harness source",
                 &candidate.join("src/lib.rs"),
-                process::TAIL_BYTES,
+                crate::limits::process::TAIL_BYTES,
             )?;
             let receipt_bytes = read_bounded(
                 "candidate resolution universe receipt",
                 &candidate.join(UNIVERSE_RECEIPT),
-                process::CAPTURE_BYTES,
+                crate::limits::process::CAPTURE_BYTES,
             )?;
             let selected_identity = universe::Receipt::universe(&receipt_bytes)?;
             // The candidate's directory is named by the request identity,
@@ -4228,7 +4239,7 @@ fn cargo_authoritative_environment(
 /// Run one Cargo command within the physical capture bounds.
 ///
 /// The only refusal here is physical: `limits.process` truncates and refuses a
-/// stream past `process::CAPTURE_BYTES`. The Cargo JSON epoch that parses the
+/// stream past `limits::process::CAPTURE_BYTES`. The Cargo JSON epoch that parses the
 /// captured bytes (`unit::preflight_from`) charges them.
 fn run_cargo(
     native: &impl ToolPaths,
@@ -4499,19 +4510,19 @@ fn revalidate_harness(
             "final-form harness manifest",
             manifest_path,
             manifest,
-            process::TAIL_BYTES,
+            crate::limits::process::TAIL_BYTES,
         ),
         (
             "generated harness source",
             source_path,
             source,
-            process::TAIL_BYTES,
+            crate::limits::process::TAIL_BYTES,
         ),
         (
             "Rawr-owned lock authority",
             lock_path,
             lock,
-            process::CAPTURE_BYTES,
+            crate::limits::process::CAPTURE_BYTES,
         ),
     ] {
         let bytes = read_bounded(field, path, limit)?;
@@ -5807,10 +5818,16 @@ mod authority_boundary_tests {
         // numbers from separate modules.
         assert_eq!(standard.json_bytes, super::JSON_BYTES);
         assert_eq!(standard.json_bytes, 33_554_432);
-        assert_eq!(standard.process, crate::process::Limits::capture());
-        assert_eq!(standard.process.stdout(), crate::process::CAPTURE_BYTES);
+        assert_eq!(standard.process, crate::limits::process::Limits::capture());
+        assert_eq!(
+            standard.process.stdout(),
+            crate::limits::process::CAPTURE_BYTES
+        );
         assert_eq!(standard.process.stdout(), 268_435_456);
-        assert_eq!(standard.process.stderr(), crate::process::TAIL_BYTES);
+        assert_eq!(
+            standard.process.stderr(),
+            crate::limits::process::TAIL_BYTES
+        );
         assert_eq!(standard.process.stderr(), 1_048_576);
         assert_eq!(standard.containers, 1_500_000);
     }
@@ -5893,7 +5910,7 @@ mod authority_boundary_tests {
         fs::write(&manifest, "[workspace]\nresolver = \"3\"\n")
             .expect("authority manifest is written");
         let mut lock = b"version = 4\n".to_vec();
-        lock.resize(crate::process::TAIL_BYTES + 1, b'\n');
+        lock.resize(crate::limits::process::TAIL_BYTES + 1, b'\n');
         fs::write(root.join("Cargo.lock"), &lock).expect("authority lock is written");
         let manifest = fs::canonicalize(manifest).expect("authority manifest canonicalizes");
         let authority = super::Authority::load(Some(&manifest)).expect("the authority loads");
@@ -6123,10 +6140,13 @@ mod capture_tests {
         assert_eq!(standard.process_limits().stderr(), 1_048_576);
         assert!(standard.json_bytes <= standard.process_limits().stdout());
         // The process slot is filled by the physical constructor alone.
-        assert_eq!(standard.process_limits(), process::Limits::capture());
         assert_eq!(
-            process::Limits::discovery().stdout(),
-            process::Limits::capture().stderr()
+            standard.process_limits(),
+            crate::limits::process::Limits::capture()
+        );
+        assert_eq!(
+            crate::limits::process::Limits::discovery().stdout(),
+            crate::limits::process::Limits::capture().stderr()
         );
     }
 
@@ -6136,14 +6156,14 @@ mod capture_tests {
     fn capture_plus_one_is_physically_refused() {
         let root = Root::new();
         let limits = super::Limits {
-            json_bytes: process::CAPTURE_BYTES,
+            json_bytes: crate::limits::process::CAPTURE_BYTES,
             ..super::Limits::standard()
         };
         let native = process::Native::fixture();
         let error = root
             .script(
                 &limits,
-                Reply::stdout(vec![b'0'; process::CAPTURE_BYTES + 1]),
+                Reply::stdout(vec![b'0'; crate::limits::process::CAPTURE_BYTES + 1]),
             )
             .run(|| super::run_cargo(&native.production(), &command(), &limits))
             .unwrap()
@@ -6152,17 +6172,20 @@ mod capture_tests {
             error,
             crate::Error::Limit {
                 resource: "child stdout",
-                limit: process::CAPTURE_BYTES,
+                limit: crate::limits::process::CAPTURE_BYTES,
                 actual,
-            } if actual == process::CAPTURE_BYTES + 1
+            } if actual == crate::limits::process::CAPTURE_BYTES + 1
         ));
         // Exactly the bound is captured whole.
         let bytes = root
-            .script(&limits, Reply::stdout(vec![b'0'; process::CAPTURE_BYTES]))
+            .script(
+                &limits,
+                Reply::stdout(vec![b'0'; crate::limits::process::CAPTURE_BYTES]),
+            )
             .run(|| super::run_cargo(&native.production(), &command(), &limits))
             .unwrap()
             .unwrap();
-        assert_eq!(bytes.len(), process::CAPTURE_BYTES);
+        assert_eq!(bytes.len(), crate::limits::process::CAPTURE_BYTES);
     }
 }
 

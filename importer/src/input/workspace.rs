@@ -585,10 +585,10 @@ fn read(path: &Path, account: &mut Account<'_>) -> Result<Vec<u8>> {
         .len();
     let length = usize::try_from(length).map_err(|_| overflow())?;
     // A workspace manifest is a manifest-class read: the physical bound is
-    // `process::TAIL_BYTES`; the manifest target only records.
+    // `limits::process::TAIL_BYTES`; the manifest target only records.
     super::limited(
         "workspace manifest bytes",
-        crate::process::TAIL_BYTES,
+        crate::limits::process::TAIL_BYTES,
         length,
     )?;
     account.retain(1, length)?;
