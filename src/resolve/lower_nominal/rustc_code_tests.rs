@@ -4983,7 +4983,7 @@ fn a_std_type_resolves_only_through_a_use_or_its_std_path() {
         "use std::cmp;\nfn main() {\n    match 1.cmp(&2) {\n        cmp::Ordering::Less => {}\n        _ => {}\n    }\n    let _r = cmp::Reverse(3);\n}\n",
         "use std::cmp::Ordering;\nuse Ordering::*;\nfn main() {\n    match 1.cmp(&2) {\n        Less => {}\n        _ => {}\n    }\n}\n",
         "use std::rc;\nfn main() {\n    let r: rc::Rc<i32> = rc::Rc::new(1);\n    let _w: rc::Weak<i32> = rc::Rc::downgrade(&r);\n    let _a = std::sync::Arc::new(2);\n}\n",
-        "use std::cell;\nfn main() {\n    let _r: cell::RefCell<i32> = cell::RefCell::new(1);\n    let _c = crate::std_value::cell::Cell::new(2);\n}\n",
+        "use std::cell;\nfn main() {\n    let _r: cell::RefCell<i32> = cell::RefCell::new(1);\n    let _c = cell::Cell::new(2);\n}\n",
         "use std::time;\nfn main() {\n    let _d: time::Duration = time::Duration::from_secs(2);\n}\n",
         "use std::collections::hash_map::HashMap;\nfn main() {\n    let mut m: HashMap<i32, i32> = HashMap::new();\n    m.insert(1, 2);\n}\n",
         "use std::marker::PhantomData;\nstruct S<T> {\n    _p: PhantomData<T>,\n}\nfn main() {\n    let _s: S<i32> = S { _p: PhantomData };\n}\n",
