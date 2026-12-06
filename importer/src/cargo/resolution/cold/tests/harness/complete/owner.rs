@@ -1648,8 +1648,8 @@ fn resolved_warm_launch_equals_cold_without_the_api_graph() {
         assert!(warm.native.watch().eq(native.watch()));
         let (warm, cold) = (warm.demand.into_request(), cold.into_request());
         assert_eq!(
-            crate::bridge::generate::semantic_digest(&warm).unwrap(),
-            crate::bridge::generate::semantic_digest(&cold).unwrap()
+            crate::bridge::semantic_digest(&warm).unwrap(),
+            crate::bridge::semantic_digest(&cold).unwrap()
         );
         // A changed Rawr source (a new demand) misses and keeps the full path.
         let mut edit = crate::surface::Snapshot::builder(&limits);

@@ -57,8 +57,8 @@ pub struct GenerationRequestKey<B> {
     profile: profile::Profile,
     revision: crate::supervisor::Revision,
     build: BuildRequestKey,
-    /// The request's semantic digest (`generate::semantic_digest`), which
-    /// its build request key and its rendering key share.
+    /// The request's semantic digest ([`semantic_digest`]), which its build
+    /// request key and its rendering key share.
     semantic: [u8; 32],
 }
 
@@ -161,14 +161,14 @@ impl<B> GenerationRequestKey<B> {
 }
 
 /// `request`'s build request key, with its semantic digest
-/// (`generate::semantic_digest`), computed once for both of its keys.
+/// ([`semantic_digest`]), computed once for both of its keys.
 #[cfg(not(target_arch = "wasm32"))]
 fn keys<B: crate::surface::Runner>(
     request: &crate::surface::Request<B>,
     native: &crate::input::proof::Proof,
     profile: &crate::profile::Proof,
 ) -> Result<(BuildRequestKey, [u8; 32]), request::Error> {
-    let semantic = generate::semantic_digest(request)?;
+    let semantic = semantic_digest(request)?;
     Ok((build_key(request, native, profile, &semantic)?, semantic))
 }
 
@@ -179,6 +179,66 @@ pub(crate) fn build_request_key<B: crate::surface::Runner>(
     profile: &crate::profile::Proof,
 ) -> Result<BuildRequestKey, request::Error> {
     keys(request, native, profile).map(|(build, _)| build)
+}
+
+/// What the generated sources of a runner for `request` read of it beside
+/// its contract and native build: whether it compiles the program's
+/// snapshot, its facade plan and the native items it uses.
+///
+/// # Errors
+///
+/// The native items can't be encoded.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn semantic_digest<B: crate::surface::Runner>(
+    request: &crate::surface::Request<B>,
+) -> Result<[u8; 32], request::Error> {
+    let mut digest = Sha256::new();
+    digest.update(b"rawr.generated.semantic-input/v1");
+    digest.update([u8::from(request.compile_snapshot())]);
+    match request.facade_plan() {
+        Some(facade) => {
+            digest.update([1]);
+            digest.update(
+                u64::try_from(facade.len())
+                    .unwrap_or(u64::MAX)
+                    .to_le_bytes(),
+            );
+            digest.update(<[u8; 32]>::from(Sha256::digest(facade)));
+        }
+        None => digest.update([0]),
+    }
+    // The native items, not where the program names them: an edit that
+    // moves a use site builds the same runner, and a running program
+    // keeps it (D553).
+    let mut entries = Sha256::new();
+    serde_json::to_writer(
+        &mut entries,
+        &crate::surface::UniqueIdentities(&request.entries),
+    )
+    .map_err(request::unwritable)?;
+    digest.update(entries.finalize());
+    Ok(digest.finalize().into())
+}
+
+/// The path of the facade item `plan`'s adapter is for, as the runtime's
+/// facade names it: from the crate's root, with a method after the type it
+/// is on, as `events::widgets::Row::boxed`. A trait's method has one
+/// selector on every type, so the runtime binds the instance of each
+/// type's item by this path.
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub(crate) fn facade_item_path(plan: &crate::surface::adapter::Plan) -> String {
+    let mut segments = std::iter::once(plan.export().root_alias())
+        .chain(plan.export().path())
+        .collect::<Vec<_>>();
+    if matches!(
+        plan.operation(),
+        crate::surface::adapter::Operation::Method { .. }
+    ) && segments.last() != Some(&plan.name())
+    {
+        segments.push(plan.name());
+    }
+    segments.join("::")
 }
 
 /// `request`'s build request key, with its `semantic` digest.
@@ -398,15 +458,12 @@ impl<B> GenerationRequestKey<B> {
                 .all(|other| other.identity() != plan.identity())
         };
         if let Some(plan) = now.iter().find(|plan| missing(before, plan)) {
-            return Some(format!(
-                "the program now uses `{}`",
-                generate::facade_item_path(plan)
-            ));
+            return Some(format!("the program now uses `{}`", facade_item_path(plan)));
         }
         if let Some(plan) = before.iter().find(|plan| missing(now, plan)) {
             return Some(format!(
                 "the program no longer uses `{}`",
-                generate::facade_item_path(plan)
+                facade_item_path(plan)
             ));
         }
         Some("the native build's settings changed".to_owned())

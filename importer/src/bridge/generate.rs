@@ -8668,37 +8668,6 @@ pub(crate) fn materialize<B: crate::surface::Runner>(
     assemble(key, product.parts(), actual, None, &signatures)
 }
 
-pub(crate) fn semantic_digest<B: crate::surface::Runner>(
-    request: &crate::surface::Request<B>,
-) -> Result<[u8; 32], request::Error> {
-    let mut digest = Sha256::new();
-    digest.update(b"rawr.generated.semantic-input/v1");
-    digest.update([u8::from(request.compile_snapshot())]);
-    match request.facade_plan() {
-        Some(facade) => {
-            digest.update([1]);
-            digest.update(
-                u64::try_from(facade.len())
-                    .unwrap_or(u64::MAX)
-                    .to_le_bytes(),
-            );
-            digest.update(<[u8; 32]>::from(Sha256::digest(facade)));
-        }
-        None => digest.update([0]),
-    }
-    // The native items, not where the program names them: an edit that
-    // moves a use site builds the same runner, and a running program
-    // keeps it (D553).
-    let mut entries = Hashing(Sha256::new());
-    serde_json::to_writer(
-        &mut entries,
-        &crate::surface::UniqueIdentities(&request.entries),
-    )
-    .map_err(request::unwritable)?;
-    digest.update(entries.0.finalize());
-    Ok(digest.finalize().into())
-}
-
 fn assemble<B: crate::surface::Runner>(
     mut key: super::GenerationRequestKey<B>,
     product: Parts<'_>,
@@ -10590,10 +10559,9 @@ fn hidden_segments(source: &[u8]) -> std::collections::BTreeSet<String> {
 }
 
 /// The path of the facade item the adapter is for, as the runtime's facade
-/// names it: from the crate's root, with a method after the type it is on,
-/// as `events::widgets::Row::boxed`. A trait's method has one selector on every type,
-/// so the runtime binds the instance of each type's item by this path.
-pub(crate) fn facade_item_path(plan: &Plan) -> String {
+/// names it ([`super::facade_item_path`]), where a member of an opaque type
+/// this generation renders is that type's own.
+fn facade_item_path(plan: &Plan) -> String {
     // A member of an opaque type is the opaque type's own, as each of the
     // iterators iced's `Layout::iter` and `Layout::iter_mut` give has its
     // own `next`, which one selector names.
@@ -10605,14 +10573,7 @@ pub(crate) fn facade_item_path(plan: &Plan) -> String {
     {
         return format!("{owner}::{}", plan.name());
     }
-    let mut segments = std::iter::once(plan.export().root_alias())
-        .chain(plan.export().path())
-        .collect::<Vec<_>>();
-    if matches!(plan.operation(), Operation::Method { .. }) && segments.last() != Some(&plan.name())
-    {
-        segments.push(plan.name());
-    }
-    segments.join("::")
+    super::facade_item_path(plan)
 }
 
 /// The key a call of this adapter's instance carries, or zeros for an
@@ -33545,7 +33506,7 @@ mod tests {
         trusted
             .require_runner_profile(&profile)
             .expect("exact facade in profile closure");
-        let trusted_digest = super::semantic_digest(&trusted).expect("owned digest");
+        let trusted_digest = crate::bridge::semantic_digest(&trusted).expect("owned digest");
         let trusted_render = super::render(
             &trusted,
             &native,
@@ -33560,7 +33521,7 @@ mod tests {
         );
         assert_eq!(
             trusted_digest,
-            super::semantic_digest(&ordinary).expect("ordinary digest")
+            crate::bridge::semantic_digest(&ordinary).expect("ordinary digest")
         );
         let ordinary_render = super::render(
             &ordinary,
@@ -33578,7 +33539,7 @@ mod tests {
         assert_eq!(trusted_render.lock, ordinary_render.lock);
         assert_eq!(trusted_render.source, ordinary_render.source);
         assert_eq!(trusted_render.source_map, ordinary_render.source_map);
-        super::semantic_digest(&ordinary).expect("repeated ordinary digest");
+        crate::bridge::semantic_digest(&ordinary).expect("repeated ordinary digest");
         super::render(
             &ordinary,
             &native,
@@ -33603,7 +33564,7 @@ mod tests {
             .into_request();
         assert_ne!(
             trusted_digest,
-            super::semantic_digest(&alternate_mode).expect("mode identity")
+            crate::bridge::semantic_digest(&alternate_mode).expect("mode identity")
         );
         assert_ne!(
             trusted_render.source,
