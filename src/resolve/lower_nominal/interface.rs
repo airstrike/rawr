@@ -63,6 +63,7 @@
 //! (#1898, #1899, #1755).
 
 use super::disk::{self, Disk};
+use super::instances;
 use super::memo::Memo;
 use super::models::Models;
 use super::parts::{Input, Parts};
@@ -187,7 +188,7 @@ impl Interface {
         );
         let scopes = Scopes::new(program, &outlines, native);
         let declarations = Declarations::new(
-            program,
+            (program, &models.instances),
             &outlines,
             &scopes,
             native,
@@ -198,7 +199,7 @@ impl Interface {
             },
         )?;
         let own = own(program)?;
-        let calls = Calls::by_source(program)?;
+        let calls = Calls::by_source((program, &models.instances))?;
         // A runner's compiler reads the facades registered in the process
         // as its image holds them; a check reads its own registry's alone,
         // which the facades below write whole, so another engine's
@@ -238,7 +239,7 @@ impl Interface {
             .map(|script| script.source())
             .collect::<HashSet<_>>();
         let types = declarations.types(program, &opened_sources);
-        let instanced = Instanced::new(program, &opened_sources, &types);
+        let instanced = Instanced::new((program, &models.instances), &opened_sources, &types);
         let mut sources = BTreeMap::new();
         let mut revealed = BTreeMap::new();
         let mut opened = BTreeMap::new();
@@ -333,7 +334,7 @@ impl Instanced {
     /// What the instances of the templates of `opened`, `program`'s
     /// crate-source modules, read of `types`, the program's types.
     fn new(
-        program: &Program,
+        (program, tables): (&Program, &instances::Instances),
         opened: &HashSet<source::Id>,
         types: &BTreeMap<Box<str>, [u8; 32]>,
     ) -> Self {
@@ -352,7 +353,7 @@ impl Instanced {
             .collect::<HashMap<_, _>>();
         let mut sources = BTreeMap::<source::Id, BTreeSet<&str>>::new();
         let mut instances = BTreeMap::new();
-        for (template, each) in &program.instances().templates {
+        for (template, each) in &tables.templates {
             let Some(source) = at.get(template) else {
                 continue;
             };
@@ -430,7 +431,7 @@ impl Instances {
     /// isn't digested again.
     pub(super) fn new(
         engine: &Engine,
-        program: &Program,
+        (program, tables): (&Program, &instances::Instances),
         remembered: &mut Remembered,
         mut disk: Option<&mut Disk>,
     ) -> Option<Self> {
@@ -441,17 +442,17 @@ impl Instances {
                 item::Kind::Function(definition) => Some((shell.key.as_ref()?, definition)),
                 _ => None,
             })
-            .filter(|(key, _)| program.instances().types.contains_key(*key))
+            .filter(|(key, _)| tables.types.contains_key(*key))
             .collect::<BTreeMap<_, _>>();
         let methods = program
             .methods()
             .iter()
             .chain(program.builtin_methods())
-            .filter(|definition| program.instances().types.contains_key(definition.key()))
+            .filter(|definition| tables.types.contains_key(definition.key()))
             .map(|definition| (definition.key(), definition))
             .collect::<BTreeMap<_, _>>();
         let mut templates = BTreeMap::new();
-        for (template, instances) in &program.instances().templates {
+        for (template, instances) in &tables.templates {
             let mut each = Vec::with_capacity(instances.len());
             for (names, key) in instances {
                 let function = functions.get(key).copied();
@@ -554,10 +555,10 @@ impl Instances {
 pub(super) struct Calls(BTreeMap<rawr_runtime::item::Key, [u8; 32]>);
 
 impl Calls {
-    /// Each body's calls in `program`.
-    pub(super) fn new(program: &Program) -> Option<Self> {
+    /// Each body's calls in `tables`.
+    pub(super) fn new(tables: &instances::Instances) -> Option<Self> {
         let mut written = BTreeMap::<&rawr_runtime::item::Key, Written>::new();
-        for ((caller, span), names) in &program.instances().calls {
+        for ((caller, span), names) in &tables.calls {
             let written = written
                 .entry(caller)
                 .or_insert_with(|| Written(Sha256::new()));
@@ -579,10 +580,12 @@ impl Calls {
     /// Each source's bodies' calls, by the source of the body that makes
     /// them; a call whose body isn't one of the program's is every
     /// source's, under `None`.
-    fn by_source(program: &Program) -> Option<BTreeMap<Option<source::Id>, [u8; 32]>> {
+    fn by_source(
+        (program, tables): (&Program, &instances::Instances),
+    ) -> Option<BTreeMap<Option<source::Id>, [u8; 32]>> {
         let callers = callers(program);
         let mut written = BTreeMap::<Option<source::Id>, Written>::new();
-        for ((caller, span), names) in &program.instances().calls {
+        for ((caller, span), names) in &tables.calls {
             write!(
                 of(&mut written, callers.get(caller).copied()),
                 "{caller:?}|{span:?}|{names:?}|"
@@ -792,7 +795,7 @@ enum Reader {
 /// none of them up (D1166.3, D1167.2, #2698).
 fn write_held(
     held: &[Held<'_>],
-    instances: &crate::resolve::Instances,
+    instances: &instances::Instances,
     written: &mut Written,
 ) -> std::fmt::Result {
     for held in held {
@@ -955,7 +958,7 @@ impl<'p> Declarations<'p> {
     /// and the entries of its own facades, `native`'s. An item whose digest
     /// `digesting` holds as it is now isn't digested again.
     fn new(
-        program: &'p Program,
+        (program, tables): (&'p Program, &'p instances::Instances),
         outlines: &'p Outlines,
         scopes: &Scopes<'p>,
         native: &'p Native,
@@ -997,7 +1000,7 @@ impl<'p> Declarations<'p> {
                 None => unheld.push(Held::Method(definition)),
             }
         }
-        for (index, instances) in &program.instances().impls {
+        for (index, instances) in &tables.impls {
             match held.get_mut(*index) {
                 Some(held) => held.push(Held::Impl(instances)),
                 None => unheld.push(Held::Impl(instances)),
@@ -1005,13 +1008,13 @@ impl<'p> Declarations<'p> {
         }
         // A template's instances, which reveal found its sources' calls
         // take: the template's, as a source that names it reads them.
-        for (key, instances) in &program.instances().templates {
+        for (key, instances) in &tables.templates {
             match by_key.get(key) {
                 Some(index) => held[*index].push(Held::Template(key, instances)),
                 None => unheld.push(Held::Template(key, instances)),
             }
         }
-        for (key, types) in &program.instances().types {
+        for (key, types) in &tables.types {
             match by_key.get(key) {
                 Some(index) => held[*index].push(Held::Instance(key, types)),
                 None => unheld.push(Held::Instance(key, types)),
@@ -1025,7 +1028,7 @@ impl<'p> Declarations<'p> {
                 .iter()
                 .filter_map(|(key, index)| Some((key.island_path()?.1, *index)))
                 .collect::<HashMap<_, _>>();
-            for native in &program.instances().natives {
+            for native in program.natives() {
                 match by_path.get(native.path.as_str()) {
                     Some(index) => held[*index].push(Held::Native(native)),
                     None => unheld.push(Held::Native(native)),
@@ -1105,12 +1108,12 @@ impl<'p> Declarations<'p> {
                         "{identity}|{:?}|{:?}|{:?}|{kind:?}|",
                         shell.key, shell.span, shell.facades,
                     )?;
-                    write_held(held, program.instances(), written)
+                    write_held(held, tables, written)
                 })?;
                 let (outside, lowered) = match outline {
                     Some(outline) => (
-                        outside(item, outline, places.as_ref(), program.instances())?,
-                        lowered(item, outline, places.as_ref(), program.instances())?,
+                        outside(item, outline, places.as_ref(), tables)?,
+                        lowered(item, outline, places.as_ref(), tables)?,
                     ),
                     None => (None, None),
                 };
@@ -1120,7 +1123,7 @@ impl<'p> Declarations<'p> {
                     lowered,
                 })
             };
-            let found = match item.key(program.instances()) {
+            let found = match item.key(tables) {
                 Some(key) => digests.get_or_make(engine, disk.as_deref_mut(), &key, make),
                 None => make(),
             }?;
@@ -1189,7 +1192,7 @@ impl<'p> Declarations<'p> {
             });
         }
         everywhere.0.update(digest(None, |written| {
-            write_held(&unheld, program.instances(), written)
+            write_held(&unheld, tables, written)
         })?);
         Some(Self {
             names,
@@ -1571,8 +1574,11 @@ impl Walk {
 enum Held<'p> {
     Type(&'p rawr_runtime::type_def::Definition),
     Method(&'p crate::method::Definition),
-    Impl(&'p [crate::resolve::ImplInstance]),
-    Template(&'p rawr_runtime::item::Key, &'p [crate::resolve::Instance]),
+    Impl(&'p [crate::resolve::lower_nominal::instances::ImplInstance]),
+    Template(
+        &'p rawr_runtime::item::Key,
+        &'p [crate::resolve::lower_nominal::instances::Instance],
+    ),
     Instance(
         &'p rawr_runtime::item::Key,
         &'p [(rawr_runtime::ImmutableString, resolved::Type)],
@@ -1585,7 +1591,7 @@ impl Held<'_> {
     /// Whether reveal reads it otherwise than a lowering does
     /// (`write_held`): an impl's instances, an instance method, or an
     /// instance's types.
-    fn instanced(self, instances: &crate::resolve::Instances) -> bool {
+    fn instanced(self, instances: &instances::Instances) -> bool {
         match self {
             Self::Instance(..) | Self::Impl(..) => true,
             Self::Method(definition) => instances.types.contains_key(definition.key()),
@@ -1603,7 +1609,7 @@ fn outside(
     item: Item<'_>,
     outline: &Outline,
     places: Option<&Places>,
-    instances: &crate::resolve::Instances,
+    instances: &instances::Instances,
 ) -> Option<Option<[u8; 32]>> {
     let item::Kind::Struct(declared) = &item.shell.kind else {
         return Some(None);
@@ -1668,7 +1674,7 @@ fn lowered(
     item: Item<'_>,
     outline: &Outline,
     places: Option<&Places>,
-    instances: &crate::resolve::Instances,
+    instances: &instances::Instances,
 ) -> Option<Option<[u8; 32]>> {
     let item::Kind::Struct(declared) = &item.shell.kind else {
         return Some(None);
@@ -1764,7 +1770,7 @@ impl Item<'_> {
     /// it (`outlined`), and what the program holds of it, each with
     /// whether reveal reads it otherwise. An item equal in each has the
     /// same digests. `None` when it has no outline or can't be written.
-    fn key(self, instances: &crate::resolve::Instances) -> Option<[u8; 32]> {
+    fn key(self, instances: &instances::Instances) -> Option<[u8; 32]> {
         let outline = self.outline?;
         let mut written = Written(Sha256::new());
         written.0.update(b"rawr.lowering.item/v3");
@@ -2815,7 +2821,13 @@ mod tests {
         let program = program(engine, text);
         let runtime =
             crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
-        let models = Models::new(&program, runtime, engine.host_registry().share(), engine);
+        let models = Models::new(
+            &program,
+            &Default::default(),
+            runtime,
+            engine.host_registry().share(),
+            engine,
+        );
         let native = Native::new(&program, &models.host);
         Interface::new(engine, &program, &models, remembered, disk, &native, None).unwrap()
     }
@@ -3047,9 +3059,9 @@ mod tests {
         );
         let names = |name: &str| Box::<[ImmutableString]>::from([ImmutableString::from(name)]);
         let instance = |name: &str| (names(name), template.renamed(format!("from#{name}").into()));
-        let declared = |each: &[crate::resolve::Instance]| {
+        let declared = |each: &[crate::resolve::lower_nominal::instances::Instance]| {
             let mut written = Written(Sha256::new());
-            let instances = crate::resolve::Instances::default();
+            let instances = crate::resolve::lower_nominal::instances::Instances::default();
             let held = [Held::Template(&template, each)];
             write_held(&held, &instances, &mut written).unwrap();
             <[u8; 32]>::from(written.0.finalize())
@@ -3088,13 +3100,13 @@ mod tests {
     /// #2698).
     #[test]
     fn an_impl_s_new_instance_keeps_what_a_body_reads_of_it() {
-        let written = |impls: &[crate::resolve::ImplInstance]| {
+        let written = |impls: &[crate::resolve::lower_nominal::instances::ImplInstance]| {
             let mut written = Written(Sha256::new());
-            let instances = crate::resolve::Instances::default();
+            let instances = crate::resolve::lower_nominal::instances::Instances::default();
             write_held(&[Held::Impl(impls)], &instances, &mut written).unwrap();
             <[u8; 32]>::from(written.0.finalize())
         };
-        let instance = crate::resolve::ImplInstance {
+        let instance = crate::resolve::lower_nominal::instances::ImplInstance {
             names: Box::from([ImmutableString::from("Message")]),
             types: Box::default(),
             arguments: Box::default(),

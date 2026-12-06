@@ -382,7 +382,7 @@ impl super::Compiler<'_> {
         #[cfg(target_arch = "wasm32")]
         let resolved =
             expanded.and_then(|()| crate::package::resolution::resolve(graph, &registry));
-        let mut program = match resolved {
+        let program = match resolved {
             Ok(program) => program,
             Err(failure) => {
                 if let crate::resolve::Error::ImportedApplicationRequired { call, .. } =
@@ -539,18 +539,18 @@ impl super::Compiler<'_> {
         if let Some(kept) = kept.as_deref_mut() {
             kept.named().append(&mut named);
         }
-        let symbolic = match lower_imported(
+        let (revealed, symbolic) = match lower_imported(
             self.engine(),
-            &mut program,
+            program,
             &registry,
             &mut runner::account::Contract::new(&mut allocation),
             kept.map(Kept::lowerings),
             self.native().map(|native| *native.carrier().identity()),
             &|miss| refuses(contract, miss, &paths),
         ) {
-            Ok(uses) => match unresolved_uses(&sources, &unresolved) {
+            Ok(lowered) => match unresolved_uses(&sources, &unresolved) {
                 Some(error) => return Err(error),
-                None => uses,
+                None => lowered,
             },
             Err(crate::resolve::ImportedFailure::Surface(error)) => {
                 return Err(super::Error::import(Error::Surface(error)));
@@ -817,10 +817,11 @@ impl super::Compiler<'_> {
             // which cross with them (D594).
             let crossing =
                 crossing_impls(&used.types, &impls, symbolic.programs.source(used.source));
-            let source = program
+            let source = revealed
+                .program()
                 .source()
                 .table()
-                .resolve(program.source().key(used.source))
+                .resolve(revealed.program().source().key(used.source))
                 .expect("a use's source is in its program's source table");
             // The compiler records each use at the span it read in this text.
             let range = |span| {
@@ -7001,21 +7002,36 @@ fn collect_modules(
     Ok(())
 }
 
-/// The native uses `program`'s bodies make, its opaque outputs revealed
-/// first, reusing and keeping lowerings in `kept`, lent to a compile
+/// `program` with its opaque outputs revealed, and the native uses its
+/// bodies make, reusing and keeping lowerings in `kept`, lent to a compile
 /// against `carrier`, its native carrier's identity.
 fn lower_imported<A: host::ImportAllocation>(
     engine: &rawr_runtime::Engine,
-    program: &mut crate::resolve::Program,
+    program: crate::resolve::Program,
     host: &rawr_runtime::Shared<host::Registry>,
     allocation: &mut A,
     kept: Option<&mut crate::resolve::lower_nominal::Lowerings>,
     carrier: Option<[u8; 32]>,
     refused: &dyn Fn(&crate::resolve::Error) -> bool,
-) -> Result<crate::resolve::lower_nominal::ImportedOutput, crate::resolve::ImportedFailure> {
+) -> Result<
+    (
+        crate::resolve::lower_nominal::Revealed,
+        crate::resolve::lower_nominal::ImportedOutput,
+    ),
+    crate::resolve::ImportedFailure,
+> {
     let mut kept = kept.map(|kept| kept.lend(carrier));
-    crate::resolve::lower_nominal::reveal(engine, program, host, allocation, kept.as_deref_mut())?;
-    crate::resolve::lower_nominal::imported(engine, program, host, allocation, kept, refused)
+    let revealed = crate::resolve::lower_nominal::Revealed::new(
+        engine,
+        program,
+        host,
+        allocation,
+        kept.as_deref_mut(),
+    )?;
+    let imported = crate::resolve::lower_nominal::imported(
+        engine, &revealed, host, allocation, kept, refused,
+    )?;
+    Ok((revealed, imported))
 }
 
 #[cfg(test)]

@@ -7,8 +7,9 @@ use super::dispatch::{
 };
 use super::imported::named_type;
 #[cfg(feature = "rust-import")]
-use super::imported::{native_impls, ImportedOutput, Programs};
+use super::imported::{native_impls, ImportedOutput, Programs, Revealed};
 use super::instance::{Bound, Demand, Uses};
+use super::instances::Instances;
 use super::location::{resolve_locations, retain_locations, Location};
 use super::models::Models;
 use super::naming::{
@@ -43,6 +44,7 @@ pub(crate) fn lower(
 ) -> Result<Output, LoweringFailure> {
     let models = Models::new(
         program,
+        &Default::default(),
         runtime_model.clone(),
         engine.host_registry().share(),
         engine,
@@ -65,15 +67,17 @@ pub(crate) fn lower(
 pub(crate) fn with_uses<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
     kept: Option<&mut kept::Lowerings>,
-    program: &Program,
+    revealed: &Revealed,
     runtime_model: &rawr_runtime::program::model::Model,
     allocation: &mut A,
     scope: Option<&Scope>,
     optimization_level: rawr_runtime::OptimizationLevel,
 ) -> Result<(Output, ImportedOutput), crate::resolve::ImportedFailure> {
     crate::resolve::steps::next("lower › models");
+    let (program, instances) = (revealed.program(), revealed.instances());
     let mut models = Models::new(
         program,
+        instances,
         runtime_model.clone(),
         engine.host_registry().share(),
         engine,
@@ -205,13 +209,13 @@ impl<'a> Body<'a> {
 
     /// Whether the body is a template's, compiled per instantiation and
     /// lowered as its instances only (D629).
-    fn is_template(&self, program: &Program) -> bool {
+    fn is_template(&self, instances: &Instances) -> bool {
         let key = match self {
             Self::Function(shell, _) => shell.key.as_ref(),
             Self::Method(definition) => Some(definition.key()),
             Self::Script(_) | Self::Instance(..) | Self::MethodInstance(..) => None,
         };
-        key.is_some_and(|key| program.instances().templates.contains_key(key))
+        key.is_some_and(|key| instances.templates.contains_key(key))
     }
 
     /// The template whose generic read this body is (D1115).
@@ -1332,7 +1336,7 @@ pub(super) fn lower_with_context(
     for group in bodies.chunk_by(|body, next| body.source() == next.source()) {
         let lowerable = group
             .iter()
-            .filter(|body| !body.is_template(program))
+            .filter(|body| !body.is_template(&models.instances))
             .copied()
             .collect::<Vec<_>>();
         let Some(first) = lowerable.first() else {

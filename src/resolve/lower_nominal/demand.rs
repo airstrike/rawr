@@ -20,6 +20,7 @@ use super::imported::{
     instance_bounds, into_conversions, named_type, substitute_parameters, take_impl_uses,
     take_instance_calls,
 };
+use super::instances::Instances;
 use super::kept;
 use super::models::Models;
 use super::ty::{Spelling, Ty};
@@ -77,14 +78,14 @@ pub(super) type Bound = BTreeSet<Asked>;
 pub(super) type BoundInstances = BTreeSet<(rawr_runtime::item::Key, Box<[ImmutableString]>)>;
 
 /// The templates read for demand, each once.
-pub(super) type Done = crate::resolve::Demanded;
+pub(super) type Done = super::instances::Demanded;
 
 /// The native uses the demand reads `seeds` and the opened inherent impls
 /// at their types' defaults reach, each template read once at one set of
 /// types, whatever `done` already holds left out.
 pub(super) fn read(
     engine: &Engine,
-    (program, models): (&Program, &Models),
+    (program, instances, models): (&Program, &Instances, &Models),
     allocation: &mut dyn rawr_runtime::host::ImportAllocation,
     mut readings: Option<&mut kept::Readings<'_>>,
     seeds: &[Seed],
@@ -92,9 +93,9 @@ pub(super) fn read(
 ) -> Vec<ImportedUse> {
     let mut pending = Vec::new();
     for seed in seeds.iter().chain(defaulted(program).iter()) {
-        impl_templates(program, seed.index, &seed.fixed, &mut pending);
+        impl_templates((program, instances), seed.index, &seed.fixed, &mut pending);
     }
-    let templates = defaulted_templates(program);
+    let templates = defaulted_templates(program, instances);
     if std::env::var_os("RAWR_VERBOSE").is_some_and(|verbose| verbose == "1") {
         eprintln!(
             "rawr: {} crate templates are read for demand at their defaulted positions",
@@ -109,7 +110,7 @@ pub(super) fn read(
     // The trait instances' cells the pass replayed, each once (D1166.1).
     let mut given = BTreeSet::new();
     let marks = marks(models);
-    let templates = Templates::new(program);
+    let templates = Templates::new(program, instances);
     while let Some((key, fixed)) = pending.pop() {
         let names = fixed
             .iter()
@@ -121,12 +122,12 @@ pub(super) fn read(
         let Some(template) = templates.get(&key) else {
             continue;
         };
-        let node = Node::new((program, models), &key, &fixed, &names, marks);
+        let node = Node::new((instances, models), &key, &fixed, &names, marks);
         let read = |allocation: &mut dyn rawr_runtime::host::ImportAllocation,
                     reads: &mut Vec<kept::Read>| {
             read_one(
                 engine,
-                (program, models),
+                (program, instances, models),
                 (allocation, reads),
                 (&templates, &key),
                 &fixed,
@@ -189,8 +190,8 @@ impl Template<'_> {
 pub(super) struct Templates<'p>(BTreeMap<&'p rawr_runtime::item::Key, Template<'p>>);
 
 impl<'p> Templates<'p> {
-    pub(super) fn new(program: &'p Program) -> Self {
-        let templates = &program.instances().templates;
+    pub(super) fn new(program: &'p Program, instances: &Instances) -> Self {
+        let templates = &instances.templates;
         let mut by = BTreeMap::new();
         // A method's key is its own before a function's of the same key.
         for definition in program
@@ -249,7 +250,7 @@ pub(super) struct Node {
 
 impl Node {
     pub(super) fn new(
-        (program, models): (&Program, &Models),
+        (instances, models): (&Instances, &Models),
         key: &rawr_runtime::item::Key,
         fixed: &[(ImmutableString, Ty)],
         names: &[(ImmutableString, ImmutableString)],
@@ -258,7 +259,7 @@ impl Node {
         let mut types = Sha256::new();
         types.update(format!("{names:?}"));
         let mut selections = Sha256::new();
-        selections.update(format!("{:?}", program.instances().selections.get(key)));
+        selections.update(format!("{:?}", instances.selections.get(key)));
         let found = std::cell::RefCell::new(BTreeSet::new());
         for (_, ty) in fixed {
             super::ty::contains(ty, &|ty| {
@@ -342,7 +343,7 @@ pub(super) struct Read {
 /// types they settle: a script impl by its functions' keys, never its
 /// place in the program.
 fn next(
-    (program, models): (&Program, &Models),
+    (program, instances, models): (&Program, &Instances, &Models),
     templates: &Templates<'_>,
     calls: Vec<(rawr_runtime::item::Key, Vec<Ty>, Span)>,
     impl_uses: Vec<super::imported::ImplUse>,
@@ -368,7 +369,7 @@ fn next(
             .filter(|(_, ty)| settled(ty, models))
             .collect::<Vec<_>>();
         if !fixed.is_empty() {
-            impl_templates(program, index, &fixed, &mut next);
+            impl_templates((program, instances), index, &fixed, &mut next);
         }
     }
     next
@@ -376,7 +377,7 @@ fn next(
 
 /// Each template among the functions of the impl item `index`, at `fixed`.
 fn impl_templates(
-    program: &Program,
+    (program, instances): (&Program, &Instances),
     index: usize,
     fixed: &[(ImmutableString, Ty)],
     pending: &mut Vec<(rawr_runtime::item::Key, Vec<(ImmutableString, Ty)>)>,
@@ -389,7 +390,7 @@ fn impl_templates(
     for function in implementation.functions.iter() {
         if let item::Lowering::NominalMethod(id) = function.body.lowering
             && let Some(definition) = program.methods().get(id.index())
-            && program.instances().templates.contains_key(definition.key())
+            && instances.templates.contains_key(definition.key())
         {
             pending.push((definition.key().clone(), fixed.to_vec()));
         }
@@ -486,6 +487,7 @@ fn struct_generics(program: &Program) -> BTreeMap<rawr_runtime::type_def::Id, &[
 
 fn defaulted_templates(
     program: &Program,
+    instances: &Instances,
 ) -> Vec<(rawr_runtime::item::Key, Vec<(ImmutableString, Ty)>)> {
     let declared = struct_generics(program);
     let functions = program
@@ -518,7 +520,7 @@ fn defaulted_templates(
     });
     let mut templates = Vec::new();
     for (key, generics, signature) in functions.chain(methods) {
-        if generics.is_empty() || !opened(key) || !program.instances().templates.contains_key(key) {
+        if generics.is_empty() || !opened(key) || !instances.templates.contains_key(key) {
             continue;
         }
         let mut candidates = generics
@@ -713,7 +715,7 @@ fn kept_generics(
 /// can't be read, and the allocation's failure when that stopped it.
 fn read_one(
     engine: &Engine,
-    (program, models): (&Program, &Models),
+    (program, instances, models): (&Program, &Instances, &Models),
     (allocation, reads): (
         &mut dyn rawr_runtime::host::ImportAllocation,
         &mut Vec<kept::Read>,
@@ -736,7 +738,7 @@ fn read_one(
     let mut dependencies = BTreeSet::new();
     let mut failure = None;
     // This round's generic reads, which the round's models predate.
-    let selections = program.instances().selections.get(key).cloned();
+    let selections = instances.selections.get(key).cloned();
     let setup =
         |parser: &mut Parser<'_>, generics: &[item::Generic], parameters: &[item::Parameter]| {
             parser.symbolic_only = true;
@@ -767,7 +769,7 @@ fn read_one(
             demand: Some(Read {
                 uses: parser.demanded_uses(),
                 cells: std::mem::take(&mut parser.demand_cells),
-                next: next((program, models), templates, calls, impl_uses),
+                next: next((program, instances, models), templates, calls, impl_uses),
             }),
             ..kept::Found::default()
         }
@@ -956,7 +958,7 @@ mod tests {
     #[test]
     fn a_pass_finds_its_templates_in_one_walk_of_the_program() {
         let engine = rawr_runtime::Engine::new();
-        let mut program = crate::resolve::resolve(
+        let program = crate::resolve::resolve(
             engine
                 .parse_unit(
                     "fn pair<A, B>(a: A, b: B) -> (A, B) { (a, b) }\n\
@@ -975,8 +977,9 @@ mod tests {
                 .unwrap()
         };
         let (pair, other) = (key("pair"), key("other"));
-        program.instances.templates.insert(pair.clone(), Vec::new());
-        let templates = super::Templates::new(&program);
+        let mut instances = super::Instances::default();
+        instances.templates.insert(pair.clone(), Vec::new());
+        let templates = super::Templates::new(&program, &instances);
         let names = templates.generics(&pair).unwrap();
         assert_eq!(names, [ImmutableString::from("A"), "B".into()]);
         assert!(templates.get(&other).is_none(), "`other` is no template");

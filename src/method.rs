@@ -456,7 +456,7 @@ impl Definition {
     /// one instantiation of its generic parameters (D629): `substitute`
     /// writes each type of its signature at that instantiation, and the
     /// instance has no generic parameters of its own. Its body reads them
-    /// as those types (`resolve::Instances::types`).
+    /// as those types (the lowering's `Instances::types`).
     pub(crate) fn instance(
         &self,
         id: Id,

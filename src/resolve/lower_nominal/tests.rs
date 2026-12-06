@@ -88,6 +88,7 @@ fn two_functions_crate_opaque_outputs_are_two_types() {
         crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
     let models = Models::new(
         &program,
+        &Default::default(),
         runtime,
         Shared::new(host::Registry::new()),
         &engine,
@@ -172,7 +173,13 @@ fn spelled_two_ways(test: impl FnOnce(&Models, [Ty; 3])) {
     let program = resolve::resolve(engine.parse_unit("").unwrap(), &registry).unwrap();
     let runtime =
         crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
-    let models = Models::new(&program, runtime, Shared::new(registry), &engine);
+    let models = Models::new(
+        &program,
+        &Default::default(),
+        runtime,
+        Shared::new(registry),
+        &engine,
+    );
     test(&models, [public, source, other]);
 }
 
@@ -248,7 +255,7 @@ pair.shared();
 Choice::Count(2)
 "#,
     );
-    let uses = symbolic_imported(&engine, &program)
+    let uses = symbolic_imported(&engine, program)
         .unwrap_or_else(|failure| panic!("symbolic imported source: {}", failure.into_error()));
     let paths = uses
         .iter()
@@ -283,13 +290,13 @@ let pair = Pair { left: 2, ..base };
 pair.left
 "#,
     );
-    symbolic_imported(&engine, &program)
+    symbolic_imported(&engine, program)
         .unwrap_or_else(|failure| panic!("symbolic imported source: {}", failure.into_error()));
     let program = imported_program(
         &engine,
         "use imported::Pair;\nlet pair = Pair { left: 2 };\npair.left\n",
     );
-    assert!(symbolic_imported(&engine, &program).is_err());
+    assert!(symbolic_imported(&engine, program).is_err());
 }
 
 #[cfg(feature = "rust-import")]
@@ -305,7 +312,7 @@ fn imported_aliases_preserve_origin_through_recursive_methods_in_both_install_or
                 "use aliases::{alias}; let value = {alias} {{ value: 1 }}; value.recursive().value"
             );
             let program = imported_program(&engine, &source);
-            let uses = symbolic_imported(&engine, &program).unwrap_or_else(|failure| {
+            let uses = symbolic_imported(&engine, program).unwrap_or_else(|failure| {
                 panic!("alias origin stays exact: {}", failure.into_error())
             });
             let paths = uses
@@ -334,7 +341,7 @@ fn semantic_imported_returns_defer_alias_selection_in_both_install_orders() {
             .expect("same-definition aliases install");
 
         let program = imported_program(&engine, "use aliases::make; let value = make();");
-        let uses = symbolic_imported(&engine, &program).unwrap_or_else(|failure| {
+        let uses = symbolic_imported(&engine, program).unwrap_or_else(|failure| {
             panic!("pathless return stays valid: {}", failure.into_error())
         });
         assert_eq!(
@@ -347,7 +354,7 @@ fn semantic_imported_returns_defer_alias_selection_in_both_install_orders() {
         // A field reads the same through every alias of one type, as a
         // method does, so a pathless return's field resolves (D561).
         let program = imported_program(&engine, "use aliases::make; make().value");
-        let uses = symbolic_imported(&engine, &program).unwrap_or_else(|failure| {
+        let uses = symbolic_imported(&engine, program).unwrap_or_else(|failure| {
             panic!(
                 "a pathless return's field resolves: {}",
                 failure.into_error()
@@ -362,7 +369,7 @@ fn semantic_imported_returns_defer_alias_selection_in_both_install_orders() {
 
         // A member no alias has still names every alias it could be.
         let program = imported_program(&engine, "use aliases::make; make().missing");
-        let error = symbolic_imported(&engine, &program)
+        let error = symbolic_imported(&engine, program)
             .expect_err("a member no alias has selects no exact alias")
             .into_error();
         let crate::resolve::compile::Kind::Resolution(
@@ -398,7 +405,7 @@ match payload {{ Payload::Pair({pattern}) => 1, Payload::Empty => 0 }}
 "#
         );
         let program = imported_program(&engine, &source);
-        symbolic_imported(&engine, &program)
+        symbolic_imported(&engine, program)
             .unwrap_or_else(|failure| panic!("imported payload pattern: {}", failure.into_error()));
     }
 }
@@ -414,7 +421,7 @@ fn a_type_of_several_paths_prints_by_one_of_them() {
             .register_host_facade(vector_alias_facade())
             .expect("a type under two paths installs");
         let program = imported_program(&engine, source);
-        let error = symbolic_imported(&engine, &program)
+        let error = symbolic_imported(&engine, program)
             .expect_err("an i64 can't hold a Vector")
             .into_error();
         // The `let`'s value against its written type.
@@ -483,7 +490,7 @@ fn a_type_behind_a_hidden_crate_segment_prints_by_a_public_path() {
             .expect("the facade installs");
         let source = "use vectors::make; let value: i64 = make();";
         let program = imported_program(&engine, source);
-        let error = symbolic_imported(&engine, &program)
+        let error = symbolic_imported(&engine, program)
             .expect_err("an i64 can't hold a Vector")
             .into_error();
         assert!(!error.to_string().contains("__rawr"), "{error}");
@@ -600,7 +607,7 @@ fn a_trait_method_is_never_an_unread_inherent_ones() {
             &engine,
             "use imported::Pair; let pair = Pair { left: 1 }; pair.name()",
         );
-        let found = symbolic_imported(&engine, &program)
+        let found = symbolic_imported(&engine, program)
             .map(|_| ())
             .map_err(|failure| failure.into_error().to_string());
         match expected {
@@ -664,7 +671,7 @@ fn a_crate_traits_projection_of_a_builtin_type_is_its_impls_value() {
             &engine,
             "fn parse() -> <f64 as imported::Num>::Err { 7 } parse()",
         );
-        let found = symbolic_imported(&engine, &program);
+        let found = symbolic_imported(&engine, program);
         assert_eq!(
             found.is_ok(),
             expected,
@@ -719,7 +726,7 @@ fn a_crate_traits_supertrait_gives_a_parameters_associated_type() {
          -> i64 { 0 } 0",
     ] {
         let program = imported_program(&engine, source);
-        let found = symbolic_imported(&engine, &program);
+        let found = symbolic_imported(&engine, program);
         assert!(
             found.is_ok(),
             "{source}: {:?}",
@@ -824,7 +831,7 @@ fn a_qualified_trait_call_takes_the_written_traits_member() {
         "use widgets::container::Catalog; use shapes::Theme; \
          pub fn class() -> i64 { <Theme as Catalog>::default() }",
     );
-    let uses = symbolic_imported(&engine, &program)
+    let uses = symbolic_imported(&engine, program)
         .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
     let selectors = uses.iter().map(|used| &used.selector).collect::<Vec<_>>();
     assert!(
@@ -888,7 +895,7 @@ fn a_qualified_trait_call_takes_the_written_traits_member() {
         "use gallery::container::Catalog; use gallery::Theme; \
          pub fn class() -> i64 { <Theme as Catalog>::default() }",
     );
-    let uses = symbolic_imported(&engine, &program)
+    let uses = symbolic_imported(&engine, program)
         .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
     let selectors = uses.iter().map(|used| &used.selector).collect::<Vec<_>>();
     let default = |id: u8| rawr_identity::Selector::AssociatedFunction {
@@ -901,7 +908,7 @@ fn a_qualified_trait_call_takes_the_written_traits_member() {
         "use widgets::rule::Catalog; use shapes::Theme; \
          pub fn class() -> i64 { <Theme as Catalog>::default() }",
     );
-    let error = symbolic_imported(&engine, &program)
+    let error = symbolic_imported(&engine, program)
         .expect_err("no impl member of rule's Catalog is held")
         .into_error()
         .to_string();
@@ -975,7 +982,7 @@ fn a_crate_traits_method_through_a_module_path_is_called_on_its_receiver() {
         "use widgets::core; use widgets::Renderer; \
          pub fn draw(renderer: &mut Renderer) { <Renderer as core::Renderer>::fill_quad(renderer, 3) }",
     );
-    let uses = symbolic_imported(&engine, &program)
+    let uses = symbolic_imported(&engine, program)
         .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
     assert!(
         uses.iter().any(|used| used.selector
@@ -1089,13 +1096,13 @@ fn a_trait_member_is_taken_only_where_its_impls_where_clause_holds() {
              <Renderer<{backend}> as svg::Renderer>::draw_svg(renderer) }}"
         )
     };
-    let held = symbolic_imported(&engine, &imported_program(&engine, &call("Skia")));
+    let held = symbolic_imported(&engine, imported_program(&engine, &call("Skia")));
     assert!(
         held.is_ok(),
         "{:?}",
         held.err().map(|failure| failure.into_error().to_string())
     );
-    let error = symbolic_imported(&engine, &imported_program(&engine, &call("Wgpu")))
+    let error = symbolic_imported(&engine, imported_program(&engine, &call("Wgpu")))
         .expect_err("no impl of svg::Renderer holds for Wgpu")
         .into_error()
         .to_string();
@@ -1124,7 +1131,7 @@ fn imported_structure_and_receiver_failures_keep_rawr_positions() {
                 .register_host_facade(imported_facade())
                 .expect("symbolic imported facade installs");
             let program = imported_program(&engine, source);
-            let failure = symbolic_imported(&engine, &program)
+            let failure = symbolic_imported(&engine, program)
                 .expect_err("invalid imported use is rejected");
             let error = failure.into_error();
 
@@ -1150,7 +1157,7 @@ fn imported_ownership_consumes_exactly_non_copy_values() {
                 .register_host_facade(imported_facade())
                 .expect("symbolic imported facade installs");
             let program = imported_program(&engine, source);
-            let failure = symbolic_imported(&engine, &program)
+            let failure = symbolic_imported(&engine, program)
                 .expect_err("a non-Copy imported value cannot be consumed twice");
             let error = failure.into_error();
             assert!(!error.position().is_none(), "{source}");
@@ -1169,7 +1176,7 @@ fn imported_ownership_consumes_exactly_non_copy_values() {
                 .register_host_facade(imported_facade())
                 .expect("symbolic imported facade installs");
             let program = imported_program(&engine, source);
-            symbolic_imported(&engine, &program)
+            symbolic_imported(&engine, program)
                 .unwrap_or_else(|failure| panic!("exact imported ownership: {}", failure.into_error()));
         }
 }
@@ -1185,7 +1192,7 @@ fn derived_debug_takes_an_imported_field_whose_type_implements_debug() {
             &engine,
             "use imported::CopyPair; #[derive(Debug)] struct Panel { pair: CopyPair } let panel = Panel { pair: CopyPair { value: 1 } }; format!(\"{panel:?} {:?}\", panel.pair)",
         );
-    symbolic_imported(&engine, &program)
+    symbolic_imported(&engine, program)
         .unwrap_or_else(|failure| panic!("imported Debug field: {}", failure.into_error()));
 
     let Err(error) = resolve::resolve(
@@ -1378,12 +1385,14 @@ fn recursive_member_schema_changes_invalidate_retained_values() {
     let new_runtime = crate::resolve::model::new(new_generation, &new);
     let old_models = Models::new(
         &old,
+        &Default::default(),
         old_runtime,
         Shared::new(host::Registry::new()),
         &Engine::new_raw(),
     );
     let new_models = Models::new(
         &new,
+        &Default::default(),
         new_runtime,
         Shared::new(host::Registry::new()),
         &Engine::new_raw(),
@@ -1576,7 +1585,7 @@ fn a_let_on_a_crate_enums_only_variant_is_irrefutable() {
              let keys::{ty}::{pattern} = value;\n    0\n}}\n0\n"
         );
         let program = imported_program(&engine, &source);
-        symbolic_imported(&engine, &program).map_err(|failure| failure.into_error())
+        symbolic_imported(&engine, program).map_err(|failure| failure.into_error())
     };
     for pattern in ["Pressed(label)", "Pressed(_)", "Pressed(..)"] {
         lowered("Event", pattern).unwrap_or_else(|error| panic!("{pattern}: {error}"));
@@ -1621,7 +1630,7 @@ fn a_match_on_a_non_exhaustive_crate_enum_needs_a_wildcard() {
              {arms}\n    }}\n}}\n0\n"
         );
         let program = imported_program(&engine, &source);
-        symbolic_imported(&engine, &program).map_err(|failure| failure.into_error())
+        symbolic_imported(&engine, program).map_err(|failure| failure.into_error())
     };
     for (parameter, arms) in [
         (
@@ -1675,7 +1684,7 @@ fn an_or_pattern_over_crate_variants_below_a_program_variant_binds_no_names() {
              {alternatives} => 1,\n        _ => 0,\n    }}\n}}\n0\n"
         );
         let program = imported_program(&engine, &source);
-        symbolic_imported(&engine, &program).map_err(|failure| failure.into_error())
+        symbolic_imported(&engine, program).map_err(|failure| failure.into_error())
     };
     // Neither alternative binds a name, as elevato's
     // `Message::Floor(_, floor::Message::UpButtonPressed) | ...` binds none.

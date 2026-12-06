@@ -242,7 +242,7 @@ impl Executable {
         scope: Option<&Scope>,
         optimization_level: rawr_runtime::OptimizationLevel,
     ) -> Result<Self, resolve::LoweringFailure> {
-        Self::from_lowering(engine, program, |program, model| {
+        Self::from_lowering(engine, &program, |program, model| {
             resolve::lower_nominal::lower(engine, program, model, scope, optimization_level)
                 .map(|output| (output, ()))
         })
@@ -264,21 +264,21 @@ impl Executable {
         optimization_level: rawr_runtime::OptimizationLevel,
     ) -> Result<(Self, resolve::lower_nominal::ImportedOutput), resolve::ImportedFailure> {
         let mut kept = kept.map(|kept| kept.lend(carrier));
-        let mut program = program;
         crate::resolve::steps::next("lower › reveal");
-        resolve::lower_nominal::reveal(
+        let revealed = resolve::lower_nominal::Revealed::new(
             engine,
-            &mut program,
+            program,
             &engine.host_registry().share(),
             allocation,
             kept.as_deref_mut(),
         )?;
         let owner = allocation.support_owner();
-        let (mut executable, imported) = Self::from_lowering(engine, program, |program, model| {
+        let program = revealed.program();
+        let (mut executable, imported) = Self::from_lowering(engine, program, |_, model| {
             resolve::lower_nominal::with_uses(
                 engine,
                 kept,
-                program,
+                &revealed,
                 model,
                 allocation,
                 scope,
@@ -291,7 +291,7 @@ impl Executable {
 
     fn from_lowering<T, E>(
         engine: &Engine,
-        program: resolve::Program,
+        program: &resolve::Program,
         lower: impl FnOnce(
             &resolve::Program,
             &rawr_runtime::program::model::Model,
@@ -303,15 +303,15 @@ impl Executable {
         let sources = program.source().table().clone();
         let generation = rawr_runtime::program::GenerationId::issue();
         crate::resolve::steps::next("lower › runtime model");
-        let model = crate::resolve::model::new(generation, &program);
+        let model = crate::resolve::model::new(generation, program);
         // A type that names a marked type's mirror names the marked type,
         // as the lowering's types do (#1484).
         #[cfg(feature = "rust-import")]
         let model =
-            crate::resolve::model::mirroring(model, &program, &engine.host_registry().share());
-        let schemas = resolve::model::manifest(&program);
-        let mut callables = collect_callables(&program);
-        let (lowering, evidence) = lower(&program, &model)?;
+            crate::resolve::model::mirroring(model, program, &engine.host_registry().share());
+        let schemas = resolve::model::manifest(program);
+        let mut callables = collect_callables(program);
+        let (lowering, evidence) = lower(program, &model)?;
         crate::resolve::steps::next("lower › callables");
         for closure in lowering.closures {
             insert_callable(

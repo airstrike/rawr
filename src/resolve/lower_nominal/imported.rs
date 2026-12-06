@@ -3,6 +3,8 @@
 
 #[cfg(feature = "rust-import")]
 use super::entry::Body;
+#[cfg(feature = "rust-import")]
+use super::instances::Instances;
 use super::models::Models;
 use super::sequence;
 use super::ty::{Float, Int, Ty};
@@ -36,18 +38,19 @@ pub(super) type ImplArguments = Vec<(
 #[cfg(feature = "rust-import")]
 pub(crate) fn imported<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
-    program: &Program,
+    revealed: &Revealed,
     host: &Shared<rawr_runtime::host::Registry>,
     allocation: &mut A,
     mut kept: Option<&mut kept::Lowerings>,
     refused: &dyn Fn(&Error) -> bool,
 ) -> Result<ImportedOutput, crate::resolve::ImportedFailure> {
+    let (program, instances) = (revealed.program(), revealed.instances());
     let runtime = crate::resolve::model::mirroring(
         crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), program),
         program,
         host,
     );
-    let models = Models::new(program, runtime, Shared::clone(host), engine);
+    let models = Models::new(program, instances, runtime, Shared::clone(host), engine);
     let mut uses = Vec::new();
     let mut dependencies = BTreeSet::new();
     let mut allocation_failure = None;
@@ -55,7 +58,7 @@ pub(crate) fn imported<A: rawr_runtime::host::ImportAllocation>(
     // A body that misses an item Rawr doesn't know doesn't stop the pass:
     // the next bodies' misses are asked for with it (#662).
     let mut missed = None;
-    let bodies = checked_bodies(program);
+    let bodies = checked_bodies(program, instances);
     // A check lent the lowerings of an owner that checks the program
     // again on each save lowers again only the sources whose check reads
     // something that changed: the others' uses are the earlier check's.
@@ -245,7 +248,7 @@ pub(crate) fn imported<A: rawr_runtime::host::ImportAllocation>(
     // What the templates' generic reads reach at the crates' own types,
     // bound up front (`Instances::ahead`).
     let own = uses.len();
-    uses.extend(program.instances().ahead.iter().cloned());
+    uses.extend(instances.ahead.iter().cloned());
     one_spelling(&mut uses);
     let mut prepared = uses[own..].to_vec();
     prepared.sort_unstable();
@@ -363,7 +366,7 @@ struct CheckedBody<'p> {
 /// first failure reported is the first rustc reports. A template compiled
 /// per instantiation is lowered as its instances only (D629).
 #[cfg(feature = "rust-import")]
-fn checked_bodies(program: &Program) -> Vec<CheckedBody<'_>> {
+fn checked_bodies<'p>(program: &'p Program, instances: &Instances) -> Vec<CheckedBody<'p>> {
     let functions = program.items().iter().filter_map(|shell| {
         let item::Kind::Function(definition) = &shell.kind else {
             return None;
@@ -372,7 +375,7 @@ fn checked_bodies(program: &Program) -> Vec<CheckedBody<'_>> {
             .key
             .as_ref()
             .expect("resolved functions retain stable item keys");
-        if program.instances().templates.contains_key(key) {
+        if instances.templates.contains_key(key) {
             return None;
         }
         Some(CheckedBody {
@@ -387,7 +390,7 @@ fn checked_bodies(program: &Program) -> Vec<CheckedBody<'_>> {
         .methods()
         .iter()
         .chain(program.builtin_methods())
-        .filter(|definition| !program.instances().templates.contains_key(definition.key()))
+        .filter(|definition| !instances.templates.contains_key(definition.key()))
         .map(|definition| CheckedBody {
             body: Body::Method(definition),
             source: definition.source(),
@@ -469,6 +472,51 @@ impl CheckedBody<'_> {
     }
 }
 
+/// A program whose bodies revealed its opaque outputs, with the instances
+/// of its generic members the reveal added and what each instance's body
+/// reads (D629): the program the lowering lowers, and its instance tables.
+#[cfg(feature = "rust-import")]
+pub(crate) struct Revealed {
+    program: Program,
+    instances: Instances,
+}
+
+#[cfg(feature = "rust-import")]
+impl Revealed {
+    /// `program` with its opaque outputs revealed and the instances its
+    /// uses reach added ([`reveal`]). A reveal lent a compiler's lowerings,
+    /// `kept`, reads again only the bodies whose reading reads something
+    /// that changed (#1646).
+    pub(crate) fn new<A: rawr_runtime::host::ImportAllocation>(
+        engine: &Engine,
+        program: Program,
+        host: &Shared<rawr_runtime::host::Registry>,
+        allocation: &mut A,
+        kept: Option<&mut kept::Lowerings>,
+    ) -> Result<Self, crate::resolve::ImportedFailure> {
+        let mut program = program;
+        let mut instances = Instances::default();
+        reveal(
+            engine,
+            (&mut program, &mut instances),
+            host,
+            allocation,
+            kept,
+        )?;
+        Ok(Self { program, instances })
+    }
+
+    /// The revealed program.
+    pub(crate) const fn program(&self) -> &Program {
+        &self.program
+    }
+
+    /// The instance tables the reveal filled.
+    pub(crate) const fn instances(&self) -> &Instances {
+        &self.instances
+    }
+}
+
 /// rustc's opaque return types of imported traits (`fn app() -> impl
 /// IntoElement`): the hidden type is the body's, so each such function's
 /// body is checked once against an inference variable in the `impl
@@ -478,19 +526,25 @@ impl CheckedBody<'_> {
 /// is a leniency `cargo check` reports. A body that calls another such
 /// function waits for that one's reveal, round by round.
 #[cfg(feature = "rust-import")]
-pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
+fn reveal<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
-    program: &mut Program,
+    (program, instances): (&mut Program, &mut Instances),
     host: &Shared<rawr_runtime::host::Registry>,
     allocation: &mut A,
     kept: Option<&mut kept::Lowerings>,
 ) -> Result<(), crate::resolve::ImportedFailure> {
     crate::resolve::steps::next("reveal › instance templates");
-    instance_templates(program);
+    instance_templates(program, instances);
     // A reveal lent a compiler's lowerings reads again only the bodies
     // whose reading reads something that changed (#1646).
     let mut readings = kept.map(|kept| kept::Readings::open(engine, kept));
-    let instancing = body_templates(engine, program, host, allocation, readings.as_mut())?;
+    let instancing = body_templates(
+        engine,
+        (program, instances),
+        host,
+        allocation,
+        readings.as_mut(),
+    )?;
     let opaque = |output: Option<&resolved::Type>| output.is_some_and(resolved::Type::has_opaque);
     let mut pending = program
         .items()
@@ -502,7 +556,7 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
                 && !shell
                     .key
                     .as_ref()
-                    .is_some_and(|key| program.instances().templates.contains_key(key))
+                    .is_some_and(|key| instances.templates.contains_key(key))
         })
         .map(|(index, _)| Member::Function(index))
         .chain(
@@ -515,7 +569,7 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
                 .chain(program.builtin_methods())
                 .filter(|definition| {
                     opaque(Some(definition.output()))
-                        && !program.instances().templates.contains_key(definition.key())
+                        && !instances.templates.contains_key(definition.key())
                 })
                 .map(|definition| Member::Method(definition.id())),
         )
@@ -527,7 +581,13 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
     loop {
         let added = if instancing && instance_rounds < MAX_INSTANCE_ROUNDS {
             instance_rounds += 1;
-            instance_round(engine, program, host, allocation, readings.as_mut())?
+            instance_round(
+                engine,
+                (program, instances),
+                host,
+                allocation,
+                readings.as_mut(),
+            )?
         } else {
             Vec::new()
         };
@@ -561,7 +621,7 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
             program,
             host,
         );
-        let models = Models::new(program, runtime, Shared::clone(host), engine);
+        let models = Models::new(program, instances, runtime, Shared::clone(host), engine);
         let mut revealed = Vec::new();
         let mut waiting = Vec::new();
         let mut first_failure = None;
@@ -1290,7 +1350,7 @@ pub(super) fn take_impl_uses(parser: &mut Parser<'_>) -> Vec<ImplUse> {
 /// never lowered.
 /// Lists each template (`instanced`), and whether there is one.
 #[cfg(feature = "rust-import")]
-pub(super) fn instance_templates(program: &mut Program) -> bool {
+pub(super) fn instance_templates(program: &Program, instances: &mut Instances) -> bool {
     let templates = program
         .items()
         .iter()
@@ -1316,17 +1376,13 @@ pub(super) fn instance_templates(program: &mut Program) -> bool {
         )
         .collect::<Vec<_>>();
     for template in &templates {
-        program
-            .instances
-            .templates
-            .entry(template.clone())
-            .or_default();
+        instances.templates.entry(template.clone()).or_default();
     }
     // A script impl of a crate's trait whose own parameters touch a crate's
     // types (`impl<R: renderer::Renderer> Widget<M, T, R> for Quad`): its
     // functions are templates, compiled for each use a crate's bound makes
     // of the impl.
-    for (index, shell) in program.items.iter().enumerate() {
+    for (index, shell) in program.items().iter().enumerate() {
         let item::Kind::Impl(implementation) = &shell.kind else {
             continue;
         };
@@ -1349,20 +1405,19 @@ pub(super) fn instance_templates(program: &mut Program) -> bool {
         {
             continue;
         }
-        program.instances.impls.entry(index).or_default();
+        instances.impls.entry(index).or_default();
         for function in implementation.functions.iter() {
             if let item::Lowering::NominalMethod(id) = function.body.lowering
-                && let Some(definition) = program.methods.get(id.index())
+                && let Some(definition) = program.methods().get(id.index())
             {
-                program
-                    .instances
+                instances
                     .templates
                     .entry(definition.key().clone())
                     .or_default();
             }
         }
     }
-    !program.instances().templates.is_empty()
+    !instances.templates.is_empty()
 }
 
 /// The generic functions and methods whose signatures name no crate type
@@ -1374,7 +1429,7 @@ pub(super) fn instance_templates(program: &mut Program) -> bool {
 #[cfg(feature = "rust-import")]
 pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
-    program: &mut Program,
+    (program, instances): (&Program, &mut Instances),
     host: &Shared<rawr_runtime::host::Registry>,
     allocation: &mut A,
     mut readings: Option<&mut kept::Readings<'_>>,
@@ -1433,7 +1488,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
                 })
                 .map(|definition| (definition.key().clone(), Member::Method(definition.id()))),
         )
-        .filter(|(key, _)| !program.instances().templates.contains_key(key))
+        .filter(|(key, _)| !instances.templates.contains_key(key))
         .collect::<Vec<_>>();
     // One native code calls at the types its check recorded is compiled per
     // instantiation whatever its body reaches, as `Sidebar::into_element`
@@ -1442,8 +1497,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let called = program
-            .instances()
-            .natives
+            .natives()
             .iter()
             .map(|native| native.path.as_str())
             .collect::<BTreeSet<_>>();
@@ -1469,9 +1523,9 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
             })
             .collect::<Vec<_>>();
         for key in native {
-            program.instances.templates.entry(key).or_default();
+            instances.templates.entry(key).or_default();
         }
-        candidates.retain(|(key, _)| !program.instances().templates.contains_key(key));
+        candidates.retain(|(key, _)| !instances.templates.contains_key(key));
     }
     for _ in 0..MAX_INSTANCE_ROUNDS {
         if candidates.is_empty() {
@@ -1483,7 +1537,7 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
             program,
             host,
         );
-        let models = Models::new(program, runtime, Shared::clone(host), engine);
+        let models = Models::new(program, instances, runtime, Shared::clone(host), engine);
         if let Some(readings) = readings.as_deref_mut() {
             readings.begin(program, &models);
         }
@@ -1597,11 +1651,11 @@ pub(super) fn body_templates<A: rawr_runtime::host::ImportAllocation>(
             break;
         }
         for key in &promoted {
-            program.instances.templates.entry(key.clone()).or_default();
+            instances.templates.entry(key.clone()).or_default();
         }
         candidates.retain(|(key, _)| !promoted.contains(key));
     }
-    Ok(!program.instances().templates.is_empty())
+    Ok(!instances.templates.is_empty())
 }
 
 /// Whether a body read with its parameters erased touches a crate's types
@@ -1631,10 +1685,10 @@ fn select_templates(
     templates: &BTreeSet<rawr_runtime::item::Key>,
     allocation: &mut dyn rawr_runtime::host::ImportAllocation,
     ahead: &mut Vec<ImportedUse>,
-) -> Vec<(rawr_runtime::item::Key, crate::resolve::Selections)> {
+) -> Vec<(rawr_runtime::item::Key, super::instances::Selections)> {
     let mut selected = Vec::new();
     for key in templates {
-        if program.instances().selections.contains_key(key) {
+        if models.instances.selections.contains_key(key) {
             continue;
         }
         let mut uses = Vec::new();
@@ -1761,7 +1815,7 @@ pub(super) fn instance_bounds(
 pub(super) fn instance_trait_bounds(
     generics: &[item::Generic],
     substituted: &[(ImmutableString, resolved::Type)],
-) -> Box<[crate::resolve::InstanceTraitBound]> {
+) -> Box<[super::instances::InstanceTraitBound]> {
     generics
         .iter()
         .filter_map(|generic| {
@@ -1975,17 +2029,12 @@ pub(super) const MAX_INSTANCE_ROUNDS: usize = 32;
 #[cfg(feature = "rust-import")]
 pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
     engine: &Engine,
-    program: &mut Program,
+    (program, instances): (&mut Program, &mut Instances),
     host: &Shared<rawr_runtime::host::Registry>,
     allocation: &mut A,
     mut readings: Option<&mut kept::Readings<'_>>,
 ) -> Result<Vec<Member>, crate::resolve::ImportedFailure> {
-    let templates = program
-        .instances()
-        .templates
-        .keys()
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    let templates = instances.templates.keys().cloned().collect::<BTreeSet<_>>();
     {
         crate::resolve::steps::next("reveal › instance round: models and interface");
         let runtime = crate::resolve::model::mirroring(
@@ -1993,7 +2042,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             program,
             host,
         );
-        let models = Models::new(program, runtime, Shared::clone(host), engine);
+        let models = Models::new(program, instances, runtime, Shared::clone(host), engine);
         if let Some(readings) = readings.as_deref_mut() {
             readings.begin(program, &models);
         }
@@ -2001,8 +2050,8 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         let mut ahead = Vec::new();
         let selections =
             select_templates(engine, program, &models, &templates, allocation, &mut ahead);
-        program.instances.selections.extend(selections);
-        program.instances.ahead.append(&mut ahead);
+        instances.selections.extend(selections);
+        instances.ahead.append(&mut ahead);
         // Each call, by the body that makes it: the template and its types.
         let mut found = Vec::<(
             rawr_runtime::item::Key,
@@ -2173,17 +2222,17 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         // The opened bodies the runner's fixed arguments settle, read for
         // their native uses alone (decision 3), each once per check.
         crate::resolve::steps::next("reveal › instance round: demanded instances");
-        let mut done = std::mem::take(&mut program.instances.demanded);
+        let mut done = std::mem::take(&mut instances.demanded);
         let mut demanded = super::demand::read(
             engine,
-            (program, &models),
+            (program, &*instances, &models),
             allocation,
             readings.as_deref_mut(),
             &seeds,
             &mut done,
         );
-        program.instances.demanded = done;
-        program.instances.ahead.append(&mut demanded);
+        instances.demanded = done;
+        instances.ahead.append(&mut demanded);
         crate::resolve::steps::next("reveal › instance round: natives' instances");
         let mut added = Adding::default();
         // Each instance native code calls a template at, named by the key
@@ -2192,11 +2241,10 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         let mut keyed =
             BTreeMap::<(rawr_runtime::item::Key, Vec<ImmutableString>), ImmutableString>::new();
         #[cfg(not(target_arch = "wasm32"))]
-        for native in &program.instances().natives {
+        for native in program.natives() {
             // The template native code's call names: a function, or a
             // method, by the path the running program's calls find it by.
-            let Some(template) = program
-                .instances()
+            let Some(template) = instances
                 .templates
                 .keys()
                 .find(|key| {
@@ -2207,7 +2255,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             else {
                 continue;
             };
-            let instances = &program.instances().templates[&template];
+            let listed = &instances.templates[&template];
             let types = native
                 .types
                 .iter()
@@ -2226,7 +2274,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 let Some(names) = instance_names(&types, &models) else {
                     continue;
                 };
-                let known = instances
+                let known = listed
                     .iter()
                     .any(|(written, _)| written.as_ref() == names.as_slice())
                     || added.holds(&template, &names);
@@ -2256,10 +2304,10 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                     }
                 })
                 .or_insert_with(|| Some(names.clone().into_boxed_slice()));
-            let Some(instances) = program.instances().templates.get(&template) else {
+            let Some(listed) = instances.templates.get(&template) else {
                 continue;
             };
-            let known = instances
+            let known = listed
                 .iter()
                 .any(|(written, _)| written.as_ref() == names.as_slice())
                 || added.holds(&template, &names);
@@ -2267,7 +2315,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                 added.push(template, names, types);
             }
         }
-        program.instances.calls = calls
+        instances.calls = calls
             .into_iter()
             .filter_map(|(call, names)| Some((call, names?)))
             .collect();
@@ -2275,7 +2323,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         // touch a crate's types is an instance of the impl, and of each of
         // its functions.
         for (index, types, arguments) in impl_uses {
-            let Some(known) = program.instances().impls.get(&index) else {
+            let Some(known) = instances.impls.get(&index) else {
                 continue;
             };
             let tys = types.iter().map(|(_, ty)| ty.clone()).collect::<Vec<_>>();
@@ -2313,12 +2361,11 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
                     added.push(definition.key().clone(), names.clone(), tys.clone());
                 }
             }
-            program
-                .instances
+            instances
                 .impls
                 .get_mut(&index)
                 .expect("a known impl template")
-                .push(crate::resolve::ImplInstance {
+                .push(super::instances::ImplInstance {
                     names: names.into_boxed_slice(),
                     types: named,
                     arguments,
@@ -2332,7 +2379,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         let held = Held::of(program);
         let carried = readings.as_deref().map_or(&[][..], kept::Readings::carried);
         for carried in carried {
-            let Some(instances) = program.instances().templates.get(&carried.template) else {
+            let Some(listed) = instances.templates.get(&carried.template) else {
                 continue;
             };
             if !carried.types.iter().all(|ty| held.holds(ty)) {
@@ -2341,7 +2388,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             let Some(names) = instance_names(&carried.types, &models) else {
                 continue;
             };
-            let known = instances
+            let known = listed
                 .iter()
                 .any(|(written, _)| written.as_ref() == names.as_slice())
                 || added.holds(&carried.template, &names);
@@ -2356,15 +2403,11 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         let mut once = BTreeSet::new();
         let mut added = added.list;
         added.retain(|(template, names, _)| {
-            let listed = program
-                .instances()
-                .templates
-                .get(template)
-                .is_some_and(|listed| {
-                    listed
-                        .iter()
-                        .any(|(written, _)| written.as_ref() == names.as_slice())
-                });
+            let listed = instances.templates.get(template).is_some_and(|listed| {
+                listed
+                    .iter()
+                    .any(|(written, _)| written.as_ref() == names.as_slice())
+            });
             !listed && once.insert((template.clone(), names.clone()))
         });
         if added.is_empty() {
@@ -2425,8 +2468,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             listed.into_iter().zip(&instantiated)
         {
             let key = instance.key();
-            program
-                .instances
+            instances
                 .templates
                 .get_mut(&template)
                 .expect("each template is listed")
@@ -2447,21 +2489,15 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             let bounds = instance_bounds(generics, &substituted);
             let trait_bounds = instance_trait_bounds(generics, &substituted);
             if !conversions.is_empty() {
-                program
-                    .instances
-                    .conversions
-                    .insert(key.clone(), conversions);
+                instances.conversions.insert(key.clone(), conversions);
             }
             if !bounds.is_empty() {
-                program.instances.bounds.insert(key.clone(), bounds);
+                instances.bounds.insert(key.clone(), bounds);
             }
             if !trait_bounds.is_empty() {
-                program
-                    .instances
-                    .trait_bounds
-                    .insert(key.clone(), trait_bounds);
+                instances.trait_bounds.insert(key.clone(), trait_bounds);
             }
-            program.instances.types.insert(key.clone(), substituted);
+            instances.types.insert(key.clone(), substituted);
         }
         // An instance of a function of an impl for a crate's type is read
         // for its calls in the next round too, as iced's `Tree::diff` at a
@@ -2755,7 +2791,7 @@ pub(super) fn native_impls(
         // An impl compiled for each use a crate's bound makes of it (D629)
         // is one impl of the runner's per instance, at its types; any other
         // is one, at its own parameters.
-        let instances = match program.instances().impls.get(&index) {
+        let instances = match models.instances.impls.get(&index) {
             Some(instances) => instances.iter().map(Some).collect::<Vec<_>>(),
             None => vec![None],
         };
@@ -2791,7 +2827,7 @@ pub(super) fn native_impl(
     implementation: &item::Impl,
     path: &str,
     arguments: &[resolved::Type],
-    instance: Option<&crate::resolve::ImplInstance>,
+    instance: Option<&super::instances::ImplInstance>,
 ) -> Result<rawr_import::surface::instance::ScriptImpl, crate::resolve::ImportedFailure> {
     use rawr_import::surface::instance::{ImplReceiver, ScriptImpl, ScriptImplFunction};
     {

@@ -105,19 +105,28 @@ fn lower(
 }
 
 fn parity(engine: &Engine, source: &str) -> (crate::program::Executable, ImportedOutput) {
-    let program = program(engine, source);
+    let registry = engine.host_registry().share();
     let mut symbolic_allocation = host::TestImportAllocation::default();
-    let symbolic = crate::resolve::lower_nominal::imported(
+    let symbolic = crate::resolve::lower_nominal::Revealed::new(
         engine,
-        &program,
-        &engine.host_registry().share(),
+        program(engine, source),
+        &registry,
         &mut symbolic_allocation,
         None,
-        &|_| false,
     )
+    .and_then(|revealed| {
+        crate::resolve::lower_nominal::imported(
+            engine,
+            &revealed,
+            &registry,
+            &mut symbolic_allocation,
+            None,
+            &|_| false,
+        )
+    })
     .unwrap_or_else(|failure| panic!("symbolic fixture: {}", failure.into_error()));
     let mut actual_allocation = host::TestImportAllocation::default();
-    let (executable, actual) = lower(engine, program, &mut actual_allocation)
+    let (executable, actual) = lower(engine, program(engine, source), &mut actual_allocation)
         .unwrap_or_else(|failure| panic!("executable fixture: {}", failure.into_error()));
     assert_eq!(actual.uses, symbolic.uses);
     assert_eq!(actual_allocation.usage(), symbolic_allocation.usage());

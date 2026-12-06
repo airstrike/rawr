@@ -329,7 +329,13 @@ mod tests {
                 .unwrap();
         let runtime =
             crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
-        let models = Models::new(&program, runtime, engine.host_registry().share(), &engine);
+        let models = Models::new(
+            &program,
+            &Default::default(),
+            runtime,
+            engine.host_registry().share(),
+            &engine,
+        );
         let provided = models
             .provided
             .iter()

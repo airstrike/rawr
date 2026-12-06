@@ -94,15 +94,13 @@ fn crate_lowered(source: &str) -> String {
         engine.host_registry(),
     )
     .expect("the program's headers resolve");
+    let host = engine.host_registry().share();
     let mut allocation = rawr_runtime::host::TestImportAllocation::default();
-    match super::imported(
-        &engine,
-        &program,
-        &engine.host_registry().share(),
-        &mut allocation,
-        None,
-        &|_| false,
-    ) {
+    let imported =
+        super::Revealed::new(&engine, program, &host, &mut allocation, None).and_then(|revealed| {
+            super::imported(&engine, &revealed, &host, &mut allocation, None, &|_| false)
+        });
+    match imported {
         Ok(_) => String::new(),
         Err(failure) => {
             let error = failure.into_error();

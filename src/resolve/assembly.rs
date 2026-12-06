@@ -177,11 +177,8 @@ impl Program {
             workspace,
             aliases,
             scripts,
-            instances: super::Instances {
-                #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-                natives,
-                ..super::Instances::default()
-            },
+            #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+            natives,
             lexical,
             placements,
             macros,

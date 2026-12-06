@@ -53,13 +53,14 @@ fn fully_qualified_nested_imported_type_owner_remains_symbolic() {
     engine
         .register_host_facade(imported_facade())
         .expect("symbolic imported facade installs");
-    let program = imported_program(&engine, "imported::domain::State::new(20, true)");
-    let uses = symbolic_imported(&engine, &program).unwrap_or_else(|failure| {
-        panic!(
-            "fully qualified nested imported type stays exact: {}",
-            failure.into_error()
-        )
-    });
+    let source = "imported::domain::State::new(20, true)";
+    let uses =
+        symbolic_imported(&engine, imported_program(&engine, source)).unwrap_or_else(|failure| {
+            panic!(
+                "fully qualified nested imported type stays exact: {}",
+                failure.into_error()
+            )
+        });
     assert_eq!(
         uses.iter()
             .map(|used| used.path.as_str())
@@ -70,7 +71,7 @@ fn fully_qualified_nested_imported_type_owner_remains_symbolic() {
         &engine,
         None,
         None,
-        program,
+        imported_program(&engine, source),
         &mut host::TestImportAllocation::default(),
         None,
         OptimizationLevel::None,
@@ -118,7 +119,7 @@ fn counted() -> imported::Choice {
     .unwrap();
     let program = crate::package::resolution::resolve(graph, engine.host_registry())
         .unwrap_or_else(|failure| panic!("re-exported variants: {:?}", failure.error));
-    let uses = symbolic_imported(&engine, &program)
+    let uses = symbolic_imported(&engine, program)
         .unwrap_or_else(|failure| panic!("symbolic imported source: {}", failure.into_error()));
     assert!(
         uses.iter()

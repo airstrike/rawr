@@ -716,12 +716,12 @@ impl<'e> Readings<'e> {
         let lowerings = &mut *self.lowerings;
         let instances = Instances::new(
             self.engine,
-            program,
+            (program, &models.instances),
             &mut lowerings.remembered,
             lowerings.disk.as_mut(),
         );
         self.pass = interface(self.engine, lowerings, program, models)
-            .zip(Calls::new(program))
+            .zip(Calls::new(&models.instances))
             .zip(instances)
             .map(|((interface, calls), instances)| Pass {
                 interface,
@@ -1139,14 +1139,16 @@ impl<'e> Session<'e> {
                 let interface = interface(engine, lowerings, program, models)?;
                 let instances = Instances::new(
                     engine,
-                    program,
+                    (program, &models.instances),
                     &mut lowerings.remembered,
                     lowerings.disk.as_mut(),
                 )?;
                 Some((interface, instances))
             })
             .flatten();
-        let calls = interface.as_ref().and_then(|_| Calls::new(program));
+        let calls = interface
+            .as_ref()
+            .and_then(|_| Calls::new(&models.instances));
         Self {
             engine,
             lowerings,
@@ -1550,7 +1552,7 @@ impl<'e> Checks<'e> {
         let interface = interface(engine, lowerings, program, models)?;
         let instances = Instances::new(
             engine,
-            program,
+            (program, &models.instances),
             &mut lowerings.remembered,
             lowerings.disk.as_mut(),
         )?;
@@ -2136,15 +2138,20 @@ mod tests {
                     .unwrap();
             let runtime =
                 crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
-            let models =
-                super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
+            let models = super::Models::new(
+                &program,
+                &Default::default(),
+                runtime,
+                engine.host_registry().share(),
+                &engine,
+            );
             let key = program
                 .items()
                 .iter()
                 .find_map(|shell| shell.key.clone().filter(|key| key.name() == "f"))
                 .unwrap();
             let node = crate::resolve::lower_nominal::demand::Node::new(
-                (&program, &models),
+                (&Default::default(), &models),
                 &key,
                 &[],
                 &[],
@@ -2209,7 +2216,13 @@ mod tests {
                 .unwrap();
         let runtime =
             crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
-        let models = super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
+        let models = super::Models::new(
+            &program,
+            &Default::default(),
+            runtime,
+            engine.host_registry().share(),
+            &engine,
+        );
         let mut lowerings = super::Lowerings::new();
         let source = program.source().entry();
         // An earlier check lowered the source, reading `read`; this one
@@ -2249,7 +2262,13 @@ mod tests {
                 .unwrap();
         let runtime =
             crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
-        let models = super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
+        let models = super::Models::new(
+            &program,
+            &Default::default(),
+            runtime,
+            engine.host_registry().share(),
+            &engine,
+        );
         let source = program.source().entry();
         let identity = program.source().identity_at(source);
         let mut first = super::Lowerings::new();

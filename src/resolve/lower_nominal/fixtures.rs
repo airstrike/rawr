@@ -12,18 +12,13 @@ pub(crate) struct RequiredValue;
 #[cfg(feature = "rust-import")]
 pub(crate) fn symbolic_imported(
     engine: &Engine,
-    program: &resolve::Program,
+    program: resolve::Program,
 ) -> Result<Box<[super::ImportedUse]>, resolve::ImportedFailure> {
+    let host = engine.host_registry().share();
     let mut allocation = host::TestImportAllocation::default();
-    super::imported(
-        engine,
-        program,
-        &engine.host_registry().share(),
-        &mut allocation,
-        None,
-        &|_| false,
-    )
-    .map(|output| output.uses)
+    let revealed = super::Revealed::new(engine, program, &host, &mut allocation, None)?;
+    super::imported(engine, &revealed, &host, &mut allocation, None, &|_| false)
+        .map(|output| output.uses)
 }
 
 #[cfg(feature = "rust-import")]
@@ -285,18 +280,18 @@ pub(crate) fn program(engine: &Engine, source: &str) -> resolve::Program {
 #[cfg(feature = "rust-import")]
 pub(crate) fn revealed(
     engine: &Engine,
-    mut program: resolve::Program,
+    program: resolve::Program,
     allocation: &mut impl host::ImportAllocation,
     kept: Option<&mut super::Lowerings>,
 ) -> String {
     let host = engine.host_registry().share();
-    super::reveal(engine, &mut program, &host, allocation, kept)
+    let revealed = super::Revealed::new(engine, program, &host, allocation, kept)
         .unwrap_or_else(|_| panic!("the fixture reveals"));
     format!(
         "{:?}\n{:?}\n{:?}",
-        program.instances(),
-        program.items(),
-        program.methods()
+        revealed.instances(),
+        revealed.program().items(),
+        revealed.program().methods()
     )
 }
 
@@ -305,14 +300,14 @@ pub(crate) fn revealed(
 #[cfg(feature = "rust-import")]
 pub(crate) fn instances(
     engine: &Engine,
-    mut program: resolve::Program,
+    program: resolve::Program,
     allocation: &mut impl host::ImportAllocation,
     kept: Option<&mut super::Lowerings>,
 ) -> std::collections::BTreeMap<(String, Vec<String>), String> {
     let host = engine.host_registry().share();
-    super::reveal(engine, &mut program, &host, allocation, kept)
+    let revealed = super::Revealed::new(engine, program, &host, allocation, kept)
         .unwrap_or_else(|_| panic!("the fixture reveals"));
-    program
+    revealed
         .instances()
         .templates
         .iter()
@@ -339,8 +334,13 @@ pub(crate) fn reads(
     file: &str,
 ) -> ([u8; 32], [u8; 32]) {
     let runtime = crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), program);
-    let models =
-        super::models::Models::new(program, runtime, engine.host_registry().share(), engine);
+    let models = super::models::Models::new(
+        program,
+        &Default::default(),
+        runtime,
+        engine.host_registry().share(),
+        engine,
+    );
     let native = super::interface::Native::new(program, &models.host);
     let interface = super::interface::Interface::new(
         engine,
@@ -394,8 +394,13 @@ pub(crate) fn demand_reads(engine: &Engine, mut program: resolve::Program) -> Re
     let held = held.unwrap();
     let runtime =
         crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
-    let models =
-        super::models::Models::new(&program, runtime, engine.host_registry().share(), engine);
+    let models = super::models::Models::new(
+        &program,
+        &Default::default(),
+        runtime,
+        engine.host_registry().share(),
+        engine,
+    );
     let native = super::interface::Native::new(&program, &models.host);
     let interface = super::interface::Interface::new(
         engine,

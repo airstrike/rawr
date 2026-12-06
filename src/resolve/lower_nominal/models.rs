@@ -225,7 +225,7 @@ pub(super) struct Tables {
     /// The program's root file: the crate root Cargo built the target from.
     pub(super) entry: rawr_runtime::program::source::Id,
     /// The generic functions compiled per instantiation (D629).
-    pub(super) instances: crate::resolve::Instances,
+    pub(super) instances: crate::resolve::lower_nominal::instances::Instances,
     /// The program's generic functions and inherent methods whose bodies
     /// use their parameters' types, each with those parameters: each is
     /// lowered per instance its calls bind (D1115).
@@ -342,6 +342,7 @@ pub(super) enum Nominal {
 impl Models {
     pub(super) fn new(
         program: &Program,
+        instances: &super::instances::Instances,
         runtime: rawr_runtime::program::model::Model,
         host: Shared<rawr_runtime::host::Registry>,
         engine: &Engine,
@@ -515,8 +516,7 @@ impl Models {
             // A conversion compiled per instantiation is chosen as its
             // template, which binds its instance (D629).
             .filter(|method| {
-                method.conversion().is_some()
-                    && !program.instances().types.contains_key(method.key())
+                method.conversion().is_some() && !instances.types.contains_key(method.key())
             })
         {
             conversions
@@ -1252,7 +1252,7 @@ impl Models {
             functions_by_key,
             sources: program.source().table().clone(),
             entry: program.source().entry(),
-            instances: program.instances().clone(),
+            instances: instances.clone(),
             templates: program
                 .items()
                 .iter()
@@ -1261,9 +1261,7 @@ impl Models {
                         return None;
                     };
                     let key = shell.key.as_ref()?;
-                    if program.instances().templates.contains_key(key)
-                        || program.instances().types.contains_key(key)
-                    {
+                    if instances.templates.contains_key(key) || instances.types.contains_key(key) {
                         return None;
                     }
                     Some((key.clone(), super::instance::template_parameters(function)?))
@@ -1275,8 +1273,8 @@ impl Models {
                         .chain(program.builtin_methods())
                         .filter_map(|definition| {
                             let key = definition.key();
-                            if program.instances().templates.contains_key(key)
-                                || program.instances().types.contains_key(key)
+                            if instances.templates.contains_key(key)
+                                || instances.types.contains_key(key)
                             {
                                 return None;
                             }

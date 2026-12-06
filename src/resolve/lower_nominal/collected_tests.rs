@@ -36,7 +36,13 @@ fn collector_capacity_failures_remain_surface_allocation_errors() {
     for kind in 0..3 {
         let runtime =
             crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
-        let models = super::Models::new(&program, runtime, engine.host_registry().share(), &engine);
+        let models = super::Models::new(
+            &program,
+            &Default::default(),
+            runtime,
+            engine.host_registry().share(),
+            &engine,
+        );
         let mut allocation = host::TestImportAllocation::default();
         let mut failure = None;
         let mut uses = Vec::new();
@@ -143,7 +149,13 @@ fn empty_models() -> super::Models {
     let program = program(&engine, "");
     let runtime =
         crate::resolve::model::new(rawr_runtime::program::GenerationId::issue(), &program);
-    super::Models::new(&program, runtime, engine.host_registry().share(), &engine)
+    super::Models::new(
+        &program,
+        &Default::default(),
+        runtime,
+        engine.host_registry().share(),
+        &engine,
+    )
 }
 
 #[test]

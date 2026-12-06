@@ -49,6 +49,7 @@ mod host_signature;
 mod imported;
 mod inference;
 mod instance;
+mod instances;
 #[cfg(feature = "rust-import")]
 mod interface;
 mod iterator;
@@ -208,7 +209,7 @@ pub(crate) use imported::CarriedInstance;
 #[cfg(feature = "rust-import")]
 use imported::UseArguments;
 #[cfg(feature = "rust-import")]
-pub(crate) use imported::{reveal, Dropped, ImportedOutput, NativeImpl};
+pub(crate) use imported::{Dropped, ImportedOutput, NativeImpl, Revealed};
 use imported::{ImplArguments, ImplUse};
 #[cfg(test)]
 pub(crate) use inference::{inference_metrics, reset_inference_metrics};
