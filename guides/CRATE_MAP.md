@@ -923,7 +923,15 @@ system) in brackets.
   driver's part was under 1 s at every site.
 - Loop 2 is `rawr-import cache warm` from that build, with `RAWR_HOME` set
   to a scratch home whose runtime was already built. A cold runtime build
-  took 171 s (968 s CPU).
+  took 171 s (968 s CPU). The Before column ran with the runtime's
+  non-incremental default (D622). On a development machine
+  `scripts/install-local.sh` writes `runtime-builds/.cargo/config.toml`
+  with `[profile.dev] incremental = true` under the runtime home, so loop 2
+  builds rawr's crates incrementally (D1184.1). The After column measures
+  loop 2 with that file in the scratch home. Installed users keep the
+  non-incremental default.
+- After each edit is reverted, loop 1 builds and loop 2 warms once
+  untimed. One run's revert then never lands in the next run's time.
 - Loop 3 is the hook's
   `clippy --workspace --all-targets -- -D warnings` through
   `scripts/cargo.mjs`. A cold run took 75 s.

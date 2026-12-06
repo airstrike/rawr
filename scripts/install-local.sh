@@ -1,8 +1,8 @@
 #!/bin/sh
 # Installs rawr, cargo-rawr, rawr-gui, rawr-import and rawr-import-driver from this
 # checkout into ~/.cargo/bin with the fast `local` profile, then builds
-# rawr's runtime for the toolchain (`rawr cache warm`). The two cargo calls
-# share target/local, so dependencies compile once; the driver's call is
+# rawr's runtime for the toolchain (`rawr cache warm`), incrementally. The
+# two cargo calls share target/local, so dependencies compile once; the driver's call is
 # separate so its `serde_json/unbounded_depth` doesn't reach rawr-cli. Both go
 # through scripts/cargo.mjs, which records the units each names and removes
 # from target/local what neither does: each version gives the workspace's
@@ -19,4 +19,19 @@ for name in rawr cargo-rawr rawr-gui rawr-import rawr-import-driver; do
   mv "$bin/$name.new" "$bin/$name"
 done
 echo "installed $(git rev-parse --short HEAD)"
+# A development machine builds rawr's runtime incrementally, so a rawr edit
+# rebuilds only what it dirties. Cargo merges this config over the runtime's
+# fixed profile, and the runtime's base key covers it (D1184.1). The home is
+# the one rawr reads: RAWR_RUNTIME_HOME, else RAWR_HOME, else the Cargo
+# home's `rawr`.
+if [ -n "${RAWR_RUNTIME_HOME:-}" ]; then
+  runtime_home="$RAWR_RUNTIME_HOME"
+elif [ -n "${RAWR_HOME:-}" ]; then
+  runtime_home="$RAWR_HOME"
+else
+  runtime_home="${CARGO_HOME:-$HOME/.cargo}/rawr"
+fi
+mkdir -p "$runtime_home/runtime-builds/.cargo"
+printf '[profile.dev]\nincremental = true\n' \
+  >"$runtime_home/runtime-builds/.cargo/config.toml"
 "$bin/rawr" cache warm
