@@ -165,6 +165,18 @@ crate parts) and pulls in no importer. It turns on `dep:thiserror`,
 `dep:rawr_identity`, and `dep:serde` with `serde/std` and `serde/rc`. The
 manifest says so beside the feature. There is no `native` feature.
 
+**Extracted (Phase 10).** The crate is `runtime/`, package `rawr-runtime`,
+`links = "rawr_runtime"`. Its build script makes the hashing seed and
+digests its own sources and its parser sources; rawr's build script reads
+them as `DEP_RAWR_RUNTIME_DIGEST` and `DEP_RAWR_RUNTIME_PARSER` (D1168.4).
+Test helpers the crates above use are plain `pub` under its `test-fixtures`
+feature (D1176.5). `missing_docs` is allowed: about 500 items became public
+undocumented, which is open work. The edges this map missed, cut before the
+move: rawr-tier reads of runtime fields (now accessors), struct literals of
+runtime types (now `new`), and `NominalPattern::renewed`, now
+`Models::renewed_pattern` in the lowering. No root macro crosses the crate
+line, so `reify!`, `defer!` and `counted!` stay crate-local.
+
 **Dependencies.** `smallvec`, `thin-vec`, `ahash`, `num-traits`,
 `once_cell`, `bitflags`, `self_cell`, `futures-core`, `sha2`, `smartstring`,
 `rawr_codegen`, `toml_edit`, `serde_json`, `annotate-snippets`, and the
@@ -692,8 +704,13 @@ types, becomes a free function there too.
 
 ## Generated code
 
-Generated runner code names rawr through `__rawr_internal` today. Each
-prefix goes to one crate alias.
+Generated runner code names rawr through `__rawr_internal` and the
+runtime through `__rawr_runtime` (done, Phase 10). Each prefix goes to one
+crate alias. Before Phase 14 the `rawr-package` and `rawr` rows stay on
+`__rawr_internal`, which names the top crate. A runner's manifest names
+`rawr-runtime` as `__rawr_runtime` beside rawr, and the shared runtime puts
+`extern crate rawr_runtime as __rawr_runtime;` in each crate root and each
+grown piece. The runtime build's wrapper package is `rawr-shared-runtime`.
 
 | Prefix | Crate | Alias |
 |---|---|---|
@@ -717,10 +734,14 @@ their default root becomes `::rawr_runtime`.
 | `std_facade::buffered::unheld` | `"rawr::std_facade::"` | `"rawr_runtime::std_facade::"` (Phase 10) |
 | `api::formatting::map_std_type_name`, `format_param_type_for_display` | `"rawr::"` | `"rawr_runtime::"` (Phase 10) |
 | `importer/src/process.rs` | `rawr_internal::Value`, `rawr::Value` | `rawr_runtime::Value` (Phase 10) |
+| `std_facade`'s declared-table test | `-p rawr` | `-p rawr-runtime` (Phase 10) |
+
+All four were fixed in Phase 10's move commit.
 
 ## Check commands
 
-None of these has been run yet.
+The wasm32 command passed at Phase 10 with `-p rawr-runtime`. The grain
+and fuzz commands have not been run.
 
 - **wasm32.**
   `RUSTFLAGS='--cfg getrandom_backend="wasm_js"' cargo check -p rawr-web --target wasm32-unknown-unknown`
