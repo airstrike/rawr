@@ -2705,6 +2705,7 @@
     {"t":"T2703","issue":2703,"title":"T2703: Literals and stringify in crate macro expansions read text from the wrong source","state":"open","category":"No glue (D593)","labels":["importer"],"gantt":null,"decisions":["D1118"],"commit":null,"release":null},
     {"t":"T2707","issue":2707,"title":"T2707: The commit hook lints the whole workspace and audits on every commit","state":"open","category":"Health","labels":["health"],"gantt":{"group":"rebuilds","row":"scoped-hook"},"decisions":[],"commit":null,"release":null},
     {"t":"T2708","issue":2708,"title":"T2708: Every edit to rawr's sources recompiles rawr-import","state":"open","category":"Health","labels":["health"],"gantt":{"group":"rebuilds","row":"embedded-sources"},"decisions":[],"commit":null,"release":null},
-    {"t":"T2709","issue":2709,"title":"T2709: Split rawr's 480k-line library into layered crates","state":"open","category":"Health","labels":["health"],"gantt":{"group":"rebuilds","row":"crate-split"},"decisions":[],"commit":null,"release":null}
+    {"t":"T2709","issue":2709,"title":"T2709: Split rawr's 480k-line library into layered crates","state":"open","category":"Health","labels":["health"],"gantt":{"group":"rebuilds","row":"crate-split"},"decisions":[],"commit":null,"release":null},
+    {"t":"T2710","issue":2710,"title":"T2710: Split rawr-import into layered crates","state":"open","category":"Health","labels":["health"],"gantt":{"group":"rebuilds","row":"importer-split"},"decisions":["D1172","D1173"],"commit":null,"release":null}
   ]
 }

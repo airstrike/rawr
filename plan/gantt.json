@@ -152,7 +152,8 @@
       "rows": [
         {"id":"scoped-hook","name":"The commit hook checks what a commit changes","start":100,"size":1,"state":"now","note":"","issues":[2707]},
         {"id":"embedded-sources","name":"rawr-import stops embedding rawr's sources","start":100,"size":1,"state":"next","note":"","issues":[2708]},
-        {"id":"crate-split","name":"rawr in layered crates","start":101,"size":8,"state":"next","note":"rawr-runtime, rawr-resolve, rawr-lower, rawr-package and a thin rawr","issues":[2709]}
+        {"id":"crate-split","name":"rawr in layered crates","start":101,"size":8,"state":"next","note":"rawr-runtime, rawr-resolve, rawr-lower, rawr-package and a thin rawr","issues":[2709]},
+        {"id":"importer-split","name":"rawr-import in layered crates","start":101,"size":6,"state":"now","note":"identity, vocabulary, model, the pipeline and the generator, with the driver as its own package","issues":[2710]}
       ]
     },
     {

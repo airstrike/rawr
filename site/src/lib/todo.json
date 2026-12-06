@@ -6624,7 +6624,8 @@
     {"issue":2703,"title":"Literals and stringify in crate macro expansions read text from the wrong source","state":"open","category":"No glue (D593)"},
     {"issue":2707,"title":"The commit hook lints the whole workspace and audits on every commit","state":"open","category":"Health"},
     {"issue":2708,"title":"Every edit to rawr's sources recompiles rawr-import","state":"open","category":"Health"},
-    {"issue":2709,"title":"Split rawr's 480k-line library into layered crates","state":"open","category":"Health"}
+    {"issue":2709,"title":"Split rawr's 480k-line library into layered crates","state":"open","category":"Health"},
+    {"issue":2710,"title":"Split rawr-import into layered crates","state":"open","category":"Health"}
   ],
   "groups": [
     {
@@ -8919,6 +8920,17 @@
           "note": "rawr-runtime, rawr-resolve, rawr-lower, rawr-package and a thin rawr",
           "issues": [
             {"number":2709,"title":"Split rawr's 480k-line library into layered crates","state":"open"}
+          ]
+        },
+        {
+          "id": "importer-split",
+          "name": "rawr-import in layered crates",
+          "start": 101,
+          "size": 6,
+          "state": "now",
+          "note": "identity, vocabulary, model, the pipeline and the generator, with the driver as its own package",
+          "issues": [
+            {"number":2710,"title":"Split rawr-import into layered crates","state":"open"}
           ]
         }
       ]
