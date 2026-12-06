@@ -23,6 +23,13 @@ impl Identity {
         Self(digest.finalize().into())
     }
 
+    /// The identity whose bytes are `bytes`, which names no profile.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub const fn fixture(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }

@@ -279,7 +279,7 @@ mod tests {
     fn captured_authorities_separate_semantic_and_exact_graph_inputs() {
         use sha2::{Digest as _, Sha256};
 
-        let identity = rawr_import_model::profile::Identity::new("fixture");
+        let identity = rawr_import_model::profile::Identity::fixture([1; 32]);
         let version = rawr_import_model::profile::Version::new(7);
         let demand = super::demand_authority(identity, version, &[2; 32], &[3; 32], b"abc", None)
             .expect("bounded demand authority");
