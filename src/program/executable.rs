@@ -306,7 +306,7 @@ impl Executable {
         // as the lowering's types do (#1484).
         #[cfg(feature = "rust-import")]
         let model = model.mirroring(&program, &engine.host_registry().share());
-        let schemas = super::schema::Manifest::from_program(&program);
+        let schemas = resolve::model::manifest(&program);
         let mut callables = collect_callables(&program);
         let (lowering, evidence) = lower(&program, &model)?;
         crate::package::compile::steps::next("lower › callables");

@@ -1,6 +1,5 @@
 //! Deterministic nominal schema fingerprints.
 
-use crate::resolve::item;
 use crate::resolved;
 use crate::{capability, type_def, ImmutableString};
 use std::cmp::Ordering;
@@ -196,38 +195,21 @@ impl Fingerprint {
 }
 
 impl Manifest {
-    pub(crate) fn from_program(program: &crate::resolve::Program) -> Self {
-        let evidence = program
-            .items()
-            .iter()
-            .filter_map(|shell| match &shell.kind {
-                item::Kind::Struct(item) => Some((
-                    item.definition,
-                    edges(item.fields.iter().map(|field| &field.ty)),
-                )),
-                item::Kind::Enum(item) => Some((
-                    item.definition,
-                    edges(
-                        item.variants
-                            .iter()
-                            .flat_map(|variant| variant.payload.iter()),
-                    ),
-                )),
-                item::Kind::Use(_)
-                | item::Kind::Impl(_)
-                | item::Kind::Trait(_)
-                | item::Kind::Function(_) => None,
-            })
-            .collect::<BTreeMap<_, _>>();
-        let mut definitions: Vec<_> = program
-            .types()
-            .iter()
+    /// The manifest of a program's nominal `types`. `members` holds the
+    /// types of each one's fields, or of its variants' payloads, by its
+    /// id; a type with none there references what nothing can audit.
+    pub(crate) fn new<'a>(
+        types: impl IntoIterator<Item = &'a type_def::Definition>,
+        members: &BTreeMap<type_def::Id, Vec<&resolved::Type>>,
+    ) -> Self {
+        let mut definitions: Vec<_> = types
+            .into_iter()
             .map(|definition| {
-                let (references, opaque) = match evidence.get(&definition.id()) {
-                    Some(evidence) => (
-                        evidence.references.clone().into_boxed_slice(),
-                        evidence.opaque,
-                    ),
+                let (references, opaque) = match members.get(&definition.id()) {
+                    Some(members) => {
+                        let evidence = edges(members.iter().copied());
+                        (evidence.references.into_boxed_slice(), evidence.opaque)
+                    }
                     None => (Box::default(), true),
                 };
                 Definition {
@@ -507,33 +489,45 @@ pub(crate) fn for_builtin(key: &type_def::Key) -> Fingerprint {
     encoder.finish()
 }
 
-pub(crate) fn for_struct(item: &item::Struct) -> Fingerprint {
-    let mut encoder = Encoder::for_type(&item.key, Marker::Struct);
-    write_capabilities(&mut encoder, &item.header);
+/// The schema of the struct `key` whose header is `header`, from its
+/// fields' names and types in order.
+pub(crate) fn for_struct<'a>(
+    key: &type_def::Key,
+    header: &crate::item::Header,
+    fields: impl ExactSizeIterator<Item = (&'a str, &'a resolved::Type)>,
+) -> Fingerprint {
+    let mut encoder = Encoder::for_type(key, Marker::Struct);
+    write_capabilities(&mut encoder, header);
     encoder.marker(Marker::Fields);
-    encoder.count(item.fields.len());
+    encoder.count(fields.len());
 
-    for field in &item.fields {
+    for (name, ty) in fields {
         encoder.marker(Marker::Field);
-        encoder.text(&field.name.text);
-        write_type(&mut encoder, &field.ty);
+        encoder.text(name);
+        write_type(&mut encoder, ty);
     }
 
     encoder.finish()
 }
 
-pub(crate) fn for_enum(item: &item::Enum) -> Fingerprint {
-    let mut encoder = Encoder::for_type(&item.key, Marker::Enum);
-    write_capabilities(&mut encoder, &item.header);
+/// The schema of the enum `key` whose header is `header`, from its
+/// variants' names and payload types in order.
+pub(crate) fn for_enum<'a>(
+    key: &type_def::Key,
+    header: &crate::item::Header,
+    variants: impl ExactSizeIterator<Item = (&'a str, &'a [resolved::Type])>,
+) -> Fingerprint {
+    let mut encoder = Encoder::for_type(key, Marker::Enum);
+    write_capabilities(&mut encoder, header);
     encoder.marker(Marker::Variants);
-    encoder.count(item.variants.len());
+    encoder.count(variants.len());
 
-    for variant in &item.variants {
+    for (name, payload) in variants {
         encoder.marker(Marker::Variant);
-        encoder.text(&variant.name.text);
-        encoder.count(variant.payload.len());
+        encoder.text(name);
+        encoder.count(payload.len());
 
-        for ty in &variant.payload {
+        for ty in payload {
             write_type(&mut encoder, ty);
         }
     }

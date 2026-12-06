@@ -16,6 +16,7 @@ mod intrinsic;
 pub(crate) mod item;
 pub(crate) mod lower_nominal;
 pub(crate) mod miss;
+pub(crate) mod model;
 #[cfg(feature = "rust-import")]
 pub(crate) mod native;
 pub mod outlives;
@@ -1379,10 +1380,10 @@ impl Symbols {
         for shell in items {
             match &shell.kind {
                 item::Kind::Struct(item) => {
-                    schemas.insert(item.definition, program::schema::for_struct(item));
+                    schemas.insert(item.definition, model::struct_schema(item));
                 }
                 item::Kind::Enum(item) => {
-                    schemas.insert(item.definition, program::schema::for_enum(item));
+                    schemas.insert(item.definition, model::enum_schema(item));
                 }
                 item::Kind::Use(_)
                 | item::Kind::Impl(_)

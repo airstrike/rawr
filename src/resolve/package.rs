@@ -6834,10 +6834,10 @@ fn finish_definitions(
     for shell in items {
         match &shell.kind {
             item::Kind::Struct(item) => {
-                schemas.insert(item.definition, program::schema::for_struct(item));
+                schemas.insert(item.definition, super::model::struct_schema(item));
             }
             item::Kind::Enum(item) => {
-                schemas.insert(item.definition, program::schema::for_enum(item));
+                schemas.insert(item.definition, super::model::enum_schema(item));
             }
             item::Kind::Use(_)
             | item::Kind::Impl(_)

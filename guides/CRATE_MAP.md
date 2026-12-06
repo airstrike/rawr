@@ -340,7 +340,7 @@ The `extern crate` aliases live in generated code (see "Generated code").
 |---|---|---|
 | `origin` | runtime | `Engine.origin` holds `origin::Slot`. |
 | `path` | runtime | `item` and `type_def` build `program::Path`. |
-| `schema` | runtime | `KindParts.schema`, `host::projection`, `host::structural` and `future::runtime` hold `schema::Fingerprint`. `Manifest::from_program` moves up to `resolve::model`. |
+| `schema` | runtime | `KindParts.schema`, `host::projection`, `host::structural` and `future::runtime` hold `schema::Fingerprint`. `Manifest::from_program` moved up to `resolve::model::manifest`. |
 | `construction` | runtime | `types::nominal` returns `construction::Error`. |
 | `model` | runtime | `types::nominal`, `host::runtime`, `place::statics` and `island` read `Model` and `model::island`, and `Model` stores resolved types in its fields. `Model::new` and `Model::mirroring` move up to `resolve::model`. |
 | `hosted` | runtime | It names only `host`, `future::facade` and `origin`. `AST.host` then needs no cut. |
@@ -491,7 +491,8 @@ accessor.
 | `program::executable` | `inspect::Located` | move down (`Located` to `rawr-package`) and move up (`located` to `rawr-package`) | 8 |
 | `program::executable` | `lower_nominal::private_function_name` | move down (`naming`) | 5 |
 | `program::signatures` | `resolve::item::Function` (`Signature::from_resolved`) | move up (`resolve::model`, D1170.2) | 8 |
-| `program::schema` | `resolve::Program` (`Manifest::from_program`) | move up (`resolve::model`, D1170.2) | 8 |
+| `program::schema` | `resolve::Program` (`Manifest::from_program`) | done: `resolve::model::manifest` reads the program's members and calls the runtime's `Manifest::new(types, members)` (D1170.2) | 8 |
+| `program::schema` (`for_struct`, `for_enum`) | `resolve::item::{Struct, Enum}` | done: they take the key, the header and the members' names and types, and `resolve::model::{struct_schema, enum_schema}` read them from the items | 8 |
 | `program::compile` | `resolve::compile::Error` (once Phase 6 lands) | move up: the module goes to `rawr-package` with `compile_authority` (D1169.6) | 6 |
 | `std_facade::io` | `cow::text` | move down (`std_value::cow`) | 5 |
 | `std_facade::path` | `lower_nominal::cow::Value` | move down | 5 |
