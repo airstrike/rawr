@@ -397,6 +397,7 @@ pub fn run(generator: Option<crate::bridge::Generator<()>>) {
                             Vec::new(),
                             &mut allocation,
                         )
+                        .map_err(crate::Error::from)
                     },
                 )
                 .expect("the captured API graph validates");

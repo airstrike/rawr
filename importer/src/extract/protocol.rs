@@ -1162,8 +1162,7 @@ pub(crate) fn selected_preflight(bytes: &[u8], limits: &cargo::Limits) -> Result
     preflight(bytes, limits, true)
 }
 
-/// The selected-API scan for a canonical transaction; a scan failure is
-/// reported through `allocation`.
+/// The selected-API scan for a canonical transaction.
 #[cfg_attr(
     not(feature = "rustc-driver"),
     allow(dead_code, reason = "stored API replay is driver-only")
@@ -1171,10 +1170,8 @@ pub(crate) fn selected_preflight(bytes: &[u8], limits: &cargo::Limits) -> Result
 pub(crate) fn selected_preflight_accounted(
     bytes: &[u8],
     limits: &cargo::Limits,
-    allocation: &super::Allocation,
 ) -> Result<Preflight> {
-    let scanned = scan(bytes, limits, true);
-    let scanned = scanned.map_err(|error| allocation.failure(error))?;
+    let scanned = scan(bytes, limits, true)?;
     Ok(Preflight {
         items: scanned.items,
         bytes: scanned.bytes,

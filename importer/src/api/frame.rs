@@ -14,8 +14,7 @@ use sha2::{Digest as _, Sha256};
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::{semantic, Captured, Fingerprint, Graph};
-use super::{Context, Invocation};
-use crate::Result;
+use super::{Context, Error, Invocation, Result};
 
 /// Where a canonical encoding's body begins, and the schema its head names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,7 +66,7 @@ fn encode(
         context,
         invocations,
     })
-    .map_err(|error| crate::Error::Extraction {
+    .map_err(|error| Error::Extraction {
         code: "canonical-head-encoding",
         reason: error.to_string().into_boxed_str(),
     })?;
@@ -108,7 +107,7 @@ impl Graph<Captured> {
         let mut canonical = Vec::new();
         canonical
             .try_reserve_exact(current.len() + body.len())
-            .map_err(|source| crate::Error::Allocation {
+            .map_err(|source| Error::Allocation {
                 operation: "framed canonical graph",
                 source,
             })?;
@@ -136,17 +135,13 @@ impl Graph<Captured> {
             phase: std::marker::PhantomData,
             lookup: std::sync::Arc::clone(&self.lookup),
         };
-        graph
-            .validate_cardinality(allocation)
-            .map_err(|error| allocation.failure(error))?;
+        graph.validate_cardinality(allocation)?;
         graph.retained = graph
             .recount_retained()
-            .ok_or_else(|| {
-                allocation.retained_failure(crate::Error::Limit {
-                    resource: "retained graph usage",
-                    limit: usize::MAX,
-                    actual: usize::MAX,
-                })
+            .ok_or(Error::Limit {
+                resource: "retained graph usage",
+                limit: usize::MAX,
+                actual: usize::MAX,
             })?
             .usage();
         Ok(Some(graph))

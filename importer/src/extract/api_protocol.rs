@@ -3410,7 +3410,7 @@ fn test_span() -> model::Span {
 fn assert_code<T>(result: Result<T>, expected: &'static str) {
     let error = result.err().expect("the malformed protocol must reject");
     assert!(
-        matches!(&error, Error::Extraction { code, .. } if *code == expected),
+        matches!(&error, Error::Extraction { code, .. } | Error::Api(api::Error::Extraction { code, .. }) if *code == expected),
         "expected extraction code `{expected}`, got `{error}`"
     );
 }
@@ -3428,10 +3428,10 @@ fn assert_limit<T>(result: Result<T>, expected: &'static str) {
 
 /// The only terminal canonical-account outcome is a genuine cause that
 /// latched the account; every later charge fails as the refused account.
-fn assert_refused<T>(result: Result<T>) {
-    let error = result.err().expect("a latched account must refuse");
+fn assert_refused<T, E: Into<Error>>(result: std::result::Result<T, E>) {
+    let error: Error = result.err().expect("a latched account must refuse").into();
     assert!(
-        matches!(&error, Error::Node { operation, .. } if *operation == REFUSED_ACCOUNT_OPERATION),
+        matches!(&error, Error::Api(api::Error::Refused { operation }) if *operation == REFUSED_ACCOUNT_OPERATION),
         "expected the refused canonical account, got `{error}`"
     );
 }

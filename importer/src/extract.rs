@@ -1472,7 +1472,7 @@ impl Allocation {
     }
 
     /// A latched account does no further work.
-    fn check(&self) -> Result<()> {
+    fn check(&self) -> api::Result<()> {
         if self.refused {
             Err(refused_account())
         } else {
@@ -1498,12 +1498,9 @@ impl Allocation {
 
     /// Checked-arithmetic overflow is a genuine failure: it latches the
     /// account and stays terminal.
-    fn overflow(&mut self, operation: &'static str) -> Error {
+    fn overflow(&mut self, operation: &'static str) -> api::Error {
         self.refused = true;
-        self.failure(Error::Node {
-            operation,
-            source: Box::new(crate::node::Error::Allocation),
-        })
+        api::Error::Refused { operation }
     }
 
     /// Genuine allocator failure latches the account and stays terminal.
@@ -1511,43 +1508,23 @@ impl Allocation {
         &mut self,
         operation: &'static str,
         source: std::collections::TryReserveError,
-    ) -> Error {
+    ) -> api::Error {
         self.refused = true;
-        self.failure(Error::Allocation { operation, source })
+        api::Error::Allocation { operation, source }
     }
 
     /// Admit decoder peak work against this same transaction without charging
     /// the peak as exact retained ownership. The caller debits decode work
     /// before entering the allocating decoder, including on malformed input.
-    pub(crate) fn admit_decode(&mut self) -> Result<()> {
+    pub(crate) fn admit_decode(&mut self) -> api::Result<()> {
         self.check()?;
         Ok(())
     }
 
     /// A latched account refuses the retained graph.
-    pub(crate) fn validate_retained(&self) -> Result<()> {
+    pub(crate) fn validate_retained(&self) -> api::Result<()> {
         self.check()?;
         Ok(())
-    }
-
-    pub(crate) fn failure(&self, error: Error) -> Error {
-        self.failure_at(
-            crate::metrics::accounting::SemanticStage::ApiTransaction,
-            error,
-        )
-    }
-
-    /// Attribute a retained-stage failure (a genuine or correctness failure)
-    /// to this account's retained stage.
-    pub(crate) fn retained_failure(&self, error: Error) -> Error {
-        self.failure_at(
-            crate::metrics::accounting::SemanticStage::ApiRetained,
-            error,
-        )
-    }
-
-    fn failure_at(&self, _stage: crate::metrics::accounting::SemanticStage, error: Error) -> Error {
-        error
     }
 
     fn into_evidence(
@@ -1612,7 +1589,7 @@ impl Allocation {
 
     /// Adds what a [`worker`](Self::worker) of this account charged, as
     /// though this account had charged it, and its latch.
-    fn absorb(&mut self, worker: Self) -> Result<()> {
+    fn absorb(&mut self, worker: Self) -> api::Result<()> {
         self.refused |= worker.refused;
         let Some(items) = self.items.checked_add(worker.items) else {
             return Err(self.overflow("canonical allocation items"));
@@ -1641,7 +1618,7 @@ impl Allocation {
         }
     }
 
-    pub(crate) fn items(&mut self, amount: usize) -> Result<()> {
+    pub(crate) fn items(&mut self, amount: usize) -> api::Result<()> {
         self.check()?;
         let Some(actual) = self.items.checked_add(amount) else {
             return Err(self.overflow("canonical allocation items"));
@@ -1655,7 +1632,7 @@ impl Allocation {
         Ok(())
     }
 
-    pub(crate) fn bytes(&mut self, amount: usize) -> Result<()> {
+    pub(crate) fn bytes(&mut self, amount: usize) -> api::Result<()> {
         self.check()?;
         let Some(actual) = self.bytes.checked_add(amount) else {
             return Err(self.overflow("canonical allocation bytes"));
@@ -1669,7 +1646,7 @@ impl Allocation {
         Ok(())
     }
 
-    fn retain(&mut self, usage: PolicyUsage) -> Result<()> {
+    fn retain(&mut self, usage: PolicyUsage) -> api::Result<()> {
         self.check()?;
         let Some(items) = self.items.checked_add(usage.items) else {
             return Err(self.overflow("canonical allocation items"));
@@ -1689,13 +1666,13 @@ impl Allocation {
         Ok(())
     }
 
-    pub(crate) fn string(&mut self, value: &str) -> Result<()> {
+    pub(crate) fn string(&mut self, value: &str) -> api::Result<()> {
         self.check()?;
         self.items(1)?;
         self.bytes(value.len())
     }
 
-    pub(crate) fn owned(&mut self, value: &str) -> Result<Box<str>> {
+    pub(crate) fn owned(&mut self, value: &str) -> api::Result<Box<str>> {
         self.string(value)?;
         let mut owned = String::new();
         if let Err(error) = owned.try_reserve_exact(value.len()) {
@@ -1705,7 +1682,7 @@ impl Allocation {
         Ok(owned.into_boxed_str())
     }
 
-    pub(crate) fn hex(&mut self, bytes: impl AsRef<[u8]>) -> Result<Box<str>> {
+    pub(crate) fn hex(&mut self, bytes: impl AsRef<[u8]>) -> api::Result<Box<str>> {
         let bytes = bytes.as_ref();
         let length = bytes.len().saturating_mul(2);
         self.check()?;
@@ -1722,7 +1699,7 @@ impl Allocation {
         Ok(encoded.into_boxed_str())
     }
 
-    pub(crate) fn reserve<T>(&mut self, values: &mut Vec<T>, amount: usize) -> Result<()> {
+    pub(crate) fn reserve<T>(&mut self, values: &mut Vec<T>, amount: usize) -> api::Result<()> {
         self.items(amount)?;
         match values.try_reserve_exact(amount) {
             Ok(()) => Ok(()),
@@ -1730,13 +1707,13 @@ impl Allocation {
         }
     }
 
-    pub(crate) fn path(&mut self, value: &Path) -> Result<()> {
+    pub(crate) fn path(&mut self, value: &Path) -> api::Result<()> {
         self.check()?;
         self.items(1)?;
         self.bytes(value.as_os_str().len())
     }
 
-    pub(crate) fn clone_path(&mut self, value: &Path) -> Result<PathBuf> {
+    pub(crate) fn clone_path(&mut self, value: &Path) -> api::Result<PathBuf> {
         self.path(value)?;
         self.observe(|evidence| {
             evidence.cloned_ownership = evidence.cloned_ownership.saturating_add(1);
@@ -1744,7 +1721,7 @@ impl Allocation {
         Ok(value.to_path_buf())
     }
 
-    pub(crate) fn path_capacity(&mut self, maximum: usize) -> Result<()> {
+    pub(crate) fn path_capacity(&mut self, maximum: usize) -> api::Result<()> {
         self.check()?;
         self.items(1)?;
         self.bytes(maximum)
@@ -1753,7 +1730,7 @@ impl Allocation {
     /// `maximum` is the path capacity this account charged; a longer
     /// path is recorded against it, never refused, and the bytes beyond the
     /// precharge are charged so the account measures the full path length.
-    pub(crate) fn validate_path(&mut self, value: &Path, maximum: usize) -> Result<()> {
+    pub(crate) fn validate_path(&mut self, value: &Path, maximum: usize) -> api::Result<()> {
         self.check()?;
         let length = value.as_os_str().len();
         if let Some(extra) = length.checked_sub(maximum).filter(|extra| *extra != 0) {
@@ -1762,13 +1739,13 @@ impl Allocation {
         Ok(())
     }
 
-    fn identity(&mut self, value: &identity::Definition) -> Result<()> {
+    fn identity(&mut self, value: &identity::Definition) -> api::Result<()> {
         self.items(1)?;
         self.unit(value.unit())?;
         self.string(value.def_path_hash())
     }
 
-    fn unit(&mut self, unit: &identity::Unit) -> Result<()> {
+    fn unit(&mut self, unit: &identity::Unit) -> api::Result<()> {
         self.items(2)?;
         for text in [
             unit.target(),
@@ -1809,7 +1786,10 @@ impl Allocation {
         Ok(())
     }
 
-    fn clone_identity(&mut self, value: &identity::Definition) -> Result<identity::Definition> {
+    fn clone_identity(
+        &mut self,
+        value: &identity::Definition,
+    ) -> api::Result<identity::Definition> {
         self.identity(value)?;
         self.observe(|evidence| {
             evidence.cloned_ownership = evidence.cloned_ownership.saturating_add(1);
@@ -1817,12 +1797,12 @@ impl Allocation {
         Ok(value.clone())
     }
 
-    fn span(&mut self, value: &model::Span) -> Result<()> {
+    fn span(&mut self, value: &model::Span) -> api::Result<()> {
         self.items(1)?;
         self.string(value.file())
     }
 
-    fn clone_span(&mut self, value: &model::Span) -> Result<model::Span> {
+    fn clone_span(&mut self, value: &model::Span) -> api::Result<model::Span> {
         self.span(value)?;
         self.observe(|evidence| {
             evidence.cloned_ownership = evidence.cloned_ownership.saturating_add(1);
@@ -1830,7 +1810,7 @@ impl Allocation {
         Ok(value.clone())
     }
 
-    fn reason(&mut self, value: &ledger::Reason) -> Result<()> {
+    fn reason(&mut self, value: &ledger::Reason) -> api::Result<()> {
         self.items(1)?;
         match value {
             ledger::Reason::ExternalAuthorityUnavailable {
@@ -1855,7 +1835,7 @@ impl Allocation {
         }
     }
 
-    fn clone_reason(&mut self, value: &ledger::Reason) -> Result<ledger::Reason> {
+    fn clone_reason(&mut self, value: &ledger::Reason) -> api::Result<ledger::Reason> {
         self.reason(value)?;
         self.observe(|evidence| {
             evidence.cloned_ownership = evidence.cloned_ownership.saturating_add(1);
@@ -1863,7 +1843,7 @@ impl Allocation {
         Ok(value.clone())
     }
 
-    fn clone_rejected(&mut self, value: &Rejected) -> Result<Rejected> {
+    fn clone_rejected(&mut self, value: &Rejected) -> api::Result<Rejected> {
         self.items(1)?;
         Ok(Rejected {
             reason: self.clone_reason(&value.reason)?,
@@ -1871,7 +1851,7 @@ impl Allocation {
         })
     }
 
-    fn protocol_id(&mut self, value: &protocol::Id) -> Result<()> {
+    fn protocol_id(&mut self, value: &protocol::Id) -> api::Result<()> {
         self.items(2)?;
         let protocol::Authority::Compiler {
             crate_name,
@@ -1882,7 +1862,7 @@ impl Allocation {
         self.string(&value.def_path_hash)
     }
 
-    fn protocol_span(&mut self, value: &protocol::Span) -> Result<()> {
+    fn protocol_span(&mut self, value: &protocol::Span) -> api::Result<()> {
         self.items(1)?;
         self.string(&value.file)
     }
@@ -2103,6 +2083,12 @@ enum ShapeFailure {
 impl From<Error> for ShapeFailure {
     fn from(error: Error) -> Self {
         Self::Fatal(error)
+    }
+}
+
+impl From<api::Error> for ShapeFailure {
+    fn from(error: api::Error) -> Self {
+        Self::Fatal(error.into())
     }
 }
 
@@ -2968,7 +2954,7 @@ fn canonicalize_fragments(
     seal: SealMode<'_>,
     reading: Option<&Reading>,
 ) -> Result<api::Graph<api::Captured>> {
-    let result = (|| {
+    (|| {
         allocation.category(EvidenceCategory::Candidate);
         validate_resolution_context(&fragments, context, allocation)?;
         let catalog = Catalog::from_fragments(&fragments, &authority, allocation)?;
@@ -3013,8 +2999,7 @@ fn canonicalize_fragments(
         let graph = graph?;
         crate::progress::read(graph.definitions().len());
         Ok(graph)
-    })();
-    result.map_err(|error| allocation.failure(error))
+    })()
 }
 
 fn validate_resolution_context(
@@ -4755,7 +4740,7 @@ mod implementation_join_tests {
         ];
         assert!(matches!(
             reconcile_implementations(&mut rows, &mut Allocation::refused()),
-            Err(Error::Node { operation, .. }) if operation == super::REFUSED_ACCOUNT_OPERATION
+            Err(Error::Api(crate::api::Error::Refused { operation })) if operation == super::REFUSED_ACCOUNT_OPERATION
         ));
         assert_eq!(rows.len(), 2, "a refused account grows nothing");
     }
@@ -5044,8 +5029,7 @@ fn raw_body(candidate: &Candidate, allocation: &mut Allocation) -> Result<Body> 
         implementations: &implementations,
         scalar_predicate_proofs: &candidate.scalar_predicate_proofs,
     };
-    let (bytes, tables) =
-        api::keyed::Tables::default().write(|| api::semantic::encode_once(&body, allocation));
+    let (bytes, tables) = api::keyed::Tables::default().write(|| api::semantic::encode_once(&body));
     let mut bytes = bytes?;
     tables
         .close(&api::keyed::Tables::default(), &mut bytes)
@@ -6820,7 +6804,7 @@ fn strings(
 
 fn boxed(field: &'static str, value: &str, allocation: &mut Allocation) -> Result<Box<str>> {
     nonempty(field, value)?;
-    allocation.owned(value)
+    Ok(allocation.owned(value)?)
 }
 
 fn prefixed(prefix: &str, value: &str, allocation: &mut Allocation) -> Result<Box<str>> {
@@ -6896,10 +6880,9 @@ fn fallback_span(allocation: &mut Allocation) -> Result<model::Span> {
 /// The terminal error of a canonical account latched by a genuine failure.
 pub(crate) const REFUSED_ACCOUNT_OPERATION: &str = "canonical allocation account";
 
-fn refused_account() -> Error {
-    Error::Node {
+fn refused_account() -> api::Error {
+    api::Error::Refused {
         operation: REFUSED_ACCOUNT_OPERATION,
-        source: Box::new(crate::node::Error::Allocation),
     }
 }
 
@@ -7016,8 +6999,8 @@ mod allocation {
     use crate::api;
     use crate::Error;
 
-    fn is_refused_account(error: &Error) -> bool {
-        matches!(error, Error::Node { operation, .. } if *operation == REFUSED_ACCOUNT_OPERATION)
+    fn is_refused_account(error: &api::Error) -> bool {
+        matches!(error, api::Error::Refused { operation } if *operation == REFUSED_ACCOUNT_OPERATION)
     }
 
     /// Charges accumulate, an owned string charges one item and its length,
@@ -7080,9 +7063,8 @@ mod allocation {
             .unwrap_err();
         assert!(matches!(
             error,
-            Error::Node {
+            api::Error::Refused {
                 operation: "canonical allocation items",
-                ..
             }
         ));
         assert!(allocation.is_refused());
@@ -7102,9 +7084,8 @@ mod allocation {
         let error = items.items(1).expect_err("one more overflows");
         assert!(matches!(
             error,
-            Error::Node {
+            api::Error::Refused {
                 operation: "canonical allocation items",
-                ..
             }
         ));
         assert!(items.is_refused());
@@ -7118,9 +7099,8 @@ mod allocation {
         let error = bytes.bytes(1).expect_err("one more overflows");
         assert!(matches!(
             error,
-            Error::Node {
+            api::Error::Refused {
                 operation: "canonical allocation bytes",
-                ..
             }
         ));
         assert!(bytes.is_refused());
@@ -7181,7 +7161,7 @@ mod allocation {
             scalar_predicate_proofs: &proofs,
         };
         let mut allocation = Allocation::with_limits(usize::MAX, usize::MAX);
-        let encoded = api::semantic::encode_once(&body, &mut allocation).unwrap();
+        let encoded = api::semantic::encode_once(&body).unwrap();
         let (raw, semantic) = raw_pair(&context, &invocations, &encoded, &mut allocation).unwrap();
         let whole = serde_json::to_vec(&Whole {
             schema: 3,
@@ -7226,8 +7206,9 @@ mod allocation {
         let mut queue = VecDeque::new();
         let mut refused = Allocation::refused();
         let before = refused.usage();
-        assert!(is_refused_account(
-            &enqueue_fixed(&mut queue, 7, &mut refused).unwrap_err()
+        assert!(matches!(
+            enqueue_fixed(&mut queue, 7, &mut refused).unwrap_err(),
+            Error::Api(api::Error::Refused { operation }) if operation == REFUSED_ACCOUNT_OPERATION
         ));
         assert!(queue.is_empty());
         assert_eq!(refused.usage(), before);
@@ -7344,7 +7325,7 @@ mod support_closure_tests {
         let before = allocation.usage();
         assert!(matches!(
             enqueue_fixed(&mut queue, 7, &mut allocation),
-            Err(crate::Error::Node { operation, .. })
+            Err(crate::Error::Api(crate::api::Error::Refused { operation }))
                 if operation == super::REFUSED_ACCOUNT_OPERATION
         ));
         assert!(queue.is_empty());

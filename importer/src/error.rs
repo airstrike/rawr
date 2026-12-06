@@ -18,6 +18,11 @@ pub enum Error {
         source: Box<crate::node::Error>,
     },
 
+    /// The API graph's own transformations failed: sealing, framing or
+    /// encoding a graph, or the account they charge refusing work.
+    #[error(transparent)]
+    Api(#[from] crate::api::Error),
+
     /// Generic classification failed under its node.
     #[cfg(not(target_arch = "wasm32"))]
     #[error(transparent)]
@@ -248,6 +253,7 @@ impl Error {
         match self {
             #[cfg(not(target_arch = "wasm32"))]
             Self::Node { source, .. } => source.invariant(),
+            Self::Api(error) => error.invariant(),
             Self::Schema { document, reason } => Some(format!("rawr misread {document}: {reason}")),
             Self::Input { code, reason } if input_condition(code, reason).is_none() => Some(
                 format!("rawr lost track of a build input (`{code}`): {reason}"),

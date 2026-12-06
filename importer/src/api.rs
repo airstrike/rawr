@@ -8,9 +8,9 @@ use sha2::{Digest as _, Sha256};
 
 #[cfg(feature = "rustc-driver")]
 use crate::cargo::{self, unit};
-use crate::{Error, Result};
 
 pub(crate) mod decode;
+mod error;
 pub(crate) mod frame;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod fresh;
@@ -35,6 +35,11 @@ pub(crate) mod memo;
 pub mod retained;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod schema;
+
+pub use error::Error;
+
+/// What the API graph's own transformations give.
+pub type Result<T> = std::result::Result<T, Error>;
 
 /// The canonicalizer's version: what the canonical encoding of a graph
 /// writes. A stored API's schema folds it in (`schema`).
@@ -393,13 +398,13 @@ fn stored(
     canonical: Vec<u8>,
     selected: usize,
     usage: Usage,
-    write: impl FnOnce(&mut Vec<u8>) -> crate::Result<()>,
-) -> crate::Result<StoredGraph> {
+    write: impl FnOnce(&mut Vec<u8>) -> Result<()>,
+) -> Result<StoredGraph> {
     let canonical_end = HEADER_BYTES + canonical.len();
     let mut encoded = Vec::new();
     encoded
         .try_reserve_exact(canonical_end.saturating_add(selected))
-        .map_err(|source| crate::Error::Allocation {
+        .map_err(|source| Error::Allocation {
             operation: "stored API graph",
             source,
         })?;
@@ -421,11 +426,11 @@ fn stored(
 
 /// A reference to each of `values`, for a ledger the store writes in an
 /// order of its own (`layout`).
-fn references<T>(values: &[T]) -> crate::Result<Vec<&T>> {
+fn references<T>(values: &[T]) -> Result<Vec<&T>> {
     let mut references = Vec::new();
     references
         .try_reserve_exact(values.len())
-        .map_err(|source| crate::Error::Allocation {
+        .map_err(|source| Error::Allocation {
             operation: "stored API layout",
             source,
         })?;
@@ -463,24 +468,15 @@ impl StoredGraph {
 
     /// The most decoding the selected ledgers allocates, from a scan of
     /// both documents they are read from: the selected ledger and the
-    /// canonical body whose entries it keeps. A scan failure is reported
-    /// through `allocation`.
+    /// canonical body whose entries it keeps.
     #[cfg(feature = "rustc-driver")]
     pub(crate) fn preflight(
         &self,
         limits: &cargo::Limits,
-        allocation: &crate::extract::Allocation,
-    ) -> Result<crate::extract::protocol::Preflight> {
-        let selected = crate::extract::protocol::selected_preflight_accounted(
-            &self.selected,
-            limits,
-            allocation,
-        )?;
-        let body = crate::extract::protocol::selected_preflight_accounted(
-            &self.canonical,
-            limits,
-            allocation,
-        )?;
+    ) -> crate::Result<crate::extract::protocol::Preflight> {
+        let selected =
+            crate::extract::protocol::selected_preflight_accounted(&self.selected, limits)?;
+        let body = crate::extract::protocol::selected_preflight_accounted(&self.canonical, limits)?;
         Ok(crate::extract::protocol::Preflight {
             items: selected.items.saturating_add(body.items),
             bytes: selected.bytes.saturating_add(body.bytes),
@@ -977,52 +973,50 @@ impl Graph<Captured> {
         invocations: Vec<Invocation>,
         limits: &cargo::Limits,
         allocation: &mut crate::extract::Allocation,
-    ) -> Result<Self> {
-        (|| {
-            // The scan folds the targets it crossed into this canonical
-            // transaction on every exit, including a scan that then fails.
-            let decode = stored.preflight(limits, allocation)?;
-            allocation.admit_decode()?;
-            allocation.items(decode.items)?;
-            allocation.bytes(decode.bytes)?;
-            // The stored ledgers are content-addressed and were encoded
-            // canonically when captured: they are decoded once, never
-            // encoded again to prove it.
-            let sections = semantic::Sections::of(&stored.canonical)?;
-            let selected = selected::read(&stored.selected, &sections)?;
-            if selected.universe != context.resolution_universe() {
-                return Err(Error::Extraction {
-                    code: "stored-api-universe",
-                    reason: "current API universe differs".into(),
-                });
+    ) -> crate::Result<Self> {
+        // The scan folds the targets it crossed into this canonical
+        // transaction on every exit, including a scan that then fails.
+        let decode = stored.preflight(limits)?;
+        allocation.admit_decode()?;
+        allocation.items(decode.items)?;
+        allocation.bytes(decode.bytes)?;
+        // The stored ledgers are content-addressed and were encoded
+        // canonically when captured: they are decoded once, never
+        // encoded again to prove it.
+        let sections = semantic::Sections::of(&stored.canonical)?;
+        let selected = selected::read(&stored.selected, &sections)?;
+        if selected.universe != context.resolution_universe() {
+            return Err(Error::Extraction {
+                code: "stored-api-universe",
+                reason: "current API universe differs".into(),
             }
-            let (canonical, schema) =
-                semantic::current(&sections, context, &invocations, allocation)?;
-            let head = frame::Head::of(&canonical, schema, context, &invocations);
-            let graph = Self::seal_canonical(
-                invocations,
-                selected.definitions,
-                selected.exports,
-                selected.implementations,
-                selected.scalar_predicate_proofs,
-                selected.support,
-                selected.anonymous,
-                selected.index,
-                canonical,
-                Semantic::Replayed(semantic::Home::current().fingerprint([&stored.canonical[..]])),
-                selected.universe,
-                head,
-                allocation,
-            )?;
-            if graph.selected_usage()? != stored.selected_usage {
-                return Err(Error::Extraction {
-                    code: "stored-api-ownership",
-                    reason: "semantic API ownership audit differs".into(),
-                });
+            .into());
+        }
+        let (canonical, schema) = semantic::current(&sections, context, &invocations, allocation)?;
+        let head = frame::Head::of(&canonical, schema, context, &invocations);
+        let graph = Self::seal_canonical(
+            invocations,
+            selected.definitions,
+            selected.exports,
+            selected.implementations,
+            selected.scalar_predicate_proofs,
+            selected.support,
+            selected.anonymous,
+            selected.index,
+            canonical,
+            Semantic::Replayed(semantic::Home::current().fingerprint([&stored.canonical[..]])),
+            selected.universe,
+            head,
+            allocation,
+        )?;
+        if graph.selected_usage()? != stored.selected_usage {
+            return Err(Error::Extraction {
+                code: "stored-api-ownership",
+                reason: "semantic API ownership audit differs".into(),
             }
-            Ok(graph)
-        })()
-        .map_err(|error| allocation.retained_failure(error))
+            .into());
+        }
+        Ok(graph)
     }
 
     #[cfg(any(test, feature = "test-fixtures"))]
@@ -1048,19 +1042,16 @@ impl Graph<Captured> {
         // The semantic encoding names the canonical's hops and units by the
         // same keys: it is the canonical under another head.
         let (canonical, tables) = keyed::Tables::default().write(|| {
-            semantic::encode_once(
-                &Canonical {
-                    context,
-                    invocations: &invocations,
-                    definitions: &definitions,
-                    exports: &exports,
-                    implementations: &implementations,
-                    scalar_predicate_proofs: &scalar_predicate_proofs,
-                    support: &support,
-                    anonymous: &anonymous,
-                },
-                allocation,
-            )
+            semantic::encode_once(&Canonical {
+                context,
+                invocations: &invocations,
+                definitions: &definitions,
+                exports: &exports,
+                implementations: &implementations,
+                scalar_predicate_proofs: &scalar_predicate_proofs,
+                support: &support,
+                anonymous: &anonymous,
+            })
         });
         let mut canonical = canonical?;
         tables
@@ -1069,19 +1060,16 @@ impl Graph<Captured> {
         semantic::admit(canonical.len(), allocation)?;
         let head = frame::Head::of(&canonical, None, context, &invocations);
         let (semantic, _) = tables.write(|| {
-            semantic::encode_once(
-                &Canonical {
-                    context: semantic::Context(context),
-                    invocations: semantic::Invocations(&invocations),
-                    definitions: &definitions,
-                    exports: &exports,
-                    implementations: &implementations,
-                    scalar_predicate_proofs: &scalar_predicate_proofs,
-                    support: &support,
-                    anonymous: &anonymous,
-                },
-                allocation,
-            )
+            semantic::encode_once(&Canonical {
+                context: semantic::Context(context),
+                invocations: semantic::Invocations(&invocations),
+                definitions: &definitions,
+                exports: &exports,
+                implementations: &implementations,
+                scalar_predicate_proofs: &scalar_predicate_proofs,
+                support: &support,
+                anonymous: &anonymous,
+            })
         });
         let mut semantic = semantic?;
         tables
@@ -1196,9 +1184,7 @@ impl Graph<Captured> {
             phase: std::marker::PhantomData,
             lookup: Arc::default(),
         };
-        graph
-            .validate_cardinality(allocation)
-            .map_err(|error| allocation.failure(error))?;
+        graph.validate_cardinality(allocation)?;
         if let Semantic::Captured {
             semantic: canonical,
             places,
@@ -1206,7 +1192,7 @@ impl Graph<Captured> {
         {
             // The selected ledger is stored as node content; its size is
             // recorded on `allocation`, never refused.
-            let selected = places.encode(&graph, allocation)?;
+            let selected = places.encode(&graph)?;
             semantic::admit(selected.len(), allocation)?;
             let selected_usage = graph.selected_usage()?;
             let stored = stored(canonical, selected.len(), selected_usage, |output| {
@@ -1219,12 +1205,10 @@ impl Graph<Captured> {
         graph.transaction = Usage { items, bytes };
         graph.retained = graph
             .recount_retained()
-            .ok_or_else(|| {
-                allocation.retained_failure(Error::Limit {
-                    resource: "retained graph usage",
-                    limit: usize::MAX,
-                    actual: usize::MAX,
-                })
+            .ok_or(Error::Limit {
+                resource: "retained graph usage",
+                limit: usize::MAX,
+                actual: usize::MAX,
             })?
             .usage();
         allocation.validate_retained()?;
@@ -1892,7 +1876,7 @@ impl Context {
         profile: &str,
         universe: Option<cargo::universe::Proof>,
         allocation: &mut crate::extract::Allocation,
-    ) -> Result<Self> {
+    ) -> crate::Result<Self> {
         let build_unit = build_unit.digest();
         allocation.items(1)?;
         let mut selections = Vec::new();
@@ -2056,11 +2040,11 @@ mod selected_preflight {
 
 #[cfg(test)]
 mod tests {
+    use super::Error;
     use super::{retains_support_provenance, Artifact, Context, Graph, Invocation};
     use crate::api::identity::{Authority, Compilation, Definition, Namespace, Package, Unit};
     use crate::api::ledger::{Support, SupportRole};
     use crate::extract::Allocation;
-    use crate::Error;
 
     fn invocation(unit_key: &str) -> Invocation {
         Invocation::new(
@@ -2114,7 +2098,7 @@ mod tests {
     fn seal_with_context(
         context: &Context,
         allocation: &mut Allocation,
-    ) -> crate::Result<Graph<super::Captured>> {
+    ) -> super::Result<Graph<super::Captured>> {
         Graph::seal(
             context,
             vec![invocation("unit-a"), invocation("unit-b")],
@@ -2128,7 +2112,7 @@ mod tests {
         )
     }
 
-    fn seal(allocation: &mut Allocation) -> crate::Result<Graph<super::Captured>> {
+    fn seal(allocation: &mut Allocation) -> super::Result<Graph<super::Captured>> {
         seal_with_context(&Context::fixture(), allocation)
     }
 

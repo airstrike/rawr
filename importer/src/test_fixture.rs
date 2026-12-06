@@ -697,6 +697,7 @@ fn iced_profile_graph_with_universe(
         anonymous,
         &mut allocation,
     )
+    .map_err(crate::Error::from)
     .map(api::Graph::publish)
 }
 

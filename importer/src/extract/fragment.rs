@@ -458,7 +458,9 @@ fn read_implementation(
 /// Room for `amount` more records, which the candidate charges as each
 /// joins.
 fn reserve<T>(values: &mut Vec<T>, amount: usize, allocation: &mut Allocation) -> Result<()> {
-    values
-        .try_reserve_exact(amount)
-        .map_err(|error| allocation.allocation_failure("fragment read allocation", error))
+    values.try_reserve_exact(amount).map_err(|error| {
+        allocation
+            .allocation_failure("fragment read allocation", error)
+            .into()
+    })
 }

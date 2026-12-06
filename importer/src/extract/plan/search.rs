@@ -136,7 +136,7 @@ fn invalid(reason: &'static str) -> Error {
     }
 }
 fn io(path: &Path, source: std::io::Error, allocation: &mut Allocation) -> Error {
-    match allocation.clone_path(path) {
+    match allocation.clone_path(path).map_err(Error::from) {
         Ok(path) => Error::Io {
             operation: "observe compiler search selection",
             path,
@@ -218,7 +218,7 @@ mod tests {
                 crate::cargo::toolchain::HOST,
                 &mut Allocation::refused(),
             ),
-            Err(Error::Node { operation, .. })
+            Err(Error::Api(crate::api::Error::Refused { operation }))
                 if operation == crate::extract::REFUSED_ACCOUNT_OPERATION
         ));
         // Error ownership charges the original account: a missing compiler
@@ -249,7 +249,7 @@ mod tests {
                 crate::cargo::toolchain::HOST,
                 &mut Allocation::refused(),
             ),
-            Err(Error::Node { operation, .. })
+            Err(Error::Api(crate::api::Error::Refused { operation }))
                 if operation == crate::extract::REFUSED_ACCOUNT_OPERATION
         ));
         fs::remove_dir_all(root).unwrap();

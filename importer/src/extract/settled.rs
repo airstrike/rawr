@@ -80,6 +80,7 @@ impl Settled {
                 raw,
                 allocation,
             )
+            .map_err(crate::Error::from)
         };
         match seal {
             SealMode::Direct => seal_graph(),

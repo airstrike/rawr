@@ -1336,6 +1336,9 @@ fn terminal_replay_failure(error: &Error) -> bool {
         }
         Error::Importer(error) => match error.as_ref() {
             crate::Error::Node { source, .. } => terminal_replay_failure(source),
+            // A graph whose ledgers don't hold together is a miss; a
+            // refused account, an allocator failure or a limit stays one.
+            crate::Error::Api(error) => !matches!(error, crate::api::Error::Extraction { .. }),
             crate::Error::Io { source, .. } => source.kind() != std::io::ErrorKind::NotFound,
             crate::Error::Allocation { .. }
             | crate::Error::Limit { .. }
@@ -1457,6 +1460,12 @@ impl From<Corruption> for Error {
 impl From<crate::Error> for Error {
     fn from(error: crate::Error) -> Self {
         Self::Importer(Box::new(error))
+    }
+}
+
+impl From<crate::api::Error> for Error {
+    fn from(error: crate::api::Error) -> Self {
+        crate::Error::from(error).into()
     }
 }
 

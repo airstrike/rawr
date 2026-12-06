@@ -1159,7 +1159,7 @@ impl Plan {
     }
 
     pub(crate) fn command_target(&mut self) -> Result<PathBuf> {
-        self.allocation.clone_path(&self.target_directory)
+        Ok(self.allocation.clone_path(&self.target_directory)?)
     }
 
     /// Run the probe and capture its outputs. `budget` is the budget of the
@@ -2701,7 +2701,7 @@ fn run_nonce(
     frame(&mut bytes, graph.as_bytes(), allocation)?;
     frame(&mut bytes, compiler_commit.as_bytes(), allocation)?;
     frame(&mut bytes, target.as_bytes(), allocation)?;
-    allocation.hex(Sha256::digest(&bytes))
+    Ok(allocation.hex(Sha256::digest(&bytes))?)
 }
 
 fn create_directory(path: &Path, field: &'static str) -> Result<()> {
@@ -2984,8 +2984,7 @@ fn artifact_graph_error(source: crate::node::Error) -> Error {
 }
 
 fn read_bounded_accounted(path: &Path, allocation: &mut Allocation) -> Result<Box<[u8]>> {
-    let result = read_bounded_with_graph(path, Some(&mut *allocation));
-    result.map_err(|error| allocation.failure(error))
+    read_bounded_with_graph(path, Some(&mut *allocation))
 }
 
 fn read_attempts(path: &Path, allocation: &mut Allocation) -> Result<Box<[u8]>> {
@@ -3327,7 +3326,7 @@ mod tests {
         // Terminal only through a genuine cause: a latched account owns no path.
         assert!(matches!(
             paths(&mut Allocation::refused()),
-            Err(Error::Node { operation, .. })
+            Err(Error::Api(crate::api::Error::Refused { operation }))
                 if operation == crate::extract::REFUSED_ACCOUNT_OPERATION
         ));
     }
@@ -3347,7 +3346,7 @@ mod tests {
         // Terminal only through a genuine cause: a latched account reads nothing.
         assert!(matches!(
             super::read_attempts(&path, &mut Allocation::refused()),
-            Err(Error::Node { operation, .. })
+            Err(Error::Api(crate::api::Error::Refused { operation }))
                 if operation == crate::extract::REFUSED_ACCOUNT_OPERATION
         ));
         fs::remove_file(path).unwrap();

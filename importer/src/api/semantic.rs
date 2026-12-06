@@ -4,8 +4,8 @@ use serde::ser::{SerializeSeq as _, SerializeStruct as _};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::RawValue;
 
+use super::{Error, Result};
 use crate::hex::Written;
-use crate::{Error, Result};
 
 /// The exact aggregate metadata/unit/completion digests remain in the raw
 /// Context and current resolution owner. This view retains their semantic
@@ -340,27 +340,24 @@ pub(crate) fn encode(
     value: &impl Serialize,
     allocation: &mut crate::extract::Allocation,
 ) -> Result<Vec<u8>> {
-    let output = encode_once(value, allocation)?;
+    let output = encode_once(value)?;
     admit(output.len(), allocation)?;
     Ok(output)
 }
 
 /// Encode `value` in one pass, without recording it: the caller records
 /// the documents it composes from it.
-pub(crate) fn encode_once(
-    value: &impl Serialize,
-    allocation: &mut crate::extract::Allocation,
-) -> Result<Vec<u8>> {
+pub(crate) fn encode_once(value: &impl Serialize) -> Result<Vec<u8>> {
     let mut output = Fallible {
         output: Vec::new(),
         failed: None,
     };
     let result = serde_json::to_writer(&mut output, value);
     if let Some(source) = output.failed {
-        return Err(allocation.failure(Error::Allocation {
+        return Err(Error::Allocation {
             operation: "semantic API encoding",
             source,
-        }));
+        });
     }
     result.map_err(|error| Error::Extraction {
         code: "semantic-api-encoding",

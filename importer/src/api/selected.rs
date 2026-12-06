@@ -19,8 +19,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "rustc-driver")]
 use serde_json::value::RawValue;
 
-use super::{keyed, layout, ledger, model, Captured, Graph};
-use crate::{Error, Result};
+use super::{keyed, layout, ledger, model, Captured, Error, Graph, Result};
 
 /// Where a graph's selected ledgers sit in its canonical body.
 #[derive(Clone, Default)]
@@ -136,11 +135,7 @@ impl Places {
     }
 
     /// The selected ledger of `graph`, whose body these places are in.
-    pub(super) fn encode(
-        &self,
-        graph: &Graph<Captured>,
-        allocation: &mut crate::extract::Allocation,
-    ) -> Result<Vec<u8>> {
+    pub(super) fn encode(&self, graph: &Graph<Captured>) -> Result<Vec<u8>> {
         if length(&self.definitions) != Some(graph.definitions.len())
             || length(&self.implementations) != Some(graph.implementations.len())
             || self.exports.len() != graph.exports.len()
@@ -162,9 +157,7 @@ impl Places {
             anonymous: &graph.anonymous,
             index: &graph.index,
         };
-        let (encoded, taken) = self
-            .tables
-            .write(|| super::semantic::encode_once(&written, allocation));
+        let (encoded, taken) = self.tables.write(|| super::semantic::encode_once(&written));
         let mut encoded = encoded?;
         taken
             .close(&self.tables, &mut encoded)
@@ -179,8 +172,8 @@ impl Places {
 /// Read the stored selected ledger `selected` with the canonical `body` it
 /// names places in.
 #[cfg(feature = "rustc-driver")]
-pub(super) fn read(selected: &[u8], body: &super::semantic::Sections<'_>) -> Result<Read> {
-    let schema = |error: serde_json::Error| Error::Extraction {
+pub(super) fn read(selected: &[u8], body: &super::semantic::Sections<'_>) -> crate::Result<Read> {
+    let schema = |error: serde_json::Error| crate::Error::Extraction {
         code: "stored-selected-schema",
         reason: error.to_string().into_boxed_str(),
     };
@@ -190,7 +183,7 @@ pub(super) fn read(selected: &[u8], body: &super::semantic::Sections<'_>) -> Res
         (Some(stored.reexports), Some(stored.units)),
     ])
     .map_err(schema)?
-    .ok_or_else(|| Error::Extraction {
+    .ok_or_else(|| crate::Error::Extraction {
         code: "stored-selected-schema",
         reason: "the selected ledger's tables take keys its body's hold".into(),
     })?;
@@ -231,7 +224,7 @@ fn decode<T: serde::de::DeserializeOwned>(value: &RawValue) -> serde_json::Resul
 
 /// The values of `body` at the places `runs` name, in order.
 #[cfg(feature = "rustc-driver")]
-fn kept<T>(body: Vec<T>, runs: &[Range<u32>]) -> Result<Vec<T>> {
+fn kept<T>(body: Vec<T>, runs: &[Range<u32>]) -> crate::Result<Vec<T>> {
     let mut places = runs.iter().flat_map(Clone::clone).peekable();
     let mut kept = Vec::new();
     for (place, value) in (0_u32..).zip(body) {
@@ -248,7 +241,10 @@ fn kept<T>(body: Vec<T>, runs: &[Range<u32>]) -> Result<Vec<T>> {
 /// The selected paths `exports` names, each imported from its run of the
 /// body's `exports`.
 #[cfg(feature = "rustc-driver")]
-fn imported(exports: Vec<Export<ledger::Path>>, body: &RawValue) -> Result<Vec<ledger::Path>> {
+fn imported(
+    exports: Vec<Export<ledger::Path>>,
+    body: &RawValue,
+) -> crate::Result<Vec<ledger::Path>> {
     let mut sources: Option<Vec<Option<crate::extract::Export>>> = None;
     let mut paths = Vec::new();
     for export in exports {
@@ -263,7 +259,7 @@ fn imported(exports: Vec<Export<ledger::Path>>, body: &RawValue) -> Result<Vec<l
             Some(sources) => sources,
             None => sources.insert(
                 decode::<crate::extract::Export>(body)
-                    .map_err(|error| Error::Extraction {
+                    .map_err(|error| crate::Error::Extraction {
                         code: "stored-selected-schema",
                         reason: error.to_string().into_boxed_str(),
                     })?
@@ -285,8 +281,8 @@ fn imported(exports: Vec<Export<ledger::Path>>, body: &RawValue) -> Result<Vec<l
 }
 
 #[cfg(feature = "rustc-driver")]
-fn missing(reason: &'static str) -> Error {
-    Error::Extraction {
+fn missing(reason: &'static str) -> crate::Error {
+    crate::Error::Extraction {
         code: "stored-api-places",
         reason: reason.into(),
     }

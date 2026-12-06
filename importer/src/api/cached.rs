@@ -610,9 +610,7 @@ mod tests {
             "both definitions name their unit by key"
         );
         let stored = product.stored().unwrap();
-        let decode = stored
-            .preflight(&limits, &Allocation::new(&limits))
-            .unwrap();
+        let decode = stored.preflight(&limits).unwrap();
         assert!(
             decode.items >= stored.selected_usage.items
                 && decode.bytes >= stored.selected_usage.bytes,
@@ -704,9 +702,7 @@ mod tests {
             "both exports name the hop by key"
         );
         let stored = product.stored().unwrap();
-        let decode = stored
-            .preflight(&limits, &Allocation::new(&limits))
-            .unwrap();
+        let decode = stored.preflight(&limits).unwrap();
         assert!(
             decode.items >= stored.selected_usage.items
                 && decode.bytes >= stored.selected_usage.bytes,
@@ -906,11 +902,7 @@ mod tests {
     fn replay_preflight_ignores_understated_ownership_and_honors_prior_spending() {
         let limits = Limits::standard();
         let mut product = capture(crate::test_fixture::captured_support_outcomes());
-        let decode = product
-            .stored()
-            .unwrap()
-            .preflight(&limits, &Allocation::new(&limits))
-            .unwrap();
+        let decode = product.stored().unwrap().preflight(&limits).unwrap();
         assert!(decode.items >= product.stored().unwrap().selected_usage.items);
         assert!(decode.bytes >= product.stored().unwrap().selected_usage.bytes);
         eprintln!("API_DECODE_FIXTURE support retained_items={} retained_bytes={} decode_items={} decode_bytes={}",
@@ -924,10 +916,10 @@ mod tests {
             .unwrap();
         assert!(matches!(
             error,
-            crate::Error::Extraction {
+            crate::Error::Api(crate::api::Error::Extraction {
                 code: "stored-api-ownership",
                 ..
-            }
+            })
         ));
         assert!(admitted.usage().0 >= decode.items && admitted.usage().1 >= decode.bytes);
         let Form::Captured { stored, .. } = product.form else {
@@ -939,11 +931,7 @@ mod tests {
         // A syntactically valid but ill-typed ledger reaches serde only after
         // the independent debit, irrespective of its zero ownership header.
         malformed.stored_mut().selected = br#"{"universe":null,"definitions":[false],"exports":[],"implementations":[],"scalar_predicate_proofs":[],"support":[],"anonymous":[]}"#.to_vec().into();
-        let decode = malformed
-            .stored()
-            .unwrap()
-            .preflight(&limits, &Allocation::new(&limits))
-            .unwrap();
+        let decode = malformed.stored().unwrap().preflight(&limits).unwrap();
         let mut allocation = Allocation::new(&limits);
         let error = malformed
             .replay(&Context::fixture(), Vec::new(), &limits, &mut allocation)
@@ -1011,11 +999,7 @@ mod tests {
         )
         .unwrap();
         let product = capture(graph);
-        let decode = product
-            .stored()
-            .unwrap()
-            .preflight(&limits, &Allocation::new(&limits))
-            .unwrap();
+        let decode = product.stored().unwrap().preflight(&limits).unwrap();
         assert!(decode.items >= product.stored().unwrap().selected_usage.items);
         assert!(decode.bytes >= product.stored().unwrap().selected_usage.bytes);
         eprintln!("API_DECODE_FIXTURE nested retained_items={} retained_bytes={} decode_items={} decode_bytes={}",

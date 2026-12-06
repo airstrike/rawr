@@ -276,6 +276,7 @@ fn rejection(error: Error) -> &'static str {
         Error::Extraction { code, .. } => code,
         Error::Limit { resource, .. } => resource,
         Error::Node { operation, .. } => operation,
+        Error::Api(crate::api::Error::Refused { operation }) => operation,
         Error::Path { field, .. } => field,
         error => panic!("unexpected rejection: {error:?}"),
     }
