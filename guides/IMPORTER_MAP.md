@@ -73,6 +73,18 @@ the vocabulary's and the pipeline's tests read `ITEMS`, `IMPLS` and
 
 ### `rawr-import-vocabulary`
 
+**Landed** in `1ecc81fe3` at `importer/vocabulary/` (Phase 11): `hex`,
+`limits` with `limits::process`, `class`, `lends`, `universe`'s flags,
+expand's data with `call`, `kept` and `request`, api's `model`,
+`identity`, `ledger`, `units`, `keyed` and `usage`, classify's
+`representability` and `std_binding`, and surface's `identity`,
+`callable`, `instance`, `member`, `opaque`, `text`, `scalar`, `slice`,
+`object` and `application`, by `git mv`; `vocabulary.rs` became its
+`error` module. The pipeline keeps `expand::launch` and
+`universe::delivery`. Its build script digests its own sources, and
+`links = "rawr_import_vocabulary"` hands the digest to rawr-package's as
+`DEP_RAWR_IMPORT_VOCABULARY_DIGEST` (Phase 13, D1172.6).
+
 **Modules, whole.** `hex`, `limits`.
 
 **Modules, split.**
@@ -136,6 +148,22 @@ universe`, and `pub use error::Error;`. It builds for wasm32 with no
 `cfg` on any module.
 
 ### `rawr-import-model`
+
+**Landed** in `e1fb7eac6` at `importer/model/` (Phase 12): api's graph
+with `account`, `context`, `decode`, `error`, `frame`, `layout`,
+`opaque`, `reads`, `recorded`, `selected` and `semantic`, bridge's
+`BuildRequestKey` and `Meaning`, classify's engine with
+`instrumentation`, `items`, `layout`, `premise`, `resolved`, `sets`,
+`slice` and `wanted`, `contract`, crate_demand's `demanded`,
+`generator`, `parallel`, profile's proofs, `progress::hook`, `protocol`,
+`record`, `uses`, `runner::manifest` with `coverage`, supervisor's keys,
+`activation` and `snapshot`, surface's demand with `adapter`, `builder`,
+`facade`, `headers`, `joined`, `kept`, `resolution` and `stand_in`, and
+`test_fixture`, by `git mv`, with the host identity, `input::proof::Watch`
+and `extract::PROTOCOL`. Its build script digests its own sources, and
+`links = "rawr_import_model"` hands the digest to rawr-package's as
+`DEP_RAWR_IMPORT_MODEL_DIGEST` (Phase 13, D1172.6). Phase 13 deleted
+the items Phase 12 made plain `pub` that nothing called.
 
 **Modules, whole.** `contract` (with `fingerprint`), `protocol` (with
 `resident`), `record`, `uses`, `parallel`.
@@ -252,7 +280,7 @@ modules.
 **Root file end state.** `importer/model/src/lib.rs` holds the crate docs,
 `#![forbid(unsafe_code)]`, the declarations `pub mod api`, `pub mod
 bridge`, `pub mod classify`, `pub mod contract`, `pub mod crate_demand`,
-`pub mod extract`, `pub mod generator`, `pub mod host`, `pub mod input`, `mod parallel`, `pub mod
+`pub mod extract`, `pub mod generator`, `pub mod host`, `pub mod input`, `pub mod parallel`, `pub mod
 profile`, `pub mod progress`, `pub mod protocol`, `pub mod record`, `pub
 mod runner`, `pub mod supervisor`, `pub mod surface`, `pub mod uses`, and
 `#[cfg(any(test, feature = "test-fixtures"))] pub mod test_fixture`, then
@@ -370,7 +398,9 @@ to `runner::workspace` (Phase 4). `lends` renders lending calls; the lends
 policy it reads moved down to the vocabulary's `lends`.
 
 **Symbols it gains.** `VERSION`, the generator's `generator::Version`,
-which only it and import-cli name: import-cli passes it to
+which holds its number and the digest of the crate's sources that its
+build script takes (Phase 13), so an edit that misses a bump still gets
+other keys; only it and import-cli name it: import-cli passes it to
 `GenerationRequestKey::retained`, and `generate` panics on a request keyed
 for another (Phase 4, D1179). `generator()`, the `pub const fn` that
 returns its `bridge::Generator<B>`, which import-cli hands to
@@ -442,8 +472,8 @@ driver carries.
 | `expand` | vocabulary: the data, `call`, `kept`, `request`; pipeline: the launchers | 10 |
 | `extract` | model: `PROTOCOL`; pipeline: the rest, `Allocation` and `context` among it | 8 |
 | `file_digest` | pipeline | — |
-| `generator` | model: `Version` | — |
-| `hex` | vocabulary | 11 |
+| `generator` | model: `Version`, with the generator's source digest | 4, 13 |
+| `hex` | vocabulary (`importer/vocabulary/`) | 11 |
 | `host` | model: the identity; pipeline: the rest | 8 |
 | `input` | model: `proof::Watch`; pipeline: the rest | 8 |
 | `limits` | vocabulary, with `process::Limits` | 10 |
@@ -451,7 +481,7 @@ driver carries.
 | `metrics` | model per D1172.1, or pipeline (see "Choices for the root") | 8 |
 | `node` | pipeline | — |
 | `node_parts` | goes | 7 |
-| `parallel` | model | 8 |
+| `parallel` | model (`importer/model/`), `pub mod parallel` | 8, 12 |
 | `prebuilt` | pipeline | — |
 | `process` | vocabulary: `Limits`; model: the evidence instrumentation; pipeline: the rest | 8, 10 |
 | `profile` | model: the proofs; pipeline: `cached`, `demand::cached` | 7, 8 |
@@ -605,9 +635,10 @@ paths against the split tree when it starts.
 
 | From | To | Cut | Phase |
 |---|---|---|---|
-| root `build.rs` (`BUILD_SOURCES`) | `importer/src` | per-crate digests; the kept-lowering key covers the vocabulary, the model and `rawr-std-table` (D1171 condition 4, D1173.5), composed at the package boundary and passed in | 13 |
-| `importer/embedded/build.rs` (`HOST_PACKAGES`) | `"importer"` | `"importer/vocabulary"` and `"importer/model"` replace it; the generator and the driver never join | 12 |
-| `runner::runtime`'s key | the host digest | `RUNTIME_VERSION` and `DOMAIN` bump | 13 |
+| root `build.rs` (`BUILD_SOURCES`) | `importer/src` | done: `package/build.rs`'s `BUILD_SOURCES` is `src` and codegen's; the vocabulary, the model and `rawr-std-table` digest their own sources (`links`), and rawr-package's build script folds their digests into `RAWR_BUILD_DIGEST`, the importer's under `rust-import`, which `import::BUILD` passes to `Disk::new` (D1171 condition 4, D1172.6, D1173.5). The pipeline and the generator are in no rawr build, so their edits keep it | 13 |
+| `importer/embedded/build.rs` (`HOST_PACKAGES`) | `"importer"` | done: `"importer/vocabulary"` and `"importer/model"` replace it; the generator and the driver never join | 12 |
+| `runner::runtime`'s key | the host digest | done: the model's `RUNTIME_VERSION` 10 and `runner::runtime`'s `DOMAIN` v7 | 13 |
+| the generator's `VERSION` | its hand-bumped number | done: its build script digests `importer/generate/src`, and `generator::Version` holds the digest beside the number; the keys and the overlay's authority digest both, and the carrier writes the number (D1179) | 13 |
 
 ## The driver's shared files
 
@@ -642,7 +673,7 @@ carries, and checks that the driver builds from its carried files.
 | `scripts/install-local.sh`, `.github/workflows/{linux, binaries, nightly-window}.yml` | the same command | `-p rawr-import-driver`; the install's driver call stays separate, so `serde_json/unbounded_depth` doesn't unify into rawr-cli | 3 |
 | AGENTS.md | the protocol constant's four homes: `importer/src/driver.rs`, `importer/src/driver/compiler.rs`, `importer/src/cargo/toolchain.rs`, `importer/src/extract/protocol.rs` | `importer/driver/src/main.rs`, `importer/driver/src/compiler.rs` (Phase 3); the model's `extract.rs` (Phase 12) | 3, 12 |
 | `importer/embedded/build.rs` | `HOST_PACKAGES`'s `"importer"`; `#[path = "../src/cargo/toolchain/driver_files.rs"]` | `"importer/vocabulary"`, `"importer/model"`; the `#[path]` unchanged | 12 |
-| root `build.rs` | `BUILD_SOURCES`'s `"importer/src"` | per-crate digests | 13 |
+| root `build.rs` | `BUILD_SOURCES`'s `"importer/src"` | done: per-crate digests (see "Digests") | 13 |
 | `deps::rawr_units` | a unit named `rawr_*`, other than `rawr_generated_runner*` and `rawr_resolution_harness`, is rawr's own | unchanged: `rawr_import_vocabulary` and `rawr_import_model` match it, and the generator and the driver never build in the shared runtime directory; the test `prune_removes_only_rawr_units_of_another_install` names `rawr_import` as a fixture only | — |
 | `host::View::of` | none: it copies the feature names of rawr's manifest | unchanged; its test `a_hosts_cargo_view_names_rawr_s_features_and_none_of_its_dependencies` writes `rawr_import = { path = "importer", optional = true }` and `rust-import = ["dep:rawr_import"]`, which follow rawr's manifest | 12 |
 | `input::proof` (the resolution harness's manifest) | `[dependencies.__rawr_internal] package = "rawr"` with `debugging`, `rust-import`, `std` | unchanged by this split; the rawr split owns it | — |
@@ -729,7 +760,7 @@ is the check.
 | `cargo.rs`, `cargo/universe.rs` | `pub mod universe`, `Request::resolution_universe`, `Catalog::plain` | plain `pub`: import-cli's `request` and `plain` call them (done) | 9 |
 | `cargo.rs` | `replay_native` | went: nothing called it | 9 |
 | `classify/representability/convert.rs` | `Constant::checked` | plain `pub` (rawr-lower) | 11 |
-| `contract.rs` | `Allocation` and its `allocation`, `select`, `accepts`, `retain`, `retain_checked`, `retained_usage`, `driver_usage`, `driver_retained_usage` | plain `pub` (rawr-package's allocation newtype and account) | 12 |
+| `contract.rs` | `Allocation` and its `allocation`, `select`, `accepts`, `retain`, `retain_checked`, `retained_usage`, `driver_usage`, `driver_retained_usage` | plain `pub` (rawr-package's allocation newtype and account); `Contract`'s `accepts` and `driver_usage` went at Phase 13, since nothing called them | 12, 13 |
 | `contract.rs` | `node_chain`, `into_native_proof` | go with the evidence cut | 7 |
 | `extract.rs` | `measure_classification`, `verify_facade_surface` | private or go: nothing outside their file calls them | 12 |
 | `lib.rs` | `pub mod test_fixture` | plain `pub` under `test-fixtures`, in the model and the pipeline | 8 |
@@ -737,7 +768,7 @@ is the check.
 | `metrics.rs`, `metrics/recorder.rs` | `transform_at`, `record_node`, `record_process`, `record_milestone`, `record_runner_owned`, `record_scalar`, `record_scalar_wide`, `executed`, `monotonic_ns` | plain `pub` where another crate calls them (pipeline code, `importer/tests`), else `pub(crate)` | 12 |
 | `node/content.rs` | `Chain::fixture` | goes with the evidence cut, or plain `pub` under the pipeline's `test-fixtures` | 7 |
 | `profile.rs`, `profile/*.rs` | `node_chain` (4), `with_chain`, `neutral_with_chain`, `neutral_with_chain_application`, `fixture_lifecycle_with_chain_application` | go with the evidence cut | 7 |
-| `profile.rs`, `profile/*.rs` | `generated_source`, `extension_abis`, `operation_endpoints`, `owns_product_lifecycle`, the `profile_payload`, `node_chain` and `owns_product_lifecycle` trait methods, `contract::{EventProjectionRules, digest, implementation}`, `demand::{checked_payload, rules_digest}`, `identity::{digest, value}`, `activation::fixture`, `runtime::from_generation` | plain `pub` where the generator or the pipeline calls them (Phase 5 for the generator's), the fixtures under `test-fixtures`; `from_generation` private | 5, 12 |
+| `profile.rs`, `profile/*.rs` | `generated_source`, `extension_abis`, `operation_endpoints`, `owns_product_lifecycle`, the `profile_payload`, `node_chain` and `owns_product_lifecycle` trait methods, `contract::{EventProjectionRules, digest, implementation}`, `demand::{checked_payload, rules_digest}`, `identity::{digest, value}`, `activation::fixture`, `runtime::from_generation` | plain `pub` where the generator or the pipeline calls them (Phase 5 for the generator's), the fixtures under `test-fixtures`; `from_generation`, the five `extension_abis` and `contract`'s `implementation` went at Phase 13, since nothing called them | 5, 12, 13 |
 | `runner.rs`, `runner/build.rs` | `fixture`, `share_build_directory` and its `pub use` | plain `pub` in the pipeline (`importer/tests` calls `share_build_directory`), `fixture` under `test-fixtures` | 5 |
 | `runner/manifest.rs` | `carrier`, `transform`, `identity`, `cover`, `stands_in`, `coverage_digest`, `contains`, `contains_all` | plain `pub` (rawr-package, rawr's `inspect`) | 12 |
 | `runner/manifest.rs` | `carrier_fixture`, `carrier_fixture_covering` | plain `pub` under the model's `test-fixtures` (`benches/locks`, rawr's `inspect` tests) | 12 |
@@ -745,8 +776,8 @@ is the check.
 | `store.rs` | `isolate_for_tests`, `test_lane`, `TestProject`, `retire_fixture` | plain `pub` under the pipeline's `test-fixtures` | 12 |
 | `supervisor.rs` | `GenerationKey::fixture` | plain `pub` under the model's `test-fixtures` | 12 |
 | `surface.rs` | `pub mod facade`, `SnapshotBuilder`, `Named`, `Snapshot::{from_rawr_digest, builder}`, `entry`, `features`, `named`, `carried`, `file`, `seal`, `checked`, `compiler`, `compiler_with_allocation`, `require_builder`, `require_application`, `require_selected`, `require_instance`, `carry`, `last_identity`, `application_catalogs`, `replay_cached`, `cached_retained_usage`, `driver_retained_usage`, and the `facade_plan` trait method | plain `pub` (rawr-package, rawr's `reload`, import-cli, the pipeline's `checked` and `composition`, the generator) | 5, 12 |
-| `surface.rs` | `with_event_projection_rules` | private: nothing outside its file calls it | 12 |
-| `surface/facade.rs` | `verify_exact_surface` | private | 12 |
+| `surface.rs` | `with_event_projection_rules`, and `driver_retained_usage` on `Snapshot` and `Demand<Sealed, B>` | went at Phase 13: nothing called them | 12, 13 |
+| `surface/facade.rs` | `verify_exact_surface` | went at Phase 13: nothing called it | 12, 13 |
 | `surface/facade/cached.rs` | `Cached::node_chain` | goes with the evidence cut | 7 |
 | `surface/identity.rs` | `driver_retained_bytes` | private | 11 |
 | `surface/instance.rs` | `with_impls`, `with_slots`, `with_function_items`, `with_event_mappers`, `borrowed`, `shared`, `mutable`, `once`, `selected` (2), `instantiated`, `normalized` | plain `pub` (rawr-package builds instances; the model's `surface` calls them) | 11 |
