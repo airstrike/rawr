@@ -27,8 +27,7 @@ const REQUEST_SCHEMA: u32 = 12;
 const GENERATOR_VERSION: u32 = 542;
 
 /// The generator's entry, which turns a request into its runner's sealed
-/// files ([`generate::runner`]): a hot swap takes it from its caller, which
-/// links the generator.
+/// files: a hot swap takes it from its caller, which links the generator.
 #[cfg(not(target_arch = "wasm32"))]
 pub type Generate<B> =
     fn(
