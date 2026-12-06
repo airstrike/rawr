@@ -1755,10 +1755,9 @@ impl std::error::Error for Error {}
 mod tests {
     use super::{type_ref, Builder, Registry};
     use crate::program::{model::Model, GenerationId};
-    use crate::types::nominal;
     #[cfg(feature = "rust-import")]
     use crate::Shared;
-    use crate::{host, resolve, type_def, Dynamic, Engine};
+    use crate::{host, Dynamic};
     use std::any::TypeId;
 
     #[derive(Clone)]
@@ -2218,44 +2217,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn nominal_validation_rejects_the_same_identity_with_a_stale_schema() {
-        let old = resolved("struct State { value: i64 }");
-        let old_model = crate::resolve::model::new(GenerationId::issue(), &old);
-        let old_definition = definition(&old, "State");
-        let identity = type_def::Identity::Script(old_definition.key().clone());
-        let proof = old_model
-            .prove_struct(
-                &identity,
-                old_definition.schema(),
-                smallvec::smallvec![Dynamic::from(1_i64)],
-            )
-            .unwrap();
-        let value: Dynamic =
-            nominal::Struct::construct(&old_model, &identity, old_definition.schema(), proof)
-                .unwrap()
-                .into();
-
-        let current = resolved("struct State { value: bool }");
-        let current_model = crate::resolve::model::new(GenerationId::issue(), &current);
-        let current_definition = definition(&current, "State");
-        let expected = type_ref::Type::script(
-            identity,
-            current_definition.schema().clone(),
-            current_definition.kind(),
-            TypeId::of::<Dynamic>(),
-            Box::default(),
-        );
-        let registry = Registry::new();
-        let error = expected
-            .validate(&value, &current_model, &registry)
-            .unwrap_err();
-        assert!(matches!(
-            error,
-            type_ref::Error::Nominal(crate::program::construction::Error::SchemaMismatch { .. })
-        ));
-    }
-
     fn generic_facade() -> host::facade::Definition {
         let mut facade =
             host::facade::Builder::new("generic", host::facade::Abi::new(1).unwrap()).unwrap();
@@ -2358,21 +2319,8 @@ mod tests {
         facade.finish().unwrap()
     }
 
+    /// The model of a program that declares no script type.
     fn empty_model() -> Model {
-        let program = resolved("");
-        crate::resolve::model::new(GenerationId::issue(), &program)
-    }
-
-    fn resolved(source: &str) -> resolve::Program {
-        let engine = Engine::new();
-        resolve::resolve(engine.parse_unit(source).unwrap(), &host::Registry::new()).unwrap()
-    }
-
-    fn definition<'a>(program: &'a resolve::Program, name: &str) -> &'a type_def::Definition {
-        program
-            .types()
-            .iter()
-            .find(|definition| definition.name() == name)
-            .unwrap()
+        Model::new(GenerationId::issue(), [], Box::default())
     }
 }

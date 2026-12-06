@@ -401,3 +401,12 @@ fn holds_native(ty: &resolved::Type) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod migration_tests;
+#[cfg(test)]
+mod model_tests;
+#[cfg(test)]
+mod nominal_tests;
+#[cfg(test)]
+mod registry_tests;
