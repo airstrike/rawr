@@ -2715,8 +2715,10 @@
     {"t":"T2713","issue":2713,"title":"T2713: rawr-import's integration tests that fail at the split's base","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
     {"t":"T2714","issue":2714,"title":"T2714: Crossing and shape tests that fail at the split's base","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
     {"t":"T2715","issue":2715,"title":"T2715: rawr-package with rust-import and rawr-import's pipeline don't build for wasm32","state":"open","category":"Platforms","labels":["platform"],"gantt":null,"decisions":[],"commit":null,"release":null},
-    {"t":"T2716","issue":2716,"title":"T2716: Style debt the crate splits left","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2716","issue":2716,"title":"T2716: Style debt the crate splits left","state":"closed","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":"dd1226f50","release":null},
     {"t":"T2717","issue":2717,"title":"T2717: The driver doesn't build on nightlies in its window after the pin","state":"open","category":"Importer","labels":["importer"],"gantt":null,"decisions":[],"commit":null,"release":null},
-    {"t":"T2718","issue":2718,"title":"T2718: Keep a project's remembered crate demand when its Rust side fails to lay out","state":"open","category":"Importer","labels":["importer"],"gantt":null,"decisions":[],"commit":null,"release":null}
+    {"t":"T2718","issue":2718,"title":"T2718: Keep a project's remembered crate demand when its Rust side fails to lay out","state":"open","category":"Importer","labels":["importer"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2719","issue":2719,"title":"T2719: rawr-package's hidden items that other crates call","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null},
+    {"t":"T2720","issue":2720,"title":"T2720: The event-mapper projection format nothing produces","state":"open","category":"Health","labels":["health"],"gantt":null,"decisions":[],"commit":null,"release":null}
   ]
 }

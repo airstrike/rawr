@@ -6642,9 +6642,11 @@
     {"issue":2713,"title":"rawr-import's integration tests that fail at the split's base","state":"open","category":"Health"},
     {"issue":2714,"title":"Crossing and shape tests that fail at the split's base","state":"open","category":"Health"},
     {"issue":2715,"title":"rawr-package with rust-import and rawr-import's pipeline don't build for wasm32","state":"open","category":"Platforms"},
-    {"issue":2716,"title":"Style debt the crate splits left","state":"open","category":"Health"},
+    {"issue":2716,"title":"Style debt the crate splits left","state":"closed","category":"Health"},
     {"issue":2717,"title":"The driver doesn't build on nightlies in its window after the pin","state":"open","category":"Importer"},
-    {"issue":2718,"title":"Keep a project's remembered crate demand when its Rust side fails to lay out","state":"open","category":"Importer"}
+    {"issue":2718,"title":"Keep a project's remembered crate demand when its Rust side fails to lay out","state":"open","category":"Importer"},
+    {"issue":2719,"title":"rawr-package's hidden items that other crates call","state":"open","category":"Health"},
+    {"issue":2720,"title":"The event-mapper projection format nothing produces","state":"open","category":"Health"}
   ],
   "groups": [
     {
