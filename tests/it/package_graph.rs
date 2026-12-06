@@ -554,31 +554,10 @@ fn a_crate_without_dependencies_produces_no_import_request() {
 
     assert!(
         graph
-            .rust_import(rawr_import::cargo::config::Environment::empty(), &rawr_import::cargo::Limits::standard(),)
+            .rust_layout(rawr_package::rust::Scope::Declared, &mut rawr_package::Copies::default())
             .expect("a crate without dependencies is a valid no-import state")
             .is_none()
     );
-}
-
-#[cfg(feature = "rust-import")]
-#[cfg(feature = "rust-import")]
-#[test]
-fn manifest_cannot_claim_the_reserved_internal_alias() {
-    let project = Project::new("reserved-rust-alias");
-    project.write("src/main.rs", "");
-    // A real package of that name, so Cargo resolves it and rawr's own refusal is what fails.
-    project.write("internal/Cargo.toml", "[package]\nname = \"__rawr_internal\"\nedition = \"2024\"\n");
-    project.write("internal/src/lib.rs", "");
-    project.write("Cargo.toml", "[package]\nname = \"reserved-rust-alias\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n__rawr_internal = { path = \"internal\" }\n");
-    let mut answers = rawr_resolve::project::cargo::Answers::new();
-    let target = rawr_resolve::project::Target::discover(project.path(), &mut answers).unwrap();
-    let graph = Graph::load(&Engine::new(), &target, &mut answers).unwrap();
-
-    let error = graph
-        .rust_import(rawr_import::cargo::config::Environment::empty(), &rawr_import::cargo::Limits::standard())
-        .expect_err("the crate-owned alias cannot be forged by Cargo.toml");
-    let message = error.to_string();
-    assert!(message.contains("the dependency name `__rawr_internal` is reserved by rawr"), "{message}");
 }
 
 #[cfg(unix)]

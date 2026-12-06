@@ -68,15 +68,14 @@ fn expand_in(root: &Path) {
         rawr_package::Graph::load(&rawr_runtime::Engine::new(), &target, &mut answers).unwrap();
     let limits = graph.rust_limits();
     let environment = rawr_import::cargo::config::Environment::capture().unwrap();
-    let request = graph
-        .rust_inventory_plain(
-            environment,
-            &[],
-            &limits,
+    let layout = graph
+        .rust_layout(
+            rawr_package::rust::Scope::Declared,
             &mut rawr_package::Copies::default(),
         )
         .unwrap()
         .expect("the fixture has dependencies");
+    let request = rawr_import_cli::request::inventory(&layout, environment, &[], &limits).unwrap();
     let native = request.pinned_native(&limits).unwrap();
     let basis = launch::capture(
         request,

@@ -657,7 +657,6 @@ fn hosted(semantic: Digest, host: &[u8; 32]) -> Digest {
 impl Catalog {
     /// The universe of a runner with no host profile: it governs the
     /// closure of the `rawr` runtime crate and fixes no framework.
-    #[doc(hidden)]
     pub fn plain() -> Result<Self> {
         Definition::new(
             PLAIN_ROOT,

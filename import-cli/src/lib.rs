@@ -21,6 +21,7 @@ pub mod plain;
 pub mod project;
 mod release;
 pub mod report;
+pub mod request;
 mod runner_demand;
 mod web;
 
@@ -369,7 +370,7 @@ impl Error {
     /// A failure to read `graph`'s Rust side: the program's own error when
     /// a marked function native code sees can't be called through rawr yet
     /// ([`rawr_package::Graph::island_refusal`]), otherwise `error`.
-    pub fn rust(graph: &rawr_package::Graph, error: rawr_import::Error) -> Self {
+    pub fn rust(graph: &rawr_package::Graph, error: impl fmt::Display) -> Self {
         match graph.island_refusal() {
             Some(refusal) => Self::Rawr(refusal),
             None => Self::other(error),

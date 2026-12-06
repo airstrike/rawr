@@ -316,10 +316,12 @@ fn acquire(
     }
     let mut request = |closure: &[rawr_import::cargo::config::Dependency]| {
         let environment = Environment::capture().map_err(Error::other)?;
-        graph
-            .rust_inventory_plain(environment, closure, limits, copies)
+        let layout = graph
+            .rust_layout(rawr_package::rust::Scope::Declared, copies)
             .map_err(|error| Error::rust(graph, error))?
-            .ok_or_else(|| Error::other("the crate has no Rust dependency"))
+            .ok_or_else(|| Error::other("the crate has no Rust dependency"))?;
+        crate::request::inventory(&layout, environment, closure, limits)
+            .map_err(|error| Error::rust(graph, error))
     };
     let probe = request(&[])?;
     let native = probe.pinned_native(limits).map_err(Error::other)?;
@@ -634,15 +636,15 @@ fn expansion_basis(
     use rawr_import::expand;
     let directory = expand::directory(graph.entry_package().root());
     let environment = Environment::capture().map_err(Error::other)?;
-    let request = graph
-        .rust_inventory_plain(
-            environment,
-            &[],
-            limits,
+    let layout = graph
+        .rust_layout(
+            rawr_package::rust::Scope::Declared,
             &mut rawr_package::Copies::default(),
         )
         .map_err(|error| Error::rust(graph, error))?
         .ok_or_else(|| Error::other("cannot expand a macro in a crate with no Rust dependency"))?;
+    let request = crate::request::inventory(&layout, environment, &[], limits)
+        .map_err(|error| Error::rust(graph, error))?;
     let native = request.pinned_native(limits).map_err(Error::other)?;
     let names_roots = |basis: &expand::Basis| roots.iter().all(|root| basis.names(root));
     let Given { basis, shared } = basis;
@@ -991,13 +993,24 @@ fn prepare_round(
             Some(kept) => kept.copies(),
             None => &mut own_copies,
         };
-        let request = match graph.rust_import_plain(
-            environment,
-            universe,
-            &request_demand,
-            &limits,
-            copies,
-        ) {
+        let request = graph
+            .rust_layout(rawr_package::rust::Scope::Runner, copies)
+            .map_err(crate::request::Error::Layout)
+            .and_then(|layout| {
+                layout
+                    .map(|layout| {
+                        crate::request::runner(
+                            &layout,
+                            environment,
+                            Some(universe),
+                            &request_demand,
+                            &limits,
+                        )
+                    })
+                    .transpose()
+                    .map_err(crate::request::Error::Request)
+            });
+        let request = match request {
             Ok(Some(request)) => request,
             Ok(None) => {
                 return Err(Error::other(rawr_import::Error::Request {

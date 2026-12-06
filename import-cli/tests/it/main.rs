@@ -16,6 +16,7 @@ mod panes;
 mod plain;
 mod resident;
 mod rule_c;
+mod rust_import;
 mod scope;
 mod shapes;
 mod statics;

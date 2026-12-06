@@ -32,7 +32,6 @@ pub mod resolution;
 pub use resolution::owner::Expander;
 pub mod toolchain;
 pub mod unit;
-#[doc(hidden)]
 pub mod universe;
 #[cfg(test)]
 mod workspace_tests;
@@ -2587,7 +2586,6 @@ impl Builder {
     }
 
     /// Bind one preselected framework resolution universe to this request.
-    #[doc(hidden)]
     pub fn resolution_universe(mut self, universe: universe::Catalog) -> Self {
         assert!(
             self.universe.is_none(),
@@ -2860,14 +2858,6 @@ impl Resolution {
             proof, partitions,
         ))
     }
-    /// Reconstruct launch paths solely from this resolution's validated
-    /// toolchain proof; no discovery or version process is executed.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn replay_native(&self) -> Native {
-        Native::from_toolchain(&self.toolchain)
-    }
-
     /// The one fixed Rawr-owned resolution harness directory.
     pub fn harness_root(&self) -> &Path {
         &self.harness_root

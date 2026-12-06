@@ -3,10 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use rawr_import::cargo::config;
-use rawr_import::cargo::{Limits, Request};
 use rawr_import::crate_demand::{Demanded, Level};
-use rawr_import::extract::Policy;
+use rawr_import::limits::Limits;
 
 use super::graph::Graph;
 use super::manifest;
@@ -264,65 +262,6 @@ impl Graph {
             recorded: app.recorded,
             called,
         }))
-    }
-
-    /// Transform the crate's Cargo dependencies into one sealed import request.
-    pub fn rust_import(
-        &self,
-        environment: config::Environment,
-        limits: &Limits,
-    ) -> rawr_import::Result<Option<Request>> {
-        let Some(layout) = self
-            .rust_layout(Scope::Declared, &mut Copies::default())
-            .map_err(import_error)?
-        else {
-            return Ok(None);
-        };
-        request(&layout, environment, None, &[], limits).map(Some)
-    }
-
-    /// The Rust imports, resolved in `universe` (the importer's plain one).
-    /// `demand` holds the Rust paths Rawr names below wholesale crate
-    /// re-exports (see [`super::Error::rust_demand`]). The runner links the
-    /// `rawr` crate and the crate's own dependencies only. The shadow
-    /// crate's files are written as `copies` last saw them.
-    #[doc(hidden)]
-    pub fn rust_import_plain(
-        &self,
-        environment: config::Environment,
-        universe: rawr_import::cargo::universe::Catalog,
-        demand: &[Demanded],
-        limits: &Limits,
-        copies: &mut Copies,
-    ) -> rawr_import::Result<Option<Request>> {
-        let Some(layout) = self
-            .rust_layout(Scope::Runner, copies)
-            .map_err(import_error)?
-        else {
-            return Ok(None);
-        };
-        request(&layout, environment, Some(universe), demand, limits).map(Some)
-    }
-
-    /// The request that acquires intrinsic facts (D650), with no demand and
-    /// no runner universe. With no `closure` it declares the program's
-    /// dependencies, as the probe that finds their library closure; with
-    /// one it declares exactly that closure.
-    #[doc(hidden)]
-    pub fn rust_inventory_plain(
-        &self,
-        environment: config::Environment,
-        closure: &[config::Dependency],
-        limits: &Limits,
-        copies: &mut Copies,
-    ) -> rawr_import::Result<Option<Request>> {
-        let Some(layout) = self
-            .rust_layout(Scope::Declared, copies)
-            .map_err(import_error)?
-        else {
-            return Ok(None);
-        };
-        request_inventory(&layout, environment, closure, limits).map(Some)
     }
 
     /// The Rust edition of the entry crate's source, `2015` when its Cargo
@@ -1016,9 +955,8 @@ impl Copies {
         self.named.clone()
     }
 
-    /// Whether the last request named a copy whose cell of calls is
-    /// missing and may still stop, so its build is to stop for the rows ([`rawr_import::cargo::Request::calls_missing`]).
-    #[doc(hidden)]
+    /// Whether the last layout named a copy whose cell of calls is
+    /// missing and may still stop, so its build is to stop for the rows.
     #[must_use]
     pub fn calls_missing(&self) -> bool {
         self.calls_missing
@@ -1030,7 +968,6 @@ impl Copies {
     /// # Errors
     ///
     /// A cell can't be written.
-    #[doc(hidden)]
     pub fn keep_calls(&self, rows: &[(Box<str>, String)]) -> std::io::Result<usize> {
         let mut kept = 0;
         for (package, text) in rows {
@@ -3030,40 +2967,6 @@ mod seed {
     }
 }
 
-fn request_inventory(
-    layout: &Layout,
-    environment: config::Environment,
-    closure: &[config::Dependency],
-    limits: &Limits,
-) -> rawr_import::Result<Request> {
-    let mut builder = Request::builder(
-        layout.root(),
-        &layout.root().join("target/rawr/cache"),
-        limits,
-    )?
-    .environment(environment)
-    .profile(layout.profile());
-    builder = builder.cargo_authority(layout.cargo_authority());
-    for patch in layout.patches() {
-        builder = builder.patch(patch.source(), patch.name(), patch.directory());
-    }
-    // The probe declares what the program does; the inventory declares
-    // its whole library closure, each crate by its own name.
-    if closure.is_empty() {
-        for dependency in layout.dependencies().iter().chain(layout.crates()) {
-            builder = builder.dependency(declared(dependency)?);
-        }
-    } else {
-        for dependency in closure {
-            builder = builder.dependency(dependency.clone());
-        }
-    }
-    builder
-        .inventory()
-        .policy(Policy::manifest().seal())
-        .build()
-}
-
 /// The dependencies `config` declares, as a [`Layout`] names them.
 fn dependencies(config: &Config) -> Result<Vec<Dependency>, Error> {
     let mut dependencies = Vec::new();
@@ -3102,90 +3005,6 @@ fn dependencies(config: &Config) -> Result<Vec<Dependency>, Error> {
         });
     }
     Ok(dependencies)
-}
-
-/// `dependency` as the request declares it.
-fn declared(dependency: &Dependency) -> rawr_import::Result<config::Dependency> {
-    let alias = dependency.alias();
-    let mut declared = match dependency.source() {
-        Source::Path(path) => config::Dependency::path(alias, path)?,
-        Source::Registry { version } => config::Dependency::registry(alias, version)?,
-        Source::Git {
-            url,
-            reference,
-            version,
-        } => {
-            let reference = match reference {
-                Reference::Branch(name) => config::GitReference::Branch(name.as_str().into()),
-                Reference::Tag(name) => config::GitReference::Tag(name.as_str().into()),
-                Reference::Rev(name) => config::GitReference::Rev(name.as_str().into()),
-                Reference::DefaultBranch => config::GitReference::DefaultBranch,
-            };
-            let declared = config::Dependency::git(alias, url, reference)?;
-            match version {
-                Some(version) => declared.git_version(version),
-                None => declared,
-            }
-        }
-    };
-    if let Some(package) = dependency.package() {
-        declared = declared.package(package)?;
-    }
-    declared.features(dependency.features(), dependency.default_features())
-}
-
-fn request(
-    layout: &Layout,
-    environment: config::Environment,
-    universe: Option<rawr_import::cargo::universe::Catalog>,
-    demand: &[Demanded],
-    limits: &Limits,
-) -> rawr_import::Result<Request> {
-    let mut builder = Request::builder(
-        layout.root(),
-        &layout.root().join("target/rawr/cache"),
-        limits,
-    )?
-    .environment(environment)
-    .profile(layout.profile());
-    builder = builder.cargo_authority(layout.cargo_authority());
-    for patch in layout.patches() {
-        builder = builder.patch(patch.source(), patch.name(), patch.directory());
-    }
-    for dependency in layout.dependencies().iter().chain(layout.crates()) {
-        builder = builder.dependency(declared(dependency)?);
-    }
-    for directory in layout.recorded() {
-        builder = builder.record(directory);
-    }
-    for directory in layout.called() {
-        builder = builder.call(directory);
-    }
-    if let Some(universe) = universe {
-        builder = builder.resolution_universe(universe);
-    }
-    for demanded in demand {
-        builder = builder.demand(demanded.path.split("::"), demanded.level);
-    }
-    builder.policy(Policy::manifest().seal()).build()
-}
-
-/// `error` as the importer's, which the request's callers report.
-fn import_error(error: Error) -> rawr_import::Error {
-    match error {
-        Error::Io {
-            operation,
-            path,
-            source,
-        } => rawr_import::Error::Io {
-            operation,
-            path,
-            source,
-        },
-        error => rawr_import::Error::Request {
-            reason: error.to_string().into_boxed_str(),
-        },
-    }
 }
 
 #[cfg(test)]

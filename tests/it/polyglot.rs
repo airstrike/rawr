@@ -323,65 +323,26 @@ fn a_marked_module_names_its_native_roots_items_through_the_app_crate() {
 }
 
 /// The app's own crate is a Cargo dependency generated from its
-/// `Cargo.toml` and its native modules; `view.rs` uses `crate::model::Thing`
-/// defined in `model.rs`, through the real importer.
-#[cfg(feature = "rust-import-driver-tests")]
+/// `Cargo.toml` and its native modules: its library declares `model.rs`
+/// and none of the marked modules, and the seed demands what `view.rs`
+/// names of it.
+#[cfg(feature = "rust-import")]
 #[test]
-fn the_app_crate_is_imported_and_a_rawr_module_uses_its_rust_module() {
-    use rawr_import::cargo::config::Environment;
-    use rawr_import::process::Native;
-    use rawr_import::{classify, extract};
-
-    let mut lane = rawr_import::store::test_lane();
+fn the_app_crate_is_laid_out_without_its_marked_modules() {
     let project = Project::new("import");
     for file in ["Cargo.toml", "src/main.rs", "src/view.rs", "src/model.rs"] {
         project.write(file, &fs::read_to_string(fixture().join(file)).unwrap());
     }
-    let engine = Engine::new();
     let mut answers = rawr_resolve::project::cargo::Answers::new();
     let target = rawr_resolve::project::Target::discover(project.path(), &mut answers).unwrap();
-    let graph = Graph::load(&engine, &target, &mut answers).unwrap();
+    let graph = Graph::load(&Engine::new(), &target, &mut answers).unwrap();
     assert!(graph.declares_rust_import(), "a Cargo package with .rs modules declares a Rust import");
     assert_eq!(graph.rust_demand_seed(), [rawr_import::crate_demand::Demanded::selected("polyglot::model::Thing::new")]);
 
-    let limits = graph.rust_limits();
-    let native = Native::pinned().expect("the pinned driver toolchain is installed");
-    let environment = Environment::capture().and_then(|environment| environment.setting("CARGO_NET_OFFLINE", "true")).unwrap();
-    let mut import = |graph: &Graph| {
-        graph
-            .rust_import(environment.clone(), &limits)
-            .expect("the app crate request seals")
-            .expect("the package declares a Rust import")
-            .resolve(&mut lane, &native, &limits)
-            .and_then(|resolution| extract::from_resolution(resolution, &mut lane, &native, &limits))
-            .expect("the generated app crate builds without its marked modules and extracts")
-            .classify(&classify::Policy::standard(), &limits)
-            .expect("the app crate classifies")
-    };
-    let contract = import(&graph);
+    graph
+        .rust_layout(rawr_package::rust::Scope::Declared, &mut rawr_package::Copies::default())
+        .expect("the app crate is laid out")
+        .expect("the package declares a Rust import");
     let generated = fs::read_to_string(project.path().join("target/rawr/crate/lib.rs")).unwrap();
     assert!(generated.contains("pub mod model;") && !generated.contains("view"), "{generated}");
-
-    let source = rawr_package::reload::source::Graph::from_package(&graph);
-    let snapshot = rawr_package::reload::source::Snapshot::from_graph(&source);
-    assert!(snapshot.inputs().paths().iter().any(|path| path.ends_with("src/model.rs")));
-    assert!(!snapshot.inputs().is_source_only(&project.path().join("src/model.rs")));
-    let demand = rawr_package::Compiler::new(&engine)
-        .compile_imported(&contract, snapshot)
-        .expect("crate::model::Thing resolves and type-checks");
-    assert!(demand.entries().len() >= 2, "Thing::new and doubled are demanded");
-
-    // An edit to the `.rs` module reaches the next import, and a
-    // `pub(crate)` method is visible to the marked modules of its crate.
-    let model = fs::read_to_string(project.path().join("src/model.rs")).unwrap();
-    project.write("src/model.rs", &model.replace("    pub fn doubled", "    pub(crate) fn tripled(&self) -> i64 {\n        self.count * 3\n    }\n\n    pub fn doubled"));
-    project.write("src/view.rs", "// rawr\nuse crate::model::Thing;\n\npub fn total() -> i64 {\n    Thing::new(1).tripled()\n}\n");
-    let graph = Graph::load(&engine, &target, &mut answers).unwrap();
-    let contract = import(&graph);
-    let snapshot = rawr_package::reload::source::Snapshot::from_graph(&rawr_package::reload::source::Graph::from_package(&graph));
-    rawr_package::Compiler::new(&engine)
-        .compile_imported(&contract, snapshot)
-        .expect("the new pub(crate) Rust method is imported");
-    let copy = fs::read_to_string(project.path().join("target/rawr/crate/src/model.rs")).unwrap();
-    assert!(copy.contains("    pub        fn tripled"), "{copy}");
 }
