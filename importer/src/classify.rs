@@ -17541,8 +17541,7 @@ fn projects_parameter(ty: &model::Type) -> bool {
 /// that parameter, as core's `impl<F: Future> IntoFuture for F` sets
 /// `IntoFuture = F`: what a future parameter's projection is through it.
 fn std_blanket_is_self(krate: &str, trait_name: &str, name: &str) -> bool {
-    const IMPLS: &str = include_str!("../../src/std_table/impls.tsv");
-    IMPLS.lines().any(|line| {
+    rawr_std_table::IMPLS.lines().any(|line| {
         let fields = line.split('\t').collect::<Vec<_>>();
         let [path, _, this, _, parameters, bounds, bindings] = fields[..] else {
             return false;

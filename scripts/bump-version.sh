@@ -20,8 +20,8 @@ import re
 import sys
 
 CRATES = [".", "codegen", "canonical", "cli", "importer", "importer/embedded", "directory",
-          "toml", "import-cli", "hot", "macros", "location", "play", "reload", "watch",
-          "web", "shells/tui", "shells/gui"]
+          "toml", "import-cli", "hot", "macros", "location", "play", "reload", "std-table",
+          "watch", "web", "shells/tui", "shells/gui"]
 
 def package_version(text):
     package = text[text.index("[package]"):]

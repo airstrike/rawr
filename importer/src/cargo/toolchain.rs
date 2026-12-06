@@ -734,11 +734,10 @@ mod tests {
     /// toolchain's is written with its driver (`driver.rs`).
     #[test]
     fn the_std_table_is_for_the_pinned_toolchain() {
-        let stamp = include_str!("../../../src/std_table/TOOLCHAIN");
         assert_eq!(
-            stamp.split_whitespace().next(),
+            rawr_std_table::TOOLCHAIN.split_whitespace().next(),
             Some(super::CHANNEL),
-            "src/std_table is for another toolchain; run scripts/std-table.sh"
+            "rawr-std-table is for another toolchain; run scripts/std-table.sh"
         );
     }
 

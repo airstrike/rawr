@@ -10177,11 +10177,10 @@ impl Support {
 /// the toolchain the runner builds with: a crate type's operator is an
 /// impl of one of them.
 fn operator_traits() -> Vec<String> {
-    const EMBEDDED: &str = include_str!("../../../src/std_table/paths.tsv");
     let read = crate::cargo::toolchain::std_table()
         .and_then(|directory| std::fs::read_to_string(directory.join("paths.tsv")).ok());
     read.as_deref()
-        .unwrap_or(EMBEDDED)
+        .unwrap_or(rawr_std_table::PATHS)
         .lines()
         .filter_map(|line| {
             let [path, "t", "trait", "s", ..] = line.split('\t').collect::<Vec<_>>()[..] else {

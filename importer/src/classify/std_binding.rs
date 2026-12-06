@@ -1,6 +1,6 @@
 //! std's types in a crate's signature (D711 step 5): which of rawr's
 //! representations each std definition is. A definition is named by its
-//! definition path, the key std's own table (`src/std_table/items.tsv`)
+//! definition path, the key std's own table (`rawr_std_table::ITEMS`)
 //! and rawr's binding of its native types (`resolve::lower_nominal::
 //! std_impl`) use. The binding states no signature, trait or arity: a
 //! type's arguments are read from the signature that names it.
@@ -360,8 +360,8 @@ pub(crate) fn held_path(path: &[&str]) -> Option<&'static str> {
 mod tests {
     use super::{Std, BINDING};
 
-    const ITEMS: &str = include_str!("../../../src/std_table/items.tsv");
-    const IMPLS: &str = include_str!("../../../src/std_table/impls.tsv");
+    use rawr_std_table::IMPLS;
+    use rawr_std_table::ITEMS;
 
     /// The kind std's table gives the definition at `path`.
     fn kind(path: &str) -> Option<&'static str> {

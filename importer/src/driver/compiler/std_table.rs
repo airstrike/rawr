@@ -1,4 +1,4 @@
-//! D711 step 1: the std table rawr embeds (`src/std_table/`). One walk of
+//! D711 step 1: the std table rawr embeds (`rawr-std-table`). One walk of
 //! the sysroot's `core`, `alloc` and `std` writes three sorted, tab-separated
 //! files:
 //!

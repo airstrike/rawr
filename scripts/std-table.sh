@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Regenerate rawr's std table (src/std_table/) for the pinned toolchain
+# Regenerate rawr's std table (std-table/src/) for the pinned toolchain
 # (D711 step 1). Run it after moving CHANNEL in
 # importer/src/cargo/toolchain.rs and commit what changes. A project on
 # another nightly gets that nightly's table from the driver rawr-import
 # builds for it (importer/src/cargo/toolchain/driver.rs).
 #
-#     scripts/std-table.sh          # rewrite src/std_table/
+#     scripts/std-table.sh          # rewrite std-table/src/
 #     scripts/std-table.sh --check  # fail when it isn't current
 #
 # The table is taken for one target, so it reads the same on every host:
@@ -40,22 +40,21 @@ DYLD_LIBRARY_PATH="$sysroot/lib" LD_LIBRARY_PATH="$sysroot/lib" \
     "$driver" --std-table "$sysroot/bin/rustc" "$out" "$target"
 printf '%s %s\n' "$channel" "$target" > "$out/TOOLCHAIN"
 
-table="$root/src/std_table"
+table="$root/std-table/src"
 if [[ "${1:-}" == "--check" ]]; then
     for file in paths.tsv items.tsv impls.tsv TOOLCHAIN; do
         if ! cmp -s "$out/$file" "$table/$file"; then
-            echo "std-table: src/std_table/$file is not current for $channel;" \
+            echo "std-table: std-table/src/$file is not current for $channel;" \
                 "run scripts/std-table.sh" >&2
             exit 1
         fi
     done
     echo "std-table: current for $channel"
 else
-    mkdir -p "$table"
     cp "$out/paths.tsv" "$out/items.tsv" "$out/impls.tsv" "$out/TOOLCHAIN" "$table/"
     # The std facade's declarations are read from the table once, here.
     RAWR_STD_FACADE_WRITE=1 cargo test --manifest-path "$root/Cargo.toml" -p rawr --lib \
         std_facade_declared_is_the_std_tables >&2
     rustfmt +stable --edition 2024 "$root/src/std_facade/declared.rs"
-    echo "std-table: wrote src/std_table and src/std_facade/declared.rs for $channel"
+    echo "std-table: wrote std-table/src and src/std_facade/declared.rs for $channel"
 fi
