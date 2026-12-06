@@ -1849,9 +1849,8 @@ const fn reexport_kind(kind: ledger::ReexportKind) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Export, Framed, Selector};
-    use crate::api::{identity as api, ledger, model};
-    use crate::classify::Policy;
+    use super::Framed;
+    use crate::api::identity as api;
 
     #[test]
     fn domains_are_unambiguous() {
@@ -1926,70 +1925,6 @@ mod tests {
         ] {
             assert_ne!(super::of(&base), super::of(&changed));
         }
-    }
-
-    #[test]
-    fn export_position_is_not_semantic_identity() {
-        let graph = crate::test_fixture::graph();
-        let ledger::Path::Imported(original) = graph.exports().next().expect("fixture export")
-        else {
-            panic!("fixture starts with imported export");
-        };
-        let relocated = ledger::Export::new(
-            original.key().clone(),
-            original.target().clone(),
-            original.aliases().cloned().collect(),
-            original.reexports().cloned().collect(),
-            model::Span::new("elsewhere.rs".into(), 80, 90, 8, 0, 8, 10),
-        );
-        assert_eq!(Export::imported(original), Export::imported(&relocated));
-    }
-
-    #[test]
-    fn closed_selectors_produce_distinct_operation_identities() {
-        let contract = crate::test_fixture::graph()
-            .classify(&Policy::standard(), &crate::limits::Limits::standard())
-            .expect("fixture classifies");
-        let base = contract
-            .outcomes()
-            .next()
-            .expect("fixture outcome")
-            .identity();
-        let item = base
-            .definition()
-            .expect("imported identity has a definition");
-        let selectors = [
-            Selector::Declaration,
-            Selector::StructConstructor(super::Form::Unit),
-            Selector::StructField(super::Field::new(0, "field".into())),
-            Selector::EnumVariant {
-                index: 0,
-                name: "Variant".into(),
-                form: super::Form::Tuple { arity: 1 },
-            },
-            Selector::Function { item },
-            Selector::Constant { item },
-            Selector::Method {
-                item,
-                receiver: rawr_identity::ownership::Receiver::Owned,
-            },
-            Selector::Method {
-                item,
-                receiver: rawr_identity::ownership::Receiver::Shared,
-            },
-            Selector::Method {
-                item,
-                receiver: rawr_identity::ownership::Receiver::Mutable,
-            },
-            Selector::AssociatedFunction { item },
-            Selector::AssociatedConstant { item },
-            Selector::Unavailable,
-        ];
-        let identities = selectors
-            .into_iter()
-            .map(|selector| base.selected(selector))
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(identities.len(), 12);
     }
 
     fn definition(

@@ -2383,7 +2383,7 @@ impl Write for Hashed {
 #[cfg(test)]
 mod tests {
     use super::adapter::{Declaration, Operation};
-    use super::{Error, Origin, Snapshot};
+    use super::{identity, Error, Origin, Snapshot};
     use crate::classify::Policy;
 
     fn contract() -> crate::Contract<crate::Classified> {
@@ -2837,5 +2837,73 @@ mod tests {
         let mut empty = Snapshot::builder(&limits);
         empty.entry("e").unwrap();
         assert!(matches!(empty.seal(), Err(Error::EmptySnapshot)));
+    }
+
+    #[test]
+    fn export_position_is_not_semantic_identity() {
+        let graph = crate::test_fixture::graph();
+        let crate::api::ledger::Path::Imported(original) =
+            graph.exports().next().expect("fixture export")
+        else {
+            panic!("fixture starts with imported export");
+        };
+        let relocated = crate::api::ledger::Export::new(
+            original.key().clone(),
+            original.target().clone(),
+            original.aliases().cloned().collect(),
+            original.reexports().cloned().collect(),
+            crate::api::model::Span::new("elsewhere.rs".into(), 80, 90, 8, 0, 8, 10),
+        );
+        assert_eq!(
+            identity::Export::imported(original),
+            identity::Export::imported(&relocated)
+        );
+    }
+
+    #[test]
+    fn closed_selectors_produce_distinct_operation_identities() {
+        let contract = crate::test_fixture::graph()
+            .classify(&Policy::standard(), &crate::limits::Limits::standard())
+            .expect("fixture classifies");
+        let base = contract
+            .outcomes()
+            .next()
+            .expect("fixture outcome")
+            .identity();
+        let item = base
+            .definition()
+            .expect("imported identity has a definition");
+        let selectors = [
+            rawr_identity::Selector::Declaration,
+            rawr_identity::Selector::StructConstructor(rawr_identity::Form::Unit),
+            rawr_identity::Selector::StructField(rawr_identity::Field::new(0, "field".into())),
+            rawr_identity::Selector::EnumVariant {
+                index: 0,
+                name: "Variant".into(),
+                form: rawr_identity::Form::Tuple { arity: 1 },
+            },
+            rawr_identity::Selector::Function { item },
+            rawr_identity::Selector::Constant { item },
+            rawr_identity::Selector::Method {
+                item,
+                receiver: rawr_identity::ownership::Receiver::Owned,
+            },
+            rawr_identity::Selector::Method {
+                item,
+                receiver: rawr_identity::ownership::Receiver::Shared,
+            },
+            rawr_identity::Selector::Method {
+                item,
+                receiver: rawr_identity::ownership::Receiver::Mutable,
+            },
+            rawr_identity::Selector::AssociatedFunction { item },
+            rawr_identity::Selector::AssociatedConstant { item },
+            rawr_identity::Selector::Unavailable,
+        ];
+        let identities = selectors
+            .into_iter()
+            .map(|selector| base.selected(selector))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(identities.len(), 12);
     }
 }
