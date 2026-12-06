@@ -42,7 +42,7 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
     }
     let inner = cell(args[0]).ok_or_else(|| invariant("a `RefCell` is not one at runtime"))?;
     match op {
-        PreludeOp::CellBorrow if let Some(lockers) = &inner.lockers => {
+        PreludeOp::CellBorrow if let Some(lockers) = inner.lockers() => {
             Ok(Dynamic::from(lockers.lock(&inner)))
         }
         PreludeOp::CellBorrow => {
@@ -78,7 +78,7 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
             if inner.held().1 {
                 return panic("already mutably borrowed: BorrowError");
             }
-            Ok(made(inner.value(), inner.plain))
+            Ok(made(inner.value(), inner.plain()))
         }
         _ => Err(invariant("not a `RefCell` operation")),
     }

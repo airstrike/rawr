@@ -18,7 +18,7 @@
 //! two pointers to one native allocation are `ptr_eq`.
 
 use super::*;
-use crate::std_value::counted::{new, std_weak, weak, with_counted, with_weak, Counted, Weak};
+use crate::std_value::counted::{new, std_weak, weak, with_counted, with_weak, Counted};
 
 /// `Rc`, `Arc` or a `Weak` of one, as a body's path names it before an
 /// associated function: `Rc::<str>::from` writes its target.
@@ -42,24 +42,24 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
         PreludeOp::CountedNew => Ok(new(args[0].take())),
         PreludeOp::WeakNew => Ok(weak()),
 
-        PreludeOp::WeakUpgrade => with_weak(args[0], |pointer| match pointer.0.upgrade() {
-            Some(allocation) => crate::option::some(Dynamic::from(Counted(allocation))),
+        PreludeOp::WeakUpgrade => with_weak(args[0], |pointer| match pointer.upgrade() {
+            Some(counted) => crate::option::some(Dynamic::from(counted)),
             None => crate::option::none(),
         })
         .ok_or_else(not_weak),
         PreludeOp::WeakStrong => {
-            with_weak(args[0], |pointer| int(pointer.0.strong_count())).ok_or_else(not_weak)
+            with_weak(args[0], |pointer| int(pointer.strong())).ok_or_else(not_weak)
         }
         // No strong pointer left: none, as std's `weak_count`.
-        PreludeOp::WeakWeakCount => with_weak(args[0], |pointer| match pointer.0.strong_count() {
+        PreludeOp::WeakWeakCount => with_weak(args[0], |pointer| match pointer.strong() {
             0 => int(0),
-            _ => int(pointer.0.weak_count()),
+            _ => int(pointer.weak()),
         })
         .ok_or_else(not_weak),
         PreludeOp::WeakPtrEq => {
             let (first, second) = (&*args[0], &*args[1]);
             with_weak(first, |pointer| {
-                with_weak(second, |other| pointer.0.ptr_eq(&other.0))
+                with_weak(second, |other| pointer.ptr_eq(other))
             })
             .flatten()
             .map(Dynamic::from_bool)
@@ -81,15 +81,14 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
             .map(Dynamic::from_bool)
             .ok_or_else(not_one)
         }
-        PreludeOp::CountedDowngrade => with_counted(args[0], |pointer| {
-            Dynamic::from(Weak(crate::Shared::downgrade(&pointer.0)))
-        })
-        .ok_or_else(not_one),
+        PreludeOp::CountedDowngrade => {
+            with_counted(args[0], |pointer| Dynamic::from(pointer.downgrade())).ok_or_else(not_one)
+        }
         // `Some` of the value's cell, the place the `&mut T` changes, when
         // no other pointer, strong or weak, shares it.
         PreludeOp::CountedGetMut => with_counted(args[0], |pointer| {
             if pointer.unique() {
-                crate::option::some(pointer.0.value.clone())
+                crate::option::some(pointer.cell())
             } else {
                 crate::option::none()
             }
@@ -105,7 +104,7 @@ pub(super) fn invoke(op: PreludeOp, args: &mut FnCallArgs) -> RawrResult {
             if !unique {
                 *args[0] = new(value);
             }
-            with_counted(args[0], |pointer| pointer.0.value.clone()).ok_or_else(not_one)
+            with_counted(args[0], |pointer| pointer.cell()).ok_or_else(not_one)
         }
         // `Ok` of the value when this was its only strong pointer, else
         // `Err` of the pointer, as `Rc::try_unwrap`; `into_inner`'s

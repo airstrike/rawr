@@ -240,7 +240,7 @@ fn is_written(name: &str) -> bool {
 /// between them are left out, and so are the functions the compiler wrote
 /// around the program's, as a value's drop glue.
 fn script_frames(context: &EvalContext) -> Vec<usize> {
-    let stack = context.global_runtime_state().debugger.call_stack();
+    let stack = context.global_runtime_state().debugger().call_stack();
     (0..stack.len())
         .rev()
         .filter(|&index| {
@@ -298,7 +298,7 @@ fn scope_of(
 /// deep.
 fn entries<'c>(context: &'c EvalContext, frame: usize) -> Option<Result<Vec<Entry<'c>>, String>> {
     let frames = script_frames(context);
-    let stack = context.global_runtime_state().debugger.call_stack();
+    let stack = context.global_runtime_state().debugger().call_stack();
     let own = |index: usize| stack.get(*frames.get(index)?)?.bindings.as_ref();
     let mut found: Vec<Entry<'c>> = Vec::new();
     if frame == 0 {
@@ -306,7 +306,7 @@ fn entries<'c>(context: &'c EvalContext, frame: usize) -> Option<Result<Vec<Entr
         // receiver, as `o.v[0]` or `self.items[0] += 1` does, isn't lent
         // the frame's scope or its receiver (#541): the chain holds them,
         // and shows them where its start found them (#2256, #2257).
-        let chained = context.global_runtime_state().debugger.chained();
+        let chained = context.global_runtime_state().debugger().chained();
         let (scope, this) = match chained {
             Some(crate::eval::Chained::Scope { scope, .. }) => {
                 // SAFETY: the scope the chain the frame at the top of the
@@ -461,7 +461,7 @@ pub fn binding(context: &mut EvalContext, name: &str) -> Option<Binding> {
 /// its call is on the debugger's call stack.
 fn frame_symbol(context: &EvalContext, frame: usize) -> Option<crate::ImmutableString> {
     let index = *script_frames(context).get(frame)?;
-    let stack = context.global_runtime_state().debugger.call_stack();
+    let stack = context.global_runtime_state().debugger().call_stack();
     Some(stack[index].fn_name.clone())
 }
 
@@ -521,7 +521,7 @@ pub fn function(context: &EvalContext) -> Option<String> {
 /// The function of frame `frame` where `context` is, as Rust names it.
 fn frame_function(context: &EvalContext, frame: usize) -> Option<String> {
     let index = *script_frames(context).get(frame)?;
-    let call = &context.global_runtime_state().debugger.call_stack()[index];
+    let call = &context.global_runtime_state().debugger().call_stack()[index];
     Some(crate::naming::function_display_name(&call.fn_name).to_owned())
 }
 
@@ -533,7 +533,7 @@ fn frame_position(context: &EvalContext, frame: usize, position: Position) -> Op
         return Some(position);
     }
     let index = *script_frames(context).get(frame)?;
-    let stack = context.global_runtime_state().debugger.call_stack();
+    let stack = context.global_runtime_state().debugger().call_stack();
     Some(stack.get(index + 1)?.pos)
 }
 
@@ -577,7 +577,7 @@ pub fn debug_text(context: &mut EvalContext, value: &Dynamic) -> Result<String, 
 /// crate value whose type doesn't implement `Debug`, or one the host can't
 /// reach here.
 fn undebuggable(value: &Dynamic) -> Option<Unreadable> {
-    match &value.0 {
+    match &value.union() {
         Union::Array(items, ..) => items.iter().find_map(undebuggable),
         Union::Map(map, ..) => map.values().find_map(undebuggable),
         Union::Struct(value, ..) => value.fields().iter().find_map(undebuggable),

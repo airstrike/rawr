@@ -244,6 +244,24 @@ pub(crate) struct ImportedType<'a> {
     pub(crate) owner: Option<&'a facade::Dependency>,
 }
 
+#[cfg(feature = "rust-import")]
+impl<'a> ImportedType<'a> {
+    /// The type's definition.
+    pub(crate) const fn definition(&self) -> &'a type_def::Definition {
+        self.definition
+    }
+
+    /// The alias the type was reached through, if any.
+    pub(crate) const fn alias(&self) -> Option<&'a type_def::Definition> {
+        self.alias
+    }
+
+    /// The dependency whose facade owns the type, if any.
+    pub(crate) const fn owner(&self) -> Option<&'a facade::Dependency> {
+        self.owner
+    }
+}
+
 impl Default for Registry {
     fn default() -> Self {
         Self::new()

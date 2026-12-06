@@ -1741,7 +1741,7 @@ impl Lowered {
         lowered.patterns = self
             .patterns
             .iter()
-            .map(|pattern| pattern.renewed(models))
+            .map(|pattern| models.renewed_pattern(pattern))
             .collect::<Option<_>>()?;
         Some(lowered)
     }
@@ -1938,53 +1938,53 @@ impl ExecutableOp {
     }
 }
 
-impl NominalPattern {
-    /// This pattern with each program type it checks a part against as
-    /// the program has it now (`ExecutableOp::renewed`).
-    fn renewed(&self, models: &Models) -> Option<Self> {
-        let each = |patterns: &[Self]| -> Option<Box<[Self]>> {
+impl Models {
+    /// `pattern` with each program type it checks a part against as the
+    /// program has it now (`ExecutableOp::renewed`).
+    fn renewed_pattern(&self, pattern: &NominalPattern) -> Option<NominalPattern> {
+        let each = |patterns: &[NominalPattern]| -> Option<Box<[NominalPattern]>> {
             patterns
                 .iter()
-                .map(|pattern| pattern.renewed(models))
+                .map(|pattern| self.renewed_pattern(pattern))
                 .collect()
         };
-        let boxed = |pattern: &Self| Some(Box::new(pattern.renewed(models)?));
-        Some(match self {
-            Self::Binding { name, expected } => Self::Binding {
+        let boxed = |pattern: &NominalPattern| Some(Box::new(self.renewed_pattern(pattern)?));
+        Some(match pattern {
+            NominalPattern::Binding { name, expected } => NominalPattern::Binding {
                 name: name.clone(),
-                expected: expected.renewed(models)?,
+                expected: self.renewed_payload(expected)?,
             },
-            Self::Part { name, expected } => Self::Part {
+            NominalPattern::Part { name, expected } => NominalPattern::Part {
                 name: name.clone(),
-                expected: expected.renewed(models)?,
+                expected: self.renewed_payload(expected)?,
             },
-            Self::Discard { expected } => Self::Discard {
-                expected: expected.renewed(models)?,
+            NominalPattern::Discard { expected } => NominalPattern::Discard {
+                expected: self.renewed_payload(expected)?,
             },
-            Self::Enum(pattern) => Self::Enum(NominalEnumPattern {
-                schema: models.schema(&pattern.identity)?,
+            NominalPattern::Enum(pattern) => NominalPattern::Enum(NominalEnumPattern {
+                schema: self.schema(&pattern.identity)?,
                 payload: each(&pattern.payload)?,
                 ..pattern.clone()
             }),
-            Self::Option(pattern) => Self::Option(match pattern {
+            NominalPattern::Option(pattern) => NominalPattern::Option(match pattern {
                 Some(pattern) => Some(boxed(pattern)?),
                 None => None,
             }),
-            Self::Result(pattern) => Self::Result(match pattern {
+            NominalPattern::Result(pattern) => NominalPattern::Result(match pattern {
                 Ok(pattern) => Ok(boxed(pattern)?),
                 Err(pattern) => Err(boxed(pattern)?),
             }),
-            Self::Cow { owned, payload } => Self::Cow {
+            NominalPattern::Cow { owned, payload } => NominalPattern::Cow {
                 owned: *owned,
                 payload: boxed(payload)?,
             },
-            Self::Tuple(members) => Self::Tuple(each(members)?),
-            Self::Struct(members) => Self::Struct(each(members)?),
-            Self::Slice {
+            NominalPattern::Tuple(members) => NominalPattern::Tuple(each(members)?),
+            NominalPattern::Struct(members) => NominalPattern::Struct(each(members)?),
+            NominalPattern::Slice {
                 before,
                 rest,
                 after,
-            } => Self::Slice {
+            } => NominalPattern::Slice {
                 before: each(before)?,
                 rest: match rest {
                     Some(rest) => Some(boxed(rest)?),
@@ -1992,30 +1992,30 @@ impl NominalPattern {
                 },
                 after: each(after)?,
             },
-            Self::Or(alternatives) => Self::Or(each(alternatives)?),
-            Self::At {
+            NominalPattern::Or(alternatives) => NominalPattern::Or(each(alternatives)?),
+            NominalPattern::At {
                 name,
                 pattern,
                 part,
-            } => Self::At {
+            } => NominalPattern::At {
                 name: name.clone(),
                 pattern: boxed(pattern)?,
                 part: *part,
             },
-            Self::Literal(_) | Self::Range { .. } => self.clone(),
+            NominalPattern::Literal(_) | NominalPattern::Range { .. } => pattern.clone(),
         })
     }
-}
 
-impl NominalPayloadType {
-    /// This type as the program has it now (`ExecutableOp::renewed`).
-    fn renewed(&self, models: &Models) -> Option<Self> {
-        Some(match self {
-            Self::Script { identity, .. } => Self::Script {
+    /// `payload` as the program has it now (`ExecutableOp::renewed`).
+    fn renewed_payload(&self, payload: &NominalPayloadType) -> Option<NominalPayloadType> {
+        Some(match payload {
+            NominalPayloadType::Script { identity, .. } => NominalPayloadType::Script {
                 identity: identity.clone(),
-                schema: models.schema(identity)?,
+                schema: self.schema(identity)?,
             },
-            Self::Unit | Self::Host(_) | Self::Any => self.clone(),
+            NominalPayloadType::Unit | NominalPayloadType::Host(_) | NominalPayloadType::Any => {
+                payload.clone()
+            }
         })
     }
 }

@@ -81,6 +81,27 @@ impl fmt::Debug for FnPtr {
 }
 
 impl FnPtr {
+    /// The function's name, as the pointer was made with it.
+    pub(crate) const fn name(&self) -> &ImmutableString {
+        &self.name
+    }
+
+    /// What the pointer calls.
+    #[cfg(feature = "debugging")]
+    pub(crate) const fn typ(&self) -> &FnPtrType {
+        &self.typ
+    }
+
+    /// Name another function.
+    pub(crate) fn set_name(&mut self, name: ImmutableString) {
+        self.name = name;
+    }
+
+    /// What the pointer calls, to change in place.
+    pub(crate) fn typ_mut(&mut self) -> &mut FnPtrType {
+        &mut self.typ
+    }
+
     /// Create a new function pointer.
     ///
     /// # Errors

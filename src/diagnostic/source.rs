@@ -27,6 +27,18 @@ pub(crate) struct Origin {
     pub(crate) name: ImmutableString,
 }
 
+impl Origin {
+    /// The source the derive's output is reported in.
+    pub(crate) fn source(&self) -> &Source {
+        &self.source
+    }
+
+    /// The span of the derive in that source.
+    pub(crate) const fn span(&self) -> crate::Span {
+        self.span
+    }
+}
+
 /// Lines a source holds past its file's own, where the expansion of a
 /// macro call among its items is laid out (`parser::item_macro`): every
 /// position on them is reported at the call, as rustc reports an error in
@@ -47,6 +59,24 @@ pub(crate) struct Expansion {
     /// that starts it came from, which the lowering reads it at
     /// (`macros::Table::written`).
     pub(crate) locations: Box<[(crate::Position, crate::Position)]>,
+}
+
+impl Expansion {
+    /// The first and last lines of the expansion's text.
+    pub(crate) const fn lines(&self) -> (usize, usize) {
+        self.lines
+    }
+
+    /// The span of the call that expanded.
+    #[cfg(feature = "rust-import")]
+    pub(crate) const fn call(&self) -> crate::Span {
+        self.call
+    }
+
+    /// The span of the expansion's site.
+    pub(crate) const fn site(&self) -> crate::Span {
+        self.site
+    }
 }
 
 impl Source {

@@ -489,13 +489,11 @@ pub(super) fn debug_text(value: &Dynamic, models: &Models, spec: Option<&DebugSp
     // std's ranges write their bounds around `..` or `..=`, as std's
     // `Debug` of each does.
     if let Some(bounds) = crate::std_value::range::read(value) {
-        let bound = |bound: &Option<Dynamic>| {
-            bound
-                .as_ref()
-                .map_or_else(String::new, |bound| debug_value_spec(bound, models, spec))
+        let bound = |bound: Option<&Dynamic>| {
+            bound.map_or_else(String::new, |bound| debug_value_spec(bound, models, spec))
         };
         let dots = if bounds.inclusive() { "..=" } else { ".." };
-        return format!("{}{dots}{}", bound(&bounds.start), bound(&bounds.end));
+        return format!("{}{dots}{}", bound(bounds.start()), bound(bounds.end()));
     }
     // A `Cow` writes what it derefs to.
     if let Some(inner) = crate::std_value::cow::payload(value) {
@@ -513,7 +511,7 @@ pub(super) fn debug_text(value: &Dynamic, models: &Models, spec: Option<&DebugSp
             Err(inner) => format!("Err({})", debug_value_spec(&inner, models, spec)),
         };
     }
-    match &value.0 {
+    match &value.union() {
         Union::Struct(value, ..) => {
             let Some(Nominal::Struct { item, .. }) = models.by_identity.get(value.identity())
             else {
@@ -621,7 +619,7 @@ pub(super) fn debug_typed(
     models: &Models,
     spec: Option<&DebugSpec>,
 ) -> String {
-    match (ty, &value.0) {
+    match (ty, &value.union()) {
         // A stored `&mut` writes what it refers to (D1113).
         (resolved::Type::Reference { target, .. }, Union::Array(..))
             if let Some(referent) = crate::Engine::stored_referent(value) =>
@@ -678,15 +676,17 @@ pub(super) fn debug_typed(
         }
         // `{k: v}` and `{k}`, as Rust's maps and sets print.
         (_, Union::Array(values, ..)) if let Some((_, arguments)) = ty.keyed_arguments() => {
-            let entries = values.iter().map(|entry| match (&arguments[..], &entry.0) {
-                ([key, value], Union::Array(pair, ..)) if pair.len() == 2 => format!(
-                    "{}: {}",
-                    debug_typed(&pair[0], key, models, spec),
-                    debug_typed(&pair[1], value, models, spec)
-                ),
-                ([key], _) => debug_typed(entry, key, models, spec),
-                _ => debug_value_spec(entry, models, spec),
-            });
+            let entries = values
+                .iter()
+                .map(|entry| match (&arguments[..], &entry.union()) {
+                    ([key, value], Union::Array(pair, ..)) if pair.len() == 2 => format!(
+                        "{}: {}",
+                        debug_typed(&pair[0], key, models, spec),
+                        debug_typed(&pair[1], value, models, spec)
+                    ),
+                    ([key], _) => debug_typed(entry, key, models, spec),
+                    _ => debug_value_spec(entry, models, spec),
+                });
             format!("{{{}}}", entries.collect::<Vec<_>>().join(", "))
         }
         (_, Union::Array(values, ..))
@@ -829,7 +829,7 @@ pub(super) fn debug_declared(value: &Dynamic, ty: &Ty, models: &Models) -> Strin
             .map(|value| debug_declared(value, ty, models))
             .collect::<Vec<_>>()
     };
-    match (ty, &value.0) {
+    match (ty, &value.union()) {
         (Ty::Int(_) | Ty::Float(_), Union::Int(..) | Union::Float(..)) => {
             match DebugLeaf::of_name(&ty.name(models)) {
                 Some(leaf) => DebugSpec::PLAIN.leaf(value, leaf),
@@ -863,17 +863,19 @@ pub(super) fn debug_declared(value: &Dynamic, ty: &Ty, models: &Models) -> Strin
             format!("[{}]", each(values, element).join(", "))
         }
         (Ty::Keyed(kind, arguments), Union::Array(values, ..)) => {
-            let entries = values.iter().map(|entry| match (&arguments[..], &entry.0) {
-                ([key, item], Union::Array(pair, ..)) if kind.is_map() && pair.len() == 2 => {
-                    format!(
-                        "{}: {}",
-                        debug_declared(&pair[0], key, models),
-                        debug_declared(&pair[1], item, models)
-                    )
-                }
-                ([key], _) => debug_declared(entry, key, models),
-                _ => debug_value(entry, models),
-            });
+            let entries = values
+                .iter()
+                .map(|entry| match (&arguments[..], &entry.union()) {
+                    ([key, item], Union::Array(pair, ..)) if kind.is_map() && pair.len() == 2 => {
+                        format!(
+                            "{}: {}",
+                            debug_declared(&pair[0], key, models),
+                            debug_declared(&pair[1], item, models)
+                        )
+                    }
+                    ([key], _) => debug_declared(entry, key, models),
+                    _ => debug_value(entry, models),
+                });
             format!("{{{}}}", entries.collect::<Vec<_>>().join(", "))
         }
         (Ty::Reference { target: inner, .. } | Ty::Boxed(inner), _) => {
@@ -998,7 +1000,7 @@ impl DebugLeaf {
 
     /// The leaf of a runtime value of unknown declared type.
     pub(super) fn of_value(value: &Dynamic) -> Self {
-        match &value.0 {
+        match &value.union() {
             Union::Int(..) => Self::Int {
                 bits: 64,
                 signed: true,
@@ -1131,11 +1133,11 @@ impl DebugSpec {
     pub(super) fn display(&self, value: &Dynamic, leaf: DebugLeaf) -> String {
         // A float of a type the caller doesn't know writes as Rust's
         // `f64`, or as the `f32` its tag says it is (`SINGLE_TAG`).
-        let leaf = match (leaf, &value.0) {
+        let leaf = match (leaf, &value.union()) {
             (DebugLeaf::Other, Union::Float(..)) => DebugLeaf::of_value(value),
             _ => leaf,
         };
-        match (leaf, &value.0) {
+        match (leaf, &value.union()) {
             (DebugLeaf::Int { signed: true, .. }, Union::Int(value, ..)) => {
                 self.pad_number(*value < 0, "", &value.unsigned_abs().to_string())
             }
@@ -1221,7 +1223,7 @@ impl DebugSpec {
 
     /// `value`'s `Debug` text as a leaf of kind `leaf`.
     pub(super) fn leaf(&self, value: &Dynamic, leaf: DebugLeaf) -> String {
-        match (leaf, &value.0) {
+        match (leaf, &value.union()) {
             (DebugLeaf::Int { bits, signed }, Union::Int(value, ..)) => {
                 let value = *value;
                 if let Some(upper) = self.hex {

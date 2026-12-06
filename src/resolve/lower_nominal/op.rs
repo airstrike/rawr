@@ -1265,12 +1265,14 @@ impl PreludeOp {
                     return Err(invariant("a range method read a value that is not a range"));
                 };
                 let order = |lhs: &Dynamic, rhs: &Dynamic| compare_value(lhs, rhs, models);
-                let bound = |bound: Option<Dynamic>| {
-                    bound.ok_or_else(|| invariant("a range method read a bound the range lacks"))
+                let bound = |bound: Option<&Dynamic>| {
+                    bound
+                        .cloned()
+                        .ok_or_else(|| invariant("a range method read a bound the range lacks"))
                 };
                 return match code {
-                    0 => bound(bounds.start),
-                    1 => bound(bounds.end),
+                    0 => bound(bounds.start()),
+                    1 => bound(bounds.end()),
                     2 => Ok(bounds.contains(args[2], order).into()),
                     3 => Ok(bounds.is_empty(order).into()),
                     6 => bounds
@@ -1278,7 +1280,7 @@ impl PreludeOp {
                         .map(Dynamic::from_int)
                         .ok_or_else(|| invariant("a range's length read bounds that don't count")),
                     _ => {
-                        let pair = vec![bound(bounds.start)?, bound(bounds.end)?];
+                        let pair = vec![bound(bounds.start())?, bound(bounds.end())?];
                         Ok(Dynamic::from_array(pair))
                     }
                 };
@@ -1693,7 +1695,7 @@ impl PreludeOp {
                 return Ok(Dynamic::from(ImmutableString::from(text)));
             }
             Self::Discriminant => {
-                let Union::Enum(value, ..) = &args[0].0 else {
+                let Union::Enum(value, ..) = &args[0].union() else {
                     return Err(invariant("an enum cast operand is not an enum at runtime"));
                 };
                 let Some(Nominal::Enum { item, .. }) = models.by_identity.get(value.identity())
@@ -1715,7 +1717,7 @@ impl PreludeOp {
                 let value = args[0].read_lock::<Dynamic>().ok_or_else(|| {
                     invariant("the value whose type a dispatcher reads is held for writing")
                 })?;
-                let (identity, schema) = match &value.0 {
+                let (identity, schema) = match &value.union() {
                     Union::Struct(value, ..) => (value.identity(), value.schema()),
                     Union::Enum(value, ..) => (value.identity(), value.schema()),
                     _ => return Ok(builtin_type_key(&value).unwrap_or(-1).into()),
@@ -2186,7 +2188,7 @@ pub(super) const COUNTED_KEY: crate::INT = -12;
 /// (`builtin_code`). One match on the value's tag, after the script-type
 /// arms, so script dispatch pays nothing for it.
 pub(super) fn builtin_type_key(value: &Dynamic) -> Option<crate::INT> {
-    Some(match &value.0 {
+    Some(match &value.union() {
         Union::Int(..) => -2,
         Union::Variant(..) if wide_value(value).is_some() => -2,
         Union::Float(..) => -3,
@@ -2930,7 +2932,7 @@ impl ExecutableOp {
             Self::MatchSubject {
                 definition, item, ..
             } => {
-                let Union::Enum(value, ..) = &args[0].0 else {
+                let Union::Enum(value, ..) = &args[0].union() else {
                     return Ok(args[0].take());
                 };
                 let expected_identity = type_def::Identity::Script(definition.key().clone());

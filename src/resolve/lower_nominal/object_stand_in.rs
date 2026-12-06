@@ -242,8 +242,7 @@ impl Parser<'_> {
             let supertraits = crate::host::path::Path::parse(trait_name)
                 .ok()
                 .and_then(|path| self.models.host.trait_header(&path))?
-                .object
-                .clone()?;
+                .object()?;
             bounds
                 .iter()
                 .all(|(_, other, _)| {
@@ -305,7 +304,7 @@ impl Parser<'_> {
                 .ok()
                 .and_then(|path| self.models.host.trait_header(&path).cloned())
             {
-                self.fix_by_param_env(&ty, header.identity, &arguments);
+                self.fix_by_param_env(&ty, header.identity(), &arguments);
             }
             let arguments = arguments
                 .iter()
@@ -413,7 +412,7 @@ fn mentions(ty: &crate::host::type_ref::Type, name: &str) -> bool {
         #[cfg(feature = "rust-import")]
         Shape::Imported { arguments, .. } => any(arguments),
         #[cfg(feature = "rust-import")]
-        Shape::Object(object) => any(&object.arguments),
+        Shape::Object(object) => any(object.arguments()),
         Shape::Array { element, .. }
         | Shape::Option(element)
         | Shape::Iter(element)

@@ -20,6 +20,18 @@ pub(crate) struct Receiver(
 );
 
 impl Receiver {
+    /// A channel's receiving half, which one thread at a time receives from.
+    pub(crate) fn new(receiver: std::sync::mpsc::Receiver<Dynamic>) -> Self {
+        Self(crate::Shared::new(std::sync::Mutex::new(receiver)))
+    }
+
+    /// The channel's receiving half, shared with every copy of this one.
+    pub(crate) const fn channel(
+        &self,
+    ) -> &crate::Shared<std::sync::Mutex<std::sync::mpsc::Receiver<Dynamic>>> {
+        &self.0
+    }
+
     /// Each value the channel receives, waiting for the next, while a
     /// sender is left: what `Receiver::iter` gives, as a `for` walks it.
     pub(crate) fn values(value: Dynamic) -> Box<dyn Iterator<Item = Dynamic>> {

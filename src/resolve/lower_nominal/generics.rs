@@ -1650,7 +1650,7 @@ impl<'a> Parser<'a> {
             })
             .filter_map(|candidate| {
                 let path = crate::host::path::Path::parse(&candidate.path).ok()?;
-                Some(self.models.host.trait_header(&path)?.identity)
+                Some(self.models.host.trait_header(&path)?.identity())
             })
             .collect::<BTreeSet<_>>()
             .into_iter();
@@ -1676,7 +1676,7 @@ impl<'a> Parser<'a> {
             .filter(|path| path.rsplit("::").next() == Some(last))
             .filter_map(|path| {
                 let path = crate::host::path::Path::parse(path).ok()?;
-                Some(self.models.host.trait_header(&path)?.identity)
+                Some(self.models.host.trait_header(&path)?.identity())
             })
             .collect::<BTreeSet<_>>()
             .into_iter();

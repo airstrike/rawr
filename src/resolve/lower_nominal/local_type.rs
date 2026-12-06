@@ -1300,7 +1300,7 @@ impl<'a> Parser<'a> {
         Some(
             self.models
                 .host
-                .trait_name(&header.identity)
+                .trait_name(&header.identity())
                 .unwrap_or_else(|| path.into()),
         )
     }
@@ -1428,11 +1428,12 @@ impl<'a> Parser<'a> {
         };
         let owner = self.models.host.type_owner(trait_name).cloned();
         let mut parameters = BTreeMap::new();
-        for (index, name) in header.parameters.iter().enumerate() {
+        for (index, name) in header.parameters().iter().enumerate() {
             let ty = match positional.get(index) {
                 Some(ty) => ty.clone(),
                 None => {
-                    let Some(default) = header.defaults.get(index).and_then(Option::as_ref) else {
+                    let Some(default) = header.defaults().get(index).and_then(Option::as_ref)
+                    else {
                         return Ok(());
                     };
                     let ty = self.instantiate_host_type(

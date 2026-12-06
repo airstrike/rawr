@@ -1574,15 +1574,15 @@ impl<'a> Parser<'a> {
                     this.pattern_type(pattern, bindings, parameters, (&item_path, span), owner)
                 };
                 let (Ok(ty), Ok(value)) = (
-                    at(self, &projection.ty, &mut bindings),
-                    at(self, &projection.value, &mut bindings),
+                    at(self, projection.ty(), &mut bindings),
+                    at(self, projection.value(), &mut bindings),
                 ) else {
                     continue;
                 };
                 // A case of a type this program doesn't reach, as a backend
                 // only an alias names, fits no type it has.
-                let mut cases = Vec::with_capacity(projection.cases.len());
-                for (this, given) in projection.cases.iter() {
+                let mut cases = Vec::with_capacity(projection.cases().len());
+                for (this, given) in projection.cases().iter() {
                     let mut own = BTreeMap::new();
                     if let (Ok(this), Ok(given)) =
                         (at(self, this, &mut own), at(self, given, &mut own))
@@ -1595,7 +1595,7 @@ impl<'a> Parser<'a> {
                         ty,
                         value,
                         cases: cases.into_boxed_slice(),
-                        associated: projection.associated.clone(),
+                        associated: projection.associated().cloned(),
                     }])
                     .unwrap_or_default();
                 self.inference.projections.extend(open);
@@ -1673,13 +1673,13 @@ impl<'a> Parser<'a> {
                     this.pattern_type(pattern, own, parameters, (operation, span), owner)
                 };
                 let (Ok(ty), Ok(value)) = (
-                    at(self, &projection.ty, &mut own),
-                    at(self, &projection.value, &mut own),
+                    at(self, projection.ty(), &mut own),
+                    at(self, projection.value(), &mut own),
                 ) else {
                     continue;
                 };
-                let mut inner = Vec::with_capacity(projection.cases.len());
-                for (this, given) in projection.cases.iter() {
+                let mut inner = Vec::with_capacity(projection.cases().len());
+                for (this, given) in projection.cases().iter() {
                     let mut fresh = BTreeMap::new();
                     if let (Ok(this), Ok(given)) =
                         (at(self, this, &mut fresh), at(self, given, &mut fresh))
@@ -1691,7 +1691,7 @@ impl<'a> Parser<'a> {
                     ty,
                     value,
                     cases: inner.into_boxed_slice(),
-                    associated: projection.associated.clone(),
+                    associated: projection.associated().cloned(),
                 });
             }
             cases.push((this, given, bounds));
@@ -1888,12 +1888,12 @@ impl<'a> Parser<'a> {
         };
         let owner = self.models.host.type_owner(&trait_name).cloned();
         let arguments = header
-            .parameters
+            .parameters()
             .iter()
             .map(|_| self.inference.fresh())
             .collect::<Vec<_>>();
         let checkpoint = self.inference.checkpoint();
-        match self.select_impl(&receiver, header.identity, &arguments, owner.as_ref(), 0) {
+        match self.select_impl(&receiver, header.identity(), &arguments, owner.as_ref(), 0) {
             Ok(()) => self.inference.commit(checkpoint),
             Err(_) => self.inference.rollback(checkpoint),
         }
@@ -2024,21 +2024,21 @@ impl<'a> Parser<'a> {
         let passes_on = |headers: &[crate::host::facade::ImplHeader]| {
             headers.iter().any(|implementation| {
                 matches!(
-                    implementation.self_type.shape(),
+                    implementation.self_type().shape(),
                     crate::host::type_ref::Shape::Parameter(_)
-                ) && implementation.bounds.iter().any(|bound| {
-                    bound.trait_identity == identity
-                        && bound.ty == implementation.self_type
-                        && bound.arguments == implementation.arguments
+                ) && implementation.bounds().iter().any(|bound| {
+                    bound.trait_identity() == identity
+                        && bound.ty() == implementation.self_type()
+                        && bound.arguments() == implementation.arguments()
                 })
             })
         };
-        if header.identity != identity
+        if header.identity() != identity
             && !passes_on(
                 &self
                     .models
                     .host
-                    .impl_headers(header.identity)
+                    .impl_headers(header.identity())
                     .cloned()
                     .collect::<Vec<_>>(),
             )
@@ -2052,10 +2052,10 @@ impl<'a> Parser<'a> {
             .map(|ty| instantiate(&Ty::from_resolved(ty), substitution))
             .collect::<Vec<_>>();
         let mut parameters = BTreeMap::new();
-        for (index, (name, argument)) in header.parameters.iter().zip(arguments).enumerate() {
+        for (index, (name, argument)) in header.parameters().iter().zip(arguments).enumerate() {
             let ty = match written.get(index) {
                 Some(ty) => ty.clone(),
-                None => match header.defaults.get(index).and_then(Option::as_ref) {
+                None => match header.defaults().get(index).and_then(Option::as_ref) {
                     Some(default) => match self.instantiate_host_type(
                         default,
                         &mut parameters,
@@ -2446,9 +2446,9 @@ impl<'a> Parser<'a> {
                 let imported = owner
                     .and_then(|owner| self.models.host.imported_type(identity, owner, originating))
                     .ok_or_else(|| unnamed_signature_type(operation, span, None))?;
-                let definition = imported.definition.clone();
-                let alias = imported.alias.cloned();
-                let owner = imported.owner.cloned();
+                let definition = imported.definition().clone();
+                let alias = imported.alias().cloned();
+                let owner = imported.owner().cloned();
                 // A native module's `&Theme` of a marked `theme` names the
                 // marked type through its mirror: the type marked code has.
                 if let Some(marked) = self.models.mirrored(&definition) {

@@ -665,7 +665,7 @@ fn native_object(
 #[cfg(feature = "rust-import")]
 pub(super) fn native_object_identity(models: &Models, name: &str) -> Option<[u8; 32]> {
     let path = crate::host::path::Path::parse(name).ok()?;
-    Some(models.host.trait_header(&path)?.identity)
+    Some(models.host.trait_header(&path)?.identity())
 }
 
 /// `dyn Trait<arguments, bindings> + auto` of the crate trait `identity`
@@ -708,14 +708,14 @@ fn object_call(
     use crate::host::type_ref::Shape;
     let path = crate::host::path::Path::parse(name).ok()?;
     let header = models.host.trait_header(&path)?;
-    let Shape::Callable { input, output } = header.call.as_ref()?.shape() else {
+    let Shape::Callable { input, output } = header.call().as_ref()?.shape() else {
         return None;
     };
-    let mut parameters = Vec::with_capacity(header.parameters.len());
-    for (index, parameter) in header.parameters.iter().enumerate() {
+    let mut parameters = Vec::with_capacity(header.parameters().len());
+    for (index, parameter) in header.parameters().iter().enumerate() {
         let ty = match arguments.get(index) {
             Some(argument) => argument.clone(),
-            None => call_type(header.defaults.get(index)?.as_ref()?, &parameters)?,
+            None => call_type(header.defaults().get(index)?.as_ref()?, &parameters)?,
         };
         parameters.push((parameter.clone(), ty));
     }
@@ -1463,7 +1463,7 @@ pub(super) fn associated_beyond_class(
         return false;
     };
     implementation.associated.iter().any(|(associated, value)| {
-        let bounded = header.associated_bounds.iter().any(|(bounded, traits)| {
+        let bounded = header.associated_bounds().iter().any(|(bounded, traits)| {
             bounded == associated
                 && traits.iter().any(|path| {
                     path.rsplit("::")

@@ -87,6 +87,30 @@ pub struct Projection {
     pub(crate) associated: Option<([u8; 32], ImmutableString)>,
 }
 
+#[cfg(feature = "rust-import")]
+impl Projection {
+    /// The type whose associated type the bound fixes.
+    pub(crate) fn ty(&self) -> &Pattern {
+        &self.ty
+    }
+
+    /// The associated type's value.
+    pub(crate) fn value(&self) -> &Pattern {
+        &self.value
+    }
+
+    /// Each case's type and the value it gives.
+    pub(crate) fn cases(&self) -> &[(Pattern, Pattern)] {
+        &self.cases
+    }
+
+    /// The associated type the bound names, by its trait's definition
+    /// identity and its name.
+    pub(crate) fn associated(&self) -> Option<&([u8; 32], ImmutableString)> {
+        self.associated.as_ref()
+    }
+}
+
 /// A type in a [`Relation`]: the item's type parameter, an
 /// implementation's own type parameter, or a type made of them.
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -339,7 +339,7 @@ pub fn admit_generated_structural(
     for adapter in adapters.iter() {
         engine
             .host_registry_mut()
-            .admit_structural(adapter.definition.clone(), &mut allocation)?;
+            .admit_structural(adapter.definition().clone(), &mut allocation)?;
     }
     Ok(())
 }
@@ -382,7 +382,7 @@ pub fn admit_generated_structural_retained(
     for adapter in adapters {
         engine
             .host_registry_mut()
-            .admit_structural(adapter.definition, &mut native.allocation())?;
+            .admit_structural(adapter.into_definition(), &mut native.allocation())?;
     }
     Ok(())
 }
@@ -477,7 +477,7 @@ fn authenticate_structural(
     let mut generated = std::collections::HashSet::with_capacity(adapters.len());
     if !adapters
         .iter()
-        .all(|adapter: &host::runtime::StructuralAdapter| generated.insert(&adapter.definition))
+        .all(|adapter: &host::runtime::StructuralAdapter| generated.insert(adapter.definition()))
     {
         panic!("each structural adapter is generated once");
     }
@@ -557,7 +557,7 @@ fn copy_scalar(ty: &host::type_ref::Type, facade: &host::facade::Definition) -> 
         // `&dyn Trait`, as `Held(&'static dyn Shape)` holds (#1593).
         host::type_ref::Shape::Reference { mutable: false, .. } => true,
         #[cfg(feature = "rust-import")]
-        host::type_ref::Shape::Object(object) => !object.pointer.owns(),
+        host::type_ref::Shape::Object(object) => !object.pointer().owns(),
         // An array of a length of Copy values, as `position: [f32; 2]`.
         host::type_ref::Shape::Array {
             element,

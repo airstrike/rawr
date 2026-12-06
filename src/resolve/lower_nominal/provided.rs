@@ -114,17 +114,17 @@ impl<'a> Parser<'a> {
         match ty {
             Ty::Host { .. } => {
                 let host = self.models.host.clone();
-                host.owned_impl_headers(header.identity)
+                host.owned_impl_headers(header.identity())
                     .filter(|(implementation, _)| {
                         implementation
-                            .defaulted
+                            .defaulted()
                             .iter()
                             .any(|name| name.as_str() == member)
                     })
                     .any(|(implementation, declaring)| {
                         let checkpoint = self.inference.checkpoint();
                         let arguments = header
-                            .parameters
+                            .parameters()
                             .iter()
                             .map(|_| self.inference.fresh())
                             .collect::<Vec<_>>();
@@ -155,23 +155,23 @@ impl<'a> Parser<'a> {
             // iced's `impl Widget<..> for &str` leaves `overlay`.
             ty if ty.is_text() => {
                 let host = self.models.host.clone();
-                host.owned_impl_headers(header.identity)
+                host.owned_impl_headers(header.identity())
                     .filter(|(implementation, _)| {
                         implementation
-                            .defaulted
+                            .defaulted()
                             .iter()
                             .any(|name| name.as_str() == member)
                     })
                     .any(|(implementation, declaring)| {
                         let checkpoint = self.inference.checkpoint();
                         let mut parameters = implementation
-                            .parameters
+                            .parameters()
                             .iter()
                             .map(|name| (name.clone(), self.inference.fresh()))
                             .collect();
                         let text = self
                             .instantiate_host_type(
-                                &implementation.self_type,
+                                implementation.self_type(),
                                 &mut parameters,
                                 "impl",
                                 Span::NONE,

@@ -189,6 +189,18 @@ impl<T: Any + Clone> DerefMut for DynamicWriteLock<'_, T> {
 }
 
 impl Dynamic {
+    /// The value's representation.
+    pub(crate) const fn union(&self) -> &Union {
+        &self.0
+    }
+
+    /// The value's representation, to change in place.
+    pub(crate) fn union_mut(&mut self) -> &mut Union {
+        &mut self.0
+    }
+}
+
+impl Dynamic {
     /// A script's result as the host's type `T`. A typed script holds
     /// every integer kind in [`INT`], a `u64` or a `usize` as its bits, so
     /// an integer read as another integer type is that kind's value: Rust's

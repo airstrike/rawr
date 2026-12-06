@@ -168,6 +168,24 @@ pub(crate) struct Inside {
     pub(crate) aliases: Vec<(host::path::Path, Kind)>,
 }
 
+impl Inside {
+    /// What lies directly inside one module: its modules, its types, its
+    /// items and its re-exports, the last each with its kind.
+    pub(crate) fn new(
+        modules: Vec<host::path::Path>,
+        types: Vec<host::path::Path>,
+        items: Vec<host::path::Path>,
+        aliases: Vec<(host::path::Path, Kind)>,
+    ) -> Self {
+        Self {
+            modules,
+            types,
+            items,
+            aliases,
+        }
+    }
+}
+
 /// The items at one path: those a lookup finds, or a family of distinct
 /// imported methods awaiting a call's evidence (`host::family`).
 pub(crate) struct Group {

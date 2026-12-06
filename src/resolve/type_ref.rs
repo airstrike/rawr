@@ -1172,11 +1172,11 @@ fn defaulted_trait_arguments(
         .collect::<Vec<_>>();
     let written = filled.len();
     let owner = host.type_owner(trait_name);
-    for index in written..header.parameters.len() {
-        let Some(Some(default)) = header.defaults.get(index) else {
+    for index in written..header.parameters().len() {
+        let Some(Some(default)) = header.defaults().get(index) else {
             return;
         };
-        let parameters = &header.parameters[..index];
+        let parameters = &header.parameters()[..index];
         let Some(ty) = host_type(default, parameters, &filled, owner, None, host, span) else {
             return;
         };
@@ -1337,8 +1337,8 @@ fn host_type(
             arguments: inner,
         } => {
             let imported = host.imported_type(identity, owner?, originating)?;
-            let definition = imported.definition.clone();
-            let owner = imported.owner.cloned();
+            let definition = imported.definition().clone();
+            let owner = imported.owner().cloned();
             let inner = convert(inner, owner.as_ref())?;
             path(
                 &definition.path(),
@@ -1549,7 +1549,7 @@ fn native_trait(
         // (D872), as tracing's `field::Value` is tracing-core's.
         let header = host.trait_header(&path)?;
         Some(
-            host.trait_name(&header.identity)
+            host.trait_name(&header.identity())
                 .unwrap_or_else(|| written.into()),
         )
     }

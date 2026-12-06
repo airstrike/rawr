@@ -129,11 +129,11 @@ pub(super) fn relocate_expr(expr: &mut ast::Expr, locate: &mut dyn FnMut(Positio
 /// A folded closure's body, or those of the closures an array holds.
 pub(super) fn relocate_constant(value: &mut Dynamic, locate: &mut dyn FnMut(Position) -> Position) {
     if let Some(pointer) = value.downcast_mut::<crate::FnPtr>() {
-        if let crate::types::fn_ptr::FnPtrType::Script(definition) = &mut pointer.typ {
+        if let crate::types::fn_ptr::FnPtrType::Script(definition) = pointer.typ_mut() {
             let definition = crate::func::shared_make_mut(definition);
             relocate_statements(definition.body.statements_mut(), locate);
         }
-        for value in pointer.curry.iter_mut() {
+        for value in pointer.iter_curry_mut() {
             relocate_constant(value, locate);
         }
         return;
@@ -310,7 +310,7 @@ pub(super) fn rewrite_pointer(
     rewrites: &BTreeMap<ImmutableString, ImmutableString>,
     patterns: &BTreeMap<ImmutableString, NominalPattern>,
 ) {
-    if let crate::types::fn_ptr::FnPtrType::Script(definition) = &mut pointer.typ {
+    if let crate::types::fn_ptr::FnPtrType::Script(definition) = pointer.typ_mut() {
         let definition = crate::func::shared_make_mut(definition);
         rewrite_statements(definition.body.statements_mut(), rewrites, patterns);
         if definition.machine.is_none() {
@@ -319,7 +319,7 @@ pub(super) fn rewrite_pointer(
             debug_assert!(lowered.is_ok(), "a step's loops are ones a machine lowers");
         }
     }
-    for value in pointer.curry.iter_mut() {
+    for value in pointer.iter_curry_mut() {
         if let Some(captured) = value.downcast_mut::<crate::FnPtr>() {
             rewrite_pointer(captured, rewrites, patterns);
         }
@@ -427,7 +427,7 @@ impl Names {
     /// the closures its body and its captures hold. A closure named
     /// already takes that name again.
     fn name(&mut self, pointer: &mut crate::FnPtr, item: &str, ordinal: &mut usize) {
-        let parsed = pointer.name.clone();
+        let parsed = pointer.name().clone();
         let fresh = crate::parser::is_anonymous_fn(&parsed)
             && !self.new.contains(&parsed)
             && !self.given.contains_key(&parsed);
@@ -435,7 +435,7 @@ impl Names {
         if fresh {
             *ordinal += 1;
         }
-        if let crate::types::fn_ptr::FnPtrType::Script(definition) = &mut pointer.typ {
+        if let crate::types::fn_ptr::FnPtrType::Script(definition) = pointer.typ_mut() {
             let definition = crate::func::shared_make_mut(definition);
             each_pointer(definition.body.statements_mut(), &mut |inner| {
                 self.name(inner, item, ordinal);
@@ -461,9 +461,9 @@ impl Names {
             relower(definition);
         }
         if let Some(name) = self.given.get(&parsed) {
-            pointer.name = name.clone();
+            pointer.set_name(name.clone());
         }
-        for value in pointer.curry.iter_mut() {
+        for value in pointer.iter_curry_mut() {
             each_constant_pointer(value, &mut |captured| self.name(captured, item, ordinal));
         }
     }

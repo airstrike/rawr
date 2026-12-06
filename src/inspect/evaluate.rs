@@ -192,7 +192,7 @@ fn frame_of(context: &mut EvalContext, frame: usize, position: Position) -> Resu
     let base = NonNull::from(context.scope_mut()).cast::<Scope<'static>>();
     let frames = super::script_frames(context);
     let global = context.global_runtime_state();
-    let stack = global.debugger.call_stack();
+    let stack = global.debugger().call_stack();
     let (Some(&index), Some(&within)) = (frames.get(frame), frames.get(frame - 1)) else {
         let last = frames.len().saturating_sub(1);
         // The debugger's stack has no call made before it attached (D1075).
@@ -466,7 +466,7 @@ fn evaluate(
     // The paused generation's registry binds the code's requirements as a
     // run's binds the program's (`Hosted::bind`): one it lacks is refused
     // before any statement runs, not when its call is reached.
-    if let (Some(registry), Some(hosted)) = (global.host_runtime.as_deref(), ast.host()) {
+    if let (Some(registry), Some(hosted)) = (global.host_runtime(), ast.host()) {
         hosted.validate(registry).map_err(|error| {
             format!(
                 "error: {error}: the running build was not compiled with this use\n  \

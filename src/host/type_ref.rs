@@ -243,6 +243,19 @@ pub(crate) struct Object {
     pub(crate) auto: Box<[rawr_identity::object::Auto]>,
 }
 
+#[cfg(feature = "rust-import")]
+impl Object {
+    /// The pointer the object is behind.
+    pub(crate) const fn pointer(&self) -> rawr_identity::object::Pointer {
+        self.pointer
+    }
+
+    /// The trait's type arguments.
+    pub(crate) fn arguments(&self) -> &[Type] {
+        &self.arguments
+    }
+}
+
 /// The crate types a facade's items name: each it declares, with its
 /// parameter count, and each another facade declares, with that facade's
 /// export, in identity order.

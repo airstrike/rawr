@@ -207,7 +207,7 @@ impl Held {
         self.view()
             .impls_of(identity)
             .filter_map(|index| self.impl_at(index))
-            .filter(|header| header.trait_identity == *identity)
+            .filter(|header| header.trait_identity() == *identity)
             .collect()
     }
 
@@ -250,15 +250,14 @@ impl Held {
     /// its modules, its types, its items and its re-exports, the last each
     /// with its kind.
     pub(crate) fn inside(&self, module: &host::path::Path) -> host::source::Inside {
-        let mut inside = host::source::Inside::default();
         let Some(prefix) = self.below_root(module) else {
-            return inside;
+            return host::source::Inside::default();
         };
         let view = self.view();
         let module_depth = prefix.len();
         let qualified = |relative: &str| self.qualified(relative).ok();
         let modules = |index| view.module(index);
-        inside.modules = children(
+        let modules = children(
             below(view.modules(), modules, prefix),
             modules,
             module_depth,
@@ -266,22 +265,22 @@ impl Held {
         .filter_map(|index| qualified(view.module(index)))
         .collect();
         let types = |index| view.type_path(index);
-        inside.types = children(below(view.types(), types, prefix), types, module_depth)
+        let types = children(below(view.types(), types, prefix), types, module_depth)
             .filter_map(|index| qualified(view.type_path(index)))
             .collect();
         let groups = |index| view.group(index).path();
-        inside.items = children(below(view.groups(), groups, prefix), groups, module_depth)
+        let items = children(below(view.groups(), groups, prefix), groups, module_depth)
             .filter_map(|index| qualified(view.group(index).path()))
             .collect();
         let aliases = |index| view.alias(index).path;
-        inside.aliases = children(
+        let aliases = children(
             below(view.aliases(), aliases, prefix),
             aliases,
             module_depth,
         )
         .map(|index| (self.alias_at(index).0.clone(), kind(view.alias(index).kind)))
         .collect();
-        inside
+        host::source::Inside::new(modules, types, items, aliases)
     }
 
     /// The items directly under `owner`, as a type's methods, in path

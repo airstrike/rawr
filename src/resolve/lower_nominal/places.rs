@@ -2111,7 +2111,7 @@ fn at_path<R>(
         };
         return at_path(&mut array[slot], rest, visit);
     }
-    match &mut value.0 {
+    match value.union_mut() {
         Union::Struct(value, ..) => {
             let fields = value.fields_mut();
             let slot = slot(fields.len())

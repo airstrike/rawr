@@ -217,6 +217,60 @@ pub(crate) struct TraitHeader {
     pub(crate) reference_forwards: Box<[bool]>,
 }
 
+#[cfg(feature = "rust-import")]
+impl TraitHeader {
+    /// The trait's path.
+    pub(crate) fn path(&self) -> &host::path::Path {
+        &self.path
+    }
+
+    /// The trait's definition identity.
+    pub(crate) const fn identity(&self) -> [u8; 32] {
+        self.identity
+    }
+
+    /// Its type parameters' names, in order.
+    pub(crate) fn parameters(&self) -> &[ImmutableString] {
+        &self.parameters
+    }
+
+    /// Each type parameter's default, in order.
+    pub(crate) fn defaults(&self) -> &[Option<host::type_ref::Type>] {
+        &self.defaults
+    }
+
+    /// The callable shape its call gives, when it is a function trait.
+    pub(crate) fn call(&self) -> Option<&host::type_ref::Type> {
+        self.call.as_ref()
+    }
+
+    /// The supertraits its stand-in implements too, when it is object safe.
+    pub(crate) fn object(&self) -> Option<&Supertraits> {
+        self.object.as_ref()
+    }
+
+    /// The names of its associated types.
+    pub(crate) fn associated(&self) -> &[ImmutableString] {
+        &self.associated
+    }
+
+    /// The std traits each associated type's declaration bounds it by.
+    pub(crate) fn associated_bounds(&self) -> &[(ImmutableString, Box<[ImmutableString]>)] {
+        &self.associated_bounds
+    }
+
+    /// Each trait rustc elaborates as its supertrait, by its path.
+    pub(crate) fn supertraits(&self) -> &[ImmutableString] {
+        &self.supertraits
+    }
+
+    /// The mutability of each impl of it for `&T` or `&mut T` that forwards
+    /// `T`'s associated types.
+    pub(crate) fn reference_forwards(&self) -> &[bool] {
+        &self.reference_forwards
+    }
+}
+
 /// The supertraits a trait's stand-in implements too, each by its path and
 /// identity (`TraitHeader::object`).
 pub(crate) type Supertraits = Box<[(ImmutableString, [u8; 32])]>;
@@ -240,6 +294,49 @@ pub(crate) struct ImplHeader {
     pub(crate) defaulted: Box<[ImmutableString]>,
 }
 
+#[cfg(feature = "rust-import")]
+impl ImplHeader {
+    /// The impl's own type parameters' names.
+    pub(crate) fn parameters(&self) -> &[ImmutableString] {
+        &self.parameters
+    }
+
+    /// The implemented trait's definition identity.
+    pub(crate) const fn trait_identity(&self) -> [u8; 32] {
+        self.trait_identity
+    }
+
+    /// The trait's type arguments other than `Self`.
+    pub(crate) fn arguments(&self) -> &[host::type_ref::Type] {
+        &self.arguments
+    }
+
+    /// The type the impl is for.
+    pub(crate) fn self_type(&self) -> &host::type_ref::Type {
+        &self.self_type
+    }
+
+    /// Its where-clause bounds.
+    pub(crate) fn bounds(&self) -> &[ImplBound] {
+        &self.bounds
+    }
+
+    /// Its where-clause bounds that fix an associated type.
+    pub(crate) fn projections(&self) -> &[ImplProjection] {
+        &self.projections
+    }
+
+    /// Each associated type the impl gives, by name.
+    pub(crate) fn associated(&self) -> &[(ImmutableString, host::type_ref::Type)] {
+        &self.associated
+    }
+
+    /// The trait's provided methods the impl leaves to the trait.
+    pub(crate) fn defaulted(&self) -> &[ImmutableString] {
+        &self.defaulted
+    }
+}
+
 /// A where-clause bound of an [`ImplHeader`] that fixes an associated type,
 /// as `Renderer: image::Renderer<Handle = Handle>`: `<ty as Trait>::Name`
 /// is `value`, and is each case's second type where `ty` is its first, as
@@ -251,12 +348,48 @@ pub(crate) struct ImplProjection {
     pub(crate) cases: Box<[(host::type_ref::Type, host::type_ref::Type)]>,
 }
 
+#[cfg(feature = "rust-import")]
+impl ImplProjection {
+    /// The type whose associated type the bound fixes.
+    pub(crate) fn ty(&self) -> &host::type_ref::Type {
+        &self.ty
+    }
+
+    /// The associated type's value.
+    pub(crate) fn value(&self) -> &host::type_ref::Type {
+        &self.value
+    }
+
+    /// Each case's type and the value it gives.
+    pub(crate) fn cases(&self) -> &[(host::type_ref::Type, host::type_ref::Type)] {
+        &self.cases
+    }
+}
+
 /// A where-clause bound of an [`ImplHeader`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ImplBound {
     pub(crate) ty: host::type_ref::Type,
     pub(crate) trait_identity: [u8; 32],
     pub(crate) arguments: Box<[host::type_ref::Type]>,
+}
+
+#[cfg(feature = "rust-import")]
+impl ImplBound {
+    /// The bounded type.
+    pub(crate) fn ty(&self) -> &host::type_ref::Type {
+        &self.ty
+    }
+
+    /// The bound trait's definition identity.
+    pub(crate) const fn trait_identity(&self) -> [u8; 32] {
+        self.trait_identity
+    }
+
+    /// The bound trait's type arguments other than `Self`.
+    pub(crate) fn arguments(&self) -> &[host::type_ref::Type] {
+        &self.arguments
+    }
 }
 
 #[cfg(feature = "rust-import")]

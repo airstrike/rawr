@@ -91,7 +91,7 @@ fn dynamic_clone_preserves_nominal_proofs_and_owned_values() {
     let struct_clone = struct_value.clone();
     let enum_clone = enum_value.clone();
 
-    let Union::Struct(value, ..) = struct_clone.0 else {
+    let Union::Struct(value, ..) = struct_clone.union() else {
         panic!("expected nominal struct");
     };
     assert_eq!(
@@ -101,7 +101,7 @@ fn dynamic_clone_preserves_nominal_proofs_and_owned_values() {
     assert_eq!(value.schema(), struct_definition.schema());
     assert_eq!(value.fields()[0].as_int().unwrap(), 3);
 
-    let Union::Enum(value, ..) = enum_clone.0 else {
+    let Union::Enum(value, ..) = enum_clone.union() else {
         panic!("expected nominal enum");
     };
     assert_eq!(
@@ -135,7 +135,7 @@ fn generic_dynamic_construction_preserves_nominal_branches() {
     let generic_struct = Dynamic::from(struct_value);
     let generic_enum = Dynamic::from(enum_value);
 
-    let Union::Struct(value, ..) = generic_struct.0 else {
+    let Union::Struct(value, ..) = generic_struct.union() else {
         panic!("generic construction demoted a nominal struct to a custom Rust value");
     };
     assert_eq!(
@@ -144,7 +144,7 @@ fn generic_dynamic_construction_preserves_nominal_branches() {
     );
     assert_eq!(value.schema(), struct_definition.schema());
 
-    let Union::Enum(value, ..) = generic_enum.0 else {
+    let Union::Enum(value, ..) = generic_enum.union() else {
         panic!("generic construction demoted a nominal enum to a custom Rust value");
     };
     assert_eq!(

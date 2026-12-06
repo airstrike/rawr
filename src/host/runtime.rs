@@ -76,6 +76,19 @@ pub struct StructuralAdapter {
     pub(crate) definition: host::structural::Definition,
 }
 
+#[cfg(feature = "rust-import")]
+impl StructuralAdapter {
+    /// The structural definition the adapter carries.
+    pub(crate) fn definition(&self) -> &host::structural::Definition {
+        &self.definition
+    }
+
+    /// The structural definition the adapter carries, taken out of it.
+    pub(crate) fn into_definition(self) -> host::structural::Definition {
+        self.definition
+    }
+}
+
 /// Read-only access to one compiler-proven generic host instantiation.
 pub struct Instantiation<'a> {
     ty: &'a type_ref::Type,

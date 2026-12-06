@@ -1085,7 +1085,7 @@ impl<'a> Parser<'a> {
                 let header = crate::host::path::Path::parse(trait_path)
                     .ok()
                     .and_then(|path| self.models.host.trait_header(&path))
-                    .map(|header| (header.identity, header.parameters.len()));
+                    .map(|header| (header.identity(), header.parameters().len()));
                 let trait_identity = header.map(|(identity, _)| identity);
                 // The impl's where-clause holds at `Self`, as rustc proves
                 // it before it selects the impl's member: fallback's
@@ -1312,7 +1312,7 @@ impl<'a> Parser<'a> {
             let trait_identity = crate::host::path::Path::parse(&binding.qualified)
                 .ok()
                 .and_then(|path| self.models.host.trait_header(&path))
-                .map(|header| header.identity);
+                .map(|header| header.identity());
             let at_type = self
                 .models
                 .host_items(&format!("{owner}::{member}"))

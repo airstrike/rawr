@@ -93,6 +93,16 @@ impl Drop for Held {
 // hand, never while a script runs, so a conflict is another thread's, and
 // each waits it out (#1823).
 impl Inner {
+    /// Whether this is a `Cell`, which `Debug` names, not a `RefCell`.
+    pub(crate) const fn plain(&self) -> bool {
+        self.plain
+    }
+
+    /// A `Mutex`'s waiting lockers, when it is one.
+    pub(crate) const fn lockers(&self) -> Option<&Lockers> {
+        self.lockers.as_ref()
+    }
+
     pub(crate) fn value(&self) -> Dynamic {
         crate::func::waited_read(&self.value).clone()
     }

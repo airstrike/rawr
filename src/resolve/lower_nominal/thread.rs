@@ -250,7 +250,7 @@ pub(super) fn invoke(context: Option<&NativeCallContext<'_>>, args: &mut FnCallA
         "recv" | "try_recv" | "recv_timeout" => {
             let receiver = args[0]
                 .read_lock::<Receiver>()
-                .map(|receiver| receiver.0.clone())
+                .map(|receiver| receiver.channel().clone())
                 .ok_or_else(|| invariant("a `Receiver` is not one at runtime"))?;
             let receiver = receiver
                 .lock()
@@ -337,14 +337,14 @@ fn spawn(context: Option<&NativeCallContext<'_>>, closure: Dynamic) -> RawrResul
         .ok_or_else(|| invariant("a thread's closure is no function"))?;
     let handle = context
         .global_runtime_state()
-        .threads
+        .threads()
         .spawn(context, closure)?;
     Ok(Dynamic::from(handle))
 }
 
 /// A channel's two halves, as `channel` and `sync_channel` give them.
 fn halves(sender: Dynamic, receiver: std::sync::mpsc::Receiver<Dynamic>) -> Dynamic {
-    let receiver = Receiver(crate::Shared::new(std::sync::Mutex::new(receiver)));
+    let receiver = Receiver::new(receiver);
     Dynamic::from_array(vec![sender, Dynamic::from(receiver)])
 }
 
@@ -397,7 +397,7 @@ fn builder_spawn(
     crate::std_facade::thread::spawn(builder, |std, name| {
         let started = context
             .global_runtime_state()
-            .threads
+            .threads()
             .start(context, closure, std, name)?;
         Ok(started.map(Dynamic::from))
     })

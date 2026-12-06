@@ -165,7 +165,7 @@ pub(super) enum DropUse {
 pub(super) fn parts(value: &Dynamic, shape: &Dynamic, models: &Models) -> Dynamic {
     let mut parts = crate::Array::new();
     each_part(value, shape, models, &mut |part, shape| {
-        if !matches!(shape.0, Union::Bool(false, ..)) && holds(part, models) {
+        if !matches!(shape.union(), Union::Bool(false, ..)) && holds(part, models) {
             parts.push(vec![part.clone(), shape].into());
         }
     });
@@ -204,17 +204,17 @@ fn each_part(
             .collect();
         Dynamic::from(shapes)
     };
-    let at = |shape: &Dynamic, index: usize| match &shape.0 {
+    let at = |shape: &Dynamic, index: usize| match &shape.union() {
         Union::Array(shapes, ..) => shapes.get(index).cloned().unwrap_or(Dynamic::UNIT),
         Union::Map(shapes, ..) => shapes.get("e").cloned().unwrap_or(Dynamic::UNIT),
         _ => Dynamic::UNIT,
     };
-    let key = |shape: &Dynamic, key: &str| match &shape.0 {
+    let key = |shape: &Dynamic, key: &str| match &shape.union() {
         Union::Map(shapes, ..) => shapes.get(key).cloned().unwrap_or(Dynamic::UNIT),
         _ => Dynamic::UNIT,
     };
     let walk = shape.is_unit();
-    match &value.0 {
+    match &value.union() {
         Union::Struct(value, ..) => {
             let shape = if walk {
                 &declared(value.identity(), None)
@@ -317,7 +317,7 @@ impl Shape {
 
 /// Whether `value` is or holds a value of a type with `impl Drop`.
 fn holds(value: &Dynamic, models: &Models) -> bool {
-    let own = match &value.0 {
+    let own = match &value.union() {
         Union::Struct(value, ..) => Some(value.identity()),
         Union::Enum(value, ..) => Some(value.identity()),
         Union::Array(..) | Union::Shared(..) | Union::Variant(..) => None,
@@ -331,7 +331,7 @@ fn holds(value: &Dynamic, models: &Models) -> bool {
     }
     let mut found = false;
     each_part(value, &Dynamic::UNIT, models, &mut |part, shape| {
-        found = found || !matches!(shape.0, Union::Bool(false, ..)) && holds(part, models);
+        found = found || !matches!(shape.union(), Union::Bool(false, ..)) && holds(part, models);
     });
     found
 }

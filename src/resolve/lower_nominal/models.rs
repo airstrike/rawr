@@ -1109,7 +1109,7 @@ impl Models {
             else {
                 continue;
             };
-            for mutable in header.reference_forwards.iter() {
+            for mutable in header.reference_forwards().iter() {
                 associated
                     .reference_forwards
                     .insert((trait_name.clone(), *mutable));
@@ -2167,8 +2167,8 @@ fn laid_out_reading(
         for expansion in program.macros.expansions(source) {
             let lines = |line: usize| u16::try_from(line).unwrap_or(u16::MAX);
             let span = Span::new(
-                Position::new(lines(expansion.lines.0), 1),
-                Position::new(lines(expansion.lines.1), u16::MAX),
+                Position::new(lines(expansion.lines().0), 1),
+                Position::new(lines(expansion.lines().1), u16::MAX),
             );
             let text = source_span(program.source.text_at(source), span);
             let inner = pass.read(&text, |text| {
@@ -2182,7 +2182,7 @@ fn laid_out_reading(
                 Some(inner.into())
             });
             if let Some(inner) = inner {
-                laid_out.insert((source, expansion.site.start()), inner);
+                laid_out.insert((source, expansion.site().start()), inner);
             }
         }
     }

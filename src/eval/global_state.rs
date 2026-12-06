@@ -96,6 +96,19 @@ impl Engine {
 }
 
 impl GlobalRuntimeState {
+    /// The host runtime registry the evaluation calls native code through.
+    #[cfg(any(feature = "rust-import", feature = "debugging"))]
+    pub(crate) const fn host_runtime(
+        &self,
+    ) -> Option<&crate::Shared<crate::host::runtime::Registry>> {
+        self.host_runtime.as_ref()
+    }
+
+    /// The threads the program spawned.
+    pub(crate) const fn threads(&self) -> &super::threads::Threads {
+        &self.threads
+    }
+
     /// Get the length of the stack of globally-imported [modules][crate::Module].
     #[inline(always)]
     #[must_use]

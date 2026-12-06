@@ -496,7 +496,7 @@ impl Parser<'_> {
         let supertraits = crate::host::path::Path::parse(trait_name)
             .ok()
             .and_then(|path| self.models.host.trait_header(&path))
-            .and_then(|header| header.object.clone())
+            .and_then(|header| header.object().cloned())
             .unwrap_or_default();
         for (position, (supertrait, _)) in supertraits.iter().enumerate() {
             let last = supertrait.rsplit("::").next().unwrap_or_default();
@@ -527,7 +527,7 @@ impl Parser<'_> {
         crate::host::path::Path::parse(trait_name)
             .ok()
             .and_then(|path| self.models.host.trait_header(&path))
-            .is_some_and(|header| header.object.is_some())
+            .is_some_and(|header| header.object().is_some())
     }
 
     /// The functions of the program's impls for the type `owner` of each

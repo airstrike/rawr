@@ -285,7 +285,7 @@ pub(super) fn closures(
         statement.walk(&mut path, &mut |path: &[ASTNode]| {
             if let Some(ASTNode::Expr(Expr::DynamicConstant(value, _))) = path.last()
                 && let Some(pointer) = value.read_lock::<crate::FnPtr>()
-                && let crate::types::fn_ptr::FnPtrType::Script(function) = &pointer.typ
+                && let crate::types::fn_ptr::FnPtrType::Script(function) = pointer.typ()
                 && !found.iter().any(|known| known.name == function.name)
             {
                 found.push(crate::Shared::clone(function));

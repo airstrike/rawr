@@ -62,9 +62,9 @@ impl Parser<'_> {
         let Some(header) = host.trait_header(&parsed) else {
             return;
         };
-        let identity = header.identity;
+        let identity = header.identity();
         let written = header
-            .parameters
+            .parameters()
             .iter()
             .map(|name| {
                 let (_, ty, _) = requirements.iter().find(|(own, ..)| own == name)?;
@@ -189,7 +189,7 @@ impl Parser<'_> {
         for &(header, owner) in &headers {
             let alike = headers
                 .iter()
-                .filter(|(other, _)| other.self_type == header.self_type)
+                .filter(|(other, _)| other.self_type() == header.self_type())
                 .count();
             if alike > 1 {
                 continue;
@@ -224,7 +224,7 @@ impl Parser<'_> {
                 crate::host::path::Path::parse(script.path.as_str())
                     .ok()
                     .and_then(|path| host.trait_header(&path))
-                    .is_some_and(|header| header.identity == identity)
+                    .is_some_and(|header| header.identity() == identity)
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -276,7 +276,7 @@ impl Parser<'_> {
                     super::generics::instantiate(&Ty::from_resolved(argument), &substitution)
                 })
                 .collect::<Vec<_>>();
-            if !self.bound_holds(&bounded, header.identity, &arguments, None, 0) {
+            if !self.bound_holds(&bounded, header.identity(), &arguments, None, 0) {
                 return None;
             }
         }
@@ -430,7 +430,7 @@ impl Parser<'_> {
                         if member.trait_of() == Some(&identity) {
                             let types = member_parameters(
                                 member,
-                                &header.parameters,
+                                header.parameters(),
                                 &found.parameters,
                                 None,
                             );
@@ -448,7 +448,7 @@ impl Parser<'_> {
             // would share the type's members: neither is bound.
             let alike = headers
                 .iter()
-                .filter(|(other, _)| other.self_type == header.self_type)
+                .filter(|(other, _)| other.self_type() == header.self_type())
                 .count();
             if alike > 1 {
                 continue;
@@ -457,7 +457,7 @@ impl Parser<'_> {
                 if member.trait_of() == Some(&identity) {
                     let mut known = found.parameters.clone();
                     known.extend(self.object_inputs(member, &found.parameters));
-                    let types = member_parameters(member, &header.parameters, &known, None);
+                    let types = member_parameters(member, header.parameters(), &known, None);
                     self.bind_member(member, types, None, span);
                 }
             }
@@ -535,7 +535,7 @@ impl Parser<'_> {
         known.extend(types.iter().cloned());
         for member in host.members(&format!("{trait_path}::__rawr_str")) {
             if member.path_ref().name() == name {
-                let types = member_parameters(member, &header.parameters, &known, None);
+                let types = member_parameters(member, header.parameters(), &known, None);
                 self.bind_member(member, types, None, span);
             }
         }
@@ -785,7 +785,7 @@ impl Parser<'_> {
         if let Some(found) = self.exact_instance(header, owner, given, fixed, &BTreeMap::new()) {
             return vec![found];
         }
-        if filling.is_empty() || header.arguments.len() != given.len() {
+        if filling.is_empty() || header.arguments().len() != given.len() {
             return Vec::new();
         }
         let checkpoint = self.inference.checkpoint();
@@ -803,9 +803,9 @@ impl Parser<'_> {
             return Vec::new();
         };
         let bounded_by_its_trait = |name: &ImmutableString| {
-            header.bounds.iter().any(|bound| {
-                bound.trait_identity == header.trait_identity
-                    && matches!(bound.ty.shape(), Shape::Parameter(own) if *own.to_string() == **name)
+            header.bounds().iter().any(|bound| {
+                bound.trait_identity() == header.trait_identity()
+                    && matches!(bound.ty().shape(), Shape::Parameter(own) if *own.to_string() == **name)
             })
         };
         if !open.iter().all(bounded_by_its_trait) {
@@ -850,7 +850,7 @@ impl Parser<'_> {
         let has_object = crate::host::path::Path::parse(&trait_name)
             .ok()
             .and_then(|path| host.trait_header(&path))
-            .is_some_and(|header| header.object.is_some());
+            .is_some_and(|header| header.object().is_some());
         if !has_object || !self.models.native_trait(&trait_name) {
             return;
         }
@@ -898,7 +898,7 @@ impl Parser<'_> {
         fixed: Option<&Ty>,
         fill: &BTreeMap<ImmutableString, Ty>,
     ) -> Option<Exact> {
-        if header.arguments.len() != given.len() {
+        if header.arguments().len() != given.len() {
             return None;
         }
         let checkpoint = self.inference.checkpoint();
@@ -1050,7 +1050,7 @@ impl Parser<'_> {
         let identities = match written {
             Some(written) => {
                 let parsed = crate::host::path::Path::parse(written).ok()?;
-                vec![host.trait_header(&parsed)?.identity]
+                vec![host.trait_header(&parsed)?.identity()]
             }
             None => host.traits_declaring(member),
         };
@@ -1061,7 +1061,7 @@ impl Parser<'_> {
             };
             for (header, owner) in host.owned_impl_headers(identity) {
                 let Some((_, value)) = header
-                    .associated
+                    .associated()
                     .iter()
                     .find(|(name, _)| name.as_str() == member)
                 else {
@@ -1130,7 +1130,7 @@ impl Parser<'_> {
                 self.fit(header, owner, &[], Some(self_type), &BTreeMap::new())
             {
                 let open = header
-                    .parameters
+                    .parameters()
                     .iter()
                     .filter(|name| {
                         parameters
@@ -1163,14 +1163,14 @@ impl Parser<'_> {
         fill: &BTreeMap<ImmutableString, Ty>,
     ) -> Option<(BTreeMap<ImmutableString, Ty>, Ty)> {
         let mut parameters = BTreeMap::new();
-        for name in &header.parameters {
+        for name in header.parameters() {
             let ty = fill
                 .get(name)
                 .cloned()
                 .unwrap_or_else(|| self.inference.fresh());
             parameters.insert(name.clone(), ty);
         }
-        for (written, argument) in header.arguments.iter().zip(given) {
+        for (written, argument) in header.arguments().iter().zip(given) {
             let written = self
                 .instantiate_host_type(written, &mut parameters, "impl", Span::NONE, owner, None)
                 .ok()?;
@@ -1180,7 +1180,7 @@ impl Parser<'_> {
         }
         let self_type = self
             .instantiate_host_type(
-                &header.self_type,
+                header.self_type(),
                 &mut parameters,
                 "impl",
                 Span::NONE,
@@ -1454,7 +1454,7 @@ fn header_names(
     parsed: &crate::host::path::Path,
 ) -> Vec<ImmutableString> {
     host.trait_header(parsed)
-        .map(|header| header.parameters.to_vec())
+        .map(|header| header.parameters().to_vec())
         .unwrap_or_default()
 }
 

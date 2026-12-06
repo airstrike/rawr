@@ -257,7 +257,7 @@ impl Comparison<'_, '_> {
     }
 
     fn compare_plain(&self, lhs: &Dynamic, rhs: &Dynamic) -> Compared<Option<std::cmp::Ordering>> {
-        let identities = match (&lhs.0, &rhs.0) {
+        let identities = match (&lhs.union(), &rhs.union()) {
             (Union::Struct(lhs, ..), Union::Struct(rhs, ..)) => {
                 Some((lhs.identity().clone(), rhs.identity().clone()))
             }
@@ -310,7 +310,7 @@ impl Comparison<'_, '_> {
         }
         // A derive: fields in declaration order; an enum's variants by
         // declaration order, then their payloads.
-        match (nominal, &lhs.0, &rhs.0) {
+        match (nominal, &lhs.union(), &rhs.union()) {
             (Nominal::Struct { item, .. }, Union::Struct(lhs, ..), Union::Struct(rhs, ..)) => {
                 let shapes = item
                     .fields
@@ -428,7 +428,7 @@ impl Comparison<'_, '_> {
         ) {
             return self.equal(&lhs, &rhs);
         }
-        match (&lhs.0, &rhs.0) {
+        match (&lhs.union(), &rhs.union()) {
             (Union::Array(left, ..), Union::Array(right, ..)) => {
                 if left.len() != right.len() {
                     return Ok(false);
@@ -1825,24 +1825,24 @@ pub(super) fn compare_value(
         crate::std_value::range::read(lhs),
         crate::std_value::range::read(rhs),
     ) {
-        let bound = |lhs: &Option<Dynamic>, rhs: &Option<Dynamic>| match (lhs, rhs) {
+        let bound = |lhs: Option<&Dynamic>, rhs: Option<&Dynamic>| match (lhs, rhs) {
             (Some(lhs), Some(rhs)) => compare_value(lhs, rhs, models),
             (lhs, rhs) => Some(lhs.is_some().cmp(&rhs.is_some())),
         };
         return Some(
-            lhs.kind
-                .cmp(&rhs.kind)
-                .then(bound(&lhs.start, &rhs.start)?)
-                .then(bound(&lhs.end, &rhs.end)?),
+            lhs.kind()
+                .cmp(&rhs.kind())
+                .then(bound(lhs.start(), rhs.start())?)
+                .then(bound(lhs.end(), rhs.end())?),
         );
     }
     // An `i128` or a `u128` past `i64`, boxed.
-    if (matches!(lhs.0, Union::Variant(..)) || matches!(rhs.0, Union::Variant(..)))
+    if (matches!(lhs.union(), Union::Variant(..)) || matches!(rhs.union(), Union::Variant(..)))
         && let Some(ordering) = wide_order(lhs, rhs)
     {
         return Some(ordering);
     }
-    match (&lhs.0, &rhs.0) {
+    match (&lhs.union(), &rhs.union()) {
         (Union::Unit(..), Union::Unit(..)) => Some(std::cmp::Ordering::Equal),
         (Union::Bool(lhs, ..), Union::Bool(rhs, ..)) => Some(lhs.cmp(rhs)),
         (Union::Char(lhs, ..), Union::Char(rhs, ..)) => Some(lhs.cmp(rhs)),
@@ -1905,7 +1905,7 @@ pub(super) fn typed_lexicographic<'t>(
     models: &Models,
 ) -> Option<std::cmp::Ordering> {
     for ((lhs, rhs), ty) in lhs.iter().zip(rhs).zip(types) {
-        let ordering = match (ty, &lhs.0, &rhs.0) {
+        let ordering = match (ty, &lhs.union(), &rhs.union()) {
             (resolved::Type::Path(path), Union::Int(lhs, ..), Union::Int(rhs, ..))
                 if path.target == resolved::Target::Builtin
                     && matches!(path.name.as_str(), "u64" | "usize") =>

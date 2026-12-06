@@ -1568,7 +1568,7 @@ impl Records {
         let text = diagnostic.text();
         let start = diagnostic
             .expansion_at(span.start())
-            .map_or(span.start(), |expansion| expansion.call.start());
+            .map_or(span.start(), |expansion| expansion.call().start());
         let at = crate::diagnostic::offset(
             text,
             start.line().unwrap_or(1),

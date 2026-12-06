@@ -398,7 +398,7 @@ impl<'a> Parser<'a> {
         let mut found = bounds.iter().filter_map(|(bounded, bound)| {
             let path = crate::host::path::Path::parse(bound.opaque_trait()?).ok()?;
             let header = self.models.host.trait_header(&path)?;
-            (header.identity == identity).then(|| {
+            (header.identity() == identity).then(|| {
                 (
                     Ty::from_resolved(bounded),
                     bound
@@ -505,7 +505,7 @@ impl<'a> Parser<'a> {
             .into_iter()
             .filter_map(|(_, bound)| {
                 let path = crate::host::path::Path::parse(bound.opaque_trait()?).ok()?;
-                Some(self.models.host.trait_header(&path)?.identity)
+                Some(self.models.host.trait_header(&path)?.identity())
             })
             .collect()
     }
@@ -583,11 +583,11 @@ impl<'a> Parser<'a> {
         // The facade that declares the trait, whose types its headers name.
         let owner = self.models.host.type_owner(trait_name).cloned();
         let mut parameters = BTreeMap::new();
-        let mut arguments = Vec::with_capacity(header.parameters.len());
-        for (index, name) in header.parameters.iter().enumerate() {
+        let mut arguments = Vec::with_capacity(header.parameters().len());
+        for (index, name) in header.parameters().iter().enumerate() {
             let ty = match written_arguments.get(index) {
                 Some(ty) => ty.clone(),
-                None => match header.defaults.get(index).and_then(Option::as_ref) {
+                None => match header.defaults().get(index).and_then(Option::as_ref) {
                     Some(default) => self.instantiate_host_type(
                         default,
                         &mut parameters,
@@ -606,11 +606,11 @@ impl<'a> Parser<'a> {
         // `action` and the one `new_icon` is written with name the same
         // value, so their arguments are one (#1633).
         if pending {
-            self.take_opaque_arguments(&resolved, header.identity, &arguments, &[]);
+            self.take_opaque_arguments(&resolved, header.identity(), &arguments, &[]);
             return Ok(());
         }
         // The body's own bound on the type fixes what its impls leave open.
-        self.fix_by_param_env(&resolved, header.identity, &arguments);
+        self.fix_by_param_env(&resolved, header.identity(), &arguments);
         let span = match written {
             resolved::Type::Unit(span)
             | resolved::Type::Tuple { span, .. }
@@ -623,7 +623,7 @@ impl<'a> Parser<'a> {
         for (name, bound) in written.opaque_bindings() {
             let bound = instantiate(&Ty::from_resolved(bound), substitution);
             if let Some(associated) =
-                self.bound_associated(&resolved, trait_name, header.identity, &name, span)
+                self.bound_associated(&resolved, trait_name, header.identity(), &name, span)
             {
                 // A mismatch is rustc's E0271, which the runner's build
                 // reports.
@@ -638,7 +638,7 @@ impl<'a> Parser<'a> {
             .into(),
             source: span,
         };
-        match self.select_impl(&resolved, header.identity, &arguments, owner.as_ref(), 0) {
+        match self.select_impl(&resolved, header.identity(), &arguments, owner.as_ref(), 0) {
             Ok(()) => {}
             Err(Selection::None(ty)) => {
                 return Err(unfixed(

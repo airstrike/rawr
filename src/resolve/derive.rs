@@ -548,7 +548,7 @@ fn native_objects<'a>(
                     else {
                         continue;
                     };
-                    objects.insert(name.into(), supertraits_give(&header.supertraits));
+                    objects.insert(name.into(), supertraits_give(header.supertraits()));
                 }
             }
         }

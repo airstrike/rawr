@@ -42,7 +42,7 @@ fn rewritten(old: &str, new: &str, name: &str, fields: Vec<Dynamic>) -> (String,
     let defaults = migration.defaults(&survey, &|_| None).unwrap();
     let report = migration.rewrite(&mut roots, defaults).unwrap().report;
     let [value] = roots;
-    let Union::Struct(value, ..) = value.0 else {
+    let Union::Struct(value, ..) = value.union() else {
         panic!("a struct");
     };
     (report, value.fields().to_vec())

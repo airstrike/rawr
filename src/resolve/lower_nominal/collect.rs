@@ -439,7 +439,7 @@ impl<'a> Parser<'a> {
             return;
         };
         let Some(arguments) = header
-            .parameters
+            .parameters()
             .iter()
             .map(|name| {
                 ordered
@@ -455,7 +455,7 @@ impl<'a> Parser<'a> {
         while let Ty::Reference { target, .. } = receiver {
             receiver = self.inference.resolve(&target);
         }
-        self.fix_by_param_env(&receiver, header.identity, &arguments);
+        self.fix_by_param_env(&receiver, header.identity(), &arguments);
     }
 
     /// The parameters a crate impl's own method on `receiver` leaves open
@@ -524,11 +524,11 @@ impl<'a> Parser<'a> {
             .collect::<Vec<_>>();
         let mut fitting = Vec::new();
         for (header, owner) in headers {
-            let Some(mut parameters) = impl_parameters(&header.parameters, ordered) else {
+            let Some(mut parameters) = impl_parameters(header.parameters(), ordered) else {
                 continue;
             };
             let Ok(self_type) = self.instantiate_host_type(
-                &header.self_type,
+                header.self_type(),
                 &mut parameters,
                 "impl",
                 Span::NONE,
@@ -544,7 +544,7 @@ impl<'a> Parser<'a> {
                 continue;
             }
             let Ok(arguments) = header
-                .arguments
+                .arguments()
                 .iter()
                 .map(|argument| {
                     self.instantiate_host_type(

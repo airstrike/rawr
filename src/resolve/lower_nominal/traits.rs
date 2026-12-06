@@ -48,14 +48,14 @@ impl<'a> Parser<'a> {
         };
         let tag = rawr_import::classify::representability::object::tag(&converted)?;
         let path = crate::host::path::Path::parse(trait_name).ok()?;
-        let identity = self.models.host.trait_header(&path)?.identity;
+        let identity = self.models.host.trait_header(&path)?.identity();
         self.models
             .host
             .impl_headers(identity)
             .any(|header| {
-                header.parameters.is_empty()
-                    && header.arguments.is_empty()
-                    && implementor_tag(&header.self_type).as_ref() == Some(&tag)
+                header.parameters().is_empty()
+                    && header.arguments().is_empty()
+                    && implementor_tag(header.self_type()).as_ref() == Some(&tag)
             })
             .then_some(tag)
     }
@@ -70,14 +70,14 @@ impl<'a> Parser<'a> {
     pub(super) fn native_trait_call(&mut self, trait_name: &str, arguments: &[Ty]) -> Option<Ty> {
         let path = crate::host::path::Path::parse(trait_name).ok()?;
         let header = self.models.host.trait_header(&path)?.clone();
-        let call = header.call.as_ref()?;
+        let call = header.call()?;
         let owner = self.models.host.type_owner(trait_name).cloned();
         let mut parameters = BTreeMap::new();
-        for (index, name) in header.parameters.iter().enumerate() {
+        for (index, name) in header.parameters().iter().enumerate() {
             let ty = match arguments.get(index) {
                 Some(ty) => ty.clone(),
                 None => {
-                    let default = header.defaults.get(index)?.as_ref()?;
+                    let default = header.defaults().get(index)?.as_ref()?;
                     self.instantiate_host_type(
                         default,
                         &mut parameters,
@@ -117,8 +117,8 @@ impl<'a> Parser<'a> {
             else {
                 continue;
             };
-            for (implementation, declaring) in host.owned_impl_headers(header.identity) {
-                if !implementation.parameters.is_empty() {
+            for (implementation, declaring) in host.owned_impl_headers(header.identity()) {
+                if !implementation.parameters().is_empty() {
                     continue;
                 }
                 let mut parameters = BTreeMap::new();
@@ -133,10 +133,10 @@ impl<'a> Parser<'a> {
                     )
                     .ok()
                 };
-                let Some(this) = at(self, &implementation.self_type) else {
+                let Some(this) = at(self, implementation.self_type()) else {
                     continue;
                 };
-                for (name, value) in implementation.associated.iter() {
+                for (name, value) in implementation.associated().iter() {
                     let Some(value) = at(self, value) else {
                         continue;
                     };
@@ -224,7 +224,7 @@ impl<'a> Parser<'a> {
             self.inference.rollback(checkpoint);
             if fits {
                 if matches!(
-                    header.self_type.shape(),
+                    header.self_type().shape(),
                     crate::host::type_ref::Shape::Parameter(_)
                 ) {
                     blanket.push(index);
@@ -396,7 +396,7 @@ impl<'a> Parser<'a> {
             .host
             .trait_paths(&identity)
             .iter()
-            .find_map(|path| self.models.host.trait_header(path)?.object.clone())
+            .find_map(|path| self.models.host.trait_header(path)?.object().cloned())
             .unwrap_or_default();
         for (_, supertrait) in supertraits.iter() {
             let Some(header) = self
@@ -409,12 +409,12 @@ impl<'a> Parser<'a> {
                 continue;
             };
             let arguments = header
-                .parameters
+                .parameters()
                 .iter()
                 .map(|_| self.inference.fresh())
                 .collect::<Vec<_>>();
             let checkpoint = self.inference.checkpoint();
-            match self.select_script_impl(ty, header.identity, &arguments) {
+            match self.select_script_impl(ty, header.identity(), &arguments) {
                 Some(()) => self.inference.commit(checkpoint),
                 None => self.inference.rollback(checkpoint),
             }
@@ -436,7 +436,7 @@ impl<'a> Parser<'a> {
     ) -> Option<(Vec<(ImmutableString, Ty)>, UseArguments)> {
         let path = crate::host::path::Path::parse(script.path.as_str()).ok()?;
         let header = self.models.host.trait_header(&path).cloned()?;
-        if header.identity != identity || header.parameters.len() != arguments.len() {
+        if header.identity() != identity || header.parameters().len() != arguments.len() {
             return None;
         }
         let substitution = script
@@ -450,11 +450,11 @@ impl<'a> Parser<'a> {
         }
         let trait_owner = self.models.host.type_owner(&script.path).cloned();
         let mut parameters = BTreeMap::new();
-        let mut full = Vec::with_capacity(header.parameters.len());
-        for (index, name) in header.parameters.iter().enumerate() {
+        let mut full = Vec::with_capacity(header.parameters().len());
+        for (index, name) in header.parameters().iter().enumerate() {
             let argument = match script.arguments.get(index) {
                 Some(written) => instantiate(&Ty::from_resolved(written), &substitution),
-                None => match header.defaults.get(index).and_then(Option::as_ref) {
+                None => match header.defaults().get(index).and_then(Option::as_ref) {
                     Some(default) => self
                         .instantiate_host_type(
                             default,
@@ -498,17 +498,17 @@ impl<'a> Parser<'a> {
         let host = self.models.host.clone();
         let name = host.trait_name(&identity)?;
         let header = host.trait_header(&crate::host::path::Path::parse(name.as_str()).ok()?)?;
-        if header.parameters.len() != arguments.len() {
+        if header.parameters().len() != arguments.len() {
             return None;
         }
         let owner = host.type_owner(&name);
         let mut parameters = header
-            .parameters
+            .parameters()
             .iter()
             .cloned()
             .zip(arguments.iter().cloned())
             .collect::<BTreeMap<_, _>>();
-        for (default, argument) in header.defaults.iter().zip(arguments).skip(start) {
+        for (default, argument) in header.defaults().iter().zip(arguments).skip(start) {
             let default = self
                 .instantiate_host_type(
                     default.as_ref()?,
@@ -538,13 +538,13 @@ impl<'a> Parser<'a> {
     ) -> Option<ImplBounds> {
         // A header may leave out the trait's defaulted arguments its
         // facade can't write; they are the trait's defaults (#1804).
-        if header.arguments.len() > arguments.len() {
+        if header.arguments().len() > arguments.len() {
             return None;
         }
         let mut parameters = BTreeMap::new();
         let pattern = self
             .instantiate_host_type(
-                &header.self_type,
+                header.self_type(),
                 &mut parameters,
                 "impl",
                 Span::NONE,
@@ -555,7 +555,7 @@ impl<'a> Parser<'a> {
         if !self.unify_type(&pattern, ty) {
             return None;
         }
-        for (written, argument) in header.arguments.iter().zip(arguments) {
+        for (written, argument) in header.arguments().iter().zip(arguments) {
             let written = self
                 .instantiate_host_type(written, &mut parameters, "impl", Span::NONE, owner, None)
                 .ok()?;
@@ -563,16 +563,20 @@ impl<'a> Parser<'a> {
                 return None;
             }
         }
-        if header.arguments.len() < arguments.len() {
-            self.unify_trait_defaults(header.trait_identity, header.arguments.len(), arguments)?;
+        if header.arguments().len() < arguments.len() {
+            self.unify_trait_defaults(
+                header.trait_identity(),
+                header.arguments().len(),
+                arguments,
+            )?;
         }
         let traits = header
-            .bounds
+            .bounds()
             .iter()
             .map(|bound| {
                 let bounded = self
                     .instantiate_host_type(
-                        &bound.ty,
+                        bound.ty(),
                         &mut parameters,
                         "impl",
                         Span::NONE,
@@ -581,7 +585,7 @@ impl<'a> Parser<'a> {
                     )
                     .ok()?;
                 let arguments = bound
-                    .arguments
+                    .arguments()
                     .iter()
                     .map(|argument| {
                         self.instantiate_host_type(
@@ -595,7 +599,7 @@ impl<'a> Parser<'a> {
                         .ok()
                     })
                     .collect::<Option<Vec<_>>>()?;
-                Some((bounded, bound.trait_identity, arguments))
+                Some((bounded, bound.trait_identity(), arguments))
             })
             .collect::<Option<Vec<_>>>()?;
         // A case names no parameter of the impl's.
@@ -603,17 +607,17 @@ impl<'a> Parser<'a> {
             this.instantiate_host_type(ty, &mut BTreeMap::new(), "impl", Span::NONE, owner, None)
                 .ok()
         };
-        let mut projections = Vec::with_capacity(header.projections.len());
-        for projection in header.projections.iter() {
+        let mut projections = Vec::with_capacity(header.projections().len());
+        for projection in header.projections().iter() {
             let mut at = |ty| {
                 self.instantiate_host_type(ty, &mut parameters, "impl", Span::NONE, owner, None)
                     .ok()
             };
-            let (Some(ty), Some(value)) = (at(&projection.ty), at(&projection.value)) else {
+            let (Some(ty), Some(value)) = (at(projection.ty()), at(projection.value())) else {
                 return None;
             };
             let cases = projection
-                .cases
+                .cases()
                 .iter()
                 .filter_map(|(this, at)| {
                     Some((at_case(self, this)?, at_case(self, at)?, Vec::new()))

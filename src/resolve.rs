@@ -6656,7 +6656,7 @@ pub(crate) fn crate_trait_identity(host: &host::Registry, path: &str) -> Option<
     #[cfg(feature = "rust-import")]
     {
         let parsed = host::path::Path::parse(path).ok()?;
-        Some(host.trait_header(&parsed)?.identity)
+        Some(host.trait_header(&parsed)?.identity())
     }
     #[cfg(not(feature = "rust-import"))]
     {
@@ -6677,7 +6677,7 @@ pub(crate) fn crate_trait_supertraits(host: &host::Registry, path: &str) -> Vec<
             .map(|header| {
                 // A std trait by the name the program's items know it by.
                 header
-                    .supertraits
+                    .supertraits()
                     .iter()
                     .map(|path| std_trait::printed(path).map_or_else(|| path.clone(), Into::into))
                     .collect()
@@ -6700,7 +6700,7 @@ pub(crate) fn crate_trait_associated(
     #[cfg(feature = "rust-import")]
     {
         let parsed = host::path::Path::parse(path).ok()?;
-        Some(host.trait_header(&parsed)?.associated.clone())
+        Some(host.trait_header(&parsed)?.associated().into())
     }
     #[cfg(not(feature = "rust-import"))]
     {
@@ -7149,7 +7149,7 @@ fn resolve_trait(
             .ok()
             .and_then(|parsed| {
                 host.trait_header(&parsed)
-                    .map(|header| header.path.to_string())
+                    .map(|header| header.path().to_string())
             });
         if let Some(trait_path) = header {
             let arguments = last
@@ -8369,7 +8369,7 @@ mod tests {
             let source_value = nominal_value(&source_order, name);
             let reverse_value = nominal_value(&reverse_order, name);
 
-            match (&source_value.0, &reverse_value.0) {
+            match (&source_value.union(), &reverse_value.union()) {
                 (
                     crate::types::dynamic::Union::Struct(source, ..),
                     crate::types::dynamic::Union::Struct(reverse, ..),

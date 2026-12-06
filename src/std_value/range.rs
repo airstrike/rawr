@@ -102,6 +102,23 @@ pub(crate) struct Bounds {
 }
 
 impl Bounds {
+    /// Which kind of range it is.
+    pub(crate) const fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    /// Its start, when it has one.
+    pub(crate) fn start(&self) -> Option<&Dynamic> {
+        self.start.as_ref()
+    }
+
+    /// Its end, when it has one.
+    pub(crate) fn end(&self) -> Option<&Dynamic> {
+        self.end.as_ref()
+    }
+}
+
+impl Bounds {
     fn new(kind: Kind, start: Option<Dynamic>, end: Option<Dynamic>) -> Self {
         Self { kind, start, end }
     }

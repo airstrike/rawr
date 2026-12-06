@@ -2637,11 +2637,12 @@ impl<'a> Resolver<'a> {
             .filter_map(|(index, evidence)| {
                 let origin = evidence.origin()?;
                 let item = self.evidence.iter().position(|candidate| {
-                    candidate.origin().is_none() && candidate.identity() == origin.source.identity()
+                    candidate.origin().is_none()
+                        && candidate.identity() == origin.source().identity()
                 })?;
                 Some((
                     source::Id::from_index(index),
-                    (source::Id::from_index(item), origin.span),
+                    (source::Id::from_index(item), origin.span()),
                 ))
             })
             .collect()

@@ -73,7 +73,7 @@ pub(crate) fn new(generation: GenerationId, program: &Program) -> Model {
         .collect::<Vec<_>>();
     let ids = declared
         .iter()
-        .map(|declared| declared.definition.id())
+        .map(|declared| declared.definition().id())
         .collect::<BTreeSet<_>>();
     let model = Model::new(generation, declared, crossing(program, &ids));
     let associated = associated(program, &model);

@@ -97,6 +97,13 @@ pub(crate) struct Declared<'program> {
     pub(crate) layout: Layout,
 }
 
+impl<'program> Declared<'program> {
+    /// Its definition among the program's types.
+    pub(crate) const fn definition(&self) -> &'program type_def::Definition {
+        self.definition
+    }
+}
+
 /// A declared type's members.
 pub(crate) enum Layout {
     /// A struct's fields, `named` or a tuple's.

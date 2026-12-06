@@ -85,10 +85,44 @@ impl Counted {
         crate::Shared::weak_count(&self.0)
     }
 
+    /// A `Weak` of this allocation, as `Rc::downgrade` gives one.
+    pub(crate) fn downgrade(&self) -> Weak {
+        Weak(crate::Shared::downgrade(&self.0))
+    }
+
+    /// The cell that holds the value, the place `get_mut` and `make_mut`
+    /// lend.
+    pub(crate) fn cell(&self) -> Dynamic {
+        self.0.value.clone()
+    }
+
     /// Whether this is the only pointer to the allocation, strong or weak,
     /// as `get_mut` needs.
     pub(crate) fn unique(&self) -> bool {
         self.strong() == 1 && self.weak() == 0
+    }
+}
+
+impl Weak {
+    /// The allocation as an `Rc` or `Arc`, while a strong pointer to it is
+    /// alive, as `Weak::upgrade` gives it.
+    pub(crate) fn upgrade(&self) -> Option<Counted> {
+        self.0.upgrade().map(Counted)
+    }
+
+    /// How many strong pointers the allocation has.
+    pub(crate) fn strong(&self) -> usize {
+        self.0.strong_count()
+    }
+
+    /// How many weak pointers the allocation has.
+    pub(crate) fn weak(&self) -> usize {
+        self.0.weak_count()
+    }
+
+    /// Whether `self` and `other` point to one allocation.
+    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
     }
 }
 

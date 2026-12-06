@@ -146,7 +146,7 @@ fn same_lookups(built: &host::Registry, held: &host::Registry) {
                 let imported = registry.imported_type(identity, owner, None);
                 without_proofs(&format!(
                     "{:?}",
-                    imported.map(|found| (found.definition.path(), found.alias.is_some()))
+                    imported.map(|found| (found.definition().path(), found.alias().is_some()))
                 ))
             };
             assert_eq!(found(built, &built_owner), found(held, &held_owner));
