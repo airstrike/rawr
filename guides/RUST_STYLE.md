@@ -128,6 +128,20 @@ impl PatternLowering for Parser<'_> { ... }
 
 Never introduce a trait to organize code (see "Define a Trait Only for Generic Code"). Inherent impls can't leave their type's crate, so this kind of split makes modules, not crates.
 
+The one exception is a type whose methods are too much code for one codegen unit. rustc places a method's code by its self type's module, for inherent and trait methods alike, so every method of one type lands in the same unit whichever module holds it. When that unit grows too large to rebuild within the 30 s bar, the type's concern methods become free functions in their concern module. Each takes the value as its first parameter, and callers in other modules call it through its module (see "Call Free Functions Through Their Module"). The constructors and the few primitives every concern calls stay methods. No trait and no wrapper type stand in. `rawr-lower`'s `Parser` is this case (D1184), and `guides/LOWER_NOMINAL_MAP.md` lists its modules in the order they convert.
+
+```rust
+// lower/src/postfix.rs: a concern method as a free function
+use super::*;
+
+pub(super) fn parse_postfix(parser: &mut Parser<'_>) -> Result<ParsedExpr, Error> { ... }
+```
+
+```rust
+// lower/src/expr.rs: the caller names the module
+let value = postfix::parse_postfix(self)?;
+```
+
 ### When a Module Needs Splitting
 
 A module needs splitting when it holds more than one abstraction. The test is whether a reader can name its concern in a few words. "Patterns and their bindings" passes. "Patterns, coercions and format strings" fails, and so does a module that only a list can describe.
