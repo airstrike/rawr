@@ -943,6 +943,8 @@ fn resolve_with_evidence_and_namespace(
         #[cfg(feature = "rust-import")]
         own: Box::new([]),
         crates: None,
+        // The configuration `Engine::parse_unit` parses with: no feature
+        // and no target option holds.
         features: crate::features::Enabled::default(),
         editions: Box::default(),
         workspace: None,

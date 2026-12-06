@@ -206,7 +206,8 @@ pub(super) fn selected_text(text: &str, found: &super::CrateModule) -> String {
     let selected = match &found.features {
         Some(features) => crate::package::polyglot::cfg_resolved(
             text,
-            &crate::features::Enabled::of_names(features.iter().map(String::as_str)),
+            &crate::features::Enabled::of_names(features.iter().map(String::as_str))
+                .with_target(crate::project::cargo::host_target().clone()),
         ),
         None => text.to_owned(),
     };

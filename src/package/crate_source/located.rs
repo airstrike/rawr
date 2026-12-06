@@ -1120,7 +1120,8 @@ impl Graph {
         if let Some((_, text)) = self.texts.borrow().get(file) {
             return Some(Rc::clone(text));
         }
-        let features = Enabled::of_names(self.features(package).iter().map(String::as_str));
+        let features = Enabled::of_names(self.features(package).iter().map(String::as_str))
+            .with_target(crate::project::cargo::host_target().clone());
         let read = stamp(file);
         let text: Rc<str> =
             polyglot::cfg_resolved(&std::fs::read_to_string(file).ok()?, &features).into();

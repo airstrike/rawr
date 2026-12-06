@@ -77,10 +77,11 @@ runtime. It holds the importer vocabulary the runtime stores (D1170.4). See
   `from_parse`'s `Resolution` arm become free functions there (Phase 6), and
   `from_project` is `resolve::report::from_project`. `Report`, its rendering and its wire
   form stay (D1169.5).
-- `features`, without the discovery that launches rustc
-  (`cfg::Target::of_unit`, `cfg::host`, and what `Enabled::target`
-  triggers). That discovery moves up to `project::cargo` as functions
-  (Phase 8), and higher tiers supply the target facts (D1170.5).
+- `features`, without the discovery that launches rustc. `Enabled`'s
+  target is a plain `cfg::Target`, empty by default: no target option
+  holds, and the runtime never launches rustc. `Engine::parse_unit` parses
+  with no feature and no target option, and `Engine::parse_unit_with`
+  takes a configuration the caller knows (done, D1176.3).
 - `host`, without `image`, which goes to `rawr-package` (Phase 9).
   `image::outline`'s data (`Outline`, `Entry`, `Key`), which the lowering
   reads, stays in the runtime's `host` (D1170.4).
@@ -210,8 +211,14 @@ lowering reads.
   private.
 - `write_renamed_modules`, `ORDERING_VARIANTS` and `collect_item_type_paths`
   from `resolve::package` into `resolve` (Phase 11, D1170.3).
-- `features`' rustc discovery, as functions in `project::cargo` (Phase 8,
-  D1170.5).
+- `features`' rustc discovery, as functions in `project::cargo`:
+  `host_target`, `unit_target`, `unit_features`, `platform` and
+  `outside_package` (no features, the host's options), for a source built
+  outside any Cargo package. `cfg::Error` folds into `cargo::Error`. Every
+  site that compiles for the host says so: the graph's packages without a
+  unit, `Snapshot`'s one-file compile, the universe's sources,
+  `project`'s module discovery, `polyglot::parameter_cfg`, and a crate
+  copy's features (done, D1176.3).
 
 **Features.** `rust-import` (turns on `rawr-runtime/rust-import` and
 `dep:rawr_import`), `debugging`, `decimal`, `metadata`, `serde`.
@@ -372,7 +379,8 @@ question returns to an Oracle with the option of moving `Executable` and
   the tokenizer and the parser read them. `project.rs`'s call to
   `package::polyglot::declarations` is an edge (Phase 11).
 - **`features`** keeps configuration facts and predicates in the runtime.
-  The discovery that launches rustc moves up to `project::cargo` (Phase 8).
+  The discovery that launches rustc moved up to `project::cargo` (done,
+  D1176.3).
 - **`harness`** is renamed for its concern when it becomes public beside
   `package::test::harness`, inside Phase 10's re-pathing (D1170.5).
 - **`item`** goes to `rawr-runtime`. Its `program` use is a doc link.

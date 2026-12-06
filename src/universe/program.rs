@@ -82,8 +82,9 @@ pub(super) struct Sources {
     entry: PathBuf,
     files: Vec<(PathBuf, Box<str>)>,
     on_disk: bool,
-    /// The features and options its `cfg(..)`s read: the host's, unless
-    /// the caller says what Cargo resolved for the package.
+    /// The features and options its `cfg(..)`s read: none and the host's
+    /// (`project::cargo::outside_package`), unless the caller says what
+    /// Cargo resolved for the package.
     features: Enabled,
 }
 
@@ -103,7 +104,7 @@ impl Sources {
                 files: vec![(entry.clone(), text)],
                 entry,
                 on_disk: true,
-                features: Enabled::default(),
+                features: crate::project::cargo::outside_package(),
             });
         }
         let directory = entry.parent().unwrap_or(Path::new("/")).to_path_buf();
@@ -120,7 +121,7 @@ impl Sources {
             entry,
             files: sorted(files),
             on_disk: true,
-            features: Enabled::default(),
+            features: crate::project::cargo::outside_package(),
         })
     }
 
@@ -142,7 +143,7 @@ impl Sources {
             entry,
             files: sorted(files),
             on_disk: false,
-            features: Enabled::default(),
+            features: crate::project::cargo::outside_package(),
         }
     }
 

@@ -714,6 +714,14 @@ pub fn host_target() -> &'static cfg::Target {
     })
 }
 
+/// The configuration of a source built outside any Cargo package, as
+/// `rustc file.rs` builds it: no features, and the host's options
+/// ([`host_target`]).
+#[must_use]
+pub fn outside_package() -> features::Enabled {
+    features::Enabled::of_names([]).with_target(host_target().clone())
+}
+
 /// No features, with the options rustc sets for `platform` in Cargo's
 /// dev profile, asked from `directory`: a source Cargo builds for
 /// `platform` with no package it describes. The host's options when

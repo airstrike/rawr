@@ -340,7 +340,8 @@ impl<'engine> Compiler<'engine> {
     /// Compile one in-memory source this Engine already parsed (with
     /// [`Engine::parse_unit`]), naming its diagnostics by `source`: a host
     /// that judged the program from that parse (its
-    /// [`crate::layer::Facts::of_unit`]) compiles the same parse.
+    /// [`crate::layer::Facts::of_unit`]) compiles the same parse, in its
+    /// configuration: no feature and no target option holds.
     ///
     /// # Errors
     ///
@@ -353,7 +354,7 @@ impl<'engine> Compiler<'engine> {
     ) -> Result<AST, compile::Error> {
         crate::package::compile::one_file(
             self.engine,
-            unit,
+            (unit, &crate::features::Enabled::default()),
             (source.identity(), source.text()),
             (Some(&Scope::new()), self.engine.optimization_level()),
         )
@@ -374,7 +375,7 @@ impl<'engine> Compiler<'engine> {
     ) -> Result<(AST, crate::program::Positions), compile::Error> {
         crate::package::compile::one_file(
             self.engine,
-            unit,
+            (unit, &crate::features::Enabled::default()),
             (source.identity(), source.text()),
             (Some(&Scope::new()), self.engine.optimization_level()),
         )
@@ -851,13 +852,15 @@ impl<'engine> Compiler<'engine> {
                 source.push_str(script.as_ref());
                 source
             });
-        let unit = self.engine.parse_unit(&source)?;
+        // A script is a source outside any Cargo package.
+        let features = crate::project::cargo::outside_package();
+        let unit = self.engine.parse_unit_with(&source, &features)?;
         let identity = evidence
             .as_ref()
             .map_or("<script>", crate::diagnostic::Source::identity);
         crate::package::compile::one_file(
             self.engine,
-            unit,
+            (unit, &features),
             (identity, &source),
             (scope, optimization_level),
         )

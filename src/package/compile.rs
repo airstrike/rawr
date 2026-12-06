@@ -36,7 +36,7 @@ pub(crate) fn executable(
 }
 
 /// One in-memory file, `text` named `identity` and already parsed as
-/// `unit`, compiled as the root of a crate: each inline module (`mod
+/// `unit` with `features`, compiled with them as the root of a crate: each inline module (`mod
 /// geometry { .. }`) is read from the file's own text, as `rawr run` reads
 /// it, without a file or a project. A file module (`mod util;`) needs the
 /// project, so the single-file compiler refuses it.
@@ -45,7 +45,7 @@ pub(crate) fn executable(
 /// ([`Executable::into_one_file`](program::Executable::into_one_file)).
 pub(crate) fn one_file(
     engine: &Engine,
-    unit: crate::parse::Unit,
+    (unit, features): (crate::parse::Unit, &crate::features::Enabled),
     (identity, text): (&str, &str),
     (scope, optimization_level): (Option<&Scope>, crate::OptimizationLevel),
 ) -> Result<program::Executable, resolve::compile::Error> {
@@ -64,6 +64,7 @@ pub(crate) fn one_file(
     let snapshot = |identity: &str| {
         let path = std::path::Path::new("/").join(identity);
         super::snapshot::Snapshot::new(path.clone(), vec![(path, text.into())])
+            .map(|snapshot| snapshot.with_features(features.clone()))
     };
     let snapshot = snapshot(identity)
         .or_else(|_| snapshot("main.rs"))

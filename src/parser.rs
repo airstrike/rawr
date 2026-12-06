@@ -522,14 +522,22 @@ pub(crate) fn parse_impl(source: &str) -> Option<crate::item::Impl> {
 
 impl Engine {
     /// Parse Rawr item headers while retaining ordinary script statements outside item bodies.
-    /// No `cfg(feature = "..")` holds.
+    /// No `cfg(feature = "..")`, `cfg(test)` or target option (`cfg(unix)`,
+    /// `cfg(target_os = "..")`) holds: [`Engine::parse_unit_with`] parses
+    /// for a configuration the caller knows.
     pub fn parse_unit(&self, source: impl AsRef<str>) -> ParseResult<crate::parse::Unit> {
         self.parse_unit_with(source.as_ref(), &crate::features::Enabled::default())
     }
 
     /// [`Engine::parse_unit`], with `features` enabled: the package's, as
-    /// Cargo resolves them, under which its `cfg(feature = "..")`s hold.
-    pub(crate) fn parse_unit_with(
+    /// Cargo resolves them, under which its `cfg(feature = "..")`s hold,
+    /// and the options rustc sets for its target, as
+    /// [`crate::features::Enabled::of_lines`] reads `rustc --print cfg`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the source's parse error.
+    pub fn parse_unit_with(
         &self,
         source: &str,
         features: &crate::features::Enabled,

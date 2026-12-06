@@ -440,7 +440,7 @@ fn reaches_marked(
                         .features()
                         .clone()
                 }
-                None => crate::features::Enabled::default(),
+                None => cargo::outside_package(),
             });
         }
         let enabled = features.clone().unwrap_or_default();

@@ -3,7 +3,9 @@
 //! `--all-features`), and the features Cargo's unit graph enables for a
 //! target from them. Rawr never reads them from `Cargo.toml` itself.
 //! With them are the options rustc sets for the target (`cfg`):
-//! together, the configuration a target's `cfg(..)`s read.
+//! together, the configuration a target's `cfg(..)`s read. The package
+//! tier asks rustc for a target's options (`project::cargo`); a set made
+//! without them has none, and no target option holds for it.
 
 pub mod cfg;
 
@@ -25,9 +27,9 @@ pub struct Selection {
 pub struct Enabled {
     /// Sorted.
     names: Arc<[Box<str>]>,
-    /// `None` for a source built outside any Cargo package, which has the
-    /// host rustc's own (`project::cargo::host_target`).
-    target: Option<cfg::Target>,
+    /// The options rustc sets for the target; none for a set made without
+    /// them, for which no target option holds.
+    target: cfg::Target,
     /// The crate builds as `rustc --test` builds it: `cfg(test)` holds.
     test: bool,
 }
@@ -148,7 +150,7 @@ impl Enabled {
         names.dedup();
         Self {
             names: names.into(),
-            target: None,
+            target: cfg::Target::default(),
             test: false,
         }
     }
@@ -156,11 +158,8 @@ impl Enabled {
     /// The set with `target`'s options: the ones rustc sets for the target
     /// and profile Cargo builds the unit with.
     #[must_use]
-    pub(crate) fn with_target(self, target: cfg::Target) -> Self {
-        Self {
-            target: Some(target),
-            ..self
-        }
+    pub fn with_target(self, target: cfg::Target) -> Self {
+        Self { target, ..self }
     }
 
     /// The set rustc's lines give, as [`Enabled::lines`] writes them: a
@@ -206,7 +205,7 @@ impl Enabled {
         self.names
             .iter()
             .map(|name| format!("{FEATURE}{name}\""))
-            .chain(self.target().lines().map(str::to_owned))
+            .chain(self.target.lines().map(str::to_owned))
             .chain(self.test.then(|| TEST.to_owned()))
     }
 
@@ -214,13 +213,7 @@ impl Enabled {
     /// option rustc sets: `unix`, `target_os = ".."`, `debug_assertions`.
     #[must_use]
     pub fn option(&self, name: &str, value: Option<&str>) -> bool {
-        self.target().holds(name, value)
-    }
-
-    fn target(&self) -> &cfg::Target {
-        self.target
-            .as_ref()
-            .unwrap_or_else(|| crate::project::cargo::host_target())
+        self.target.holds(name, value)
     }
 
     /// Whether the `cfg` option `name` holds, `name = "<value>"` with

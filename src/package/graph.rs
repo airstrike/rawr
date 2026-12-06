@@ -1240,7 +1240,8 @@ impl Graph {
     }
 
     /// [`Graph::load_snapshot`] of one file the engine already parsed as
-    /// `entry`, which the graph keeps rather than parsing its text again.
+    /// `entry` with the snapshot's features, which the graph keeps rather
+    /// than parsing its text again while it compiles the entry with them.
     pub(crate) fn load_parsed(
         engine: &Engine,
         snapshot: &super::snapshot::Snapshot,
@@ -1248,7 +1249,7 @@ impl Graph {
         answers: &mut project::cargo::Answers,
     ) -> Result<Self, Error> {
         let mut builder = Builder::from_snapshot(engine, snapshot, answers);
-        builder.entry = Some(entry);
+        builder.entry = Some((entry, snapshot.features().clone()));
         builder.load_snapshot()
     }
 
@@ -1618,8 +1619,9 @@ struct Builder<'a> {
     /// A generation's parses, read and never written (`load_snapshot_reading`).
     parses: Option<&'a super::Parses>,
     snapshot: Option<&'a super::snapshot::Snapshot>,
-    /// The entry source's parse, when the caller already has it.
-    entry: Option<crate::parse::Unit>,
+    /// The entry source's parse, when the caller already has it, with the
+    /// configuration it was parsed with.
+    entry: Option<(crate::parse::Unit, crate::features::Enabled)>,
     evidence: Vec<diagnostic::Source>,
     sources: Vec<source::Source>,
     units: Vec<Unit>,
@@ -1856,7 +1858,7 @@ impl<'a> Builder<'a> {
         let features = match (unit, self.snapshot) {
             (Some(unit), _) => unit.features().clone(),
             (None, Some(snapshot)) if self.packages.is_empty() => snapshot.features().clone(),
-            (None, _) => crate::features::Enabled::default(),
+            (None, _) => project::cargo::outside_package(),
         };
         // An engine set to build tests builds the entry crate as `rustc
         // --test` builds the crate `cargo test` tests; its dependencies
@@ -3074,7 +3076,8 @@ impl<'a> Builder<'a> {
         let entry = self
             .entry
             .take()
-            .filter(|_| *features == crate::features::Enabled::default());
+            .filter(|(_, parsed)| parsed == features)
+            .map(|(unit, _)| unit);
         // A module that may call the macros of the modules around it is
         // parsed with them, and its cell is kept by their texts with its
         // own (D1152.2).

@@ -9,8 +9,8 @@ pub struct Snapshot {
     entry: PathBuf,
     files: Box<[(PathBuf, Box<str>)]>,
     /// The features Cargo enabled for the entry package and the options
-    /// rustc sets for its target, which its `cfg(..)`s read. The host's
-    /// unless the parent hands them on.
+    /// rustc sets for its target, which its `cfg(..)`s read. None unless
+    /// the maker hands them on ([`Snapshot::with_features`]).
     features: crate::features::Enabled,
 }
 

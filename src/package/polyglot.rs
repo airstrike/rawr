@@ -595,7 +595,7 @@ pub(crate) fn cfg_resolved(text: &str, features: &Enabled) -> String {
 pub(crate) fn parameter_cfg(written: &str) -> Option<(bool, &str)> {
     let placed = placed(written);
     let bare = placed.iter().map(|(token, _)| *token).collect::<Vec<_>>();
-    let target = Enabled::of_names(std::iter::empty());
+    let target = crate::project::cargo::outside_package();
     let mut held = true;
     let mut index = 0;
     while bare.get(index) == Some(&Token::Punct(b'#')) {
