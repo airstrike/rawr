@@ -565,14 +565,6 @@ impl Identity {
         self.checked_retained_bytes_with(&self.selector)
     }
 
-    /// Independently recurse retained semantic identity ownership for driver audits.
-    #[cfg(feature = "rustc-driver")]
-    #[doc(hidden)]
-    #[must_use]
-    pub fn driver_retained_bytes(&self) -> Option<usize> {
-        self.checked_retained_bytes()
-    }
-
     pub(crate) fn checked_retained_bytes_with(&self, selector: &Selector) -> Option<usize> {
         let types = self
             .types

@@ -90,7 +90,6 @@ pub fn basis(project: &Path) -> Option<(PathBuf, Vec<u8>)> {
 }
 
 /// What [`retire`] retired.
-#[cfg(feature = "rustc-driver")]
 #[derive(Debug, Default)]
 pub struct Retired {
     /// Whether a derive's source was retired: a load that read it loads
@@ -106,7 +105,6 @@ pub struct Retired {
 /// Retire each kept source of the project at `project` that was expanded
 /// against another artifact of its macro's crate than `basis` names, and
 /// keep `basis` as the one the kept sources are current against.
-#[cfg(feature = "rustc-driver")]
 pub fn retire(project: &Path, basis: &super::Basis) -> io::Result<Retired> {
     let directory = super::directory(project);
     let mut retired = Retired::default();
@@ -212,7 +210,6 @@ mod tests {
         let _ = fs::remove_dir_all(&project);
     }
 
-    #[cfg(feature = "rustc-driver")]
     #[test]
     fn a_build_of_another_artifact_retires_the_sources_of_its_crate() {
         use super::super::call::{Call, Delimiter, Place};

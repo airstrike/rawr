@@ -39,10 +39,6 @@ pub struct Item {
 /// selected crates' own dependencies are, and each selected crate's
 /// artifact by the aliases the program names it by.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[cfg_attr(
-    not(feature = "rustc-driver"),
-    allow(dead_code, reason = "only the driver's build runs an expansion")
-)]
 pub struct Basis {
     pub(crate) selected_target: Box<str>,
     pub(crate) dependency_directories: Box<[PathBuf]>,
@@ -154,10 +150,6 @@ pub fn kept<'a>(text: &'a str, item: &str) -> Option<Kept<'a>> {
 /// The macro (`serde::Serialize`) a kept expansion source `text` comes
 /// from, and the digest of the artifact it was expanded against. `None`
 /// for a text that is no derive's expansion source.
-#[cfg_attr(
-    not(feature = "rustc-driver"),
-    allow(dead_code, reason = "only the driver's build runs an expansion")
-)]
 fn built(text: &str) -> Option<(&str, &str)> {
     let (line, _) = text.split_once('\n')?;
     let mut words = line.strip_prefix(SOURCE_HEADER)?.split(' ');

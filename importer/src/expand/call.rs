@@ -356,7 +356,6 @@ mod tests {
     /// A `use`'s resolution one project kept is taken by another whose
     /// basis names the same artifact of the macro's crate, and by none
     /// whose basis names another (D1156.4).
-    #[cfg(feature = "rustc-driver")]
     #[test]
     fn a_uses_resolution_is_shared_by_projects_of_one_build() {
         let root = std::env::temp_dir().join(format!("rawr-shared-use-{}", std::process::id()));
