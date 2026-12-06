@@ -1,16 +1,17 @@
 # Where code in the nominal lowering goes
 
-`src/resolve/lower_nominal.rs` is the parent of the nominal lowering's modules
-under `src/resolve/lower_nominal/`. It holds their `mod` declarations, the
-imports and re-exports that tie them together, the `Parser` struct and its
-constructors (`new_with_offset`, `for_method`, `for_function`, `bind_scope`).
-Everything else lives in the module its concern names below. This map says
-where each concern lives, so new code goes to its module from the start.
+`lower/src/lib.rs`, the root of the `rawr-lower` crate, is the parent of the
+nominal lowering's modules under `lower/src/`. It holds their `mod`
+declarations, the imports and re-exports that tie them together, the `Parser`
+struct and its constructors (`new_with_offset`, `for_method`, `for_function`,
+`bind_scope`). Everything else lives in the module its concern names below.
+This map says where each concern lives, so new code goes to its module from
+the start.
 
 ## Rules
 
 - New parser methods and types go into the module their concern names below,
-  never into `lower_nominal.rs`. A module that only extends the parser holds
+  never into `lib.rs`. A module that only extends the parser holds
   `impl Parser<'_> { … }` blocks and may `use super::*;`. A module with types
   of its own imports explicitly.
 - Outside its module a type is named by its module path (`coverage::Key`,

@@ -293,10 +293,27 @@ carrier's identity, `Option<[u8; 32]>`, from `package::Compiler` and lend it
 to the `Lowerings`, where `interface` asks `is_some()` and `Disk::known` keys
 its cache by the value (D1174.4).
 
-**Features.** `rust-import`, `debugging`, `decimal`.
+**Features.** `rust-import` (turns on `rawr-runtime/rust-import`,
+`rawr-resolve/rust-import`, `dep:rawr_import`, `dep:rawr_identity`,
+`dep:rmp-serde` and `dep:serde`), `debugging` and `decimal` (each turns on
+the runtime's), and `test-fixtures` (turns on rawr-resolve's).
 
-**Dependencies.** `rawr-runtime`, `rawr-resolve`, optional `rawr-import`,
-`rmp-serde`, `serde`, `sha2`.
+**Dependencies.** `rawr-runtime` (without its default features),
+`rawr-resolve`, optional `rawr-import`, `rawr-identity`, `rmp-serde` and
+`serde`, and `sha2`, `ahash`, `rawr-toml-edit` and `serde_json`.
+
+**Extracted (Phase 13).** The crate is `lower/`, package `rawr-lower`,
+`links = "rawr_lower"`, with `lower/src/lib.rs` as its root. Its build
+script digests its own sources, which rawr's build script reads as
+`DEP_RAWR_LOWER_DIGEST` and folds into `RAWR_BUILD_DIGEST` (D1168.4).
+`missing_docs` is allowed, as in the runtime and the resolver. Only rawr
+depends on it; it reaches rawr's package tier through `rawr_lower::` until
+Phase 14. The edge this map missed was `Disk::new`'s read of
+`env!("RAWR_BUILD_DIGEST")`, which only rawr's build script sets; it was cut
+before the move by passing the digest down at run time: `Disk::new` takes
+it, and `package::import` passes `import::BUILD`. The runtime build lists
+rawr-lower in `config::COMPILER_PACKAGES` beside rawr-resolve. No generated
+runner text names a lowering path, so it has no alias.
 
 **Root file end state.** The parent described by
 `guides/LOWER_NOMINAL_MAP.md`: the `mod` declarations, the imports that tie
@@ -643,6 +660,7 @@ Phase 5 booked these and did not move them. Each is cut as below.
 | `kept` (`Lowerings.resolutions`) | `resolve::package::Resolutions` | done: `package::import::resident::Cache` holds them beside its `Lowerings` (D1170.3) | 11 |
 | `kept`, `interface` | `host::image::{Held, Outline::new, outline::Key::of}` | `Outline`, `Entry` and `Key` stay in the runtime's `host`; `Outline::new` and `Key::of`, which read `Held`, go up with `host::image`, and the lowering gets the outline through the runtime's `host::Source` trait object (D1170.4) | 9 |
 | `interface` | `resolve::record::Native` | none: `resolve::record` stays in `rawr-resolve` | — |
+| `disk` (`Disk::new`) | rawr's build script's `RAWR_BUILD_DIGEST` | done: `Disk::new` takes the build's digest, and `package::import` passes `import::BUILD` | 13 |
 | pipeline tests | `package::*` | done: `package::lowering_tests`; the tests that compile nothing stay, and what both read is the lowering's `#[cfg(test)]` `fixtures` (D1176.5) | 11 |
 
 ### `rawr-package`'s edges
@@ -662,9 +680,13 @@ Phase 12), `resolve_with`, `Namespace::new`, `Program::written` and
 `ImportedFailure`'s `into_error`, `borrowck::{UNMODELED, note_body,
 note_unlowered}` with the checks that note, and
 `project::cargo::Unit::{linking, linking_for}`; `AllocationOrder` was
-never test-only. In `rawr-lower`, the `fixtures` module,
-`inference_metrics`, `reset_inference_metrics`, `model_clones`,
-`reset_model_clones` and `builtin_type_key`.
+never test-only. In `rawr-lower` (done, Phase 13), the `fixtures` module
+(its crate-facade fixtures with `rust-import`), `inference_metrics`,
+`reset_inference_metrics`, `model_clones`, `reset_model_clones` and the
+counters they read, `builtin_type_key`, `DEBUG_DECLARED` and
+`DEBUG_GENERIC`, `interface::Native::new`, which the fixtures call, and the
+borrow notes (`note_body`, `note_unlowered`) that the package tier's borrowck
+harness reads.
 
 ## Phase 9: the importer edges
 
@@ -776,14 +798,15 @@ All four were fixed in Phase 10's move commit.
 
 ## Check commands
 
-The wasm32 command passed at Phase 10 with `-p rawr-runtime`, and at
-Phase 12 with `-p rawr-runtime -p rawr-resolve`. The grain and fuzz
+The wasm32 command passed at Phase 10 with `-p rawr-runtime`, at
+Phase 12 with `-p rawr-runtime -p rawr-resolve`, and at Phase 13 with
+`-p rawr-runtime -p rawr-resolve -p rawr-lower`. The grain and fuzz
 commands have not been run.
 
 - **wasm32.**
   `RUSTFLAGS='--cfg getrandom_backend="wasm_js"' cargo check -p rawr-web --target wasm32-unknown-unknown`
   with its own `CARGO_TARGET_DIR`. From Phase 10, add `-p rawr-runtime`,
-  and from Phase 12, `-p rawr-resolve`.
+  from Phase 12, `-p rawr-resolve`, and from Phase 13, `-p rawr-lower`.
 - **grain.** `cargo check -p rawr --features grain --all-targets`. From
   Phase 10, `cargo check -p rawr-runtime --features grain --all-targets`.
 - **fuzz.** `cargo check --manifest-path fuzz/Cargo.toml` with its own
