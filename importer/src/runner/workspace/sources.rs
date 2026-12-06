@@ -25,6 +25,41 @@ pub const DIGESTS_EXTENSION: &str = "digests";
 /// The directory of the runner's own files that name the program (#1793),
 /// as its module, whose name no program spells.
 pub const PROGRAM_DIRECTORY: &str = "src/__rawr_program";
+/// The facade plan the runner's module includes as bytes.
+pub const BINDINGS_PATH: &str = "src/imported_bindings.bin";
+
+/// Whether `name` is one path segment: no separator and no dot.
+fn plain_segment(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['/', '\\', '.'])
+}
+
+/// Whether `path` is where a generated source may be: the facade plan, a
+/// `.rs` file or a blob of a table's digests in the runner's `src` or its
+/// program's directory, or a member's manifest, build script, `.rs` file or
+/// blob of digests in its `src` (`member`).
+pub fn is_generated_source(path: &str) -> bool {
+    let file = |name: &str| {
+        name.strip_suffix(".rs")
+            .or_else(|| name.strip_suffix(DIGESTS_EXTENSION)?.strip_suffix('.'))
+            .is_some_and(plain_segment)
+    };
+    let source = |path: &str| path.strip_prefix("src/").is_some_and(file);
+    let program = path
+        .strip_prefix(PROGRAM_DIRECTORY)
+        .and_then(|path| path.strip_prefix('/'))
+        .is_some_and(file);
+    if path == BINDINGS_PATH || source(path) || program {
+        return true;
+    }
+    path.strip_prefix(member::DIRECTORY)
+        .and_then(|path| path.strip_prefix('/'))
+        .and_then(|path| path.split_once('/'))
+        .is_some_and(|(directory, file)| {
+            !directory.contains(['/', '\\', '.'])
+                && !directory.is_empty()
+                && (file == MANIFEST_PATH || file == BUILD_PATH || source(file))
+        })
+}
 
 /// Whether `path`, a generated source, is a crate's root: the runner's or a
 /// member's.

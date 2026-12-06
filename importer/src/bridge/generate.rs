@@ -11,15 +11,14 @@ use crate::classify::representability::signature::{Lifetime, Written};
 use crate::runner::workspace;
 use crate::runner::workspace::item;
 use crate::runner::workspace::{
-    BUILD_PATH, DIGESTS_EXTENSION, LIBRARY_PATH, LOCK_PATH, MANIFEST_PATH, PROGRAM_DIRECTORY,
-    SOURCE_PATH, TABLES_PATH, TABLE_DIGESTS_PATH,
+    BINDINGS_PATH, BUILD_PATH, DIGESTS_EXTENSION, LIBRARY_PATH, LOCK_PATH, MANIFEST_PATH,
+    PROGRAM_DIRECTORY, SOURCE_PATH, TABLES_PATH, TABLE_DIGESTS_PATH,
 };
 use crate::surface::adapter::{EntryIdentity, Operation, Plan};
 use around::Around;
 use rawr_identity::ownership::Receiver;
 
 mod around;
-pub(crate) mod cached;
 mod family;
 mod frame;
 mod lends;
@@ -8627,160 +8626,6 @@ pub const fn generator<B: crate::surface::Runner>() -> super::Generator<B> {
     super::Generator::new(VERSION, entries::<B>, render::<B>)
 }
 
-impl<B: crate::surface::Runner> super::GenerationRequestKey<B> {
-    /// Generate this request's runner with `generator` and seal its
-    /// manifest: the overlay its profile kept, or else `generator`'s
-    /// rendering, whose paths are checked against the runner's workspace
-    /// and whose files are hashed here, with the rows `generator` gives.
-    /// It is the only way to a generated manifest, whose files the
-    /// request's generator rendered for exactly this request, hashed and
-    /// bound here; which crate wrote them is not sealed.
-    ///
-    /// # Errors
-    ///
-    /// The request's sources can't be rendered, or a cache entry it read
-    /// went stale.
-    ///
-    /// # Panics
-    ///
-    /// `generator` is another than the one this request is for.
-    pub fn generate(
-        self,
-        generator: super::Generator<B>,
-    ) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
-        assert_eq!(
-            self.generator(),
-            generator.version(),
-            "a binary that generates keys its requests for the generator it links"
-        );
-        // A launch is building its runner from here, a build hit included:
-        // its sources are generated first.
-        crate::progress::stage(3, "generating your program's runner");
-        let began = std::time::Instant::now();
-        // Under `RAWR_VERBOSE`, what keys the runner's sources: the build
-        // request key, the rendering key, the profile parent's read-set
-        // receipt, which the kept overlay is found under, and the branch
-        // (#2698).
-        if crate::progress::verbose() {
-            let (branch, receipt) = match &self.profile {
-                super::profile::Profile::Historical(pair) => {
-                    ("historical", Some(pair.generated_fragment().digest()))
-                }
-                profile => match profile.node_chain() {
-                    Some(chain) => ("cached", Some(chain.current_parent().read_set().digest())),
-                    None => ("uncached", None),
-                },
-            };
-            let rendering = self.rendering_key();
-            let hex = |bytes: &[u8]| {
-                bytes
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>()
-            };
-            crate::process::say(format_args!(
-                "rawr-import: generating the runner's sources ({branch}): build key {}, rendering key {}, parent receipt {}",
-                hex(self.build.as_bytes()),
-                hex(&rendering),
-                receipt.map_or_else(|| "none".to_owned(), |receipt| receipt.to_string()),
-            ));
-        }
-        let generated = if matches!(&self.profile, super::profile::Profile::Historical(_)) {
-            cached::materialize_historical(self, generator)
-        } else if self.profile.node_chain().is_some() {
-            cached::materialize(self, generator)
-        } else {
-            crate::metrics::executed(crate::metrics::NodeKind::Overlay, || {
-                materialize(self, generator)
-            })
-        };
-        crate::progress::runner_generated(
-            began.elapsed(),
-            generated
-                .as_ref()
-                .map_or(0, |manifest| manifest.files.len()),
-        );
-        generated
-    }
-}
-
-/// `key`'s runner with no profile node: `generator`'s rendering, sealed
-/// with no overlay.
-pub(crate) fn materialize<B: crate::surface::Runner>(
-    key: super::GenerationRequestKey<B>,
-    generator: super::Generator<B>,
-) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
-    let rows = table(&key, generator)?;
-    let product = rendered(&key, generator, &rows)?;
-    assemble(key, &product, rows, None)
-}
-
-/// The runner table's rows `generator` gives `key`, whose first carry its
-/// plans' identities in the plans' order.
-pub(crate) fn table<B: crate::surface::Runner>(
-    key: &super::GenerationRequestKey<B>,
-    generator: super::Generator<B>,
-) -> Result<Box<[crate::runner::manifest::Entry]>, request::Error> {
-    let rows = generator.entries(&key.request)?;
-    let plans = key.request.plans();
-    if rows.len() < plans.len()
-        || plans
-            .iter()
-            .zip(&rows)
-            .any(|(plan, row)| plan.identity().as_bytes() != row.identity())
-    {
-        return Err(request::drift("generated entry identities"));
-    }
-    Ok(rows)
-}
-
-/// `generator`'s rendering of `key`, sealed into an overlay's product with
-/// `rows`: the harness it renders from is read and checked here.
-pub(crate) fn rendered<B: crate::surface::Runner>(
-    key: &super::GenerationRequestKey<B>,
-    generator: super::Generator<B>,
-    rows: &[crate::runner::manifest::Entry],
-) -> Result<cached::Product, request::Error> {
-    let harness = key
-        .native
-        .runner_harness(key.request.allocation.limits().1)?;
-    let paths = key.native.runner_path_packages();
-    let rendering = super::Rendering::new(&key.request, &harness, &paths, key.profile.value());
-    cached::Product::seal(generator.render(&rendering)?, rows)
-}
-
-/// The generated manifest of the runner `product` holds for `key`, with
-/// `rows`, under `chain`, the profile node the overlay was found under.
-pub(crate) fn assemble<B: crate::surface::Runner>(
-    mut key: super::GenerationRequestKey<B>,
-    product: &cached::Product,
-    rows: Box<[crate::runner::manifest::Entry]>,
-    chain: Option<crate::node::Chain>,
-) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, request::Error> {
-    // The inventory receives the whole JSON target rather than the remainder
-    // after `total`: the remainder is not a gate, and a generation
-    // already past its target must not turn the inventory's own comparison
-    // into a refusal. It pairs the plans' rows with the plans one to one.
-    let plans = key.request.plans().len();
-    let coverage = crate::runner::manifest::coverage::Inventory::project(
-        &mut key.request,
-        &rows[..plans],
-        key.profile.value(),
-    )?;
-    let (generated, files) = product.manifest(key.build, rows, coverage, key.generator())?;
-    Ok(crate::runner::Manifest {
-        request: key.request,
-        native: key.native,
-        profile: key.profile.into_current()?,
-        revision: key.revision,
-        generated,
-        files,
-        chain,
-        overlay: None,
-        phase: crate::runner::Generated { _private: () },
-    })
-}
-
 /// The runner table's rows for `request`: each plan's, in the plans'
 /// order, then each variant's matchers, each field's store and its lenders.
 fn entries<B: crate::surface::Runner>(
@@ -10978,42 +10823,6 @@ fn render_native(
 
 /// The per-generation stamps module of the runner.
 const SURFACE_PATH: &str = "src/rawr_surface.rs";
-
-/// The facade plan the runner's module includes as bytes.
-const BINDINGS_PATH: &str = "src/imported_bindings.bin";
-
-/// Whether `name` is one path segment: no separator and no dot.
-fn plain_segment(name: &str) -> bool {
-    !name.is_empty() && !name.contains(['/', '\\', '.'])
-}
-
-/// Whether `path` is where a generated source may be: the facade plan, a
-/// `.rs` file or a blob of a table's digests in the runner's `src` or its
-/// program's directory, or a member's manifest, build script, `.rs` file or
-/// blob of digests in its `src` (`member`).
-pub(crate) fn generated_source_path(path: &str) -> bool {
-    let file = |name: &str| {
-        name.strip_suffix(".rs")
-            .or_else(|| name.strip_suffix(DIGESTS_EXTENSION)?.strip_suffix('.'))
-            .is_some_and(plain_segment)
-    };
-    let source = |path: &str| path.strip_prefix("src/").is_some_and(file);
-    let program = path
-        .strip_prefix(PROGRAM_DIRECTORY)
-        .and_then(|path| path.strip_prefix('/'))
-        .is_some_and(file);
-    if path == BINDINGS_PATH || source(path) || program {
-        return true;
-    }
-    path.strip_prefix(workspace::member::DIRECTORY)
-        .and_then(|path| path.strip_prefix('/'))
-        .and_then(|path| path.split_once('/'))
-        .is_some_and(|(directory, file)| {
-            !directory.contains(['/', '\\', '.'])
-                && !directory.is_empty()
-                && (file == MANIFEST_PATH || file == BUILD_PATH || source(file))
-        })
-}
 
 fn render_profile_projection_bindings(
     profile: &crate::profile::Proof,

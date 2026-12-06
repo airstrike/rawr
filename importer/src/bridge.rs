@@ -9,6 +9,8 @@ use crate::surface::{Demand, Sealed};
 #[cfg(not(target_arch = "wasm32"))]
 pub mod generate;
 #[cfg(not(target_arch = "wasm32"))]
+mod generation;
+#[cfg(not(target_arch = "wasm32"))]
 mod generator;
 
 #[cfg(not(target_arch = "wasm32"))]

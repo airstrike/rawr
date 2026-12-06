@@ -7,7 +7,7 @@ pub mod member;
 mod sources;
 
 pub use sources::{
-    is_build_script, is_crate_root, is_member_manifest, sync_sources, BUILD_PATH,
-    DIGESTS_EXTENSION, LIBRARY_PATH, LOCK_PATH, MANIFEST_PATH, PROGRAM_DIRECTORY, SOURCE_PATH,
-    TABLES_PATH, TABLE_DIGESTS_PATH,
+    is_build_script, is_crate_root, is_generated_source, is_member_manifest, sync_sources,
+    BINDINGS_PATH, BUILD_PATH, DIGESTS_EXTENSION, LIBRARY_PATH, LOCK_PATH, MANIFEST_PATH,
+    PROGRAM_DIRECTORY, SOURCE_PATH, TABLES_PATH, TABLE_DIGESTS_PATH,
 };

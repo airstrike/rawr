@@ -1,15 +1,12 @@
-//! Content-addressed normalized runner-source generation.
+//! The overlay node's value: the runner files one generator rendered for a
+//! request, kept whole with the digests the pipeline took of them, and its
+//! evaluation under a profile node.
 
 use sha2::{Digest as _, Sha256};
 
 use crate::node;
 use crate::runner::manifest;
 
-// v3: the generated source never reads the Rawr snapshot, so a Rawr-only edit
-// reuses the overlay instead of regenerating identical source.
-// v4: nor the native build, but for the harness's manifest and lock and the
-// path packages, so a native edit that leaves them reuses it too (#1821).
-const DOMAIN: &[u8] = b"rawr.generated.overlay/v4";
 // 2: the product keeps each file's digest, so a hit hashes no file again
 // (#1831).
 // 3: the product keeps every file the generator rendered, its build script
@@ -19,165 +16,41 @@ const MAGIC: &[u8; 8] = b"RAWROVL3";
 /// map's and the digests' lengths, and eight reserved zero bytes.
 const HEADER_BYTES: usize = 104;
 
+/// The overlay's store schema: its codec with the format versions its
+/// action key carries through the rendering key (request schema, contract
+/// schema and classifier), so an overlay an older rawr wrote in another
+/// format has another schema and the store evicts it (#630). The generator's
+/// version is no format: the overlay's authority and the rendering key hold
+/// it, so another generator's overlay is never found, and the settle, bind,
+/// idle and size rules retire it (D1179).
+pub(crate) const SCHEMA: u32 = {
+    let contract = crate::classify::contract_versions();
+    // 4: the product keeps every rendered file whole (D1180).
+    node::reader_schema(
+        4,
+        &[crate::bridge::request_schema(), contract[0], contract[1]],
+    )
+};
+
 #[cfg(all(test, feature = "test-fixtures"))]
-#[path = "cached/tests.rs"]
+#[path = "product/tests.rs"]
 mod retained_tests;
 
-pub(crate) fn materialize<B: crate::surface::Runner>(
-    key: super::super::GenerationRequestKey<B>,
-    generator: super::super::Generator<B>,
-) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, super::request::Error> {
-    let chain = key.profile.node_chain().cloned().ok_or_else(|| {
-        super::request::Error::Node(Box::new(node::Error::State(
-            "cached overlay lost its generated-profile parent",
-        )))
-    })?;
-    let authority = authority(&key)?;
-    let rows = super::table(&key, generator)?;
-    let retained = key.request.runner.is_some() && chain.retention().is_some();
-    let (product, overlay) = if retained {
-        evaluate_retained(&chain, &authority, || render(&key, generator, &rows))
-            .map_err(|error| super::request::Error::Node(Box::new(error)))?
-    } else {
-        let product = evaluate(&chain, &authority, || render(&key, generator, &rows))?;
-        let overlay = if let Some(initial) = chain.retention() {
-            let retention = initial
-                .extend_current(&product)
-                .map_err(|error| super::request::Error::Node(Box::new(error)))?;
-            node::Chain::validated_retained(chain.context().clone(), &product, retention)
-                .map_err(|error| super::request::Error::Node(Box::new(error)))?
-        } else {
-            chain.child(&product)
-        };
-        let overlay = crate::runner::overlay::Overlay::from_current(overlay)
-            .map_err(|error| super::request::Error::Node(Box::new(error)))?;
-        (node::staging::Owned::Current(product), overlay)
-    };
-    let mut manifest = super::assemble(key, product.value(), rows, Some(chain))?;
-    manifest.overlay = Some(overlay);
-    Ok(manifest)
-}
-
-/// Carry owned profile generation to the fresh harness-render consumer.
-pub(crate) fn materialize_historical<B: crate::surface::Runner>(
-    key: super::super::GenerationRequestKey<B>,
-    generator: super::super::Generator<B>,
-) -> Result<crate::runner::Manifest<crate::runner::Generated, B>, super::request::Error> {
-    use node::staging::{Outcome, Owned, Recipe};
-    let super::super::profile::Profile::Historical(pair) = &key.profile else {
-        return materialize(key, generator);
-    };
-    let context = pair.context.clone();
-    let initial = pair.retention.try_clone().map_err(node_error)?;
-    let recipe =
-        Recipe::<Product>::from_inputs(&context, &[pair.generated.input()], &authority(&key)?)
-            .map_err(node_error)?;
-    let rows = super::table(&key, generator)?;
-    let store = context.open_store().map_err(node_error)?;
-    let evaluator = node::Evaluator::new(&store, &crate::metrics::Current);
-    let outcome = recipe.lookup_owned(&evaluator).map_err(node_error)?;
-    let (product, overlay, key, chain) = store
-        .with_staged_batch(&initial, &crate::metrics::Current, |batch| {
-            let mut pending = Some(key);
-            let mut consumed = None;
-            let product = match outcome {
-                Outcome::Hit(value) => batch.carry_owned(value)?,
-                Outcome::Miss(miss) => Owned::Staged(recipe.resume(batch, miss, || {
-                    let key = pending
-                        .take()
-                        .ok_or(node::Error::State("historical profile request disappeared"))?
-                        .promote_profile(true, &store)?;
-                    // Promotion is after ownership/winner waits, immediately before
-                    // the harness read. It replaces the separate parent refresh.
-                    let rendered = render(&key, generator, &rows);
-                    consumed = Some(key);
-                    rendered
-                })?),
-            };
-            let key = match consumed {
-                Some(key) => key,
-                None => pending
-                    .take()
-                    .ok_or(node::Error::State("historical profile winner disappeared"))?
-                    .promote_profile(false, &store)?,
-            };
-            let chain = key
-                .profile
-                .node_chain()
-                .cloned()
-                .ok_or(node::Error::State("promoted profile has no current chain"))?;
-            let overlay = crate::runner::overlay::Overlay::retain(&chain, &product)?;
-            Ok((product, overlay, key, chain))
-        })
-        .map_err(node_error)?;
-    let mut manifest = super::assemble(key, product.value(), rows, Some(chain))?;
-    manifest.overlay = Some(overlay);
-    Ok(manifest)
-}
-
-fn node_error(error: node::Error) -> super::request::Error {
-    super::request::Error::Node(Box::new(error))
-}
-
-/// The product of `generator`'s rendering of `key` with `rows`, for the
-/// overlay node a miss runs.
-fn render<B: crate::surface::Runner>(
-    key: &super::super::GenerationRequestKey<B>,
-    generator: super::super::Generator<B>,
-    rows: &[manifest::Entry],
-) -> Result<Product, node::Error> {
-    // Under `RAWR_VERBOSE`, that no kept overlay had these sources
-    // (#2698).
-    if crate::progress::verbose() {
-        crate::process::say("rawr-import: no kept overlay; rendering the runner's sources");
-    }
-    super::rendered(key, generator, rows)
-        .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
-}
-
-/// The overlay's own inputs, under its profile parent: the request's
-/// generator and what rendering its sources reads
-/// ([`super::super::GenerationRequestKey::rendering_key`]), not the build
-/// request, which carries the native build. The product holds nothing else
-/// of the request: its assembly adds the build request key. So a native
-/// edit that leaves what rendering reads as it was, as a private field's
-/// does, finds the overlay its last rendering kept and renders and stores
-/// nothing (#1821).
-fn authority<B: crate::surface::Runner>(
-    key: &super::super::GenerationRequestKey<B>,
-) -> Result<Box<[u8]>, super::request::Error> {
-    let rendering = key.rendering_key();
-    let mut authority = Vec::new();
-    authority
-        .try_reserve_exact(DOMAIN.len().saturating_add(4 + rendering.len()))
-        .map_err(|_| super::request::Error::Allocation)?;
-    authority.extend_from_slice(DOMAIN);
-    authority.extend_from_slice(&key.generator().get().to_le_bytes());
-    authority.extend_from_slice(&rendering);
-    Ok(authority.into_boxed_slice())
-}
-
-fn evaluate(
+pub(crate) fn evaluate(
     chain: &node::Chain,
     authority: &[u8],
     execute: impl FnOnce() -> Result<Product, node::Error>,
-) -> Result<node::Validated<Product>, super::request::Error> {
+) -> Result<node::Validated<Product>, crate::bridge::request::Error> {
     chain
         .direct::<Product>(authority, execute)
-        .map_err(|error| super::request::Error::Node(Box::new(error)))
+        .map_err(|error| crate::bridge::request::Error::Node(Box::new(error)))
 }
 
-fn evaluate_retained(
+pub(crate) fn evaluate_retained(
     chain: &node::Chain,
     authority: &[u8],
     execute: impl FnOnce() -> Result<Product, node::Error>,
-) -> Result<
-    (
-        node::staging::Owned<Product>,
-        crate::runner::overlay::Overlay,
-    ),
-    node::Error,
-> {
+) -> Result<(node::staging::Owned<Product>, super::Overlay), node::Error> {
     let initial = chain.retention().ok_or(node::Error::State(
         "retained overlay requires exact parent ownership",
     ))?;
@@ -187,7 +60,7 @@ fn evaluate_retained(
     match recipe.lookup(&evaluator)? {
         node::Lookup::Hit(product) => {
             let product = node::staging::Owned::Current(product);
-            let overlay = crate::runner::overlay::Overlay::retain(chain, &product)?;
+            let overlay = super::Overlay::retain(chain, &product)?;
             Ok((product, overlay))
         }
         node::Lookup::Miss(miss) => {
@@ -202,7 +75,7 @@ fn evaluate_retained(
                 // The exact bytes may travel as historical evidence. The runner
                 // evaluation union must complete current validation before use.
                 let product = node::staging::Owned::Staged(product);
-                let overlay = crate::runner::overlay::Overlay::retain(chain, &product)?;
+                let overlay = super::Overlay::retain(chain, &product)?;
                 Ok((product, overlay))
             })
         }
@@ -238,13 +111,13 @@ impl Product {
     pub(crate) fn seal(
         rendered: crate::bridge::Rendered,
         rows: &[manifest::Entry],
-    ) -> Result<Self, super::request::Error> {
+    ) -> Result<Self, crate::bridge::request::Error> {
         let (files, source_map) = rendered.into_parts();
         check_paths(files.iter().map(|(path, _)| &**path))?;
         let mut digests = Vec::new();
         digests
             .try_reserve_exact(files.len().saturating_add(1).saturating_mul(32))
-            .map_err(|_| super::request::Error::Allocation)?;
+            .map_err(|_| crate::bridge::request::Error::Allocation)?;
         for (_, bytes) in &files {
             digests.extend_from_slice(&Sha256::digest(bytes));
         }
@@ -276,21 +149,24 @@ impl Product {
         rows: Box<[manifest::Entry]>,
         coverage: manifest::coverage::Inventory,
         generator: crate::generator::Version,
-    ) -> Result<(manifest::GeneratedManifest, Box<[manifest::File]>), super::request::Error> {
+    ) -> Result<(manifest::GeneratedManifest, Box<[manifest::File]>), crate::bridge::request::Error>
+    {
         check_paths(self.files.iter().map(|(path, _)| &**path))?;
         let measured = measure(&self.files, &self.source_map, &self.digests, &rows)?;
         if measured.aggregate != self.aggregate || measured.entries != self.entries {
-            return Err(super::request::drift("cached normalized generated product"));
+            return Err(crate::bridge::request::drift(
+                "cached normalized generated product",
+            ));
         }
         let (digests, _) = self.digests.as_chunks::<32>();
         let mut files = Vec::new();
         let mut records = Vec::new();
         files
             .try_reserve_exact(self.files.len())
-            .map_err(|_| super::request::Error::Allocation)?;
+            .map_err(|_| crate::bridge::request::Error::Allocation)?;
         records
             .try_reserve_exact(self.files.len())
-            .map_err(|_| super::request::Error::Allocation)?;
+            .map_err(|_| crate::bridge::request::Error::Allocation)?;
         for ((path, bytes), digest) in self.files.iter().zip(digests) {
             files.push(manifest::File::new(path.clone(), bytes.clone(), *digest));
             records.push(manifest::FileRecord {
@@ -301,7 +177,7 @@ impl Product {
         }
         let source_map = digests
             .get(self.files.len())
-            .ok_or_else(|| super::request::drift("cached generated file digests"))?;
+            .ok_or_else(|| crate::bridge::request::drift("cached generated file digests"))?;
         let files = files.into_boxed_slice();
         let generated = manifest::GeneratedManifest::with_coverage(
             build,
@@ -335,7 +211,9 @@ impl Product {
 /// Require `paths` to ascend and each to be where the generator may write
 /// a file in the runner's workspace, with the runner's lock, manifest,
 /// build script and crate root among them.
-fn check_paths<'a>(paths: impl Iterator<Item = &'a str>) -> Result<(), super::request::Error> {
+fn check_paths<'a>(
+    paths: impl Iterator<Item = &'a str>,
+) -> Result<(), crate::bridge::request::Error> {
     use crate::runner::workspace::{BUILD_PATH, LOCK_PATH, MANIFEST_PATH, SOURCE_PATH};
     let mut previous: Option<&str> = None;
     let mut required =
@@ -343,9 +221,9 @@ fn check_paths<'a>(paths: impl Iterator<Item = &'a str>) -> Result<(), super::re
     for path in paths {
         let root = required.iter_mut().find(|(required, _)| *required == path);
         if previous.is_some_and(|previous| previous >= path)
-            || (root.is_none() && !super::generated_source_path(path))
+            || (root.is_none() && !crate::runner::workspace::is_generated_source(path))
         {
-            return Err(super::request::drift("generated file paths"));
+            return Err(crate::bridge::request::drift("generated file paths"));
         }
         if let Some((_, found)) = root {
             *found = true;
@@ -353,7 +231,7 @@ fn check_paths<'a>(paths: impl Iterator<Item = &'a str>) -> Result<(), super::re
         previous = Some(path);
     }
     if required.iter().any(|(_, found)| !found) {
-        return Err(super::request::drift("generated file paths"));
+        return Err(crate::bridge::request::drift("generated file paths"));
     }
     Ok(())
 }
@@ -366,9 +244,11 @@ fn measure(
     source_map: &[u8],
     digests: &[u8],
     rows: &[manifest::Entry],
-) -> Result<Measure, super::request::Error> {
+) -> Result<Measure, crate::bridge::request::Error> {
     if digests.len() != files.len().saturating_add(1).saturating_mul(32) {
-        return Err(super::request::drift("cached generated file digests"));
+        return Err(crate::bridge::request::drift(
+            "cached generated file digests",
+        ));
     }
     let (digests, _) = digests.as_chunks::<32>();
     let mut entry_hasher = Sha256::new();
@@ -402,7 +282,7 @@ fn measure(
 
 impl node::Value for Product {
     const KIND: node::Kind = node::Kind::Overlay;
-    const SCHEMA: u32 = crate::runner::overlay::SCHEMA;
+    const SCHEMA: u32 = SCHEMA;
     const PARTS: bool = true;
 
     fn encode(&self) -> Result<Box<[u8]>, node::Error> {
@@ -521,56 +401,10 @@ fn usize_at(bytes: &[u8], offset: usize, reason: &'static str) -> Result<usize, 
 mod tests {
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-    use std::time::Instant;
 
     use crate::node::Value as _;
 
     use super::Product;
-
-    #[derive(Default)]
-    struct Counts {
-        overlay_hits: AtomicUsize,
-        overlay_misses: AtomicUsize,
-        runner_hits: AtomicUsize,
-        runner_misses: AtomicUsize,
-        cargo_runner: AtomicUsize,
-    }
-
-    impl crate::metrics::Sink for Counts {
-        fn node(&self, kind: crate::metrics::NodeKind, event: crate::metrics::NodeEvent) {
-            match (kind, event) {
-                (crate::metrics::NodeKind::Overlay, crate::metrics::NodeEvent::ValidatedHit) => {
-                    &self.overlay_hits
-                }
-                (crate::metrics::NodeKind::Overlay, crate::metrics::NodeEvent::ExecutedMiss) => {
-                    &self.overlay_misses
-                }
-                (crate::metrics::NodeKind::Runner, crate::metrics::NodeEvent::ValidatedHit) => {
-                    &self.runner_hits
-                }
-                (crate::metrics::NodeKind::Runner, crate::metrics::NodeEvent::ExecutedMiss) => {
-                    &self.runner_misses
-                }
-                _ => return,
-            }
-            .fetch_add(1, Ordering::Relaxed);
-        }
-
-        fn process(&self, kind: crate::metrics::ProcessKind) {
-            if kind == crate::metrics::ProcessKind::CargoRunner {
-                self.cargo_runner.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-
-        fn milestone(&self, _milestone: crate::metrics::Milestone, _observed_ns: Option<u64>) {}
-
-        fn runner_owned(&self, _owned: &crate::metrics::runner::Owned) {}
-
-        fn scope_opened(&self) {}
-
-        fn scope_joined(&self) {}
-    }
 
     fn product() -> Product {
         Product {
@@ -630,118 +464,5 @@ mod tests {
         .expect("the warm overlay validates");
         assert_eq!(executions.load(Ordering::Relaxed), 1);
         assert_eq!(cold.value().files, warm.value().files);
-    }
-
-    /// The generator the reuse test's requests are for, whose runner the
-    /// pipeline's fixture renders.
-    const GENERATOR: crate::generator::Version = crate::generator::Version::new(1);
-
-    #[test]
-    fn identical_overlay_and_runner_reuse_zero_transform_and_cargo_children() {
-        let project = crate::store::TestProject::new("rawr-overlay-runner-dag");
-        let root = project.path();
-        let cargo_home = root.join("cargo-home");
-        fs::create_dir(&cargo_home).expect("the overlay-runner Cargo home creates");
-        let harness = crate::bridge::fixture_runner_harness(root)
-            .expect("the overlay-runner harness manifest writes");
-        fs::write(
-            harness.with_file_name("Cargo.lock"),
-            b"version = 4\n\n[[package]]\nname = \"rawr-resolution-harness\"\nversion = \"0.0.0\"\n",
-        )
-        .expect("the overlay-runner harness lock writes");
-        let limits = crate::cargo::Limits::standard();
-        let context = crate::context::Context::capture(
-            root,
-            crate::cargo::config::Environment::capture()
-                .and_then(|environment| {
-                    environment.setting(
-                        "CARGO_HOME",
-                        cargo_home
-                            .to_str()
-                            .expect("the overlay-runner Cargo home is Unicode"),
-                    )
-                })
-                .expect("the overlay-runner environment seals"),
-            "aarch64-apple-darwin",
-            &limits,
-        )
-        .expect("the overlay-runner context seals");
-        let chain = crate::node::Chain::fixture(context)
-            .expect("the overlay-runner fixture parent validates");
-        let cache = crate::cache::Writer::new(root).expect("the runner cache binds");
-        let mut supervisor = crate::supervisor::Owner::new();
-        let snapshot = crate::surface::Snapshot::from_rawr_digest([0x53; 32]);
-        let request = |revision| {
-            crate::bridge::fixture_generation(
-                chain.clone(),
-                root,
-                snapshot,
-                revision,
-                &limits,
-                GENERATOR,
-            )
-            .expect("the overlay-runner request seals")
-        };
-        let generator = crate::bridge::fixture_generator(GENERATOR);
-
-        let cold_counts = Arc::new(Counts::default());
-        let cold_scope = crate::metrics::Scope::transform_at(
-            Arc::clone(&cold_counts) as Arc<dyn crate::metrics::Sink>,
-            1,
-        )
-        .expect("the cold overlay-runner scope opens");
-        let cold_started = Instant::now();
-        let cold_request = request(supervisor.revision().expect("the cold revision seals"));
-        let key = cold_request.build_request_key();
-        let cold = cold_request
-            .generate(generator)
-            .expect("the cold overlay materializes");
-        let cold = cold
-            .build(&mut crate::store::test_lane(), &cache)
-            .expect("the cold overlay-runner artifact seals");
-        cold.artifact()
-            .revalidate()
-            .expect("the cold overlay-runner artifact revalidates");
-        let cold_elapsed = cold_started.elapsed();
-        drop(cold);
-        drop(cold_scope);
-        assert_eq!(cold_counts.overlay_misses.load(Ordering::Relaxed), 1);
-        assert_eq!(cold_counts.overlay_hits.load(Ordering::Relaxed), 0);
-        assert_eq!(cold_counts.runner_misses.load(Ordering::Relaxed), 1);
-        assert_eq!(cold_counts.runner_hits.load(Ordering::Relaxed), 0);
-        assert_eq!(cold_counts.cargo_runner.load(Ordering::Relaxed), 1);
-
-        let warm_counts = Arc::new(Counts::default());
-        let warm_scope = crate::metrics::Scope::transform_at(
-            Arc::clone(&warm_counts) as Arc<dyn crate::metrics::Sink>,
-            1,
-        )
-        .expect("the warm overlay-runner scope opens");
-        let warm_started = Instant::now();
-        let warm_request = request(supervisor.revision().expect("the warm revision seals"));
-        assert_eq!(warm_request.build_request_key(), key);
-        let warm = warm_request
-            .generate(generator)
-            .expect("the warm overlay materializes");
-        let warm = warm
-            .build(&mut crate::store::test_lane(), &cache)
-            .expect("the warm runner restores from the shared DAG");
-        warm.artifact()
-            .revalidate()
-            .expect("the warm overlay-runner artifact revalidates");
-        let warm_elapsed = warm_started.elapsed();
-        drop(warm);
-        drop(warm_scope);
-        assert_eq!(warm_counts.overlay_hits.load(Ordering::Relaxed), 1);
-        assert_eq!(warm_counts.overlay_misses.load(Ordering::Relaxed), 0);
-        assert_eq!(warm_counts.runner_hits.load(Ordering::Relaxed), 1);
-        assert_eq!(warm_counts.runner_misses.load(Ordering::Relaxed), 0);
-        assert_eq!(warm_counts.cargo_runner.load(Ordering::Relaxed), 0);
-        eprintln!(
-            "OVERLAY_RUNNER_DAG cold_ms={} warm_ms={} saved_ms={} cold_generate=1 warm_generate=0 cold_cargo=1 warm_cargo=0",
-            cold_elapsed.as_millis(),
-            warm_elapsed.as_millis(),
-            cold_elapsed.saturating_sub(warm_elapsed).as_millis(),
-        );
     }
 }
