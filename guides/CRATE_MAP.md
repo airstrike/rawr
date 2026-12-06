@@ -592,34 +592,37 @@ Phase 5 booked these and did not move them. Each is cut as below.
 
 | From | To | Cut | Phase |
 |---|---|---|---|
-| `resolve` (`lower_resolved`, `imported`, `reveal`) | `lower_nominal::{lower, reveal, imported, Output, ImportedOutput, Lowerings, CarriedInstance, ImportedUse, runtime_entry}` | move up: the pipeline's driver goes to `rawr-package`; `ImportedUse` and `CarriedInstance` move down as data, and `Output` stays in the lowering, which `rawr-package`'s `Executable` reads (D1175.1) | 11 |
+| `resolve` (`lower_resolved`, `imported`, `reveal`) | `lower_nominal::{lower, reveal, imported, Output, ImportedOutput, Lowerings, CarriedInstance, ImportedUse, runtime_entry}` | done: the package tier lowers through `Executable` and the lowering directly, and the check's reveal is `package::import`'s `lower_imported`; `ImportedUse` and its function and mapper uses moved down as `resolve::imported_use`; `CarriedInstance` holds the lowering's `Ty`, so `Instances.added` and `Instances.carried` moved up into the reveal's `Readings` instead; `runtime_entry` moved down into `resolve` | 11 |
 | `resolve` | `lower_nominal::cell::Cell` and `cell_*` re-exports | move down (`std_value::cell`) | 5 |
 | `resolve` | `lower_nominal::counted::std_weak` | move down | 5 |
 | `resolve::macro_rules` | `lower_nominal::lex_rust` | both move down | 5 |
-| `resolve::item`, `resolve::type_ref`, `resolve::borrowck` | `lower_nominal::*` | per symbol: data the runtime reads moves down, the rest of the caller moves up | 11 |
-| `resolve::package` (whole) | `package::{graph, source, snapshot, Graph, compile::steps, crate_source, instances::key, island::BIN}` | move up: `resolve::package` goes to `rawr-package` | 11 |
-| `resolve` | `resolve::package::{write_renamed_modules, ORDERING_VARIANTS, collect_item_type_paths}` | move down into `resolve` | 11 |
-| `resolve::native` (`Capture::from_graph`, `Site`) | `package::{Graph, source::Id}` | move up: `Capture::from_graph` goes to `rawr-package` as a constructor from the dependency aliases, and `native::Site` stops naming `package::source::Id`; the rest of `resolve::native` stays (D1170.3) | 11 |
-| `resolve::borrowck::differential` | `package::{Graph, Error}` | move up (a differential test driver) | 11 |
-| `resolve::extern_prelude` | `package::graph::Package` | inversion: take the package's crate names | 11 |
+| `resolve::item`, `resolve::type_ref`, `resolve::borrowck` | `lower_nominal::*` | done: only doc comments named it; the differential harness moved up (below) | 11 |
+| `resolve::package` (whole) | `package::{graph, source, snapshot, Graph, compile::steps, crate_source, instances::key, island::BIN}` | done: it is `package::resolution`, with `kept`, `scope` and `tables` | 11 |
+| `resolve` | `resolve::package::{write_renamed_modules, ORDERING_VARIANTS, collect_item_type_paths}` | done: the signature walks are `resolve::signature_path`, and `ORDERING_VARIANTS` sits beside `resolve::std_ordering` | 11 |
+| `resolve::native` (`Capture::from_graph`, `Site`) | `package::{Graph, source::Id}` | done: `Capture::new` takes the crate aliases, which `package::Graph::native_capture` passes, and a `Site` reads its scope's own names through the caller's `&dyn Fn(&str) -> bool` (D1170.3) | 11 |
+| `resolve::borrowck::differential` | `package::{Graph, Error}` | done: it is `package::resolve_tests::borrowck` | 11 |
+| `resolve::extern_prelude` | `package::graph::Package` | done: `Prelude::new` takes `Package::dependency_aliases` | 11 |
 | `method` | `lower_nominal::PRIVATE_METHOD` | move down (`naming`) | 5 |
-| `layer` | `package::Graph::load` | move up: `layer` reads a loaded graph's facts from its caller | 11 |
-| `project` | `package::polyglot::declarations` | move down (`polyglot`'s module scan to `project`) | 11 |
-| everything | `package::compile::steps::next` | move down (`steps` is a progress marker) | 11 |
+| `layer` | `package::Graph::load` | done: `Facts::of` and `Sheet::update` take a `layer::Loaded`, which `package::Graph` implements; the graph tests are `package::resolve_tests::layer` | 11 |
+| `project` | `package::polyglot::declarations` | done: `polyglot` is `project::polyglot`; its `generic_items`, which reads `crate_source`, moved to `crate_source::generic` first | 11 |
+| everything | `package::compile::steps::next` | done: `resolve::steps` | 11 |
+| `derive` | `package::expansion_path` | done: `resolve::derive::expansion_path`; derive's graph tests are `package::resolve_tests::derive` | 11 |
+| `resolve` (tests) | `program::Executable` | done: the allocation-order test is `package::resolve_tests::allocation` | 11 |
 
 ### `rawr-lower`'s edges
 
 | From | To | Cut | Phase |
 |---|---|---|---|
-| `entry`, `imported` | `package::compile::steps::next` | move down | 11 |
+| `entry`, `imported` | `package::compile::steps::next` | done: `resolve::steps` | 11 |
+| `body`, `construct` | `package::ENTRY_MODULE`, `package::crate_source::{literal, updated}` | done: the lowering's `naming` holds `ENTRY_MODULE`, `literal` and `updated` | 11 |
 | `imported`, `demand`, `interface`, `dispatch`, `models`, `body`, `provided` | `package::crate_source::{is_binding, is_inherent, is_name, is_provided, provided, provided::SELF_TYPE}` | move down (`naming`) | 5 |
 | `models` (`Models._imported_owner`), `kept` (`Recording::support_owner`) | `package::import::runner::account::support::Owner` | done: they hold `Keep` (D1170.7) | 8 |
 | `interface`, `disk` | `Engine::imported_native()` (`is_some`, `carrier().identity()`) | done: the lowering's entries take the carrier's identity, `Option<[u8; 32]>`, from `package::Compiler` and lend it to the `Lowerings` (D1170.7, D1174.4) | 7 |
-| `kept` | `package::Graph`, `resolve::package::{resolve_kept, resolve_captured, Failure}` | move up: the function that resolves a graph goes to `rawr-package` | 11 |
-| `kept` (`Lowerings.resolutions`) | `resolve::package::Resolutions` | move up: the field goes to a `rawr-package` holder beside `Lowerings` (D1170.3) | 11 |
+| `kept` | `package::Graph`, `resolve::package::{resolve_kept, resolve_captured, Failure}` | done: the captured compile resolves its graph itself | 11 |
+| `kept` (`Lowerings.resolutions`) | `resolve::package::Resolutions` | done: `package::import::resident::Cache` holds them beside its `Lowerings` (D1170.3) | 11 |
 | `kept`, `interface` | `host::image::{Held, Outline::new, outline::Key::of}` | `Outline`, `Entry` and `Key` stay in the runtime's `host`; `Outline::new` and `Key::of`, which read `Held`, go up with `host::image`, and the lowering gets the outline through the runtime's `host::Source` trait object (D1170.4) | 9 |
 | `interface` | `resolve::record::Native` | none: `resolve::record` stays in `rawr-resolve` | — |
-| pipeline tests | `package::*` | move up to `rawr-package`'s tests | 11 |
+| pipeline tests | `package::*` | done: `package::lowering_tests`; the tests that compile nothing stay, and what both read is the lowering's `#[cfg(test)]` `fixtures` (D1176.5) | 11 |
 
 ### `rawr-package`'s edges
 
@@ -627,8 +630,16 @@ Phase 5 booked these and did not move them. Each is cut as below.
 |---|---|---|---|
 | `package::compile`, `package::compile::captured`, `package::import::resident` | `reload::Candidate`, `Candidate::from_package_plain` | move down (`Candidate` to `rawr-package`) | 11 |
 | `package::compile`, `package::import`, `package::error` | `reload::source::{Graph, Snapshot, Error}` | move down (`reload::source` to `rawr-package`) | 11 |
-| `resolve::package` (the `Program { .. }` literal) | `resolve::Program`'s private fields | one `rawr-resolve` function runs the last passes and builds `Program` (D1170.3) | 11 |
-| `resolve::package` | about 50 `resolve` items it reaches through `super::` | they become `pub` in `rawr-resolve` | 11 |
+| `resolve::package` (the `Program { .. }` literal) | `resolve::Program`'s private fields | done: `Program::assemble` (`resolve::assembly`) runs the last passes over `assembly::Parts` (D1170.3) | 11 |
+| `resolve::package` | about 50 `resolve` items it reaches through `super::` | done: they are `pub(crate)`, with accessors for `Namespace` and `LocatedError` and constructors for `Namespace` and `Script`; Phase 12 makes them `pub` | 11 |
+
+Phase 11 left these `#[cfg(test)]` items that `rawr-package`'s tests read
+in the lower tiers. Each extraction makes them plain `pub` under its
+crate's `test-fixtures` feature (D1176.5): in `rawr-resolve`,
+`resolve_with`, `AllocationOrder`, `Namespace::new`, `Program::written`
+and `borrowck::UNMODELED`; in `rawr-lower`, the `fixtures` module,
+`inference_metrics`, `reset_inference_metrics`, `model_clones`,
+`reset_model_clones` and `builtin_type_key`.
 
 ## Phase 9: the importer edges
 
