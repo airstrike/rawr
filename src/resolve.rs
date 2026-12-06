@@ -824,7 +824,7 @@ fn async_main(
             && function.name.text == "main"
         {
             for attribute in &function.header.attributes {
-                if lower_nominal::runtime_entry(&attribute.path) {
+                if runtime_entry(&attribute.path) {
                     let first = &attribute.path.segments[0].name;
                     crates.reach(&first.text, first.span)?;
                 }
@@ -839,7 +839,7 @@ fn async_main(
                     .header
                     .attributes
                     .iter()
-                    .any(|attribute| lower_nominal::runtime_entry(&attribute.path)) =>
+                    .any(|attribute| runtime_entry(&attribute.path)) =>
         {
             Some(function)
         }
@@ -851,6 +851,16 @@ fn async_main(
         }),
         None => Ok(()),
     }
+}
+
+/// Whether `path` names a runtime's entry macro: a crate's `main`, as
+/// `#[tokio::main]` and `#[async_std::main]` are.
+pub(crate) fn runtime_entry(path: &rawr_runtime::item::type_ref::Path) -> bool {
+    path.segments.len() > 1
+        && path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.name.text == "main")
 }
 
 fn resolve_with_evidence_and_namespace(

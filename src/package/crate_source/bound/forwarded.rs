@@ -643,7 +643,7 @@ fn fields(
     let _ = writeln!(
         written,
         "{cfgs}pub fn {}({}) -> {name} {{ {} }}",
-        crate::package::crate_source::literal(name, &names),
+        crate::resolve::lower_nominal::literal(name, &names),
         parameters.join(", "),
         wrap(format!("super::{name} {{ {} }}", literal.join(", "))),
     );
@@ -654,7 +654,7 @@ fn fields(
         let _ = writeln!(
             written,
             "{cfgs}pub fn {}(mut base: {name}, value: {ty}) -> {name} {{ base{inner}.{field_name} = {value}; base }}",
-            crate::package::crate_source::updated(name, field_name),
+            crate::resolve::lower_nominal::updated(name, field_name),
         );
     }
 }

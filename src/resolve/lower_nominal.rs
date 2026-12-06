@@ -175,6 +175,7 @@ use super::{
     Imports, MoveCause, MovedPlace, OwningParameter, PatternOrigin, Unresolved,
 };
 use crate::method;
+use crate::resolve::runtime_entry;
 use builtin_method::default_value;
 #[cfg(feature = "rust-import")]
 use builtin_method::is_string_method;
@@ -204,7 +205,6 @@ use dispatch::{lent_parameters, method_lent};
 #[cfg(feature = "rust-import")]
 use entry::body_source;
 pub(super) use entry::lower;
-pub(super) use entry::runtime_entry;
 #[cfg(feature = "rust-import")]
 pub(crate) use entry::with_uses;
 pub(crate) use entry::Output;
@@ -266,6 +266,7 @@ pub(crate) use naming::DEBUG_DECLARED;
 pub(crate) use naming::DEBUG_DISPATCHER;
 #[cfg(any(test, feature = "debugging"))]
 pub(crate) use naming::DEBUG_GENERIC;
+pub(crate) use naming::ENTRY_MODULE;
 use naming::{
     call_placeholder, conversion_placeholder, function_name, instance_dispatcher_name,
     instance_placeholder, instance_text, lent_text_placeholder, method_name, pattern_name,
@@ -274,6 +275,8 @@ use naming::{
     witness_variable, CLOSURE_SENTINEL, DEFAULT_DISPATCHER, FALLBACK_INSTANCE, HIDDEN_DISPATCHER,
     METHOD_SENTINEL, PRIVATE_PREFIX, SENTINEL,
 };
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) use naming::{literal, updated};
 use obligation::Obligation;
 #[cfg(test)]
 use op::builtin_type_key;

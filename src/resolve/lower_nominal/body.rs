@@ -949,7 +949,7 @@ impl<'a> Parser<'a> {
                 self.splice_tokens(vec![
                     ident(&app),
                     (Token::DoubleColon, at),
-                    ident(crate::package::ENTRY_MODULE),
+                    ident(super::naming::ENTRY_MODULE),
                     (Token::DoubleColon, at),
                     ident("start"),
                     (Token::Unit, at),

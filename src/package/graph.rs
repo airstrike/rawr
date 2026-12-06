@@ -1015,7 +1015,9 @@ impl Package {
                 .max()
         });
         native.is_some_and(|native| marked.is_none_or(|marked| native > marked))
-            || (self.entry.is_some() && path.len() > 1 && path[0].as_ref() == super::entry::MODULE)
+            || (self.entry.is_some()
+                && path.len() > 1
+                && path[0].as_ref() == crate::resolve::lower_nominal::ENTRY_MODULE)
     }
 
     /// Whether `path`, from the crate root, names native code: a native
@@ -3298,7 +3300,7 @@ impl<'a> Builder<'a> {
         let Some(project) = self.packages.first().map(|package| package.root.clone()) else {
             return Ok(());
         };
-        let item_path = expansion_path(modules, &derived.item).to_string();
+        let item_path = crate::resolve::derive::expansion_path(modules, &derived.item).to_string();
         let path = rawr_import::expand::source_path(&project, &item_path, &derived.written);
         if !self.is_file(&path) {
             return Ok(());
@@ -4147,18 +4149,6 @@ struct Derived {
 #[cfg(feature = "rust-import")]
 fn expansion_module(item: &str, derive: &str) -> ImmutableString {
     format!("__rawr_derive_{item}_{derive}").into()
-}
-
-/// The path of the item `name` in the module `modules`, as its kept
-/// expansion is found by (`app::Task`).
-pub(crate) fn expansion_path(modules: &[ImmutableString], name: &str) -> ImmutableString {
-    let mut path = String::new();
-    for module in modules {
-        path.push_str(module);
-        path.push_str("::");
-    }
-    path.push_str(name);
-    path.into()
 }
 
 /// Each derive of `items` (written in `text`) that isn't one of std's by

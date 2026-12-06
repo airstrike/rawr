@@ -7,6 +7,35 @@ use rawr_runtime::naming::private_function_name;
 use rawr_runtime::resolved;
 use rawr_runtime::ImmutableString;
 
+/// The shadow crate's module that holds a marked `async fn main`'s entry
+/// (`package::entry`).
+pub(crate) const ENTRY_MODULE: &str = "__rawr_entry";
+
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const LITERAL: &str = "__rawr_new__";
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+const UPDATED: &str = "__rawr_with__";
+
+/// The forwarder that builds the struct `owner` from each of its `fields`,
+/// in declared order, which its name spells: a literal that names a
+/// private field, as the struct's module may write.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn literal(owner: &str, fields: &[&str]) -> String {
+    let mut name = format!("{LITERAL}{owner}");
+    for field in fields {
+        name.push_str("__");
+        name.push_str(field);
+    }
+    name
+}
+
+/// The forwarder that builds the struct `owner` from a base and a new value
+/// of its field `field`, `Owner { field: value, ..base }`.
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+pub(crate) fn updated(owner: &str, field: &str) -> String {
+    format!("{UPDATED}{owner}__{field}")
+}
+
 pub(super) const SENTINEL: &str = "__rawr_nominal_op_";
 pub(super) const METHOD_SENTINEL: &str = "__rawr_nominal_method_";
 pub(super) const FUNCTION_SENTINEL: &str = "__rawr_nominal_function_";

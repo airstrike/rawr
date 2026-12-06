@@ -263,7 +263,7 @@ pub(crate) fn resolve(
                     source: shell.source,
                     path: shell.key.as_ref().map_or_else(
                         || request.owner.clone(),
-                        |key| crate::package::expansion_path(key.modules(), key.name()),
+                        |key| expansion_path(key.modules(), key.name()),
                     ),
                     item: header.written_span(shell.span),
                     derives: request
@@ -914,6 +914,18 @@ pub(crate) fn builtin_supports(name: &str, capability: Kind) -> bool {
         Some(definition) => std_table::impls(definition, key).next().is_some(),
         None => matches!(capability, Kind::Send | Kind::Static),
     }
+}
+
+/// The path of the item `name` in the module `modules`, as its kept
+/// expansion is found by (`app::Task`).
+pub(crate) fn expansion_path(modules: &[ImmutableString], name: &str) -> ImmutableString {
+    let mut path = String::new();
+    for module in modules {
+        path.push_str(module);
+        path.push_str("::");
+    }
+    path.push_str(name);
+    path.into()
 }
 
 #[cfg(test)]

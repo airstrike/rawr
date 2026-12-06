@@ -2170,16 +2170,6 @@ pub(super) fn body_source(source: &str, body: &item::Body) -> String {
     output
 }
 
-/// Whether `path` names a runtime's entry macro: a crate's `main`, as
-/// `#[tokio::main]` and `#[async_std::main]` are.
-pub(in crate::resolve) fn runtime_entry(path: &rawr_runtime::item::type_ref::Path) -> bool {
-    path.segments.len() > 1
-        && path
-            .segments
-            .last()
-            .is_some_and(|segment| segment.name.text == "main")
-}
-
 #[cfg(test)]
 mod tests {
     use super::{objects_lexed, trait_objects};

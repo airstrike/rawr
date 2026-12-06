@@ -26,14 +26,11 @@ pub mod test;
 
 pub use cell::{Cells, Counts, Parses};
 pub use compiler::Compiler;
-#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-#[doc(hidden)]
-pub use rust::{compare_reads, Copies};
-/// The shadow crate's module that holds a marked `async fn main`'s entry.
-pub(crate) const ENTRY_MODULE: &str = entry::MODULE;
 pub use error::{Category, Error};
-pub(crate) use graph::expansion_path;
 pub use graph::{Graph, RustModule};
 pub use island::Shape;
 pub use manifest::script::{script_check, ScriptCheck};
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+#[doc(hidden)]
+pub use rust::{compare_reads, Copies};
 pub use test::Test;

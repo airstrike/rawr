@@ -417,7 +417,7 @@ impl Graph {
         if let (Some(app), Some(_)) = (app, entry.entry()) {
             paths.push(Demanded::selected(format!(
                 "{app}::{}::start",
-                super::entry::MODULE
+                crate::resolve::lower_nominal::ENTRY_MODULE
             )));
         }
         // Each marked static native code holds, which marked code reads

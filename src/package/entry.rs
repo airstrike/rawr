@@ -12,8 +12,8 @@
 //! body), and the runner runs it on the thread that owns the program, as it
 //! runs a native root's `main` (`island::take_entry`).
 
-/// The module the entry lives in, in the shadow crate.
-pub(crate) const MODULE: &str = "__rawr_entry";
+#[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
+use crate::resolve::lower_nominal::ENTRY_MODULE;
 
 /// The attribute above a top-level `async fn main` in `text`, as written,
 /// when its path names a `main` macro of a crate (`#[tokio::main]`,
@@ -124,7 +124,7 @@ pub(crate) fn source(attribute: &str) -> String {
 /// around the Rawr `main`'s future.
 #[doc(hidden)]
 #[allow(unsafe_code)]
-{cfgs}pub mod {MODULE} {{
+{cfgs}pub mod {ENTRY_MODULE} {{
     unsafe extern "Rust" {{
         fn __rawr_island_start_v1(entry: fn() -> i32);
         fn __rawr_island_main_v1()

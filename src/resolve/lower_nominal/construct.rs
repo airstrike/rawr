@@ -1826,7 +1826,7 @@ impl<'a> Parser<'a> {
         name_span: Span,
     ) -> Result<Option<ParsedExpr>, Error> {
         let owner = path.rsplit("::").next().unwrap_or(path);
-        let prefix = format!("{}__", crate::package::crate_source::literal(owner, &[]));
+        let prefix = format!("{}__", super::naming::literal(owner, &[]));
         let Some(literal) = self.models.import_starting(&prefix).cloned() else {
             return Ok(None);
         };
@@ -1909,7 +1909,7 @@ impl<'a> Parser<'a> {
         }
         let mut built = base;
         for (field, value) in values {
-            let forwarder = crate::package::crate_source::updated(owner, &field);
+            let forwarder = super::naming::updated(owner, &field);
             built = call(self, &forwarder, vec![built, value])?;
         }
         source.push(built.rendered_source());
