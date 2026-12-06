@@ -69,7 +69,7 @@ mod resolve_tests;
 #[cfg(test)]
 mod runtime_tests;
 #[cfg(all(feature = "rust-import", not(target_arch = "wasm32")))]
-mod rust;
+pub mod rust;
 pub mod snapshot;
 pub mod source;
 pub mod test;

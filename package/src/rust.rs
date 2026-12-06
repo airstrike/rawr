@@ -1,14 +1,218 @@
-//! Opaque transformation from the crate's Cargo dependencies to one importer request.
+//! The program's Rust side: the demand it seeds, the shadow crate rawr
+//! writes for it, and the layout that a request for it declares.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use rawr_import::cargo::config::{Dependency, Environment, GitReference as Reference};
+use rawr_import::cargo::config;
 use rawr_import::cargo::{Limits, Request};
 use rawr_import::crate_demand::{Demanded, Level};
 use rawr_import::extract::Policy;
 
 use super::graph::Graph;
-use super::manifest::rust::{Config, GitReference, Source};
+use super::manifest;
+use super::manifest::rust::Config;
+
+/// What [`Graph::rust_layout`] lays the program's Rust side out for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Scope {
+    /// The dependencies the program's manifest declares, with its own
+    /// crate: no layout when it declares none.
+    Declared,
+    /// The program's runner: a package that declares no dependency still
+    /// links its own crate, and each linked copy is named to the
+    /// authoritative build for its calls.
+    Runner,
+}
+
+/// The program's Rust side as [`Graph::rust_layout`] wrote it: the
+/// project, its Cargo authority and profile, the dependencies it declares,
+/// the packages rawr generated for its own crate, the `[patch]`es of its
+/// opened copies, and the directories whose builds record and are called.
+/// It proves nothing: a request built from it validates its aliases, its
+/// paths and its cache root again.
+#[derive(Clone, Debug)]
+pub struct Layout {
+    root: PathBuf,
+    profile: String,
+    cargo_authority: PathBuf,
+    dependencies: Vec<Dependency>,
+    crates: Vec<Dependency>,
+    patches: Vec<Patch>,
+    recorded: Vec<PathBuf>,
+    called: Vec<PathBuf>,
+}
+
+impl Layout {
+    /// The project's root.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The Cargo profile the program builds with.
+    #[must_use]
+    pub fn profile(&self) -> &str {
+        &self.profile
+    }
+
+    /// The manifest whose profiles and patches Cargo reads.
+    #[must_use]
+    pub fn cargo_authority(&self) -> &Path {
+        &self.cargo_authority
+    }
+
+    /// The dependencies the program's manifest declares, each opened copy
+    /// named at its copy.
+    #[must_use]
+    pub fn dependencies(&self) -> &[Dependency] {
+        &self.dependencies
+    }
+
+    /// The packages rawr generated for the program's own crate: its
+    /// library and, for a native binary, the binary's.
+    #[must_use]
+    pub fn crates(&self) -> &[Dependency] {
+        &self.crates
+    }
+
+    /// The `[patch]` of each opened copy of a crate no path dependency is.
+    #[must_use]
+    pub fn patches(&self) -> &[Patch] {
+        &self.patches
+    }
+
+    /// The generated packages whose check records the native instances of
+    /// marked generics (D866).
+    #[must_use]
+    pub fn recorded(&self) -> &[PathBuf] {
+        &self.recorded
+    }
+
+    /// The linked copies named to the authoritative build for their calls
+    /// (D1135.1); none outside [`Scope::Runner`].
+    #[must_use]
+    pub fn called(&self) -> &[PathBuf] {
+        &self.called
+    }
+}
+
+/// One dependency a [`Layout`] declares, as the program's manifest or rawr's
+/// generated package names it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Dependency {
+    alias: String,
+    package: Option<String>,
+    source: Source,
+    features: Vec<String>,
+    default_features: bool,
+}
+
+impl Dependency {
+    /// The name the program uses it by.
+    #[must_use]
+    pub fn alias(&self) -> &str {
+        &self.alias
+    }
+
+    /// The package's own name, when the alias renames it.
+    #[must_use]
+    pub fn package(&self) -> Option<&str> {
+        self.package.as_deref()
+    }
+
+    /// Where it comes from.
+    #[must_use]
+    pub const fn source(&self) -> &Source {
+        &self.source
+    }
+
+    /// The features it enables.
+    #[must_use]
+    pub fn features(&self) -> &[String] {
+        &self.features
+    }
+
+    /// Whether it keeps its default features.
+    #[must_use]
+    pub const fn default_features(&self) -> bool {
+        self.default_features
+    }
+}
+
+/// Where a [`Dependency`] comes from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Source {
+    /// A directory.
+    Path(PathBuf),
+    /// The registry, at a version requirement.
+    Registry {
+        /// The version requirement.
+        version: String,
+    },
+    /// A git repository; the program's `Cargo.lock` pins the commit.
+    Git {
+        /// The repository.
+        url: String,
+        /// What it names in the repository.
+        reference: Reference,
+        /// A `version` beside `git`, which Cargo checks against the package.
+        version: Option<String>,
+    },
+}
+
+/// What a git [`Source`] names in its repository.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Reference {
+    /// A branch.
+    Branch(String),
+    /// A tag.
+    Tag(String),
+    /// A revision.
+    Rev(String),
+    /// The repository's default branch.
+    DefaultBranch,
+}
+
+/// Why the program's Rust side could not be laid out.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// A file of the layout could not be read or written.
+    #[error("failed to {operation} `{path}`: {source}")]
+    Io {
+        /// What was being done.
+        operation: &'static str,
+        /// The file or directory.
+        path: PathBuf,
+        /// What went wrong.
+        source: std::io::Error,
+    },
+    /// A script's manifest could not be written out as its project.
+    #[error("{reason}")]
+    Script {
+        /// Why, as the script's manifest reader says.
+        reason: Box<str>,
+    },
+    /// A Rust module in a project whose root has no `[package]`.
+    #[error(
+        "`{path}` is a Rust module, so the project root needs a Cargo.toml with a `[package]`"
+    )]
+    UnpackagedModule {
+        /// The module's file.
+        path: PathBuf,
+    },
+    /// Native code sees a marked function rawr can't call it through yet.
+    #[error("{reason}")]
+    Island {
+        /// The island's refusal, rendered.
+        reason: Box<str>,
+    },
+    /// A dependency inherits from a workspace Cargo didn't resolve.
+    #[error("Rust dependency `{alias}` inherits from a workspace that Cargo did not resolve")]
+    WorkspaceInheritance {
+        /// The dependency.
+        alias: String,
+    },
+}
 
 impl Graph {
     /// The importer limits profile: `Limits::standard()`. Every owner,
@@ -18,32 +222,63 @@ impl Graph {
         Limits::standard()
     }
 
+    /// Write the program's shadow crate for `scope` and lay out what a
+    /// request for its Rust side declares. `None` when the program has
+    /// nothing to import for `scope`. The shadow crate's files are written
+    /// as `copies` last saw them.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when a copy can't be read or written,
+    /// [`Error::Script`] when a script's project can't be written,
+    /// [`Error::UnpackagedModule`] for a Rust module with no `[package]`,
+    /// [`Error::Island`] when native code sees a marked function rawr can't
+    /// call it through yet, and [`Error::WorkspaceInheritance`] for a
+    /// dependency Cargo didn't resolve.
+    pub fn rust_layout(&self, scope: Scope, copies: &mut Copies) -> Result<Option<Layout>, Error> {
+        let entry = self.entry_package();
+        // A crate whose manifest declares no dependency and that has no
+        // Rust module imports nothing: its runner is rawr and std alone.
+        let config = match (entry.rust.as_ref(), entry.cargo(), scope) {
+            (Some(config), _, _) => std::borrow::Cow::Borrowed(config),
+            (None, Some(cargo), Scope::Runner) => {
+                std::borrow::Cow::Owned(Config::from_cargo(&cargo.path, Box::default()))
+            }
+            (None, _, _) => return Ok(None),
+        };
+        script_project(entry)?;
+        let (config, patches) = opened_crates(self, &config, copies)?;
+        let app = app_crate(self, &config, copies)?;
+        let called = match scope {
+            Scope::Declared => Vec::new(),
+            Scope::Runner => copies.named_calls(),
+        };
+        let dependencies = dependencies(&config)?;
+        Ok(Some(Layout {
+            root: entry.root().to_path_buf(),
+            profile: config.profile.clone(),
+            cargo_authority: config.cargo_authority.clone(),
+            dependencies,
+            crates: app.crates,
+            patches,
+            recorded: app.recorded,
+            called,
+        }))
+    }
+
     /// Transform the crate's Cargo dependencies into one sealed import request.
     pub fn rust_import(
         &self,
-        environment: Environment,
+        environment: config::Environment,
         limits: &Limits,
     ) -> rawr_import::Result<Option<Request>> {
-        let entry = self.entry_package();
-        let Some(config) = entry.rust.as_ref() else {
+        let Some(layout) = self
+            .rust_layout(Scope::Declared, &mut Copies::default())
+            .map_err(import_error)?
+        else {
             return Ok(None);
         };
-        script_project(entry)?;
-        let mut copies = Copies::default();
-        let (config, patches) = opened_crates(self, config, &environment, &mut copies)?;
-        let app = app_crate(self, &config, &environment, &mut copies)?;
-        request(
-            entry,
-            &config,
-            &patches,
-            environment,
-            None,
-            app,
-            &[],
-            &[],
-            limits,
-        )
-        .map(Some)
+        request(&layout, environment, None, &[], limits).map(Some)
     }
 
     /// The Rust imports, resolved in `universe` (the importer's plain one).
@@ -54,38 +289,19 @@ impl Graph {
     #[doc(hidden)]
     pub fn rust_import_plain(
         &self,
-        environment: Environment,
+        environment: config::Environment,
         universe: rawr_import::cargo::universe::Catalog,
         demand: &[Demanded],
         limits: &Limits,
         copies: &mut Copies,
     ) -> rawr_import::Result<Option<Request>> {
-        let entry = self.entry_package();
-        // A crate whose manifest declares no dependency and that has no
-        // Rust module imports nothing: its runner is rawr and std alone.
-        let config = match (entry.rust.as_ref(), entry.cargo()) {
-            (Some(config), _) => std::borrow::Cow::Borrowed(config),
-            (None, Some(cargo)) => {
-                std::borrow::Cow::Owned(Config::from_cargo(&cargo.path, Box::default()))
-            }
-            (None, None) => return Ok(None),
+        let Some(layout) = self
+            .rust_layout(Scope::Runner, copies)
+            .map_err(import_error)?
+        else {
+            return Ok(None);
         };
-        script_project(entry)?;
-        let (config, patches) = opened_crates(self, &config, &environment, copies)?;
-        let app = app_crate(self, &config, &environment, copies)?;
-        let called = copies.named_calls();
-        request(
-            entry,
-            &config,
-            &patches,
-            environment,
-            Some(universe),
-            app,
-            demand,
-            &called,
-            limits,
-        )
-        .map(Some)
+        request(&layout, environment, Some(universe), demand, limits).map(Some)
     }
 
     /// The request that acquires intrinsic facts (D650), with no demand and
@@ -95,19 +311,18 @@ impl Graph {
     #[doc(hidden)]
     pub fn rust_inventory_plain(
         &self,
-        environment: Environment,
-        closure: &[Dependency],
+        environment: config::Environment,
+        closure: &[config::Dependency],
         limits: &Limits,
         copies: &mut Copies,
     ) -> rawr_import::Result<Option<Request>> {
-        let entry = self.entry_package();
-        let Some(config) = entry.rust.as_ref() else {
+        let Some(layout) = self
+            .rust_layout(Scope::Declared, copies)
+            .map_err(import_error)?
+        else {
             return Ok(None);
         };
-        script_project(entry)?;
-        let (config, patches) = opened_crates(self, config, &environment, copies)?;
-        let app = app_crate(self, &config, &environment, copies)?;
-        request_inventory(entry, &config, &patches, environment, app, closure, limits).map(Some)
+        request_inventory(&layout, environment, closure, limits).map(Some)
     }
 
     /// The Rust edition of the entry crate's source, `2015` when its Cargo
@@ -685,13 +900,11 @@ fn call_of(text: &str, name: &str) -> Option<usize> {
 /// A script's expanded manifest and its lockfile, in its directory in
 /// rawr's area: the project Cargo builds the script's runner in (D608
 /// point 6).
-fn script_project(entry: &super::graph::Package) -> rawr_import::Result<()> {
+fn script_project(entry: &super::graph::Package) -> Result<(), Error> {
     match entry.cargo() {
         Some(cargo) if entry.is_script() => {
-            super::manifest::script::materialize(cargo).map_err(|reason| {
-                rawr_import::Error::Request {
-                    reason: reason.into_boxed_str(),
-                }
+            super::manifest::script::materialize(cargo).map_err(|reason| Error::Script {
+                reason: reason.into_boxed_str(),
             })
         }
         _ => Ok(()),
@@ -853,19 +1066,6 @@ struct Written {
 }
 
 impl Copies {
-    /// The Rawr directory of the project at `root`, resolved the first
-    /// time and kept: an owner's environment stays its own.
-    fn rawr_directory(&mut self, root: &Path, environment: &Environment) -> std::path::PathBuf {
-        match &self.directory {
-            Some((kept, directory)) if kept == root => directory.clone(),
-            _ => {
-                let directory = rawr_import::location::rawr_directory(root, environment);
-                self.directory = Some((root.to_path_buf(), directory.clone()));
-                directory
-            }
-        }
-    }
-
     /// The Rawr directory of the project at `root` under this process's
     /// environment, resolved the first time and kept.
     pub fn rawr_directory_here(&mut self, root: &Path) -> std::path::PathBuf {
@@ -893,11 +1093,10 @@ impl Copies {
 fn opened_crates(
     graph: &Graph,
     config: &Config,
-    environment: &Environment,
     copies: &mut Copies,
-) -> rawr_import::Result<(Config, Vec<Patch>)> {
+) -> Result<(Config, Vec<Patch>), Error> {
     let entry = graph.entry_package();
-    let rawr = copies.rawr_directory(entry.root(), environment);
+    let rawr = copies.rawr_directory_here(entry.root());
     let modules = super::crate_source::modules_in(&rawr, &graph.crate_source_items());
     let mut crates = super::crate_source::crates(&modules);
     // A path dependency whose generic items the program's reach touches
@@ -906,7 +1105,7 @@ fn opened_crates(
     let path_dependencies = config
         .dependencies
         .iter()
-        .filter(|dependency| matches!(dependency.source, Source::Path(_)))
+        .filter(|dependency| matches!(dependency.source, manifest::rust::Source::Path(_)))
         .map(|dependency| dependency.alias.clone())
         .collect::<Vec<_>>();
     let program = entry.cargo_manifest().map(|(manifest, _)| {
@@ -950,7 +1149,7 @@ fn opened_crates(
         .iter()
         .filter(|dependency| crates.contains(&dependency.alias))
         .filter_map(|dependency| match &dependency.source {
-            Source::Path(crate_directory) => Some((
+            manifest::rust::Source::Path(crate_directory) => Some((
                 std::fs::canonicalize(crate_directory).unwrap_or_else(|_| crate_directory.clone()),
                 rawr.join(format!("opened-{}", dependency.alias)),
             )),
@@ -958,7 +1157,7 @@ fn opened_crates(
         })
         .collect::<Vec<_>>();
     for dependency in &mut dependencies {
-        let Source::Path(crate_directory) = &dependency.source else {
+        let manifest::rust::Source::Path(crate_directory) = &dependency.source else {
             continue;
         };
         if !crates.contains(&dependency.alias) {
@@ -966,7 +1165,7 @@ fn opened_crates(
         }
         let directory = rawr.join(format!("opened-{}", dependency.alias));
         let files = super::crate_source::canonical::files(crate_directory, &directory, &opened)
-            .map_err(|source| rawr_import::Error::Io {
+            .map_err(|source| Error::Io {
                 operation: "read crate",
                 path: crate_directory.clone(),
                 source,
@@ -976,7 +1175,7 @@ fn opened_crates(
             copies.called.push((directory.clone(), file));
         }
         copies.named.push(directory.clone());
-        dependency.source = Source::Path(directory);
+        dependency.source = manifest::rust::Source::Path(directory);
     }
     // A module of a crate no path dependency is, as a registry or git
     // crate, or one reached through another crate's re-exports: the
@@ -1015,7 +1214,8 @@ fn opened_crates(
     }
     for path in &modules {
         let direct = dependencies.iter().any(|dependency| {
-            matches!(dependency.source, Source::Path(_)) && path.first() == Some(&dependency.alias)
+            matches!(dependency.source, manifest::rust::Source::Path(_))
+                && path.first() == Some(&dependency.alias)
         });
         if direct {
             continue;
@@ -1043,7 +1243,7 @@ fn opened_crates(
     } in trees
     {
         let destination = canonical_tree(&root);
-        let io = |error| rawr_import::Error::Io {
+        let io = |error| Error::Io {
             operation: "link crate",
             path: root.clone(),
             source: error,
@@ -1161,12 +1361,32 @@ struct Tree {
     packages: Vec<super::crate_source::located::Package>,
 }
 
-/// A package the runner's `[patch]` names its opened copy for.
-struct Patch {
-    /// The `[patch]` source: `crates-io`, or a git URL.
+/// A package a [`Layout`]'s `[patch]` names its opened copy for.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Patch {
     source: String,
     name: String,
     directory: std::path::PathBuf,
+}
+
+impl Patch {
+    /// The `[patch]` source: `crates-io`, or a git URL.
+    #[must_use]
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// The package's name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Its opened copy.
+    #[must_use]
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
 }
 
 /// `cargo` with each path dependency whose canonical copy, one of
@@ -1180,12 +1400,12 @@ fn with_opened(
 ) -> super::manifest::cargo::Cargo {
     let mut cargo = cargo.clone();
     for dependency in &mut cargo.dependencies {
-        let Source::Path(_) = &dependency.source else {
+        let manifest::rust::Source::Path(_) = &dependency.source else {
             continue;
         };
         if let Some(copy) = config.dependencies.iter().find(|copy| {
             copy.alias == dependency.alias
-                && matches!(&copy.source, Source::Path(path) if opened.contains(path))
+                && matches!(&copy.source, manifest::rust::Source::Path(path) if opened.contains(path))
         }) {
             dependency.source = copy.source.clone();
         }
@@ -1198,24 +1418,15 @@ fn digest(text: &str) -> u64 {
     ahash::RandomState::with_seeds(0x7261_7772, 0x636f_7079, 0x7368_6164, 0x6f77).hash_one(text)
 }
 
-fn app_crate(
-    graph: &Graph,
-    config: &Config,
-    environment: &Environment,
-    copies: &mut Copies,
-) -> rawr_import::Result<App> {
+fn app_crate(graph: &Graph, config: &Config, copies: &mut Copies) -> Result<App, Error> {
     let entry = graph.entry_package();
     let opened = entry
         .cargo()
         .map(|cargo| with_opened(cargo, config, &copies.named));
     let (Some(alias), Some(cargo)) = (entry.rust_crate(), opened.as_ref()) else {
         if let Some(module) = entry.native_root().or_else(|| entry.rust_modules().first()) {
-            return Err(rawr_import::Error::Request {
-                reason: format!(
-                    "`{}` is a Rust module, so the project root needs a Cargo.toml with a `[package]`",
-                    module.path().display()
-                )
-                .into_boxed_str(),
+            return Err(Error::UnpackagedModule {
+                path: module.path().to_path_buf(),
             });
         }
         return Ok(App {
@@ -1229,9 +1440,7 @@ fn app_crate(
         .parent()
         .unwrap_or(entry.root())
         .to_path_buf();
-    let directory = copies
-        .rawr_directory(entry.root(), environment)
-        .join("crate");
+    let directory = copies.rawr_directory_here(entry.root()).join("crate");
     let package = cargo.path.parent().unwrap_or(entry.root());
     let sources = directory.join("src");
     let mut instances = Vec::new();
@@ -1249,7 +1458,7 @@ fn app_crate(
         // The program reads the reports from the graph
         // ([`super::graph::Graph::island_refusal`]); its text is the reason.
         if let Some(refusal) = super::island::refusal(std::mem::take(&mut shadow.refused)) {
-            return Err(rawr_import::Error::Request {
+            return Err(Error::Island {
                 reason: rawr_runtime::diagnostic::render(&refusal).trim_end().into(),
             });
         }
@@ -1364,26 +1573,26 @@ fn app_crate(
     }
     // The features Cargo enabled for the package under the command's
     // feature flags, and no others: `default` among them when it is on.
-    let features = || entry.features().names();
-    let mut crates = vec![Dependency::path(alias, &directory)?
-        .package(&cargo.package)?
-        .features(features(), false)?];
+    let mut crates = vec![Dependency {
+        alias: alias.to_string(),
+        package: Some(cargo.package.clone()),
+        source: Source::Path(directory.clone()),
+        features: entry.features().names().map(str::to_owned).collect(),
+        default_features: false,
+    }];
     let mut recorded = Vec::new();
     if entry.has_trampolines() || entry.bin().is_some() {
         recorded.push(directory.clone());
     }
     if let Some(bin) = entry.bin() {
-        crates.push(
-            bin_crate(
-                bin,
-                cargo,
-                &directory,
-                &module_root,
-                entry.features(),
-                &mut copies.written,
-            )?
-            .features(features(), false)?,
-        );
+        crates.push(bin_crate(
+            bin,
+            cargo,
+            &directory,
+            &module_root,
+            entry.features(),
+            &mut copies.written,
+        )?);
         recorded.push(directory.with_file_name("bin"));
     }
     Ok(App { crates, recorded })
@@ -1419,7 +1628,7 @@ fn named_by_instances(
 
 /// The generated package of a native binary that runs the program from the
 /// library in `library`: [`app_crate`] says how it is laid out. Its build
-/// script's `cfg`s read `features`, the package's.
+/// script's `cfg`s read `features`, the package's, which it enables.
 fn bin_crate(
     bin: &super::graph::Bin,
     cargo: &super::manifest::cargo::Cargo,
@@ -1427,7 +1636,7 @@ fn bin_crate(
     module_root: &Path,
     features: &rawr_runtime::features::Enabled,
     written: &mut std::collections::HashMap<std::path::PathBuf, Written>,
-) -> rawr_import::Result<Dependency> {
+) -> Result<Dependency, Error> {
     let directory = library.with_file_name("bin");
     let package = cargo.path.parent().unwrap_or(module_root);
     let copies = directory.join("src");
@@ -1455,7 +1664,13 @@ fn bin_crate(
     }
     files.extend(build_script(cargo, &directory, features)?);
     write_changed(files, written)?;
-    Dependency::path(super::island::BIN, &directory)?.package(&bin_package(cargo))
+    Ok(Dependency {
+        alias: super::island::BIN.to_owned(),
+        package: Some(bin_package(cargo)),
+        source: Source::Path(directory),
+        features: features.names().map(str::to_owned).collect(),
+        default_features: false,
+    })
 }
 
 /// The files of the island's support package (`island::package`), beside
@@ -1517,7 +1732,7 @@ fn build_script(
     cargo: &super::manifest::cargo::Cargo,
     directory: &Path,
     features: &rawr_runtime::features::Enabled,
-) -> rawr_import::Result<Vec<(std::path::PathBuf, String)>> {
+) -> Result<Vec<(std::path::PathBuf, String)>, Error> {
     let (Some(script), Some(copy)) = (
         cargo.build.as_deref(),
         cargo.build.as_deref().and_then(build_copy),
@@ -1526,7 +1741,7 @@ fn build_script(
     };
     let package = cargo.path.parent().unwrap_or(directory);
     let read = |path: &Path| {
-        std::fs::read_to_string(path).map_err(|source| rawr_import::Error::Io {
+        std::fs::read_to_string(path).map_err(|source| Error::Io {
             operation: "read build script",
             path: path.to_path_buf(),
             source,
@@ -1643,10 +1858,10 @@ fn link_assets(
     from: &Path,
     to: &Path,
     linked: &mut std::collections::HashMap<std::path::PathBuf, (u64, std::time::SystemTime)>,
-) -> rawr_import::Result<()> {
+) -> Result<(), Error> {
     let io = |operation, path: &Path| {
         let path = path.to_path_buf();
-        move |source| rawr_import::Error::Io {
+        move |source| Error::Io {
             operation,
             path,
             source,
@@ -1724,10 +1939,10 @@ pub fn compare_reads() -> usize {
 fn write_changed(
     files: Vec<(std::path::PathBuf, String)>,
     written: &mut std::collections::HashMap<std::path::PathBuf, Written>,
-) -> rawr_import::Result<()> {
+) -> Result<(), Error> {
     let io = |operation, path: &Path| {
         let path = path.to_path_buf();
-        move |source| rawr_import::Error::Io {
+        move |source| Error::Io {
             operation,
             path,
             source,
@@ -1909,9 +2124,13 @@ fn dependency_lines(dependencies: &[super::manifest::rust::Dependency]) -> Strin
             fields.push(format!("package = {package:?}"));
         }
         match &dependency.source {
-            Source::Path(path) => fields.push(format!("path = {:?}", path.display().to_string())),
-            Source::Registry { version } => fields.push(format!("version = {version:?}")),
-            Source::Git {
+            manifest::rust::Source::Path(path) => {
+                fields.push(format!("path = {:?}", path.display().to_string()));
+            }
+            manifest::rust::Source::Registry { version } => {
+                fields.push(format!("version = {version:?}"));
+            }
+            manifest::rust::Source::Git {
                 url,
                 reference,
                 version,
@@ -1925,7 +2144,7 @@ fn dependency_lines(dependencies: &[super::manifest::rust::Dependency]) -> Strin
                 }
             }
             // Only a runner's snapshot keeps an unresolved inheritance.
-            Source::Workspace => fields.push("workspace = true".to_owned()),
+            manifest::rust::Source::Workspace => fields.push("workspace = true".to_owned()),
         }
         if !dependency.features.is_empty() {
             fields.push(format!("features = {:?}", dependency.features));
@@ -2812,33 +3031,27 @@ mod seed {
 }
 
 fn request_inventory(
-    entry: &super::graph::Package,
-    config: &Config,
-    patches: &[Patch],
-    environment: Environment,
-    app: App,
-    closure: &[Dependency],
+    layout: &Layout,
+    environment: config::Environment,
+    closure: &[config::Dependency],
     limits: &Limits,
 ) -> rawr_import::Result<Request> {
     let mut builder = Request::builder(
-        entry.root(),
-        &entry.root().join("target/rawr/cache"),
+        layout.root(),
+        &layout.root().join("target/rawr/cache"),
         limits,
     )?
     .environment(environment)
-    .profile(&config.profile);
-    builder = builder.cargo_authority(&config.cargo_authority);
-    for patch in patches {
-        builder = builder.patch(&patch.source, &patch.name, &patch.directory);
+    .profile(layout.profile());
+    builder = builder.cargo_authority(layout.cargo_authority());
+    for patch in layout.patches() {
+        builder = builder.patch(patch.source(), patch.name(), patch.directory());
     }
     // The probe declares what the program does; the inventory declares
     // its whole library closure, each crate by its own name.
     if closure.is_empty() {
-        for dependency in dependencies(config)? {
-            builder = builder.dependency(dependency);
-        }
-        for app in app.crates {
-            builder = builder.dependency(app);
+        for dependency in layout.dependencies().iter().chain(layout.crates()) {
+            builder = builder.dependency(declared(dependency)?);
         }
     } else {
         for dependency in closure {
@@ -2851,80 +3064,101 @@ fn request_inventory(
         .build()
 }
 
-fn dependencies(config: &Config) -> rawr_import::Result<Vec<Dependency>> {
+/// The dependencies `config` declares, as a [`Layout`] names them.
+fn dependencies(config: &Config) -> Result<Vec<Dependency>, Error> {
     let mut dependencies = Vec::new();
     for configured in &config.dependencies {
-        let mut dependency = match &configured.source {
-            Source::Path(path) => Dependency::path(&configured.alias, path)?,
-            Source::Registry { version } => Dependency::registry(&configured.alias, version)?,
-            Source::Git {
+        let source = match &configured.source {
+            manifest::rust::Source::Path(path) => Source::Path(path.clone()),
+            manifest::rust::Source::Registry { version } => Source::Registry {
+                version: version.clone(),
+            },
+            manifest::rust::Source::Git {
                 url,
                 reference,
                 version,
-            } => {
-                let reference = match reference {
-                    GitReference::Branch(name) => Reference::Branch(name.as_str().into()),
-                    GitReference::Tag(name) => Reference::Tag(name.as_str().into()),
-                    GitReference::Rev(name) => Reference::Rev(name.as_str().into()),
-                    GitReference::DefaultBranch => Reference::DefaultBranch,
-                };
-                let dependency = Dependency::git(&configured.alias, url, reference)?;
-                match version {
-                    Some(version) => dependency.git_version(version),
-                    None => dependency,
-                }
-            }
-            Source::Workspace => {
-                return Err(rawr_import::Error::Request {
-                    reason: format!(
-                        "Rust dependency `{}` inherits from a workspace that Cargo did not resolve",
-                        configured.alias
-                    )
-                    .into_boxed_str(),
+            } => Source::Git {
+                url: url.clone(),
+                reference: match reference {
+                    manifest::rust::GitReference::Branch(name) => Reference::Branch(name.clone()),
+                    manifest::rust::GitReference::Tag(name) => Reference::Tag(name.clone()),
+                    manifest::rust::GitReference::Rev(name) => Reference::Rev(name.clone()),
+                    manifest::rust::GitReference::DefaultBranch => Reference::DefaultBranch,
+                },
+                version: version.clone(),
+            },
+            manifest::rust::Source::Workspace => {
+                return Err(Error::WorkspaceInheritance {
+                    alias: configured.alias.to_string(),
                 });
             }
         };
-        if let Some(package) = &configured.package {
-            dependency = dependency.package(package)?;
-        }
-        dependency = dependency.features(&configured.features, configured.default_features)?;
-        dependencies.push(dependency);
+        dependencies.push(Dependency {
+            alias: configured.alias.to_string(),
+            package: configured.package.clone(),
+            source,
+            features: configured.features.to_vec(),
+            default_features: configured.default_features,
+        });
     }
     Ok(dependencies)
 }
 
+/// `dependency` as the request declares it.
+fn declared(dependency: &Dependency) -> rawr_import::Result<config::Dependency> {
+    let alias = dependency.alias();
+    let mut declared = match dependency.source() {
+        Source::Path(path) => config::Dependency::path(alias, path)?,
+        Source::Registry { version } => config::Dependency::registry(alias, version)?,
+        Source::Git {
+            url,
+            reference,
+            version,
+        } => {
+            let reference = match reference {
+                Reference::Branch(name) => config::GitReference::Branch(name.as_str().into()),
+                Reference::Tag(name) => config::GitReference::Tag(name.as_str().into()),
+                Reference::Rev(name) => config::GitReference::Rev(name.as_str().into()),
+                Reference::DefaultBranch => config::GitReference::DefaultBranch,
+            };
+            let declared = config::Dependency::git(alias, url, reference)?;
+            match version {
+                Some(version) => declared.git_version(version),
+                None => declared,
+            }
+        }
+    };
+    if let Some(package) = dependency.package() {
+        declared = declared.package(package)?;
+    }
+    declared.features(dependency.features(), dependency.default_features())
+}
+
 fn request(
-    entry: &super::graph::Package,
-    config: &Config,
-    patches: &[Patch],
-    environment: Environment,
+    layout: &Layout,
+    environment: config::Environment,
     universe: Option<rawr_import::cargo::universe::Catalog>,
-    app: App,
     demand: &[Demanded],
-    called: &[std::path::PathBuf],
     limits: &Limits,
 ) -> rawr_import::Result<Request> {
     let mut builder = Request::builder(
-        entry.root(),
-        &entry.root().join("target/rawr/cache"),
+        layout.root(),
+        &layout.root().join("target/rawr/cache"),
         limits,
     )?
     .environment(environment)
-    .profile(&config.profile);
-    builder = builder.cargo_authority(&config.cargo_authority);
-    for patch in patches {
-        builder = builder.patch(&patch.source, &patch.name, &patch.directory);
+    .profile(layout.profile());
+    builder = builder.cargo_authority(layout.cargo_authority());
+    for patch in layout.patches() {
+        builder = builder.patch(patch.source(), patch.name(), patch.directory());
     }
-    for dependency in dependencies(config)? {
-        builder = builder.dependency(dependency);
+    for dependency in layout.dependencies().iter().chain(layout.crates()) {
+        builder = builder.dependency(declared(dependency)?);
     }
-    for app in app.crates {
-        builder = builder.dependency(app);
-    }
-    for directory in &app.recorded {
+    for directory in layout.recorded() {
         builder = builder.record(directory);
     }
-    for directory in called {
+    for directory in layout.called() {
         builder = builder.call(directory);
     }
     if let Some(universe) = universe {
@@ -2934,6 +3168,24 @@ fn request(
         builder = builder.demand(demanded.path.split("::"), demanded.level);
     }
     builder.policy(Policy::manifest().seal()).build()
+}
+
+/// `error` as the importer's, which the request's callers report.
+fn import_error(error: Error) -> rawr_import::Error {
+    match error {
+        Error::Io {
+            operation,
+            path,
+            source,
+        } => rawr_import::Error::Io {
+            operation,
+            path,
+            source,
+        },
+        error => rawr_import::Error::Request {
+            reason: error.to_string().into_boxed_str(),
+        },
+    }
 }
 
 #[cfg(test)]
