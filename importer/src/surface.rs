@@ -313,7 +313,7 @@ pub struct Compiler<'contract, B> {
 #[derive(Clone, Debug)]
 pub struct Accepted<'contract> {
     outcome: crate::classify::Outcome<'contract>,
-    selector: identity::Selector,
+    selector: rawr_identity::Selector,
 }
 
 impl<'contract> Accepted<'contract> {
@@ -325,11 +325,13 @@ impl<'contract> Accepted<'contract> {
 
     /// The selector the outcome takes.
     #[must_use]
-    pub const fn selector(&self) -> &identity::Selector {
+    pub const fn selector(&self) -> &rawr_identity::Selector {
         &self.selector
     }
 
-    pub(crate) fn into_parts(self) -> (crate::classify::Outcome<'contract>, identity::Selector) {
+    pub(crate) fn into_parts(
+        self,
+    ) -> (crate::classify::Outcome<'contract>, rawr_identity::Selector) {
         (self.outcome, self.selector)
     }
 }
@@ -745,7 +747,7 @@ impl Contract<Classified> {
     pub fn accept(
         &self,
         base: &identity::Identity,
-        selector: &identity::Selector,
+        selector: &rawr_identity::Selector,
     ) -> Option<Accepted<'_>> {
         let outcome = self.outcome(base)?;
         outcome
@@ -954,10 +956,11 @@ impl<'contract, B> Compiler<'contract, B> {
             (outcome.representability(), &selector),
             (
                 crate::classify::representability::Representability::Struct(_),
-                identity::Selector::StructConstructor(_) | identity::Selector::StructField(_)
+                rawr_identity::Selector::StructConstructor(_)
+                    | rawr_identity::Selector::StructField(_)
             ) | (
                 crate::classify::representability::Representability::Enum(_),
-                identity::Selector::EnumVariant { .. }
+                rawr_identity::Selector::EnumVariant { .. }
             )
         );
         if (!structure || instance.types().is_empty())
@@ -1027,7 +1030,7 @@ impl<'contract, B> Compiler<'contract, B> {
     fn anticipate(
         &mut self,
         outcome: crate::classify::Outcome<'contract>,
-        selector: &identity::Selector,
+        selector: &rawr_identity::Selector,
         mut instance: instance::Arguments,
         origin: &Origin,
     ) {
@@ -1072,7 +1075,7 @@ impl<'contract, B> Compiler<'contract, B> {
     ) {
         self.carried.push(joined::Goal::new(
             owner,
-            identity::Definition::authenticated(trait_identity),
+            rawr_identity::Definition::authenticated(trait_identity),
             arguments,
         ));
     }
@@ -1537,9 +1540,9 @@ fn event_projection(
 
     let graph = contract.raw_graph();
     let source_definition = exact_model_definition(graph, source)?;
-    let target_identity = identity::Definition::authenticated(*rules.target());
+    let target_identity = rawr_identity::Definition::authenticated(*rules.target());
     exact_model_definition(graph, &target_identity)?;
-    let widget_trait_identity = identity::Definition::authenticated(*rules.widget_trait());
+    let widget_trait_identity = rawr_identity::Definition::authenticated(*rules.widget_trait());
     let widget_trait = exact_model_definition(graph, &widget_trait_identity)?;
     let source_message = type_parameter(source_definition, source_message_position)?;
     let widget_message = first_type_parameter(widget_trait)?;
@@ -1615,7 +1618,7 @@ fn event_projection(
 
 fn exact_model_definition<'graph>(
     graph: &'graph crate::api::Graph<crate::api::Extracted>,
-    identity: &identity::Definition,
+    identity: &rawr_identity::Definition,
 ) -> Result<&'graph crate::api::model::Definition, Error> {
     let mut candidates = graph
         .definitions()
@@ -2213,6 +2216,12 @@ pub enum Error {
     Canonical,
 }
 
+impl From<rawr_identity::Allocation> for Error {
+    fn from(_: rawr_identity::Allocation) -> Self {
+        Self::Allocation
+    }
+}
+
 impl Serialize for UniqueIdentities<'_> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -2646,7 +2655,7 @@ mod tests {
         assert!(matches!(
             first.adapter_plans()[0].operation(),
             Operation::Method {
-                receiver: crate::classify::representability::ownership::Receiver::Shared,
+                receiver: rawr_identity::ownership::Receiver::Shared,
                 signature,
                 ..
             } if signature.inputs().is_empty()

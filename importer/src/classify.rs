@@ -98,11 +98,11 @@ pub(crate) struct OutcomeRecord {
     /// The trait's own method an impl's member is an instance of, as each
     /// `into` of `Degrees` that core's blanket `Into` gives through a
     /// crate's `From<Degrees>` is `Into::into`, whatever its selector.
-    member: Option<crate::surface::identity::Definition>,
+    member: Option<rawr_identity::Definition>,
     /// The trait a trait impl's member belongs to, the impl's own or the
     /// trait's: iced's `Catalog::default` of `impl Catalog for Theme`.
     /// A path call through a bound keeps only the bound trait's (#2698).
-    trait_of: Option<crate::surface::identity::Definition>,
+    trait_of: Option<rawr_identity::Definition>,
     /// A trait's methods' opaque outputs, with how a value behind a box of
     /// the runner's implements their traits (#2013).
     outputs: Option<Box<representability::signature::Outputs>>,
@@ -111,7 +111,7 @@ pub(crate) struct OutcomeRecord {
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 enum OutcomeEvidence {
     Plan {
-        definition: crate::surface::identity::Definition,
+        definition: rawr_identity::Definition,
         index: u32,
     },
     /// Shared, never copied: every path to a target places one set of its
@@ -150,7 +150,7 @@ struct At<'contract> {
 /// ```
 #[derive(Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 pub struct DefinitionPlan {
-    definition: crate::surface::identity::Definition,
+    definition: rawr_identity::Definition,
     representability: representability::Representability,
 }
 
@@ -169,7 +169,7 @@ struct SupportGroup {
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct SupportEdge {
-    definition: crate::surface::identity::Definition,
+    definition: rawr_identity::Definition,
     group: u32,
     rejection: Option<std::num::NonZeroU32>,
 }
@@ -185,12 +185,12 @@ struct SupportRejection {
 pub enum SupportOutcome<'a> {
     /// The support definition and its recursive closure are complete.
     Complete {
-        definition: crate::surface::identity::Definition,
+        definition: rawr_identity::Definition,
         provenance: SupportProvenance,
     },
     /// The support edge has stable positioned Rust rejection evidence.
     Rejected {
-        definition: crate::surface::identity::Definition,
+        definition: rawr_identity::Definition,
         provenance: SupportProvenance,
         reason: &'a ledger::Reason,
         span: &'a model::Span,
@@ -201,7 +201,7 @@ pub enum SupportOutcome<'a> {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum SupportProvenance {
     /// A retained definition's public shape requires the edge.
-    Definition(crate::surface::identity::Definition),
+    Definition(rawr_identity::Definition),
     /// One exact domain-separated implementation requires the edge.
     Implementation(crate::surface::identity::Implementation),
 }
@@ -330,11 +330,11 @@ struct StoredSet {
 #[allow(clippy::large_enum_variant)]
 enum StoredSupportOutcome {
     Complete {
-        definition: crate::surface::identity::Definition,
+        definition: rawr_identity::Definition,
         provenance: SupportProvenance,
     },
     Rejected {
-        definition: crate::surface::identity::Definition,
+        definition: rawr_identity::Definition,
         provenance: SupportProvenance,
         reason: ledger::Reason,
         span: model::Span,
@@ -348,7 +348,7 @@ struct StoredOutcome {
     identity: crate::surface::identity::Identity,
     name: Box<str>,
     origin: Option<representability::origin::Set>,
-    definition_plan: Option<crate::surface::identity::Definition>,
+    definition_plan: Option<rawr_identity::Definition>,
     representability: Option<representability::Representability>,
     implementations: Box<[StoredImplementation]>,
     /// The digest of the set of ledgers the outcome reads, in place of its
@@ -358,9 +358,9 @@ struct StoredOutcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     variant: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    member: Option<crate::surface::identity::Definition>,
+    member: Option<rawr_identity::Definition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    trait_of: Option<crate::surface::identity::Definition>,
+    trait_of: Option<rawr_identity::Definition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     outputs: Option<Box<representability::signature::Outputs>>,
 }
@@ -657,7 +657,7 @@ impl ProjectionCases {
 /// The definitions some import exports, by the root alias that exports
 /// them.
 type Exported<'graph> =
-    BTreeMap<&'graph str, std::collections::BTreeSet<crate::surface::identity::Definition>>;
+    BTreeMap<&'graph str, std::collections::BTreeSet<rawr_identity::Definition>>;
 
 /// A type whose only name is a passing alias: the root, the alias and the
 /// type.
@@ -670,7 +670,7 @@ type Passing<'graph> = (
 /// Each graph definition's semantic identity, by its index, as the graph
 /// digested them, and the indices sorted by identity.
 struct SurfaceDefinitions<'graph> {
-    by_index: &'graph [crate::surface::identity::Definition],
+    by_index: &'graph [rawr_identity::Definition],
     sorted: Box<[u32]>,
 }
 
@@ -684,7 +684,7 @@ impl<'graph> SurfaceDefinitions<'graph> {
     }
 
     /// The index of the first definition whose identity is `identity`.
-    fn position(&self, identity: &crate::surface::identity::Definition) -> Option<usize> {
+    fn position(&self, identity: &rawr_identity::Definition) -> Option<usize> {
         premise::note(|| premise::Memo::Surface(*identity));
         let start = self
             .sorted
@@ -1453,7 +1453,7 @@ impl<'graph> Context<'graph> {
         self.retain(0, bytes)
     }
 
-    fn retain_selector(&self, selector: &crate::surface::identity::Selector) -> Result<(), Error> {
+    fn retain_selector(&self, selector: &rawr_identity::Selector) -> Result<(), Error> {
         let bytes = selector.retained_bytes().ok_or(Error::Limit {
             resource: "classified retained bytes",
             limit: self.byte_limit,
@@ -1522,7 +1522,7 @@ impl<'graph> Context<'graph> {
         if !matches!(fields.form(), model::FieldForm::Record) {
             return Ok(());
         }
-        self.retain_array::<crate::surface::identity::Field>(fields.public_fields().len())?;
+        self.retain_array::<rawr_identity::Field>(fields.public_fields().len())?;
         for field in fields.public_fields() {
             self.retain_str(field.name())?;
         }
@@ -4104,7 +4104,7 @@ impl<'graph> Context<'graph> {
     }
 
     /// The semantic identity of the definition at `index`, digested once.
-    fn surface_definition(&self, index: usize) -> Option<crate::surface::identity::Definition> {
+    fn surface_definition(&self, index: usize) -> Option<rawr_identity::Definition> {
         let identity = self.surface_definitions().by_index.get(index).copied()?;
         api::reads::definition(index);
         Some(identity)
@@ -4236,14 +4236,14 @@ impl<'contract> Outcome<'contract> {
     /// trait declares it: each `into` core's blanket `Into` gives a type
     /// through a crate's `From` impls is `Into::into`.
     #[must_use]
-    pub const fn member(&self) -> Option<crate::surface::identity::Definition> {
+    pub const fn member(&self) -> Option<rawr_identity::Definition> {
         self.record.member
     }
 
     /// The trait whose impl this member is of, when it is a trait impl's:
     /// the identity its `ImplHeader` names the trait by.
     #[must_use]
-    pub const fn trait_of(&self) -> Option<crate::surface::identity::Definition> {
+    pub const fn trait_of(&self) -> Option<rawr_identity::Definition> {
         self.record.trait_of
     }
 
@@ -4443,7 +4443,7 @@ pub(crate) fn shared_items(outcomes: &[OutcomeRecord]) -> Option<usize> {
 impl DefinitionPlan {
     /// Return the semantic Rust definition proved exactly once by this plan.
     #[must_use]
-    pub const fn definition(&self) -> crate::surface::identity::Definition {
+    pub const fn definition(&self) -> rawr_identity::Definition {
         self.definition
     }
 
@@ -4691,7 +4691,7 @@ impl DriverAudit {
                     let form_bytes = plan.fields().iter().try_fold(
                         plan.fields()
                             .len()
-                            .checked_mul(std::mem::size_of::<crate::surface::identity::Field>())?,
+                            .checked_mul(std::mem::size_of::<rawr_identity::Field>())?,
                         |bytes, field| bytes.checked_add(field.name().len()),
                     )?;
                     self.add(0, form_bytes)?;
@@ -4859,7 +4859,7 @@ impl SupportLedger {
 
     pub(crate) fn definition_outcomes(
         &self,
-        definition: crate::surface::identity::Definition,
+        definition: rawr_identity::Definition,
     ) -> Option<SupportOutcomes<'_>> {
         self.group_outcomes(SupportProvenance::Definition(definition))
     }
@@ -6072,22 +6072,21 @@ impl EvidenceCapability {
 /// re-scanning (and re-hashing) the whole graph per type it mentions.
 struct Names<'graph> {
     plans: &'graph [DefinitionPlan],
-    models:
-        std::collections::BTreeMap<crate::surface::identity::Definition, &'graph model::Definition>,
+    models: std::collections::BTreeMap<rawr_identity::Definition, &'graph model::Definition>,
     exported: std::collections::BTreeMap<
         &'graph str,
-        std::collections::BTreeSet<crate::surface::identity::Definition>,
+        std::collections::BTreeSet<rawr_identity::Definition>,
     >,
     /// Verdicts that assumed no definition on the walk's stack, so they hold
     /// for every later outcome under the same root.
     settled: std::collections::BTreeMap<
         Box<str>,
-        std::collections::BTreeMap<crate::surface::identity::Definition, bool>,
+        std::collections::BTreeMap<rawr_identity::Definition, bool>,
     >,
     /// Per-outcome walk state, exactly as before: the stack and the verdicts
     /// that leaned on it.
-    visiting: Vec<crate::surface::identity::Definition>,
-    resolved: Vec<crate::surface::identity::Definition>,
+    visiting: Vec<rawr_identity::Definition>,
+    resolved: Vec<rawr_identity::Definition>,
     /// The opaque `impl Trait` types functions give, which a facade
     /// declares under names of its own.
     opaque: std::collections::BTreeSet<[u8; 32]>,
@@ -6175,7 +6174,7 @@ fn drop_unnameable_fields(context: &Context<'_>, plans: &mut [DefinitionPlan]) -
                     model::Kind::Enum {
                         variants, generics, ..
                     },
-                    crate::surface::identity::Selector::EnumVariant { index, .. },
+                    rawr_identity::Selector::EnumVariant { index, .. },
                 ) => variants
                     .get(*index as usize)?
                     .fields()
@@ -6385,7 +6384,7 @@ fn write_const(generics: &model::Generics, value: &model::Const, text: &mut Stri
 
 fn field_type_nameable(
     ty: &representability::convert::Type,
-    nominal: &std::collections::BTreeSet<crate::surface::identity::Definition>,
+    nominal: &std::collections::BTreeSet<rawr_identity::Definition>,
 ) -> bool {
     use representability::convert::Type;
     match ty {
@@ -6437,7 +6436,7 @@ fn enforce_nameability(
     outcomes: &mut [OutcomeRecord],
     sets: &sets::Sets,
 ) -> Result<Vec<Vec<u32>>, Error> {
-    context.scratch_arrays::<crate::surface::identity::Definition>(plans.len(), 2)?;
+    context.scratch_arrays::<rawr_identity::Definition>(plans.len(), 2)?;
     let mut names = Names::new(context, plans);
     names
         .visiting
@@ -6690,7 +6689,7 @@ fn type_nameable(
 }
 
 fn definition_nameable(
-    definition: crate::surface::identity::Definition,
+    definition: rawr_identity::Definition,
     root: &str,
     names: &mut Names<'_>,
 ) -> Verdict {
@@ -6749,7 +6748,7 @@ fn definition_nameable(
 fn settle(
     names: &mut Names<'_>,
     root: &str,
-    definition: crate::surface::identity::Definition,
+    definition: rawr_identity::Definition,
     nameable: bool,
 ) -> Verdict {
     match names.settled.get_mut(root) {
@@ -6768,7 +6767,7 @@ fn settle(
 
 fn shared_plan(
     plans: &[DefinitionPlan],
-    definition: crate::surface::identity::Definition,
+    definition: rawr_identity::Definition,
 ) -> Option<&representability::Representability> {
     plans
         .binary_search_by_key(&definition, DefinitionPlan::definition)
@@ -6910,7 +6909,7 @@ impl<'graph> Context<'graph> {
                     model::Owner::Free | model::Owner::Definition(_) => None,
                 };
                 let selector = if self.instance_aliases().contains(&definition_index) {
-                    crate::surface::identity::Selector::Declaration
+                    rawr_identity::Selector::Declaration
                 } else {
                     selector(definition)?
                 };
@@ -7217,11 +7216,11 @@ impl<'graph> Context<'graph> {
                 let selector = match selector(definition)? {
                     // A method of a trait's impl for `&str` is that impl's
                     // own (`surface::text`).
-                    crate::surface::identity::Selector::Method { receiver, .. }
+                    rawr_identity::Selector::Method { receiver, .. }
                         if is_str_reference(implementation.self_type())
                             && matches!(implementation.trait_ref(), model::Trait::Trait { id, .. } if id == export.target()) =>
                     {
-                        crate::surface::identity::Selector::Method {
+                        rawr_identity::Selector::Method {
                             item: crate::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
@@ -7233,24 +7232,24 @@ impl<'graph> Context<'graph> {
                     // this type, as `impl AddAssign<Turn> for f32`, is this
                     // type's function of the number, which it gives back
                     // changed (`classify_operand_member`).
-                    crate::surface::identity::Selector::Method { item, .. }
+                    rawr_identity::Selector::Method { item, .. }
                         if assigns_number(
                             implementation,
                             definition,
                             matches!(implementation.trait_ref(), model::Trait::Trait { id, .. } if id == export.target()),
                         ) =>
                     {
-                        crate::surface::identity::Selector::AssociatedFunction { item }
+                        rawr_identity::Selector::AssociatedFunction { item }
                     }
                     // A member of a trait's impl for a number, `bool` or
                     // `char` is that impl's own function of the scalar
                     // (`surface::scalar`).
-                    crate::surface::identity::Selector::Method { .. }
-                    | crate::surface::identity::Selector::AssociatedFunction { .. }
+                    rawr_identity::Selector::Method { .. }
+                    | rawr_identity::Selector::AssociatedFunction { .. }
                         if is_number(implementation.self_type())
                             && matches!(implementation.trait_ref(), model::Trait::Trait { id, .. } if id == export.target()) =>
                     {
-                        crate::surface::identity::Selector::AssociatedFunction {
+                        rawr_identity::Selector::AssociatedFunction {
                             item: crate::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
@@ -7260,12 +7259,12 @@ impl<'graph> Context<'graph> {
                     // A member of a blanket impl's application to slices is
                     // the impl's own function of the slice's borrow
                     // (`surface::slice`).
-                    crate::surface::identity::Selector::Method { .. }
+                    rawr_identity::Selector::Method { .. }
                         if self
                             .slice_application(implementation, export.target())
                             .is_some() =>
                     {
-                        crate::surface::identity::Selector::AssociatedFunction {
+                        rawr_identity::Selector::AssociatedFunction {
                             item: crate::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
@@ -7276,10 +7275,10 @@ impl<'graph> Context<'graph> {
                     // impls of the trait share, as `PartialOrd::lt` of
                     // `Degrees`'s `PartialOrd` and `PartialOrd<f32>` (T412):
                     // each impl's own, so a call selects one by its argument.
-                    crate::surface::identity::Selector::Method { receiver, .. }
+                    rawr_identity::Selector::Method { receiver, .. }
                         if self.shared_provided(implementation, definition) =>
                     {
-                        crate::surface::identity::Selector::Method {
+                        rawr_identity::Selector::Method {
                             item: crate::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
@@ -7293,10 +7292,10 @@ impl<'graph> Context<'graph> {
                     // `Hsl::from_color` and `Rgb::from_color` of palette's
                     // `impl<T, U> FromColor<T> for U` are, so each impl's
                     // is its own.
-                    crate::surface::identity::Selector::AssociatedFunction { .. }
+                    rawr_identity::Selector::AssociatedFunction { .. }
                         if trait_member(implementation, definition) =>
                     {
-                        crate::surface::identity::Selector::AssociatedFunction {
+                        rawr_identity::Selector::AssociatedFunction {
                             item: crate::surface::identity::text_member(
                                 implementation.id(),
                                 definition.id(),
@@ -7634,18 +7633,18 @@ impl<'graph> Context<'graph> {
                     // one's member is its own by the opaque type's
                     // definition.
                     let selector = match selector(method)? {
-                        crate::surface::identity::Selector::Method { receiver, .. }
+                        rawr_identity::Selector::Method { receiver, .. }
                             if parameter_opaque_id(id) =>
                         {
-                            crate::surface::identity::Selector::Method {
+                            rawr_identity::Selector::Method {
                                 item: crate::surface::identity::self_member(id, method.id()),
                                 receiver,
                             }
                         }
-                        crate::surface::identity::Selector::AssociatedFunction { .. }
+                        rawr_identity::Selector::AssociatedFunction { .. }
                             if parameter_opaque_id(id) =>
                         {
-                            crate::surface::identity::Selector::AssociatedFunction {
+                            rawr_identity::Selector::AssociatedFunction {
                                 item: crate::surface::identity::self_member(id, method.id()),
                             }
                         }
@@ -7834,7 +7833,7 @@ impl<'graph> Context<'graph> {
             ) {
                 continue;
             }
-            let selector = crate::surface::identity::Selector::AssociatedFunction {
+            let selector = rawr_identity::Selector::AssociatedFunction {
                 item: crate::surface::identity::self_member(definition.id(), method.id()),
             };
             self.retain_selector(&selector)?;
@@ -8005,7 +8004,7 @@ impl<'graph> Context<'graph> {
                     .collect(),
                 signature.output().clone(),
             );
-            let selector = crate::surface::identity::Selector::AssociatedFunction {
+            let selector = rawr_identity::Selector::AssociatedFunction {
                 item: crate::surface::identity::object_member(trait_id, method.id()),
             };
             self.retain_selector(&selector)?;
@@ -8017,8 +8016,8 @@ impl<'graph> Context<'graph> {
             let origin =
                 representability::origin::Set::new(export.span().clone(), method.span().clone());
             let pointer = match mutability {
-                model::Mutability::Shared => representability::object::Pointer::Shared,
-                model::Mutability::Mutable => representability::object::Pointer::Mutable,
+                model::Mutability::Shared => rawr_identity::object::Pointer::Shared,
+                model::Mutability::Mutable => rawr_identity::object::Pointer::Mutable,
             };
             let evidence = self.classify_object_member(
                 (trait_id, &defaults),
@@ -8065,7 +8064,7 @@ impl<'graph> Context<'graph> {
     fn classify_object_member(
         &self,
         (trait_id, defaults): (&api::identity::Definition, &Substitutions),
-        pointer: representability::object::Pointer,
+        pointer: rawr_identity::object::Pointer,
         free: &model::Signature,
         generics: &model::Generics,
         method: &model::Definition,
@@ -8260,7 +8259,7 @@ impl<'graph> Context<'graph> {
             Err(Failure::Reject(kind)) => Err(kind),
             Err(Failure::Operational(error)) => return Err(error),
         };
-        let selector = crate::surface::identity::Selector::AssociatedFunction {
+        let selector = rawr_identity::Selector::AssociatedFunction {
             item: crate::surface::identity::self_member(definition.id(), id),
         };
         self.retain_selector(&selector)?;
@@ -9271,22 +9270,20 @@ impl<'graph> Context<'graph> {
             let borrows_text =
                 |ty: &model::Type| is_str_reference(ty) || matches!(ty, model::Type::SelfType(_));
             let receiver = match signature.receiver() {
-                model::Receiver::Value { .. } => Some(representability::ownership::Receiver::Owned),
+                model::Receiver::Value { .. } => Some(rawr_identity::ownership::Receiver::Owned),
                 model::Receiver::Reference {
                     mutability: model::Mutability::Shared,
                     ty: model::Type::Primitive(name),
                     ..
-                } if &**name == "str" => Some(representability::ownership::Receiver::Owned),
+                } if &**name == "str" => Some(rawr_identity::ownership::Receiver::Owned),
                 model::Receiver::Reference { mutability, ty, .. }
                     if borrows_text(ty)
                         && !names_late_lifetime(signature.output())
                         && !names_early_lifetime(signature.output()) =>
                 {
                     Some(match mutability {
-                        model::Mutability::Shared => representability::ownership::Receiver::Shared,
-                        model::Mutability::Mutable => {
-                            representability::ownership::Receiver::Mutable
-                        }
+                        model::Mutability::Shared => rawr_identity::ownership::Receiver::Shared,
+                        model::Mutability::Mutable => rawr_identity::ownership::Receiver::Mutable,
                     })
                 }
                 _ => None,
@@ -9331,7 +9328,7 @@ impl<'graph> Context<'graph> {
                 model::Receiver::Reference {
                     lifetime: model::Lifetime::Late { binder, .. },
                     ..
-                } if receiver != representability::ownership::Receiver::Owned => Some(binder),
+                } if receiver != rawr_identity::ownership::Receiver::Owned => Some(binder),
                 _ => None,
             };
             let owned;
@@ -9363,13 +9360,13 @@ impl<'graph> Context<'graph> {
             // string, which takes it by value all the same.
             let item = match self.function(signature, &inherited)? {
                 Representability::FunctionItem(item)
-                    if receiver == representability::ownership::Receiver::Owned =>
+                    if receiver == rawr_identity::ownership::Receiver::Owned =>
                 {
                     item
                 }
                 Representability::FunctionItem(item) => item.with_receiver(receiver),
                 Representability::Method(plan)
-                    if plan.receiver() == representability::ownership::Receiver::Owned =>
+                    if plan.receiver() == rawr_identity::ownership::Receiver::Owned =>
                 {
                     callable::Item::new(
                         plan.signature().clone(),
@@ -10015,9 +10012,10 @@ impl<'graph> Context<'graph> {
                 Err(error) => return Err(error),
             };
             self.retain_str(field.name())?;
-            let selector = crate::surface::identity::Selector::StructField(
-                crate::surface::identity::Field::new(field.index(), field.name().into()),
-            );
+            let selector = rawr_identity::Selector::StructField(rawr_identity::Field::new(
+                field.index(),
+                field.name().into(),
+            ));
             self.retain_str(field.name())?;
             self.retain_span(field.span())?;
             admitted.push(representability::structure::Field::new(
@@ -10029,16 +10027,16 @@ impl<'graph> Context<'graph> {
             ));
         }
         self.retain_form(fields)?;
-        let form = crate::surface::identity::Form::from_fields(
+        let form = crate::surface::identity::form(
             fields.form(),
-            fields.public_fields().iter().map(|field| {
-                crate::surface::identity::Field::new(field.index(), field.name().into())
-            }),
+            fields
+                .public_fields()
+                .iter()
+                .map(|field| rawr_identity::Field::new(field.index(), field.name().into())),
         )?;
         // A generic constructor is available once demand supplies its
         // concrete instance; an uninstantiated use remains refused.
-        let constructor =
-            constructible.then_some(crate::surface::identity::Selector::StructConstructor(form));
+        let constructor = constructible.then_some(rawr_identity::Selector::StructConstructor(form));
         Ok(representability::structure::Plan::new(
             constructor,
             parameters,
@@ -10118,9 +10116,9 @@ impl<'graph> Context<'graph> {
         // (#28): the closure reaches it while the call runs.
         if let model::Type::TraitObject { bounds, .. } = ty.as_ref() {
             let pointer = if mutable {
-                representability::object::Pointer::Mutable
+                rawr_identity::object::Pointer::Mutable
             } else {
-                representability::object::Pointer::Shared
+                rawr_identity::object::Pointer::Shared
             };
             return self.convert_object(pointer, bounds).ok();
         }
@@ -11023,13 +11021,13 @@ impl<'graph> Context<'graph> {
         for (variant_index, variant) in variants.iter().enumerate() {
             self.retain_form(variant.field_set())?;
             self.retain_str(variant.name())?;
-            let form = crate::surface::identity::Form::from_fields(
+            let form = crate::surface::identity::form(
                 variant.field_set().form(),
-                variant.fields().map(|field| {
-                    crate::surface::identity::Field::new(field.index(), field.name().into())
-                }),
+                variant
+                    .fields()
+                    .map(|field| rawr_identity::Field::new(field.index(), field.name().into())),
             )?;
-            let variant_selector = crate::surface::identity::Selector::EnumVariant {
+            let variant_selector = rawr_identity::Selector::EnumVariant {
                 index: u32::try_from(variant_index).map_err(|_| Error::IndexOverflow)?,
                 name: variant.name().into(),
                 form,
@@ -11451,7 +11449,7 @@ impl<'graph> Context<'graph> {
             | Type::Parameter(_)
             | Type::Script { .. } => false,
             // A borrow of an object is `Copy`; a box of one isn't `Clone`.
-            Type::Object(object) => object.pointer() != representability::object::Pointer::Boxed,
+            Type::Object(object) => object.pointer() != rawr_identity::object::Pointer::Boxed,
         }
     }
 
@@ -11977,7 +11975,8 @@ impl<'graph> Context<'graph> {
         borrows_receiver: bool,
         values: bool,
     ) -> Result<representability::Representability, Failure> {
-        use representability::{callable, function, method, ownership, Representability};
+        use rawr_identity::ownership;
+        use representability::{callable, function, method, Representability};
         let rebound;
         let signature = if receiver_binder_is_exact(signature)
             || (self.self_receiver.get() && receiver_input_binder_is_exact(signature))
@@ -12035,9 +12034,9 @@ impl<'graph> Context<'graph> {
                     .filter_map(|(index, _)| u32::try_from(index).ok())
                     .collect();
             }
-            Some(representability::signature::Scope::Borrows)
+            Some(rawr_identity::signature::Scope::Borrows)
         } else if opens_copies {
-            Some(representability::signature::Scope::Opens)
+            Some(rawr_identity::signature::Scope::Opens)
         } else if signature.inputs().any(borrows_at_early_lifetime) && self.lent_slices.get() {
             lends = signature
                 .inputs()
@@ -12045,7 +12044,7 @@ impl<'graph> Context<'graph> {
                 .filter(|(_, input)| borrows_at_early_lifetime(input))
                 .filter_map(|(index, _)| u32::try_from(index).ok())
                 .collect();
-            Some(representability::signature::Scope::Lends)
+            Some(rawr_identity::signature::Scope::Lends)
         } else if signature.inputs().any(borrows_at_early_lifetime) {
             // So does a method that borrows its receiver for the call alone
             // and whose output borrows a `&F` the call fills with a `&str`
@@ -12061,7 +12060,7 @@ impl<'graph> Context<'graph> {
                     .all(|input| is_str_reference(input) || is_parameter_reference(input))
                 && names_early_lifetime(signature.output())
             {
-                Some(representability::signature::Scope::Opens)
+                Some(rawr_identity::signature::Scope::Opens)
             } else if lends_values {
                 // A value whose type borrows a crate value its function
                 // takes, as iced's `qr_code(&'a Data) -> QRCode<'a, Theme>`
@@ -12100,7 +12099,7 @@ impl<'graph> Context<'graph> {
                     .filter(|(_, input)| borrows_at_early_lifetime(input))
                     .filter_map(|(index, _)| u32::try_from(index).ok())
                     .collect();
-                Some(representability::signature::Scope::Opens)
+                Some(rawr_identity::signature::Scope::Opens)
             } else if !names_early_lifetime(signature.output()) {
                 // A lifetime the output doesn't name, as serde_json's
                 // `from_str<'a, T: Deserialize<'a>>(s: &'a str) -> Result<T>`
@@ -12722,10 +12721,11 @@ impl<'graph> Context<'graph> {
     /// them, is rejected.
     fn convert_object(
         &self,
-        pointer: representability::object::Pointer,
+        pointer: rawr_identity::object::Pointer,
         bounds: &[model::ObjectBound],
     ) -> Result<representability::convert::Type, Failure> {
-        use representability::object::{self, Auto, Binding, Object};
+        use rawr_identity::object::Auto;
+        use representability::object::{self, Binding, Object};
         let rejected = || Failure::from(representability::reject::Kind::TraitObject);
         let mut principal = None;
         let mut auto = Vec::new();
@@ -13143,7 +13143,7 @@ impl<'graph> Context<'graph> {
         let model::Type::TraitObject { bounds, .. } = ty.as_ref() else {
             return None;
         };
-        Some(self.convert_object(representability::object::Pointer::Shared, bounds))
+        Some(self.convert_object(rawr_identity::object::Pointer::Shared, bounds))
     }
 
     /// Whether a receiver of type `ty` is core's `Pin`: `Some(true)` of a
@@ -13497,7 +13497,7 @@ impl<'graph> Context<'graph> {
                         if !matches!(lifetime, model::Lifetime::Static) {
                             return Err(representability::reject::Kind::TraitObject.into());
                         }
-                        self.convert_object(representability::object::Pointer::Boxed, bounds)?
+                        self.convert_object(rawr_identity::object::Pointer::Boxed, bounds)?
                     }
                     // A `Box<T>`: rawr's `Box`, which holds its value as
                     // itself, boxed where the crate takes it.
@@ -13535,7 +13535,7 @@ impl<'graph> Context<'graph> {
                         ) {
                             return Err(representability::reject::Kind::TraitObject.into());
                         }
-                        self.convert_object(representability::object::Pointer::Pinned, bounds)?
+                        self.convert_object(rawr_identity::object::Pointer::Pinned, bounds)?
                     }
                     // A pin of any other pointer is not run yet.
                     Some(Std::Pin) => {
@@ -13554,9 +13554,9 @@ impl<'graph> Context<'graph> {
                             return Err(representability::reject::Kind::TraitObject.into());
                         }
                         let pointer = if arc {
-                            representability::object::Pointer::Arc
+                            rawr_identity::object::Pointer::Arc
                         } else {
-                            representability::object::Pointer::Rc
+                            rawr_identity::object::Pointer::Rc
                         };
                         self.convert_object(pointer, bounds)?
                     }
@@ -13738,7 +13738,7 @@ impl<'graph> Context<'graph> {
                 mutability: model::Mutability::Shared,
                 ty: target,
             } if let model::Type::TraitObject { bounds, .. } = target.as_ref() => {
-                self.convert_object(representability::object::Pointer::Lasting, bounds)?
+                self.convert_object(rawr_identity::object::Pointer::Lasting, bounds)?
             }
             model::Type::Reference { .. }
                 if self.type_argument.get()
@@ -15367,7 +15367,7 @@ impl<'graph> Context<'graph> {
             && *lifetime != model::Lifetime::Static
             && let model::Type::TraitObject { bounds, .. } = target.as_ref()
         {
-            return self.convert_object(representability::object::Pointer::Mutable, bounds);
+            return self.convert_object(rawr_identity::object::Pointer::Mutable, bounds);
         }
         // `&[T]` or `&(A, B)`, as voronator's `from_tuple(&(f64, f64),
         // &(f64, f64), &[(f64, f64)])` and image's `save_buffer(path, &[u8],
@@ -15395,7 +15395,7 @@ impl<'graph> Context<'graph> {
                         }
                     ) =>
                 {
-                    return self.convert_object(representability::object::Pointer::Shared, bounds);
+                    return self.convert_object(rawr_identity::object::Pointer::Shared, bounds);
                 }
                 // `&[&'static str]`, as serde's `deserialize_struct(name,
                 // fields: &'static [&'static str], ..)` takes: Rawr's array
@@ -16138,7 +16138,7 @@ fn instance_aliases_among(
 /// still unnamed in the crate that doesn't.
 fn exported_by_root(
     graph: &api::Graph<impl api::Phase>,
-) -> BTreeMap<&str, std::collections::BTreeSet<crate::surface::identity::Definition>> {
+) -> BTreeMap<&str, std::collections::BTreeSet<rawr_identity::Definition>> {
     let mut exported = BTreeMap::<_, std::collections::BTreeSet<_>>::new();
     for path in graph.exports() {
         if let ledger::Path::Imported(export) = path {
@@ -16153,7 +16153,7 @@ fn exported_by_root(
 
 fn reaches_only_exported(
     ty: &model::Type,
-    exported: &std::collections::BTreeSet<crate::surface::identity::Definition>,
+    exported: &std::collections::BTreeSet<rawr_identity::Definition>,
 ) -> bool {
     match ty {
         model::Type::Definition { id, arguments } => {
@@ -18953,16 +18953,16 @@ fn facade_segment_nameable(segment: &str) -> bool {
     first_alphabetic
 }
 
-fn receiver(kind: &model::Kind) -> Option<representability::ownership::Receiver> {
+fn receiver(kind: &model::Kind) -> Option<rawr_identity::ownership::Receiver> {
     let model::Kind::Function { signature, .. } = kind else {
         return None;
     };
     match signature.receiver() {
         model::Receiver::None | model::Receiver::Explicit { .. } => None,
-        model::Receiver::Value { .. } => Some(representability::ownership::Receiver::Owned),
+        model::Receiver::Value { .. } => Some(rawr_identity::ownership::Receiver::Owned),
         model::Receiver::Reference { mutability, .. } => Some(match mutability {
-            model::Mutability::Shared => representability::ownership::Receiver::Shared,
-            model::Mutability::Mutable => representability::ownership::Receiver::Mutable,
+            model::Mutability::Shared => rawr_identity::ownership::Receiver::Shared,
+            model::Mutability::Mutable => rawr_identity::ownership::Receiver::Mutable,
         }),
     }
 }
@@ -19002,9 +19002,9 @@ fn export_name_ref(export: &api::identity::Export) -> &str {
     export.path().last().unwrap_or(export.root_alias())
 }
 
-fn selector(definition: &model::Definition) -> Result<crate::surface::identity::Selector, Error> {
-    use crate::surface::identity::Selector;
+fn selector(definition: &model::Definition) -> Result<rawr_identity::Selector, Error> {
     use model::{Kind, Owner};
+    use rawr_identity::Selector;
 
     let item = crate::surface::identity::of(definition.id());
     Ok(match definition.kind() {
@@ -19015,11 +19015,9 @@ fn selector(definition: &model::Definition) -> Result<crate::surface::identity::
             model::RejectedClass::Method(receiver) => Selector::Method {
                 item,
                 receiver: match receiver {
-                    model::MethodReceiver::Owned => representability::ownership::Receiver::Owned,
-                    model::MethodReceiver::Shared => representability::ownership::Receiver::Shared,
-                    model::MethodReceiver::Mutable => {
-                        representability::ownership::Receiver::Mutable
-                    }
+                    model::MethodReceiver::Owned => rawr_identity::ownership::Receiver::Owned,
+                    model::MethodReceiver::Shared => rawr_identity::ownership::Receiver::Shared,
+                    model::MethodReceiver::Mutable => rawr_identity::ownership::Receiver::Mutable,
                 },
             },
             model::RejectedClass::AssociatedFunction => Selector::AssociatedFunction { item },
@@ -19844,7 +19842,7 @@ mod tests {
 
     #[test]
     fn selectors_are_exact_to_item_receiver_and_member() {
-        use crate::surface::identity::{Field, Selector};
+        use rawr_identity::{Field, Selector};
 
         let standard = crate::limits::Limits::standard();
         let contract = crate::test_fixture::graph()
@@ -19895,10 +19893,10 @@ mod tests {
             panic!("fixture method retains its exact selector")
         };
         let wrong_receiver = match receiver {
-            super::representability::ownership::Receiver::Shared => {
-                super::representability::ownership::Receiver::Mutable
+            rawr_identity::ownership::Receiver::Shared => {
+                rawr_identity::ownership::Receiver::Mutable
             }
-            _ => super::representability::ownership::Receiver::Shared,
+            _ => rawr_identity::ownership::Receiver::Shared,
         };
         assert!(methods
             .select(
@@ -19914,7 +19912,7 @@ mod tests {
 
     #[test]
     fn type_constants_are_support_only_and_never_receive_runtime_selectors() {
-        use crate::surface::identity::Selector;
+        use rawr_identity::Selector;
 
         let id = crate::test_fixture::graph()
             .definitions()
@@ -20634,7 +20632,7 @@ mod tests {
             outcomes[1].representability(),
             Representability::Method(plan)
                 if plan.receiver()
-                    == super::representability::ownership::Receiver::Shared
+                    == rawr_identity::ownership::Receiver::Shared
         ));
         assert!(matches!(
             outcomes[2].representability(),
@@ -21864,7 +21862,7 @@ mod tests {
         assert_eq!(evidence.canonical_contract_bytes, evidence.bytes.canonical);
         assert_eq!(
             evidence.scratch_high_water_bytes,
-            evidence.definitions * std::mem::size_of::<crate::surface::identity::Definition>() * 2
+            evidence.definitions * std::mem::size_of::<rawr_identity::Definition>() * 2
         );
         assert!(!std::mem::needs_drop::<super::ClassificationEvidence>());
     }

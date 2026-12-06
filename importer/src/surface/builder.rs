@@ -104,14 +104,14 @@ impl Plan {
         }
         if !matches!(
             first.entry().identity().selector(),
-            identity::Selector::StructConstructor(_)
-                | identity::Selector::Function { .. }
-                | identity::Selector::AssociatedFunction { .. }
+            rawr_identity::Selector::StructConstructor(_)
+                | rawr_identity::Selector::Function { .. }
+                | rawr_identity::Selector::AssociatedFunction { .. }
         ) || remaining.iter().any(|step| {
             !matches!(
                 step.entry().identity().selector(),
-                identity::Selector::Method {
-                    receiver: crate::classify::representability::ownership::Receiver::Owned,
+                rawr_identity::Selector::Method {
+                    receiver: rawr_identity::ownership::Receiver::Owned,
                     ..
                 }
             )

@@ -771,7 +771,7 @@ fn a_write_or_a_move_of_a_place_a_live_future_leases_is_rustcs_error() {
         .item(
             item::Definition::function("change", change.finish())
                 .unwrap()
-                .imported(rawr_import::surface::identity::Selector::Declaration)
+                .imported(rawr_identity::Selector::Declaration)
                 .lending(1),
         )
         .unwrap();

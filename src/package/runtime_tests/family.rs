@@ -2,16 +2,15 @@
 //! imported items form a family.
 
 use crate::{host, receiver};
-use rawr_import::classify::representability::ownership;
-use rawr_import::surface::identity;
+use rawr_identity::ownership;
 
 fn method(id: u8, output: host::type_ref::Builtin) -> host::item::Definition {
     let mut signature = host::signature::Builder::new();
     signature.output(host::type_ref::Type::builtin(output));
     host::item::Definition::method("Marker::choose", receiver::Mode::Shared, signature.finish())
         .unwrap()
-        .imported(identity::Selector::Method {
-            item: identity::Definition::authenticated([id; 32]),
+        .imported(rawr_identity::Selector::Method {
+            item: rawr_identity::Definition::authenticated([id; 32]),
             receiver: ownership::Receiver::Shared,
         })
 }
@@ -74,8 +73,8 @@ fn a_family_of_associated_functions_is_reported_only_where_it_is_called() {
         signature.output(host::type_ref::Type::registered("Marker").unwrap());
         host::item::Definition::associated_function("Marker::from", signature.finish())
             .unwrap()
-            .imported(identity::Selector::AssociatedFunction {
-                item: identity::Definition::authenticated([id; 32]),
+            .imported(rawr_identity::Selector::AssociatedFunction {
+                item: rawr_identity::Definition::authenticated([id; 32]),
             })
     };
     let mut allocation = host::TestImportAllocation::default();

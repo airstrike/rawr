@@ -8,9 +8,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::api::identity as api;
-use crate::classify::representability::{convert, origin, ownership, signature};
-
-use super::identity;
+use crate::classify::representability::{convert, origin, signature};
+use rawr_identity::ownership;
 
 /// One checked source method call that the ordinary facade cannot settle:
 /// what lowering knows before any applicability proof. It names no expected
@@ -18,7 +17,7 @@ use super::identity;
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Call {
     /// The receiver's imported nominal identity.
-    pub receiver: identity::Definition,
+    pub receiver: rawr_identity::Definition,
     /// The receiver's closed type arguments, when it has any.
     pub receiver_arguments: Box<[convert::Type]>,
     /// The source spelling of the method.
@@ -75,7 +74,7 @@ pub(crate) struct Invocation {
     /// The lowering request this application answers.
     pub(crate) call: Call,
     /// The selected method declaration.
-    pub(crate) declaration: identity::Definition,
+    pub(crate) declaration: rawr_identity::Definition,
     /// The receiver type's public export, which the adapter names.
     pub(crate) export: api::Export,
     /// Where the selected declaration is, for diagnostics.
@@ -120,7 +119,7 @@ impl Application {
     pub const fn call(&self) -> &Call {
         &self.invocation.call
     }
-    pub const fn declaration(&self) -> identity::Definition {
+    pub const fn declaration(&self) -> rawr_identity::Definition {
         self.invocation.declaration
     }
     pub const fn receiver(&self) -> &convert::Type {

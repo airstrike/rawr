@@ -27,10 +27,8 @@ pub(crate) fn distinct(left: &host::item::Definition, right: &host::item::Defini
 }
 
 /// The definition an imported method or function stands for.
-fn callable(
-    definition: &host::item::Definition,
-) -> Option<&rawr_import::surface::identity::Definition> {
-    use rawr_import::surface::identity::Selector;
+fn callable(definition: &host::item::Definition) -> Option<&rawr_identity::Definition> {
+    use rawr_identity::Selector;
     match (definition.kind(), definition.imported_identity()) {
         (host::item::Kind::Method, Some(Selector::Method { item, .. }))
         | (host::item::Kind::AssociatedFunction, Some(Selector::AssociatedFunction { item }))
@@ -147,16 +145,15 @@ impl Pending {
 mod tests {
     use super::{Admission, Pending};
     use crate::{host, receiver};
-    use rawr_import::classify::representability::ownership;
-    use rawr_import::surface::identity;
+    use rawr_identity::ownership;
 
     fn method(id: u8, output: host::type_ref::Builtin) -> host::item::Definition {
         let mut signature = host::signature::Builder::new();
         signature.output(host::type_ref::Type::builtin(output));
         host::item::Definition::method("Marker::choose", receiver::Mode::Shared, signature.finish())
             .unwrap()
-            .imported(identity::Selector::Method {
-                item: identity::Definition::authenticated([id; 32]),
+            .imported(rawr_identity::Selector::Method {
+                item: rawr_identity::Definition::authenticated([id; 32]),
                 receiver: ownership::Receiver::Shared,
             })
     }
@@ -286,8 +283,8 @@ mod tests {
                 signature.finish(),
             )
             .unwrap()
-            .imported(identity::Selector::Method {
-                item: identity::Definition::authenticated([2; 32]),
+            .imported(rawr_identity::Selector::Method {
+                item: rawr_identity::Definition::authenticated([2; 32]),
                 receiver: ownership::Receiver::Shared,
             });
             let methods = if instance_first {

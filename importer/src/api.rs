@@ -138,7 +138,7 @@ struct Memo {
     /// Definitions and implementations by their identity's hash.
     lookup: std::sync::OnceLock<Lookup>,
     /// Each definition's semantic identity, by its index.
-    surface: std::sync::OnceLock<Box<[crate::surface::identity::Definition]>>,
+    surface: std::sync::OnceLock<Box<[rawr_identity::Definition]>>,
     /// Each implementation's semantic identity, by its index.
     implementations: std::sync::OnceLock<Box<[crate::surface::identity::Implementation]>>,
     /// Each entry's digest, for what a recorded read gave (`reads`).
@@ -1739,7 +1739,7 @@ impl<P: Phase> Graph<P> {
 
     /// Each definition's semantic identity, by its index, digested once for
     /// the graph and its copies.
-    pub(crate) fn surface_definitions(&self) -> &[crate::surface::identity::Definition] {
+    pub(crate) fn surface_definitions(&self) -> &[rawr_identity::Definition] {
         reads::ledger(reads::Ledger::Definitions);
         self.surface_identities()
     }
@@ -1756,7 +1756,7 @@ impl<P: Phase> Graph<P> {
         })
     }
 
-    fn surface_identities(&self) -> &[crate::surface::identity::Definition] {
+    fn surface_identities(&self) -> &[rawr_identity::Definition] {
         self.lookup.surface.get_or_init(|| {
             self.definitions
                 .iter()
@@ -1770,7 +1770,7 @@ impl<P: Phase> Graph<P> {
     pub(crate) fn surface_definition(
         &self,
         id: &identity::Definition,
-    ) -> crate::surface::identity::Definition {
+    ) -> rawr_identity::Definition {
         // The identity of `id` either way, digested once when the graph
         // defines it: no read of the graph.
         self.find_definition(id)

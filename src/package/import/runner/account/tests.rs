@@ -1,7 +1,7 @@
 use super::{Attempt, Axis, Native, Receipt, Refusal};
 use crate::package::import::resident::Owner;
 use crate::{host, host::ImportAllocation as _, package::import::runner, Engine};
-use rawr_import::{runner::manifest::Carrier, surface::identity};
+use rawr_import::runner::manifest::Carrier;
 use std::sync::{Arc, Barrier};
 
 /// Versioned empty metadata fixture, never a live native admission.
@@ -142,7 +142,7 @@ fn retained_install_authenticates_structural_rows() {
     let row = host::structural::Row::new(
         "native",
         "",
-        identity::Selector::StructConstructor(identity::Form::Unit).fingerprint(),
+        rawr_identity::Selector::StructConstructor(rawr_identity::Form::Unit).fingerprint(),
         [31; 32],
         [32; 32],
         0,
@@ -171,7 +171,7 @@ fn runtime_fixture() -> (
         host::structural::Row::new(
             "native",
             "",
-            identity::Selector::StructConstructor(identity::Form::Unit).fingerprint(),
+            rawr_identity::Selector::StructConstructor(rawr_identity::Form::Unit).fingerprint(),
             [31; 32],
             [32; 32],
             0,

@@ -117,7 +117,7 @@ impl Defined {
 /// The selector's digest when it names a crate's definition of its own.
 #[cfg(feature = "rust-import")]
 pub(crate) fn crate_item(selector: &host::item::ImportedSelector) -> Option<[u8; 32]> {
-    use rawr_import::surface::identity::Selector;
+    use rawr_identity::Selector;
     match selector {
         Selector::Function { .. }
         | Selector::Constant { .. }
@@ -137,7 +137,7 @@ pub(crate) fn crate_item(selector: &host::item::ImportedSelector) -> Option<[u8;
 #[cfg(feature = "rust-import")]
 pub(crate) fn opaque_member(path: &str) -> bool {
     path.rsplit_once("::")
-        .is_some_and(|(owner, _)| rawr_import::surface::opaque::declared(owner))
+        .is_some_and(|(owner, _)| rawr_identity::opaque::declared(owner))
 }
 
 #[cfg(all(test, feature = "rust-import"))]

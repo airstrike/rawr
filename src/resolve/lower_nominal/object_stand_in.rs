@@ -3,7 +3,7 @@
 //! impl Widget<..>)` takes a program's widget (#2698). Rustc instantiates
 //! the item at the value's type. The runner can't hold an instance per
 //! program type with no rebuild, so the parameter is the runner's one
-//! stand-in for the trait (`object::Pointer::StandIn`), which owns the
+//! stand-in for the trait (`rawr_identity::object::Pointer::StandIn`), which owns the
 //! value and calls the member of its impl each method names, as the
 //! trait's object does (`crossing::Object`). A parameter only a shared
 //! borrow takes, as `&dyn Trait` read as `&impl Trait` is, is the trait's
@@ -389,10 +389,12 @@ pub(super) fn standing_in(
     name: &str,
     stand_ins: &[ImmutableString],
 ) -> rawr_import::classify::representability::convert::Type {
-    use rawr_import::classify::representability::{convert, object};
+    use rawr_import::classify::representability::convert;
     match surface {
         convert::Type::Object(made) if stand_ins.iter().any(|stand_in| stand_in == name) => {
-            convert::Type::Object(Box::new(made.behind(object::Pointer::StandIn)))
+            convert::Type::Object(Box::new(
+                made.behind(rawr_identity::object::Pointer::StandIn),
+            ))
         }
         surface => surface,
     }

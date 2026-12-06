@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use rawr_identity::{Definition, Selector};
 use rawr_import::classify::representability::convert::{Builtin, Holder, Type};
-use rawr_import::surface::identity::{Definition, Selector};
 
 use super::{of_uses, Program};
 use crate::resolve::lower_nominal::ImportedUse;

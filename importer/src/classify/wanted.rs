@@ -27,7 +27,7 @@ pub(crate) struct Wanted {
     /// The definitions as a facade's kept contribution names the one its
     /// path reaches, and the paths that reach none as it names them: a
     /// contribution of another graph's outcome is skipped as it is parsed.
-    targets: BTreeSet<crate::surface::identity::Definition>,
+    targets: BTreeSet<rawr_identity::Definition>,
     unnamed: BTreeSet<Box<str>>,
 }
 
@@ -60,7 +60,7 @@ impl Wanted {
     /// path `unnamed` that reaches none, is of one of these items.
     pub(crate) fn holds_contribution(
         &self,
-        target: Option<&crate::surface::identity::Definition>,
+        target: Option<&rawr_identity::Definition>,
         unnamed: Option<&str>,
     ) -> bool {
         match (target, unnamed) {

@@ -1361,7 +1361,7 @@ pub(super) type Fillings = BTreeMap<([u8; 32], Box<[ImmutableString]>), std::rc:
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(super) struct Binding {
     path: ImmutableString,
-    selector: rawr_import::surface::identity::Selector,
+    selector: rawr_identity::Selector,
     types: Box<[rawr_import::classify::representability::convert::Type]>,
     application: Option<[u8; 32]>,
 }

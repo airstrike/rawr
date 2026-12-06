@@ -900,8 +900,8 @@ mod tests {
     /// other types is another.
     #[test]
     fn the_pass_keeps_each_use_its_reads_find_once_at_the_first_place() {
+        use rawr_identity::{Definition, Selector};
         use rawr_import::classify::representability::convert::{Builtin, Type};
-        use rawr_import::surface::identity::{Definition, Selector};
         let used = |types: &[Type], at: usize| crate::resolve::lower_nominal::ImportedUse {
             source: crate::program::source::Id::from_index(at),
             path: "iced::widget::text".into(),

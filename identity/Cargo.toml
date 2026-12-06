@@ -1,0 +1,12 @@
+[package]
+name = "rawr-identity"
+version = "0.5.24"
+rust-version = "1.91.0"
+edition = "2024"
+publish = false
+description = "The importer vocabulary rawr's runtime stores: selectors, definition digests and their framing"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+sha2 = { version = "0.10", default-features = false }

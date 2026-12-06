@@ -11,7 +11,6 @@ pub mod function;
 pub mod method;
 pub mod object;
 pub mod origin;
-pub mod ownership;
 pub mod predicate;
 pub mod reject;
 pub mod signature;
@@ -36,10 +35,10 @@ pub enum Representability {
 impl Representability {
     pub(crate) fn contains_selector(
         &self,
-        declared: &crate::surface::identity::Selector,
-        selector: &crate::surface::identity::Selector,
+        declared: &rawr_identity::Selector,
+        selector: &rawr_identity::Selector,
     ) -> bool {
-        use crate::surface::identity::Selector;
+        use rawr_identity::Selector;
         match self {
             Self::Struct(plan) => {
                 matches!(selector, Selector::Declaration)

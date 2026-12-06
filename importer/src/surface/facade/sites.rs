@@ -45,7 +45,7 @@ struct Digest(#[serde(with = "crate::hex")] [u8; 32]);
 #[derive(Clone, Deserialize, Serialize)]
 struct Site {
     sited: Arc<Sited>,
-    target: crate::surface::identity::Definition,
+    target: rawr_identity::Definition,
     /// Whether the plan that gave it wrote it.
     #[serde(skip)]
     #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
@@ -196,7 +196,7 @@ impl Kept {
     /// gives the definition each path names.
     pub(crate) fn fresh_parts<O: Ord>(
         &self,
-        mut owner: impl FnMut(&crate::surface::identity::Definition) -> O,
+        mut owner: impl FnMut(&rawr_identity::Definition) -> O,
     ) -> BTreeMap<O, Self> {
         let mut parts = BTreeMap::<O, Self>::new();
         for (digest, site) in self.by_digest.iter().filter(|(_, site)| site.fresh) {
@@ -213,7 +213,7 @@ impl Kept {
     /// paths, `later`'s, then up to [`CANDIDATES`] in all.
     pub(crate) fn with(&self, later: &Self) -> Self {
         let mut by_digest = later.by_digest.clone();
-        let mut per_target = BTreeMap::<crate::surface::identity::Definition, usize>::new();
+        let mut per_target = BTreeMap::<rawr_identity::Definition, usize>::new();
         for site in later.by_digest.values() {
             *per_target.entry(site.target).or_default() += 1;
         }

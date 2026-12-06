@@ -2177,15 +2177,15 @@ impl<'a> Parser<'a> {
             .map(|_| self.inference.fresh())
             .collect::<Box<[_]>>();
         let fields = variant.fields().to_vec();
-        let Some(selector @ rawr_import::surface::identity::Selector::EnumVariant { form, .. }) =
+        let Some(selector @ rawr_identity::Selector::EnumVariant { form, .. }) =
             variant.imported_identity()
         else {
             unreachable!("an imported enum variant's selector names an enum variant")
         };
         let selected_owner = self.models.host.type_owner(&path).cloned();
         let (mut arguments, end) = match form {
-            rawr_import::surface::identity::Form::Unit => (Vec::new(), member_span.end()),
-            rawr_import::surface::identity::Form::Tuple { .. } => {
+            rawr_identity::Form::Unit => (Vec::new(), member_span.end()),
+            rawr_identity::Form::Tuple { .. } => {
                 let mut arguments = Vec::new();
                 let end = if matches!(self.peek(), Token::Unit) {
                     self.next().1
@@ -2206,7 +2206,7 @@ impl<'a> Parser<'a> {
                 };
                 (arguments, end)
             }
-            rawr_import::surface::identity::Form::Named { .. } => {
+            rawr_identity::Form::Named { .. } => {
                 self.expect(Token::LeftBrace, "'{' after imported named variant")?;
                 let mut values = BTreeMap::<ImmutableString, (ParsedExpr, Span)>::new();
                 while !matches!(self.peek(), Token::RightBrace) {

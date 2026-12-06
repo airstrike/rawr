@@ -27,7 +27,7 @@ pub enum Lookup {
         name: Box<str>,
     },
     Ufcs {
-        trait_id: surface::identity::Definition,
+        trait_id: rawr_identity::Definition,
         path: Box<[Box<str>]>,
         name: Box<str>,
     },
@@ -38,11 +38,11 @@ pub enum Lookup {
 pub struct Proof {
     request: Request,
     scope: scope::Bound,
-    declaration: surface::identity::Definition,
-    trait_id: surface::identity::Definition,
+    declaration: rawr_identity::Definition,
+    trait_id: rawr_identity::Definition,
     trait_arguments: Box<[convert::Type]>,
     output: convert::Type,
-    implementations: Box<[surface::identity::Definition]>,
+    implementations: Box<[rawr_identity::Definition]>,
     adjustment: usize,
     fingerprint: [u8; 32],
 }
@@ -64,7 +64,7 @@ pub struct Exclusion {
 /// Distinct applicable declarations at the same source receiver rank.
 #[derive(Debug)]
 pub struct Ambiguity {
-    declarations: Box<[surface::identity::Definition]>,
+    declarations: Box<[rawr_identity::Definition]>,
     fingerprint: [u8; 32],
 }
 
@@ -75,7 +75,7 @@ impl Exclusion {
 }
 
 impl Ambiguity {
-    pub fn declarations(&self) -> &[surface::identity::Definition] {
+    pub fn declarations(&self) -> &[rawr_identity::Definition] {
         &self.declarations
     }
     pub const fn fingerprint(&self) -> &[u8; 32] {
@@ -133,7 +133,7 @@ impl Catalog<'_> {
         kind: &str,
         request: &Request,
         scope: &scope::Bound,
-        declarations: &[surface::identity::Definition],
+        declarations: &[rawr_identity::Definition],
     ) -> Option<[u8; 32]> {
         let mut hash = Sha256::new();
         hash.update(b"rawr.import.applicability.conclusion/v1");
@@ -657,10 +657,10 @@ impl Proof {
     pub const fn output(&self) -> &convert::Type {
         &self.output
     }
-    pub const fn declaration(&self) -> surface::identity::Definition {
+    pub const fn declaration(&self) -> rawr_identity::Definition {
         self.declaration
     }
-    pub const fn trait_id(&self) -> surface::identity::Definition {
+    pub const fn trait_id(&self) -> rawr_identity::Definition {
         self.trait_id
     }
     pub fn trait_arguments(&self) -> &[convert::Type] {
@@ -672,7 +672,7 @@ impl Proof {
     pub const fn request(&self) -> &Request {
         &self.request
     }
-    pub fn implementations(&self) -> &[surface::identity::Definition] {
+    pub fn implementations(&self) -> &[rawr_identity::Definition] {
         &self.implementations
     }
     pub const fn adjustment(&self) -> usize {

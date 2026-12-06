@@ -39,7 +39,7 @@ pub(super) enum Memo {
     /// `core`'s `Fn`, `FnOnce` and `FnOnce::Output`.
     Callable,
     /// The first definition whose semantic identity this is.
-    Surface(crate::surface::identity::Definition),
+    Surface(rawr_identity::Definition),
     /// The captures an opaque type's own function leaves out.
     LeftOut(api::identity::Definition),
     /// The arguments an opaque type's own function gives its bindings.

@@ -12,9 +12,9 @@ use native::{apply, identity, increment};
 pub fn run() -> i64 { apply(identity(41), increment) }
 "#;
 
-fn selector(id: u8) -> identity::Selector {
-    identity::Selector::Function {
-        item: identity::Definition::authenticated([id; 32]),
+fn selector(id: u8) -> rawr_identity::Selector {
+    rawr_identity::Selector::Function {
+        item: rawr_identity::Definition::authenticated([id; 32]),
     }
 }
 
@@ -400,8 +400,8 @@ fn executable_use_collection_retains_profile_event_mapper_seals() {
         .item(
             item::Definition::associated_function("Signal::on", on.finish())
                 .unwrap()
-                .imported(identity::Selector::AssociatedFunction {
-                    item: identity::Definition::authenticated([10; 32]),
+                .imported(rawr_identity::Selector::AssociatedFunction {
+                    item: rawr_identity::Definition::authenticated([10; 32]),
                 }),
         )
         .unwrap();
@@ -433,8 +433,9 @@ pub fn run() { let signal = Signal::on(mapper); }
 
 #[test]
 fn executable_use_collection_requires_and_retains_exact_structural_adapters() {
-    let constructor = identity::Selector::StructConstructor(identity::Form::Tuple { arity: 1 });
-    let field: identity::Selector =
+    let constructor =
+        rawr_identity::Selector::StructConstructor(rawr_identity::Form::Tuple { arity: 1 });
+    let field: rawr_identity::Selector =
         serde_json::from_str(r#"{"StructField":{"index":0,"name":"0"}}"#).unwrap();
     let mut builder = facade::Builder::new("structure", facade::Abi::new(1).unwrap()).unwrap();
     builder
@@ -514,7 +515,8 @@ fn executable_use_collection_requires_and_retains_exact_structural_adapters() {
 /// path the program spells it by holds none (D1157.2).
 #[test]
 fn a_construction_through_a_reexport_is_recorded_at_the_held_rows_path() {
-    let constructor = identity::Selector::StructConstructor(identity::Form::Tuple { arity: 1 });
+    let constructor =
+        rawr_identity::Selector::StructConstructor(rawr_identity::Form::Tuple { arity: 1 });
     let shadow = host::type_def::import::Identity::new([21; 32]);
     let mut engine = Engine::new();
     for (root, module) in [("shapes", None), ("shell", Some("core"))] {
@@ -586,9 +588,9 @@ fn a_construction_through_a_reexport_is_recorded_at_the_held_rows_path() {
 #[test]
 fn a_missing_structural_row_names_its_operation() {
     use host::structural::Kind;
-    let field: identity::Selector =
+    let field: rawr_identity::Selector =
         serde_json::from_str(r#"{"StructField":{"index":0,"name":"children"}}"#).unwrap();
-    let variant: identity::Selector =
+    let variant: rawr_identity::Selector =
         serde_json::from_str(r#"{"EnumVariant":{"index":0,"name":"Leaf","form":"Unit"}}"#).unwrap();
     for (kind, selector, said) in [
         (Kind::LendMut, &field, "lending this field mutably (`&mut`)"),
@@ -1433,8 +1435,8 @@ fn an_associated_const_is_used_at_its_types_one_path() {
             )
             .unwrap();
     }
-    let zero = identity::Selector::AssociatedConstant {
-        item: identity::Definition::authenticated([0x62; 32]),
+    let zero = rawr_identity::Selector::AssociatedConstant {
+        item: rawr_identity::Definition::authenticated([0x62; 32]),
     };
     for path in ["size::Size::ZERO", "Size::ZERO"] {
         builder
@@ -1474,8 +1476,8 @@ fn an_associated_const_is_used_at_its_types_one_path() {
 /// `operate` (#2698).
 #[test]
 fn a_consumer_binding_of_a_lending_iterator_over_a_mut_slice_uses_it() {
-    use rawr_import::classify::representability::ownership::Receiver;
-    use rawr_import::classify::representability::signature::Scope;
+    use rawr_identity::ownership::Receiver;
+    use rawr_identity::signature::Scope;
     let layout = host::type_def::import::Identity::new([0x71; 32]);
     let tree = host::type_def::import::Identity::new([0x72; 32]);
     let mut builder = facade::Builder::new("shapes", facade::Abi::new(1).unwrap()).unwrap();
@@ -1531,8 +1533,8 @@ fn a_consumer_binding_of_a_lending_iterator_over_a_mut_slice_uses_it() {
                     call.finish(),
                 )
                 .unwrap()
-                .imported(identity::Selector::Method {
-                    item: identity::Definition::authenticated([id; 32]),
+                .imported(rawr_identity::Selector::Method {
+                    item: rawr_identity::Definition::authenticated([id; 32]),
                     receiver: Receiver::Owned,
                 })
                 .opening(Some(Scope::Lends))
@@ -1555,8 +1557,8 @@ fn a_consumer_binding_of_a_lending_iterator_over_a_mut_slice_uses_it() {
                     next.finish(),
                 )
                 .unwrap()
-                .imported(identity::Selector::Method {
-                    item: identity::Definition::authenticated([id + 1; 32]),
+                .imported(rawr_identity::Selector::Method {
+                    item: rawr_identity::Definition::authenticated([id + 1; 32]),
                     receiver: Receiver::Mutable,
                 }),
             )

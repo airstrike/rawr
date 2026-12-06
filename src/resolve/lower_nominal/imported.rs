@@ -267,7 +267,7 @@ pub(in crate::resolve) fn imported<A: crate::host::ImportAllocation>(
 #[cfg(feature = "rust-import")]
 fn one_spelling(uses: &mut [ImportedUse]) {
     type Instance<'u> = (
-        &'u rawr_import::surface::identity::Selector,
+        &'u rawr_identity::Selector,
         &'u [rawr_import::classify::representability::convert::Type],
         &'u [rawr_import::classify::representability::convert::Constant],
         &'u [crate::resolve::lower_nominal::surface::ImportedFunctionUse],
@@ -302,10 +302,7 @@ fn one_spelling(uses: &mut [ImportedUse]) {
     // of `Mark` is: its `Self` is the type its path names, whose name
     // tells the types apart, whichever path spells it.
     fn owner_name(using: &ImportedUse) -> Option<&str> {
-        if !matches!(
-            using.selector,
-            rawr_import::surface::identity::Selector::Method { .. }
-        ) {
+        if !matches!(using.selector, rawr_identity::Selector::Method { .. }) {
             return None;
         }
         let (owner, _) = using.path.rsplit_once("::")?;

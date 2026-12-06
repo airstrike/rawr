@@ -1285,7 +1285,7 @@ impl<'a> Parser<'a> {
         #[cfg(feature = "rust-import")]
         if let Some(Ty::Host { proof, .. }) = self_ty.as_ref().map(|ty| self.inference.resolve(ty))
             && turbofish.is_none()
-            && rawr_import::surface::opaque::declared(&proof.definition.path())
+            && rawr_identity::opaque::declared(&proof.definition.path())
         {
             let owner = proof.definition.path().to_string();
             return self.opaque_function_call(&owner, &member, member_span);

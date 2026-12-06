@@ -321,7 +321,7 @@ pub(crate) fn argument_of<'a>(
 }
 
 /// The held std types, by their paths under `std`, and whether each is
-/// `Clone`: what `identity::Definition::std` names.
+/// `Clone`: what `surface::identity::std` names.
 pub(crate) fn held() -> impl Iterator<Item = (&'static str, bool)> {
     BINDING.iter().filter_map(|(_, std)| match std {
         Std::Held { path, clone } => Some((*path, *clone)),

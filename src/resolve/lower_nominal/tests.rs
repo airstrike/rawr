@@ -384,7 +384,7 @@ fn fully_qualified_nested_imported_type_owner_remains_symbolic() {
     assert_eq!(collected.uses, uses);
     assert!(collected.uses.iter().any(|used| {
         used.path == "imported::domain::State"
-            && used.selector == rawr_import::surface::identity::Selector::Declaration
+            && used.selector == rawr_identity::Selector::Declaration
     }));
     assert_eq!(executable.runtime_requirements().len(), 1);
 }
@@ -571,7 +571,7 @@ fn a_type_behind_a_hidden_crate_segment_prints_by_a_public_path() {
             .item(
                 item::Definition::function("make", make.finish())
                     .unwrap()
-                    .imported(rawr_import::surface::identity::Selector::Unavailable),
+                    .imported(rawr_identity::Selector::Unavailable),
             )
             .unwrap();
         let mut engine = Engine::new();
@@ -637,7 +637,7 @@ fn vector_alias_facade() -> facade::Definition {
         .item(
             item::Definition::function("make", make.finish())
                 .unwrap()
-                .imported(rawr_import::surface::identity::Selector::Unavailable),
+                .imported(rawr_identity::Selector::Unavailable),
         )
         .unwrap();
     builder.finish().unwrap()
@@ -663,11 +663,11 @@ fn a_trait_method_is_never_an_unread_inherent_ones() {
                 Box::default(),
                 host::type_def::Shape::Struct {
                     form: host::type_def::Form::Record,
-                    constructor: Some(rawr_import::surface::identity::Selector::Unavailable),
+                    constructor: Some(rawr_identity::Selector::Unavailable),
                     fields: Box::from([host::type_def::Field::new(
                         "left".into(),
                         type_ref::Type::builtin(type_ref::Builtin::I64),
-                        rawr_import::surface::identity::Selector::Unavailable,
+                        rawr_identity::Selector::Unavailable,
                     )]),
                     constructible: true,
                     unsupported: None,
@@ -684,7 +684,7 @@ fn a_trait_method_is_never_an_unread_inherent_ones() {
             .item(
                 item::Definition::method("Pair::name", receiver::Mode::Shared, signature.finish())
                     .unwrap()
-                    .imported(rawr_import::surface::identity::Selector::Unavailable)
+                    .imported(rawr_identity::Selector::Unavailable)
                     .instancing(Some([0x77; 32]))
                     .implementing(Some([0x78; 32])),
             )
@@ -837,7 +837,6 @@ fn a_crate_traits_supertrait_gives_a_parameters_associated_type() {
 #[cfg(feature = "rust-import")]
 #[test]
 fn a_qualified_trait_call_takes_the_written_traits_member() {
-    use rawr_import::surface::identity;
     let theme = host::type_def::import::Identity::new([0x61; 32]);
     let mut engine = Engine::new();
     for (root, owner, traits) in [
@@ -903,8 +902,8 @@ fn a_qualified_trait_call_takes_the_written_traits_member() {
                         default.finish(),
                     )
                     .unwrap()
-                    .imported(identity::Selector::AssociatedFunction {
-                        item: identity::Definition::authenticated([*id; 32]),
+                    .imported(rawr_identity::Selector::AssociatedFunction {
+                        item: rawr_identity::Definition::authenticated([*id; 32]),
                     })
                     .implementing(Some(*trait_identity)),
                 )
@@ -926,8 +925,8 @@ fn a_qualified_trait_call_takes_the_written_traits_member() {
         .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
     let selectors = uses.iter().map(|used| &used.selector).collect::<Vec<_>>();
     assert!(
-        selectors.contains(&&identity::Selector::AssociatedFunction {
-            item: identity::Definition::authenticated([4; 32]),
+        selectors.contains(&&rawr_identity::Selector::AssociatedFunction {
+            item: rawr_identity::Definition::authenticated([4; 32]),
         }),
         "{selectors:?}"
     );
@@ -967,8 +966,8 @@ fn a_qualified_trait_call_takes_the_written_traits_member() {
             .item(
                 item::Definition::associated_function("Theme::default", default.finish())
                     .unwrap()
-                    .imported(identity::Selector::AssociatedFunction {
-                        item: identity::Definition::authenticated([id; 32]),
+                    .imported(rawr_identity::Selector::AssociatedFunction {
+                        item: rawr_identity::Definition::authenticated([id; 32]),
                     })
                     .implementing(Some(trait_identity)),
             )
@@ -989,8 +988,8 @@ fn a_qualified_trait_call_takes_the_written_traits_member() {
     let uses = symbolic_imported(&engine, &program)
         .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
     let selectors = uses.iter().map(|used| &used.selector).collect::<Vec<_>>();
-    let default = |id: u8| identity::Selector::AssociatedFunction {
-        item: identity::Definition::authenticated([id; 32]),
+    let default = |id: u8| rawr_identity::Selector::AssociatedFunction {
+        item: rawr_identity::Definition::authenticated([id; 32]),
     };
     assert!(selectors.contains(&&default(7)), "{selectors:?}");
     assert!(!selectors.contains(&&default(6)), "{selectors:?}");
@@ -1015,7 +1014,6 @@ fn a_qualified_trait_call_takes_the_written_traits_member() {
 #[cfg(feature = "rust-import")]
 #[test]
 fn a_crate_traits_method_through_a_module_path_is_called_on_its_receiver() {
-    use rawr_import::surface::identity;
     let painter = host::type_def::import::Identity::new([0x81; 32]);
     let paint = [0x82; 32];
     let mut builder = facade::Builder::new("widgets", facade::Abi::new(1).unwrap()).unwrap();
@@ -1054,9 +1052,9 @@ fn a_crate_traits_method_through_a_module_path_is_called_on_its_receiver() {
                 fill.finish(),
             )
             .unwrap()
-            .imported(identity::Selector::Method {
-                item: identity::Definition::authenticated([9; 32]),
-                receiver: rawr_import::classify::representability::ownership::Receiver::Mutable,
+            .imported(rawr_identity::Selector::Method {
+                item: rawr_identity::Definition::authenticated([9; 32]),
+                receiver: rawr_identity::ownership::Receiver::Mutable,
             })
             .implementing(Some(paint)),
         )
@@ -1078,9 +1076,9 @@ fn a_crate_traits_method_through_a_module_path_is_called_on_its_receiver() {
         .unwrap_or_else(|failure| panic!("{}", failure.into_error()));
     assert!(
         uses.iter().any(|used| used.selector
-            == identity::Selector::Method {
-                item: identity::Definition::authenticated([9; 32]),
-                receiver: rawr_import::classify::representability::ownership::Receiver::Mutable,
+            == rawr_identity::Selector::Method {
+                item: rawr_identity::Definition::authenticated([9; 32]),
+                receiver: rawr_identity::ownership::Receiver::Mutable,
             }),
         "{:?}",
         uses.iter().map(|used| &used.selector).collect::<Vec<_>>()
@@ -1096,7 +1094,6 @@ fn a_crate_traits_method_through_a_module_path_is_called_on_its_receiver() {
 #[cfg(feature = "rust-import")]
 #[test]
 fn a_trait_member_is_taken_only_where_its_impls_where_clause_holds() {
-    use rawr_import::surface::identity;
     let renderer = host::type_def::import::Identity::new([0x91; 32]);
     let skia = host::type_def::import::Identity::new([0x92; 32]);
     let wgpu = host::type_def::import::Identity::new([0x93; 32]);
@@ -1171,9 +1168,9 @@ fn a_trait_member_is_taken_only_where_its_impls_where_clause_holds() {
         .item(
             item::Definition::method("Renderer::draw_svg", receiver::Mode::Mutable, draw.finish())
                 .unwrap()
-                .imported(identity::Selector::Method {
-                    item: identity::Definition::authenticated([10; 32]),
-                    receiver: rawr_import::classify::representability::ownership::Receiver::Mutable,
+                .imported(rawr_identity::Selector::Method {
+                    item: rawr_identity::Definition::authenticated([10; 32]),
+                    receiver: rawr_identity::ownership::Receiver::Mutable,
                 })
                 .implementing(Some(svg)),
         )
@@ -1945,17 +1942,17 @@ fn imported_facade() -> facade::Definition {
     builder.module("domain").unwrap();
     let pair_shape: Shared<host::type_def::Shape> = host::type_def::Shape::Struct {
         form: host::type_def::Form::Record,
-        constructor: Some(rawr_import::surface::identity::Selector::Unavailable),
+        constructor: Some(rawr_identity::Selector::Unavailable),
         fields: Box::from([
             host::type_def::Field::new(
                 "left".into(),
                 type_ref::Type::builtin(type_ref::Builtin::I64),
-                rawr_import::surface::identity::Selector::Unavailable,
+                rawr_identity::Selector::Unavailable,
             ),
             host::type_def::Field::new(
                 "flag".into(),
                 type_ref::Type::builtin(type_ref::Builtin::Bool),
-                rawr_import::surface::identity::Selector::Unavailable,
+                rawr_identity::Selector::Unavailable,
             ),
         ]),
         constructible: true,
@@ -1988,12 +1985,12 @@ fn imported_facade() -> facade::Definition {
                     host::type_def::Field::new(
                         "dial".into(),
                         type_ref::Type::builtin(type_ref::Builtin::I64),
-                        rawr_import::surface::identity::Selector::Unavailable,
+                        rawr_identity::Selector::Unavailable,
                     ),
                     host::type_def::Field::new(
                         "enabled".into(),
                         type_ref::Type::builtin(type_ref::Builtin::Bool),
-                        rawr_import::surface::identity::Selector::Unavailable,
+                        rawr_identity::Selector::Unavailable,
                     ),
                 ]),
                 constructible: false,
@@ -2013,7 +2010,7 @@ fn imported_facade() -> facade::Definition {
         .item(
             item::Definition::associated_function("domain::State::new", state_new.finish())
                 .unwrap()
-                .imported(rawr_import::surface::identity::Selector::Unavailable),
+                .imported(rawr_identity::Selector::Unavailable),
         )
         .unwrap();
     builder
@@ -2025,11 +2022,11 @@ fn imported_facade() -> facade::Definition {
             Box::default(),
             host::type_def::Shape::Struct {
                 form: host::type_def::Form::Record,
-                constructor: Some(rawr_import::surface::identity::Selector::Unavailable),
+                constructor: Some(rawr_identity::Selector::Unavailable),
                 fields: Box::from([host::type_def::Field::new(
                     "pair".into(),
                     type_ref::Type::imported(pair_identity, []),
-                    rawr_import::surface::identity::Selector::Unavailable,
+                    rawr_identity::Selector::Unavailable,
                 )]),
                 constructible: true,
                 unsupported: None,
@@ -2052,11 +2049,11 @@ fn imported_facade() -> facade::Definition {
             Box::default(),
             host::type_def::Shape::Struct {
                 form: host::type_def::Form::Record,
-                constructor: Some(rawr_import::surface::identity::Selector::Unavailable),
+                constructor: Some(rawr_identity::Selector::Unavailable),
                 fields: Box::from([host::type_def::Field::new(
                     "value".into(),
                     type_ref::Type::builtin(type_ref::Builtin::I64),
-                    rawr_import::surface::identity::Selector::Unavailable,
+                    rawr_identity::Selector::Unavailable,
                 )]),
                 constructible: true,
                 unsupported: None,
@@ -2079,10 +2076,10 @@ fn imported_facade() -> facade::Definition {
                         "Empty".into(),
                         Box::default(),
                         true,
-                        rawr_import::surface::identity::Selector::EnumVariant {
+                        rawr_identity::Selector::EnumVariant {
                             index: 0,
                             name: "Empty".into(),
-                            form: rawr_import::surface::identity::Form::Unit,
+                            form: rawr_identity::Form::Unit,
                         },
                     ),
                     host::type_def::Variant::new(
@@ -2090,13 +2087,13 @@ fn imported_facade() -> facade::Definition {
                         Box::from([host::type_def::Field::new(
                             "0".into(),
                             type_ref::Type::builtin(type_ref::Builtin::I64),
-                            rawr_import::surface::identity::Selector::Unavailable,
+                            rawr_identity::Selector::Unavailable,
                         )]),
                         true,
-                        rawr_import::surface::identity::Selector::EnumVariant {
+                        rawr_identity::Selector::EnumVariant {
                             index: 1,
                             name: "Count".into(),
-                            form: rawr_import::surface::identity::Form::Tuple { arity: 1 },
+                            form: rawr_identity::Form::Tuple { arity: 1 },
                         },
                     ),
                 ]),
@@ -2117,7 +2114,7 @@ fn imported_facade() -> facade::Definition {
             .item(
                 item::Definition::method(format!("Pair::{name}"), mode, signature.finish())
                     .unwrap()
-                    .imported(rawr_import::surface::identity::Selector::Unavailable),
+                    .imported(rawr_identity::Selector::Unavailable),
             )
             .unwrap();
     }
@@ -2129,7 +2126,7 @@ fn imported_facade() -> facade::Definition {
         .item(
             item::Definition::method("Pair::combine", receiver::Mode::Shared, combine.finish())
                 .unwrap()
-                .imported(rawr_import::surface::identity::Selector::Unavailable),
+                .imported(rawr_identity::Selector::Unavailable),
         )
         .unwrap();
     let mut take_pair = signature::Builder::new();
@@ -2140,7 +2137,7 @@ fn imported_facade() -> facade::Definition {
         .item(
             item::Definition::function("take_pair", take_pair.finish())
                 .unwrap()
-                .imported(rawr_import::surface::identity::Selector::Unavailable),
+                .imported(rawr_identity::Selector::Unavailable),
         )
         .unwrap();
     let mut take_copy = signature::Builder::new();
@@ -2151,7 +2148,7 @@ fn imported_facade() -> facade::Definition {
         .item(
             item::Definition::function("take_copy", take_copy.finish())
                 .unwrap()
-                .imported(rawr_import::surface::identity::Selector::Unavailable),
+                .imported(rawr_identity::Selector::Unavailable),
         )
         .unwrap();
     let mut owned_copy = signature::Builder::new();
@@ -2164,7 +2161,7 @@ fn imported_facade() -> facade::Definition {
                 owned_copy.finish(),
             )
             .unwrap()
-            .imported(rawr_import::surface::identity::Selector::Unavailable),
+            .imported(rawr_identity::Selector::Unavailable),
         )
         .unwrap();
     builder.finish().unwrap()
@@ -2177,11 +2174,11 @@ fn imported_alias_facade(alias_first: bool) -> facade::Definition {
     let identity = host::type_def::import::Identity::new([0x41; 32]);
     let shape: Shared<host::type_def::Shape> = host::type_def::Shape::Struct {
         form: host::type_def::Form::Record,
-        constructor: Some(rawr_import::surface::identity::Selector::Unavailable),
+        constructor: Some(rawr_identity::Selector::Unavailable),
         fields: Box::from([host::type_def::Field::new(
             "value".into(),
             type_ref::Type::builtin(type_ref::Builtin::I64),
-            rawr_import::surface::identity::Selector::Unavailable,
+            rawr_identity::Selector::Unavailable,
         )]),
         constructible: true,
         unsupported: None,
@@ -2215,7 +2212,7 @@ fn imported_alias_facade(alias_first: bool) -> facade::Definition {
                     signature.finish(),
                 )
                 .unwrap()
-                .imported(rawr_import::surface::identity::Selector::Unavailable),
+                .imported(rawr_identity::Selector::Unavailable),
             )
             .unwrap();
     }
@@ -2225,7 +2222,7 @@ fn imported_alias_facade(alias_first: bool) -> facade::Definition {
         .item(
             item::Definition::function("make", make.finish())
                 .unwrap()
-                .imported(rawr_import::surface::identity::Selector::Unavailable),
+                .imported(rawr_identity::Selector::Unavailable),
         )
         .unwrap();
     builder.finish().unwrap()
@@ -2342,15 +2339,15 @@ fn variant_facade() -> facade::Definition {
     let mut allocation = host::TestImportAllocation::default();
     let variant = |index: u32, name: &str, fields: Box<[host::type_def::Field]>| {
         let form = if fields.is_empty() {
-            rawr_import::surface::identity::Form::Unit
+            rawr_identity::Form::Unit
         } else {
-            rawr_import::surface::identity::Form::Tuple { arity: 1 }
+            rawr_identity::Form::Tuple { arity: 1 }
         };
         host::type_def::Variant::new(
             name.into(),
             fields,
             true,
-            rawr_import::surface::identity::Selector::EnumVariant {
+            rawr_identity::Selector::EnumVariant {
                 index,
                 name: name.into(),
                 form,
@@ -2364,7 +2361,7 @@ fn variant_facade() -> facade::Definition {
             Box::from([host::type_def::Field::new(
                 "0".into(),
                 type_ref::Type::builtin(type_ref::Builtin::I64),
-                rawr_import::surface::identity::Selector::Unavailable,
+                rawr_identity::Selector::Unavailable,
             )]),
         )
     };

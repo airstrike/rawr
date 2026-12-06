@@ -800,7 +800,7 @@ pub enum Shape {
     /// Struct form, constructor, and fields.
     Struct {
         form: Form,
-        constructor: Option<super::identity::Selector>,
+        constructor: Option<rawr_identity::Selector>,
         fields: Box<[Field]>,
         constructible: bool,
         /// The first public field rawr can't hold, which a literal names.
@@ -833,7 +833,7 @@ pub enum Form {
 pub struct Field {
     name: Box<str>,
     ty: Type,
-    selector: super::identity::Selector,
+    selector: rawr_identity::Selector,
 }
 
 /// One compiler-visible enum variant.
@@ -842,7 +842,7 @@ pub struct Variant {
     name: Box<str>,
     fields: Box<[Field]>,
     constructible: bool,
-    selector: super::identity::Selector,
+    selector: rawr_identity::Selector,
     /// The first public field rawr can't hold, which a literal names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unsupported: Option<Unsupported>,
@@ -907,7 +907,7 @@ impl std::hash::Hash for Body<'_> {
 #[derive(Deserialize, Serialize)]
 struct ItemBody {
     kind: ItemKind,
-    selector: super::identity::Selector,
+    selector: rawr_identity::Selector,
     signature: Signature,
     /// The signature of the item's form that a value fills, where it takes
     /// a callable through a crate's trait over `Fn` the crate also
@@ -917,11 +917,11 @@ struct ItemBody {
     /// The trait's own method the item is an instance of, when the trait
     /// declares it (`classify::Outcome::member`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    member: Option<super::identity::Definition>,
+    member: Option<rawr_identity::Definition>,
     /// The trait whose impl the item is a member of, when it is a trait
     /// impl's (`classify::Outcome::trait_of`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    trait_of: Option<super::identity::Definition>,
+    trait_of: Option<rawr_identity::Definition>,
 }
 
 /// Which of the opaque types that items at `path` give `identity` is, in
@@ -978,9 +978,9 @@ pub struct Signature {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     guard: Option<representability::signature::Guard>,
     /// How the output borrows what the call takes, when it does
-    /// (`representability::signature::Scope`, D558 tier 1).
+    /// (`rawr_identity::signature::Scope`, D558 tier 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    scope: Option<representability::signature::Scope>,
+    scope: Option<rawr_identity::signature::Scope>,
     /// The inputs, by position, whose borrows the output keeps with the
     /// receiver (`representability::signature::Signature::lends`), as
     /// iced's `overlay` keeps its `&'b mut Tree` (#2698).
@@ -1192,14 +1192,14 @@ pub enum Type {
     /// associated types it binds, by those names (D1142.4), and `auto` the
     /// auto traits it names after its trait, as `Send` of `BoxStream`.
     Object {
-        pointer: crate::classify::representability::object::Pointer,
+        pointer: rawr_identity::object::Pointer,
         #[serde(with = "crate::hex")]
         identity: [u8; 32],
         arguments: Box<[Type]>,
         #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
         bound: Box<[Box<str>]>,
         #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
-        auto: Box<[crate::classify::representability::object::Auto]>,
+        auto: Box<[rawr_identity::object::Auto]>,
     },
     /// An input `&T` or `&mut T` the call leases from the value's slot
     /// (D558.5).
@@ -1733,7 +1733,7 @@ impl Plan {
             // no `next` either.
             items.retain(|item| {
                 item.path.rsplit_once("::").is_none_or(|(owner, _)| {
-                    !super::opaque::declared(owner)
+                    !rawr_identity::opaque::declared(owner)
                         || facade
                             .types
                             .binary_search_by(|ty| (*ty.path).cmp(owner))
@@ -2393,7 +2393,7 @@ pub(crate) fn runner_image_fixture(plan: &[u8], reexported: bool) -> Box<[u8]> {
 
 #[cfg(any(test, feature = "test-fixtures"))]
 fn runner_fixture(foreign: bool) -> Box<[u8]> {
-    use super::identity::{Definition, Form as Selected, Selector};
+    use rawr_identity::{Definition, Form as Selected, Selector};
     let unit =
         |path: &str, identity: [u8; 32], parameters: &[&str], constructor: Option<Selector>| {
             TypeDefinition::new(
@@ -3589,7 +3589,7 @@ impl Shape {
     /// Decompose a struct shape.
     pub const fn struct_parts(
         &self,
-    ) -> Option<(Form, Option<&super::identity::Selector>, &[Field], bool)> {
+    ) -> Option<(Form, Option<&rawr_identity::Selector>, &[Field], bool)> {
         match self {
             Self::Struct {
                 form,
@@ -3634,7 +3634,7 @@ impl Field {
         &self.ty
     }
     /// Return the semantic field selector.
-    pub const fn selector(&self) -> &super::identity::Selector {
+    pub const fn selector(&self) -> &rawr_identity::Selector {
         &self.selector
     }
 }
@@ -3657,7 +3657,7 @@ impl Variant {
         self.unsupported.as_ref()
     }
     /// Return the semantic variant selector.
-    pub const fn selector(&self) -> &super::identity::Selector {
+    pub const fn selector(&self) -> &rawr_identity::Selector {
         &self.selector
     }
 }
@@ -3672,7 +3672,7 @@ impl Item {
         self.body.kind
     }
     /// Return the semantic operation selector.
-    pub fn selector(&self) -> &super::identity::Selector {
+    pub fn selector(&self) -> &rawr_identity::Selector {
         &self.body.selector
     }
     /// Return the exact item signature.
@@ -3686,12 +3686,12 @@ impl Item {
     }
     /// Return the trait's own method the item is an instance of, when the
     /// trait declares it.
-    pub fn member(&self) -> Option<super::identity::Definition> {
+    pub fn member(&self) -> Option<rawr_identity::Definition> {
         self.body.member
     }
     /// Return the trait whose impl the item is a member of, when it is a
     /// trait impl's.
-    pub fn trait_of(&self) -> Option<super::identity::Definition> {
+    pub fn trait_of(&self) -> Option<rawr_identity::Definition> {
         self.body.trait_of
     }
     /// The item apart from its path: equal for this item at each of its
@@ -3864,7 +3864,7 @@ impl Signature {
 
     /// How the item's borrow guard output is reached, when it gives one.
     #[must_use]
-    pub const fn scope(&self) -> Option<representability::signature::Scope> {
+    pub const fn scope(&self) -> Option<rawr_identity::signature::Scope> {
         self.scope
     }
 
@@ -4036,7 +4036,7 @@ fn written_type_definition(
                     form: form(plan.form()),
                     constructor: plan
                         .constructor()
-                        .map(super::identity::Selector::try_clone)
+                        .map(rawr_identity::Selector::try_clone)
                         .transpose()?,
                     fields: fields(plan.fields(), plan.parameters())?,
                     constructible: plan.constructible(),
@@ -4127,7 +4127,7 @@ fn written_item(
     path: &str,
     outcome: crate::classify::Outcome<'_>,
 ) -> Result<Option<Item>, Unwritten> {
-    use super::identity::Selector;
+    use rawr_identity::Selector;
     // Whether the callable form is written: one Rawr can't write leaves
     // only the form a value fills, as iced_test's `Simulator::click(S)`
     // takes a `&str` through `Selector`, which it also implements for
@@ -4144,9 +4144,9 @@ fn written_item(
         ),
         Representability::Method(plan) => (
             match plan.receiver() {
-                representability::ownership::Receiver::Owned => ItemKind::OwnedMethod,
-                representability::ownership::Receiver::Shared => ItemKind::SharedMethod,
-                representability::ownership::Receiver::Mutable => ItemKind::MutableMethod,
+                rawr_identity::ownership::Receiver::Owned => ItemKind::OwnedMethod,
+                rawr_identity::ownership::Receiver::Shared => ItemKind::SharedMethod,
+                rawr_identity::ownership::Receiver::Mutable => ItemKind::MutableMethod,
             },
             signature(plan.signature())?,
         ),
@@ -4202,11 +4202,9 @@ fn written_item(
                         }) =>
                 {
                     match plan.receiver() {
-                        Some(representability::ownership::Receiver::Owned) => ItemKind::OwnedMethod,
-                        Some(representability::ownership::Receiver::Shared) => {
-                            ItemKind::SharedMethod
-                        }
-                        Some(representability::ownership::Receiver::Mutable) => {
+                        Some(rawr_identity::ownership::Receiver::Owned) => ItemKind::OwnedMethod,
+                        Some(rawr_identity::ownership::Receiver::Shared) => ItemKind::SharedMethod,
+                        Some(rawr_identity::ownership::Receiver::Mutable) => {
                             ItemKind::MutableMethod
                         }
                         None => return Ok(None),
@@ -4236,9 +4234,9 @@ fn written_item(
             match outcome.identity().selector() {
                 Selector::AssociatedFunction { .. } => ItemKind::AssociatedFunction,
                 Selector::Method { .. } => match plan.receiver() {
-                    Some(representability::ownership::Receiver::Owned) => ItemKind::OwnedMethod,
-                    Some(representability::ownership::Receiver::Shared) => ItemKind::SharedMethod,
-                    Some(representability::ownership::Receiver::Mutable) => ItemKind::MutableMethod,
+                    Some(rawr_identity::ownership::Receiver::Owned) => ItemKind::OwnedMethod,
+                    Some(rawr_identity::ownership::Receiver::Shared) => ItemKind::SharedMethod,
+                    Some(rawr_identity::ownership::Receiver::Mutable) => ItemKind::MutableMethod,
                     None => return Ok(None),
                 },
                 _ => return Ok(None),
@@ -4816,6 +4814,12 @@ enum Unwritten {
 impl From<super::Error> for Unwritten {
     fn from(error: super::Error) -> Self {
         Self::Failed(error)
+    }
+}
+
+impl From<rawr_identity::Allocation> for Unwritten {
+    fn from(error: rawr_identity::Allocation) -> Self {
+        Self::Failed(error.into())
     }
 }
 

@@ -4177,14 +4177,14 @@ impl<'a> Parser<'a> {
             [origin::Fragment::call(&tester, [value.clone()])],
         );
         out.tests.push(test);
-        let rawr_import::surface::identity::Selector::EnumVariant { form, .. } = selector else {
+        let rawr_identity::Selector::EnumVariant { form, .. } = selector else {
             unreachable!("an enum variant's selector names an enum variant")
         };
         let discard = Syntax::Discard { span: at };
         let members: Vec<(usize, &Syntax)> = match (form, &pattern.named) {
             // `Variant { .. }` matches any variant's fields, as in Rust.
             (_, Some((names, true))) if names.is_empty() => Vec::new(),
-            (rawr_import::surface::identity::Form::Named { .. }, Some((names, _))) => {
+            (rawr_identity::Form::Named { .. }, Some((names, _))) => {
                 let mut members = Vec::with_capacity(names.len());
                 for ((name, name_span), member) in names.iter().zip(pattern.payload.iter()) {
                     let Some(index) = variant
@@ -4202,9 +4202,7 @@ impl<'a> Parser<'a> {
                 }
                 members
             }
-            (rawr_import::surface::identity::Form::Tuple { .. }, None)
-                if !pattern.payload.is_empty() =>
-            {
+            (rawr_identity::Form::Tuple { .. }, None) if !pattern.payload.is_empty() => {
                 let members = tuple_members(&pattern.payload, fields.len(), &discard)?;
                 if members.len() != fields.len() {
                     return Err(Error::InvalidMatch {
@@ -4221,9 +4219,7 @@ impl<'a> Parser<'a> {
                 }
                 members.into_iter().enumerate().collect()
             }
-            (rawr_import::surface::identity::Form::Unit, None) if pattern.payload.is_empty() => {
-                Vec::new()
-            }
+            (rawr_identity::Form::Unit, None) if pattern.payload.is_empty() => Vec::new(),
             _ => {
                 return Err(Error::InvalidMatch {
                     owner: path,

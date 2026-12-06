@@ -1101,8 +1101,8 @@ fn main() {
 
     /// The selector of the `native` crate's `echo`.
     #[cfg(feature = "rust-import")]
-    fn echo() -> rawr_import::surface::identity::Selector {
-        use rawr_import::surface::identity::{Definition, Selector};
+    fn echo() -> rawr_identity::Selector {
+        use rawr_identity::{Definition, Selector};
         Selector::Function {
             item: Definition::authenticated([41; 32]),
         }

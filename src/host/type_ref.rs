@@ -236,11 +236,11 @@ pub(crate) enum Shape {
     Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize,
 )]
 pub(crate) struct Object {
-    pub(crate) pointer: rawr_import::classify::representability::object::Pointer,
+    pub(crate) pointer: rawr_identity::object::Pointer,
     pub(crate) identity: [u8; 32],
     pub(crate) arguments: Box<[Type]>,
     pub(crate) bound: Box<[crate::ImmutableString]>,
-    pub(crate) auto: Box<[rawr_import::classify::representability::object::Auto]>,
+    pub(crate) auto: Box<[rawr_identity::object::Auto]>,
 }
 
 /// The crate types a facade's items name: each it declares, with its
@@ -611,11 +611,11 @@ impl Type {
     /// the `auto` traits it names after its trait.
     #[cfg(feature = "rust-import")]
     pub(crate) fn object(
-        pointer: rawr_import::classify::representability::object::Pointer,
+        pointer: rawr_identity::object::Pointer,
         identity: [u8; 32],
         arguments: Box<[Self]>,
         bound: Box<[crate::ImmutableString]>,
-        auto: Box<[rawr_import::classify::representability::object::Auto]>,
+        auto: Box<[rawr_identity::object::Auto]>,
     ) -> Self {
         Self(Shape::Object(Box::new(Object {
             pointer,
@@ -1255,7 +1255,7 @@ impl crate::digest::Write for Type {
                     bound,
                     auto,
                 } = &**object;
-                use rawr_import::classify::representability::object::{Auto, Pointer};
+                use rawr_identity::object::{Auto, Pointer};
                 writer.tag(match pointer {
                     Pointer::Lasting => 0x2361,
                     Pointer::Shared => 0x2362,

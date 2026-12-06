@@ -11,7 +11,7 @@ pub enum Class {
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Item {
     signature: super::signature::Signature,
-    receiver: Option<super::ownership::Receiver>,
+    receiver: Option<rawr_identity::ownership::Receiver>,
     class: Option<crate::surface::callable::Class>,
     binders: Box<[crate::surface::instance::Binder]>,
     predicates: Box<[super::predicate::Bound]>,
@@ -138,7 +138,7 @@ pub struct Invocation {
 impl Item {
     pub(crate) fn new(
         signature: super::signature::Signature,
-        receiver: Option<super::ownership::Receiver>,
+        receiver: Option<rawr_identity::ownership::Receiver>,
         class: Option<crate::surface::callable::Class>,
         binders: Box<[crate::surface::instance::Binder]>,
         predicates: Box<[super::predicate::Bound]>,
@@ -185,7 +185,10 @@ impl Item {
 
     /// The item taking its receiver as `receiver` does: a trait's method of
     /// its impl for `&str` that borrows the `&str` (`surface::text`).
-    pub(crate) const fn with_receiver(mut self, receiver: super::ownership::Receiver) -> Self {
+    pub(crate) const fn with_receiver(
+        mut self,
+        receiver: rawr_identity::ownership::Receiver,
+    ) -> Self {
         self.receiver = Some(receiver);
         self
     }
@@ -219,7 +222,7 @@ impl Item {
     }
 
     #[must_use]
-    pub const fn receiver(&self) -> Option<super::ownership::Receiver> {
+    pub const fn receiver(&self) -> Option<rawr_identity::ownership::Receiver> {
         self.receiver
     }
 
@@ -281,7 +284,7 @@ impl Invocation {
     }
 
     #[must_use]
-    pub const fn receiver(&self) -> Option<super::ownership::Receiver> {
+    pub const fn receiver(&self) -> Option<rawr_identity::ownership::Receiver> {
         self.item.receiver()
     }
 

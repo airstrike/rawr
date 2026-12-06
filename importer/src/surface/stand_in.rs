@@ -1,7 +1,7 @@
 //! The instances a runner holds at a trait's stand-in before any program
 //! value needs them (D1156.3). A from-source value that fills `T: Trait` of
 //! a resident generic crosses as the runner's one stand-in for the trait
-//! (`object::Pointer::StandIn`, D1156.2), so a save that hands one to
+//! (`rawr_identity::object::Pointer::StandIn`, D1156.2), so a save that hands one to
 //! `column!`'s `Widget::boxed` needs `boxed` at the stand-in. The floor
 //! holds it from the start: each generic instance the program uses
 //! natively is held again with each parameter a stand-in could fill at the
@@ -93,8 +93,8 @@ impl Traits {
                 continue;
             };
             let made = object::Object::new(
-                object::Pointer::StandIn,
-                crate::surface::identity::Definition::authenticated(trait_identity),
+                rawr_identity::object::Pointer::StandIn,
+                rawr_identity::Definition::authenticated(trait_identity),
                 arguments,
                 Vec::new(),
             );
@@ -208,7 +208,7 @@ fn class() -> convert::Type {
 /// arguments, two places give one apart, or none takes the class.
 fn classed(
     signature: &signature::Signature,
-    definition: crate::surface::identity::Definition,
+    definition: rawr_identity::Definition,
     defaults: &[Option<convert::Type>],
 ) -> Option<Box<[convert::Type]>> {
     if signature
@@ -253,7 +253,7 @@ fn classed(
 /// own.
 fn arguments_of<'t>(
     ty: &'t convert::Type,
-    definition: crate::surface::identity::Definition,
+    definition: rawr_identity::Definition,
     found: &mut Vec<&'t [convert::Type]>,
 ) {
     use convert::Type;
@@ -338,7 +338,7 @@ mod tests {
 
     fn nominal(byte: u8) -> convert::Type {
         convert::Type::Nominal {
-            definition: crate::surface::identity::Definition::authenticated([byte; 32]),
+            definition: rawr_identity::Definition::authenticated([byte; 32]),
             arguments: Box::default(),
         }
     }
@@ -377,11 +377,11 @@ mod tests {
             })
             .collect();
         let text = convert::Type::Nominal {
-            definition: crate::surface::identity::Definition::authenticated([8; 32]),
+            definition: rawr_identity::Definition::authenticated([8; 32]),
             arguments: Box::new([convert::Type::Parameter(1), convert::Type::Parameter(2)]),
         };
         let element = convert::Type::Nominal {
-            definition: crate::surface::identity::Definition::authenticated([9; 32]),
+            definition: rawr_identity::Definition::authenticated([9; 32]),
             arguments: Box::new([
                 convert::Type::Parameter(0),
                 convert::Type::Parameter(1),
@@ -396,7 +396,7 @@ mod tests {
     /// has one; one the class fills nothing of is not held again.
     #[test]
     fn a_trait_impl_member_is_held_at_the_class_and_its_types_defaults() {
-        let element = crate::surface::identity::Definition::authenticated([9; 32]);
+        let element = rawr_identity::Definition::authenticated([9; 32]);
         let defaults = [None, Some(nominal(1)), Some(nominal(2))];
         assert_eq!(
             classed(&from(), element, &defaults).as_deref(),
@@ -405,7 +405,7 @@ mod tests {
         let defaulted = [Some(nominal(3)), Some(nominal(1)), Some(nominal(2))];
         assert_eq!(classed(&from(), element, &defaulted), None);
         // A parameter that is none of the type's arguments has no instance.
-        let other = crate::surface::identity::Definition::authenticated([8; 32]);
+        let other = rawr_identity::Definition::authenticated([8; 32]);
         assert_eq!(classed(&from(), other, &[None, None]), None);
     }
 
@@ -416,8 +416,8 @@ mod tests {
         let element = nominal(5);
         let found = traits.positions(&boxed(element), &types);
         let made = object::Object::new(
-            object::Pointer::StandIn,
-            crate::surface::identity::Definition::authenticated(WIDGET),
+            rawr_identity::object::Pointer::StandIn,
+            rawr_identity::Definition::authenticated(WIDGET),
             Box::new([nominal(1), nominal(2), nominal(3)]),
             Vec::new(),
         );

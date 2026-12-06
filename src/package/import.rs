@@ -111,7 +111,7 @@ pub enum Error {
         /// Fully qualified imported path.
         path: Box<str>,
         /// Closed semantic operation selector.
-        selector: rawr_import::surface::identity::Selector,
+        selector: rawr_identity::Selector,
     },
     /// A round found crate generic instances the program runs from source
     /// in crate modules no round loaded yet (D1120.2): the next round loads
@@ -166,6 +166,12 @@ pub enum Error {
     /// Static facade validation rejected the imported proof.
     #[error(transparent)]
     Host(#[from] host::Error),
+}
+
+impl From<rawr_identity::Allocation> for Error {
+    fn from(error: rawr_identity::Allocation) -> Self {
+        Self::Surface(error.into())
+    }
 }
 
 impl super::Compiler<'_> {
@@ -1189,7 +1195,7 @@ pub(crate) fn admit_applications(
             receiver(application.ownership()),
             builder.finish(),
         )?
-        .imported(rawr_import::surface::identity::Selector::Method {
+        .imported(rawr_identity::Selector::Method {
             item: application.declaration(),
             receiver: application.ownership(),
         })
@@ -3059,7 +3065,7 @@ impl<'contract> ImportedPaths<'contract> {
     /// The crate types a facade's items can name, as the facade build reads
     /// them: each struct and enum outcome's definition, in its own facade or
     /// in the one it resolves the type through.
-    fn declared(&self) -> std::collections::BTreeSet<rawr_import::surface::identity::Definition> {
+    fn declared(&self) -> std::collections::BTreeSet<rawr_identity::Definition> {
         self.entries
             .iter()
             .filter(|entry| entry.outcome.variant().is_none())
@@ -3276,11 +3282,7 @@ struct Facade<'contract> {
     trait_identities: Vec<(Box<str>, [u8; 32])>,
     /// The re-exported enum variants, as `pub use Alignment::Center;`: each
     /// path, its enum and the variant's name.
-    variants: Vec<(
-        Box<str>,
-        rawr_import::surface::identity::Definition,
-        &'contract str,
-    )>,
+    variants: Vec<(Box<str>, rawr_identity::Definition, &'contract str)>,
     /// The root's `macro_rules!` macros, as in the facade plan.
     macros: Vec<&'contract rawr_import::surface::facade::Macro>,
     /// The root's derive macros, as in the facade plan.
@@ -3309,7 +3311,7 @@ struct Facade<'contract> {
 
 struct Entry<'contract> {
     relative: Box<str>,
-    definition: rawr_import::surface::identity::Definition,
+    definition: rawr_identity::Definition,
     outcome: rawr_import::classify::Outcome<'contract>,
 }
 
@@ -3345,10 +3347,7 @@ fn shape_usage(representability: &Representability) -> Result<(usize, usize), Er
         Representability::Struct(plan) => {
             let constructor = plan
                 .constructor()
-                .map_or(
-                    Some(0),
-                    rawr_import::surface::identity::Selector::retained_bytes,
-                )
+                .map_or(Some(0), rawr_identity::Selector::retained_bytes)
                 .ok_or(Error::Allocation)?;
             let base = std::mem::size_of::<host::type_def::Shape>()
                 .checked_add(constructor)
@@ -3806,7 +3805,7 @@ fn install(
     allocation.retain_checked(
         Some(shape_count),
         shape_count.checked_mul(std::mem::size_of::<(
-            rawr_import::surface::identity::Definition,
+            rawr_identity::Definition,
             crate::Shared<host::type_def::Shape>,
         )>()),
     )?;
@@ -3871,9 +3870,11 @@ fn install(
         let resolved = declared[index]
             .iter()
             .copied()
-            .chain(through.iter().map(|(identity, _)| {
-                rawr_import::surface::identity::Definition::authenticated(*identity)
-            }))
+            .chain(
+                through
+                    .iter()
+                    .map(|(identity, _)| rawr_identity::Definition::authenticated(*identity)),
+            )
             .collect::<std::collections::BTreeSet<_>>();
         allocation.retain_checked(
             Some(through.len()),
@@ -4023,11 +4024,11 @@ fn facade_named(facade: &Facade<'_>) -> std::collections::BTreeSet<[u8; 32]> {
 fn build(
     contract: &rawr_import::Contract<rawr_import::Classified>,
     mut facade: Facade<'_>,
-    declared: &std::collections::BTreeSet<rawr_import::surface::identity::Definition>,
-    resolved: &std::collections::BTreeSet<rawr_import::surface::identity::Definition>,
+    declared: &std::collections::BTreeSet<rawr_identity::Definition>,
+    resolved: &std::collections::BTreeSet<rawr_identity::Definition>,
     foreign: Box<[(host::type_def::import::Identity, host::type_def::Export)]>,
     shapes: &mut Vec<(
-        rawr_import::surface::identity::Definition,
+        rawr_identity::Definition,
         crate::Shared<host::type_def::Shape>,
     )>,
     allocation: &mut rawr_import::contract::Allocation,
@@ -4052,10 +4053,7 @@ fn build(
         .count();
     allocation.retain_checked(
         Some(type_count),
-        type_count.checked_mul(std::mem::size_of::<(
-            rawr_import::surface::identity::Definition,
-            usize,
-        )>()),
+        type_count.checked_mul(std::mem::size_of::<(rawr_identity::Definition, usize)>()),
     )?;
     let mut type_entries = Vec::new();
     type_entries
@@ -4080,7 +4078,7 @@ fn build(
     // An item left out for naming a type parameter it doesn't declare is
     // reported under `RAWR_VERBOSE=1`, its crate types named by the
     // facade's paths to them.
-    let type_paths = |definition: &rawr_import::surface::identity::Definition| {
+    let type_paths = |definition: &rawr_identity::Definition| {
         facade
             .entries
             .iter()
@@ -4285,7 +4283,7 @@ fn build(
                         },
                         constructor: plan
                             .constructor()
-                            .map(rawr_import::surface::identity::Selector::try_clone)
+                            .map(rawr_identity::Selector::try_clone)
                             .transpose()?,
                         fields: {
                             let mut fields = Vec::new();
@@ -4629,7 +4627,7 @@ fn build(
         // takes it, not a `String` (#706). A method that borrows the `&str`
         // mutably may make it another string: it takes the program's string
         // as a `&mut String`, copied in and back out (D558 slice 2).
-        let instance = if plan.receiver() == Some(representability::ownership::Receiver::Mutable)
+        let instance = if plan.receiver() == Some(rawr_identity::ownership::Receiver::Mutable)
             && instance
                 == representability::convert::Type::Builtin(representability::convert::Builtin::Str)
         {
@@ -4934,7 +4932,7 @@ fn imported_item(
     outcome: rawr_import::classify::Outcome<'_>,
     allocation: &mut rawr_import::contract::Allocation,
 ) -> Result<Option<host::item::Definition>, Error> {
-    use rawr_import::surface::identity::Selector;
+    use rawr_identity::Selector;
 
     let retains_item = match outcome.representability() {
         Representability::Function(_)
@@ -5204,7 +5202,7 @@ fn imported_values(
     outcome: rawr_import::classify::Outcome<'_>,
     allocation: &mut rawr_import::contract::Allocation,
 ) -> Result<Option<host::item::Definition>, Error> {
-    use rawr_import::surface::identity::Selector;
+    use rawr_identity::Selector;
 
     let (values, retains) = match outcome.representability() {
         Representability::FunctionItem(plan) => match plan.values() {
@@ -5294,7 +5292,7 @@ fn return_only_members<'a>(
 /// another item's (#1278).
 fn names_declared(
     outcome: rawr_import::classify::Outcome<'_>,
-    declared: &std::collections::BTreeSet<rawr_import::surface::identity::Definition>,
+    declared: &std::collections::BTreeSet<rawr_identity::Definition>,
 ) -> bool {
     if undeclared(outcome).is_some() {
         return false;
@@ -5469,7 +5467,7 @@ fn report_undeclared(
     krate: &str,
     path: &str,
     undeclared: &Undeclared<'_>,
-    names: &dyn Fn(&rawr_import::surface::identity::Definition) -> Option<String>,
+    names: &dyn Fn(&rawr_identity::Definition) -> Option<String>,
 ) {
     if std::env::var_os("RAWR_VERBOSE").is_none_or(|verbose| verbose != "1") {
         return;
@@ -5489,7 +5487,7 @@ fn report_undeclared(
 fn written(
     ty: &representability::convert::Type,
     parameters: &[representability::signature::Parameter],
-    names: &dyn Fn(&rawr_import::surface::identity::Definition) -> Option<String>,
+    names: &dyn Fn(&rawr_identity::Definition) -> Option<String>,
 ) -> String {
     use representability::convert::Type;
     let write = |ty: &Type| written(ty, parameters, names);
@@ -5562,7 +5560,7 @@ fn written(
         }
         Type::ProfileMessage { payload, .. } => write(payload),
         Type::Object(object) => {
-            use rawr_import::classify::representability::object::Pointer;
+            use rawr_identity::object::Pointer;
             let principal = object.principal();
             let mut name = names(principal).unwrap_or_else(|| {
                 let prefix = principal.as_bytes()[..4]
@@ -5596,7 +5594,7 @@ fn written(
 /// of its parameters, and the associated types it binds.
 type OpaqueType = (
     String,
-    rawr_import::surface::identity::Definition,
+    rawr_identity::Definition,
     Box<[ImmutableString]>,
     Box<[host::type_def::Associated]>,
 );
@@ -5613,7 +5611,7 @@ fn opaque_types(
         ty: &'t representability::convert::Type,
         opaque: &std::collections::BTreeSet<[u8; 32]>,
         found: &mut Vec<(
-            rawr_import::surface::identity::Definition,
+            rawr_identity::Definition,
             &'t [representability::convert::Type],
         )>,
     ) {
@@ -5771,7 +5769,7 @@ fn opaque_types(
 /// Whether every imported type `ty` names is declared.
 fn ty_ok(
     ty: &representability::convert::Type,
-    declared: &std::collections::BTreeSet<rawr_import::surface::identity::Definition>,
+    declared: &std::collections::BTreeSet<rawr_identity::Definition>,
 ) -> bool {
     use representability::convert::Type;
     match ty {
@@ -6952,17 +6950,15 @@ fn guard(signature: &representability::signature::Signature) -> Option<host::ite
     })
 }
 
-fn receiver(receiver: representability::ownership::Receiver) -> receiver::Mode {
+fn receiver(receiver: rawr_identity::ownership::Receiver) -> receiver::Mode {
     match receiver {
-        representability::ownership::Receiver::Owned => receiver::Mode::Owned,
-        representability::ownership::Receiver::Shared => receiver::Mode::Shared,
-        representability::ownership::Receiver::Mutable => receiver::Mode::Mutable,
+        rawr_identity::ownership::Receiver::Owned => receiver::Mode::Owned,
+        rawr_identity::ownership::Receiver::Shared => receiver::Mode::Shared,
+        rawr_identity::ownership::Receiver::Mutable => receiver::Mode::Mutable,
     }
 }
 
-fn imported_identity(
-    definition: rawr_import::surface::identity::Definition,
-) -> host::type_def::import::Identity {
+fn imported_identity(definition: rawr_identity::Definition) -> host::type_def::import::Identity {
     host::type_def::import::Identity::new(*definition.as_bytes())
 }
 
@@ -6970,7 +6966,7 @@ fn collect_modules(
     path: &str,
     is_type: bool,
     entries: &[Entry<'_>],
-    types: &[(rawr_import::surface::identity::Definition, usize)],
+    types: &[(rawr_identity::Definition, usize)],
     modules: &mut Vec<Box<str>>,
     allocation: &mut rawr_import::contract::Allocation,
 ) -> Result<(), Error> {
@@ -7017,7 +7013,7 @@ mod tests {
             (
                 Error::UnmappedImportedUse {
                     path: "iced::widget::text".into(),
-                    selector: rawr_import::surface::identity::Selector::Unavailable,
+                    selector: rawr_identity::Selector::Unavailable,
                 },
                 "`iced::widget::text` is not supported in Rawr yet",
             ),

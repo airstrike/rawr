@@ -1281,7 +1281,7 @@ impl Parser<'_> {
     fn imported_opaque(&self, ty: &Ty) -> bool {
         #[cfg(feature = "rust-import")]
         if let Ty::Host { proof, .. } = ty {
-            return rawr_import::surface::opaque::declared(&proof.definition.path());
+            return rawr_identity::opaque::declared(&proof.definition.path());
         }
         let _ = ty;
         false

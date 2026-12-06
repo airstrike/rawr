@@ -33,14 +33,14 @@ const STD: [&str; 3] = ["core", "alloc", "std"];
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) struct Goal {
     ty: convert::Type,
-    trait_identity: identity::Definition,
+    trait_identity: rawr_identity::Definition,
     arguments: Box<[convert::Type]>,
 }
 
 impl Goal {
     pub(crate) const fn new(
         ty: convert::Type,
-        trait_identity: identity::Definition,
+        trait_identity: rawr_identity::Definition,
         arguments: Box<[convert::Type]>,
     ) -> Self {
         Self {
@@ -230,9 +230,9 @@ fn visit(ty: &convert::Type, each: &mut impl FnMut(&convert::Type)) {
 /// loaded contract ([`crate::contract::Contract::trait_impls`]) and only
 /// indexed into by each seal after, a save's too.
 pub(crate) struct Index {
-    by_trait: BTreeMap<identity::Definition, Vec<usize>>,
+    by_trait: BTreeMap<rawr_identity::Definition, Vec<usize>>,
     by_identity: BTreeMap<identity::Implementation, usize>,
-    std: BTreeMap<identity::Definition, Box<str>>,
+    std: BTreeMap<rawr_identity::Definition, Box<str>>,
 }
 
 #[cfg(test)]
@@ -338,7 +338,7 @@ impl<'g> Impls<'g> {
     }
 
     /// Whether the std trait `trait_identity` is `name`.
-    fn is_std(&self, trait_identity: identity::Definition, name: &str) -> bool {
+    fn is_std(&self, trait_identity: rawr_identity::Definition, name: &str) -> bool {
         self.index
             .std
             .get(&trait_identity)
@@ -656,7 +656,7 @@ fn past_self<'a>(
 pub(crate) struct Held {
     types: BTreeSet<convert::Type>,
     /// Each held nominal type, by its definition.
-    by_head: BTreeMap<identity::Definition, Vec<convert::Type>>,
+    by_head: BTreeMap<rawr_identity::Definition, Vec<convert::Type>>,
     /// The impls of the program's that cross with its types held as the
     /// class (D594), each once, in the order the entries give them.
     crossing: Vec<crate::surface::instance::ScriptImpl>,
@@ -664,7 +664,7 @@ pub(crate) struct Held {
     /// member's parameters take: the impl is held at those (D1159).
     members: BTreeMap<identity::Implementation, BTreeSet<Bindings>>,
     /// The trait impl members the entries hold, which join nowhere again.
-    own: BTreeSet<identity::Definition>,
+    own: BTreeSet<rawr_identity::Definition>,
 }
 
 impl Held {

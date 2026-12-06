@@ -29,7 +29,7 @@ impl<'a> Parser<'a> {
     pub(super) fn reserve_imported_use(
         &mut self,
         path_bytes: usize,
-        selector: &rawr_import::surface::identity::Selector,
+        selector: &rawr_identity::Selector,
     ) -> Result<usize, Error> {
         let retained = std::mem::size_of::<ImportedUse>()
             .checked_add(path_bytes)
@@ -71,7 +71,7 @@ impl<'a> Parser<'a> {
     pub(super) fn push_imported_op(
         &mut self,
         path: &str,
-        selector: &rawr_import::surface::identity::Selector,
+        selector: &rawr_identity::Selector,
         operation: Option<ImportedOperation>,
         span: Span,
     ) -> Result<String, Error> {
@@ -100,15 +100,8 @@ impl<'a> Parser<'a> {
     /// (`iced_core::Size::ZERO` is `iced_core::size::Size::ZERO`), and
     /// any other item by `path` itself.
     #[cfg(feature = "rust-import")]
-    fn used_path(
-        &self,
-        path: &str,
-        selector: &rawr_import::surface::identity::Selector,
-    ) -> ImmutableString {
-        if !matches!(
-            selector,
-            rawr_import::surface::identity::Selector::AssociatedConstant { .. }
-        ) {
+    fn used_path(&self, path: &str, selector: &rawr_identity::Selector) -> ImmutableString {
+        if !matches!(selector, rawr_identity::Selector::AssociatedConstant { .. }) {
             return path.into();
         }
         path.rsplit_once("::")
@@ -123,7 +116,7 @@ impl<'a> Parser<'a> {
     pub(super) fn collect_imported_op(
         &mut self,
         path: &str,
-        selector: &rawr_import::surface::identity::Selector,
+        selector: &rawr_identity::Selector,
         operation: Option<&ImportedOperation>,
         span: Span,
     ) -> Result<String, Error> {
@@ -146,10 +139,10 @@ impl<'a> Parser<'a> {
         // that one, as the floor's `__rawr_source_iced_core::Shadow` is
         // the program's `iced::Shadow` through iced_winit's `core`.
         let path: ImmutableString = match selector {
-            rawr_import::surface::identity::Selector::Declaration
-            | rawr_import::surface::identity::Selector::StructConstructor(_)
-            | rawr_import::surface::identity::Selector::StructField(_)
-            | rawr_import::surface::identity::Selector::EnumVariant { .. } => self
+            rawr_identity::Selector::Declaration
+            | rawr_identity::Selector::StructConstructor(_)
+            | rawr_identity::Selector::StructField(_)
+            | rawr_identity::Selector::EnumVariant { .. } => self
                 .models
                 .host
                 .structural_route(path, selector)
@@ -170,7 +163,7 @@ impl<'a> Parser<'a> {
         let selector = match selector.try_clone() {
             Ok(selector) => selector,
             Err(error) => {
-                context.failure.replace(error);
+                context.failure.replace(error.into());
                 return Err(Error::LoweringUnavailable {
                     item: "<imported allocation>".into(),
                     body: Span::NONE,
@@ -850,7 +843,7 @@ impl<'a> Parser<'a> {
                             .as_mut()
                             .expect("imported lowering retains allocation authority")
                             .failure
-                            .replace(error);
+                            .replace(error.into());
                         Error::LoweringUnavailable {
                             item: item.path().into(),
                             body: span,
@@ -900,7 +893,7 @@ impl<'a> Parser<'a> {
             .as_mut()
             .expect("imported lowering retains its allocation context");
         let selector = selector.try_clone().map_err(|error| {
-            context.failure.replace(error);
+            context.failure.replace(error.into());
             Error::LoweringUnavailable {
                 item: item.path().into(),
                 body: span,

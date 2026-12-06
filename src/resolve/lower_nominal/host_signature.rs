@@ -2593,7 +2593,7 @@ impl<'a> Parser<'a> {
                         )?,
                     ));
                 }
-                use rawr_import::classify::representability::object::Pointer;
+                use rawr_identity::object::Pointer;
                 // Its auto traits and its pin, which a crate's type argument
                 // of it names (D1142.4).
                 let object = Box::new(Ty::Dyn(

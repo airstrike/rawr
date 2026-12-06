@@ -2228,7 +2228,7 @@ fn lasting(ty: &crate::host::type_ref::Type) -> bool {
     matches!(
         ty.shape(),
         crate::host::type_ref::Shape::Object(object)
-            if object.pointer == rawr_import::classify::representability::object::Pointer::Lasting
+            if object.pointer == rawr_identity::object::Pointer::Lasting
     )
 }
 

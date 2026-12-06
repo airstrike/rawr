@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Field {
-    selector: crate::surface::identity::Selector,
+    selector: rawr_identity::Selector,
     name: Box<str>,
     index: u32,
     ty: super::convert::Type,
@@ -40,7 +40,7 @@ impl Unsupported {
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Plan {
-    constructor: Option<crate::surface::identity::Selector>,
+    constructor: Option<rawr_identity::Selector>,
     parameters: Box<[super::signature::Parameter]>,
     form: crate::api::model::FieldForm,
     fields: Box<[Field]>,
@@ -117,7 +117,7 @@ fn is_zero(value: &u32) -> bool {
 
 impl Field {
     pub(crate) const fn new(
-        selector: crate::surface::identity::Selector,
+        selector: rawr_identity::Selector,
         name: Box<str>,
         index: u32,
         ty: super::convert::Type,
@@ -133,7 +133,7 @@ impl Field {
     }
 
     #[must_use]
-    pub const fn selector(&self) -> &crate::surface::identity::Selector {
+    pub const fn selector(&self) -> &rawr_identity::Selector {
         &self.selector
     }
 
@@ -161,7 +161,7 @@ impl Field {
 impl Plan {
     #[allow(clippy::too_many_arguments)]
     pub(crate) const fn new(
-        constructor: Option<crate::surface::identity::Selector>,
+        constructor: Option<rawr_identity::Selector>,
         parameters: Box<[super::signature::Parameter]>,
         form: crate::api::model::FieldForm,
         fields: Box<[Field]>,
@@ -257,7 +257,7 @@ impl Plan {
     }
 
     #[must_use]
-    pub const fn constructor(&self) -> Option<&crate::surface::identity::Selector> {
+    pub const fn constructor(&self) -> Option<&rawr_identity::Selector> {
         self.constructor.as_ref()
     }
 

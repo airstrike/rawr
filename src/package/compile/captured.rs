@@ -555,8 +555,8 @@ fn covered(
 
 /// What a use of a type's structure that `selector` selects does, as a
 /// refusal names it (D1157.4): `None` for a selector that names an item.
-fn structural_operation(selector: &rawr_import::surface::identity::Selector) -> Option<String> {
-    use rawr_import::surface::identity::Selector;
+fn structural_operation(selector: &rawr_identity::Selector) -> Option<String> {
+    use rawr_identity::Selector;
     match selector {
         Selector::StructConstructor(_) => Some("the construction".to_owned()),
         Selector::StructField(field) => Some(format!("the field `{}`", field.name())),
@@ -942,7 +942,7 @@ fn written(source: &diagnostic::Source, span: Span) -> Option<&str> {
 /// `registry` holds it at, for a diagnostic. A definition no facade holds
 /// is its digest's first bytes.
 fn spelled(ty: &convert::Type, registry: &host::Registry) -> String {
-    use rawr_import::surface::identity::Definition;
+    use rawr_identity::Definition;
     let all = |types: &[convert::Type]| {
         types
             .iter()

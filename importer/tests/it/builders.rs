@@ -1,6 +1,6 @@
 use crate::p4;
 
-use rawr_import::classify::representability::ownership::Receiver;
+use rawr_identity::ownership::Receiver;
 use rawr_import::surface::builder::{Plan, Step, Value};
 use rawr_import::surface::Origin;
 
@@ -29,7 +29,7 @@ fn consuming_builder_generates_one_ordered_single_invocation_replay() {
     let finish = finish.expect("Builder::finish is classified");
     assert!(matches!(
         add.identity().selector(),
-        rawr_import::surface::identity::Selector::Method {
+        rawr_identity::Selector::Method {
             receiver: Receiver::Owned,
             ..
         }

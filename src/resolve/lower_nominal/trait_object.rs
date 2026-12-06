@@ -519,7 +519,7 @@ impl Parser<'_> {
     }
 
     /// Whether the runner has its one stand-in for the native trait
-    /// `trait_name` (`object::Pointer::StandIn`), which holds a program's
+    /// `trait_name` (`rawr_identity::object::Pointer::StandIn`), which holds a program's
     /// value of any type: none where a method names a type the runner
     /// can't give or take, as `&mut dyn Visitor`.
     #[cfg(feature = "rust-import")]

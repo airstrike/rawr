@@ -4,8 +4,9 @@ use sha2::{Digest as _, Sha256};
 
 use super::{call, resolve, scope, Catalog};
 use crate::api::{identity, model};
-use crate::classify::representability::{convert, ownership, signature};
+use crate::classify::representability::{convert, signature};
 use crate::surface::application::{Application, Call, Expression, Invocation, Path, Type};
+use rawr_identity::ownership;
 
 /// Why a lowering call has no application: Rust rejects it, Rust finds it
 /// ambiguous, or the closed rules cannot decide.
@@ -218,7 +219,7 @@ impl Catalog<'_> {
             .map(|(key, _)| key.root_alias())
             .collect::<std::collections::BTreeSet<_>>();
         let mut traits = Vec::new();
-        let mut push = |definition: crate::surface::identity::Definition, path: Path| {
+        let mut push = |definition: rawr_identity::Definition, path: Path| {
             let is_trait = self
                 .identities
                 .get(&definition)

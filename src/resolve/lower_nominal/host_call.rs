@@ -1887,9 +1887,7 @@ impl<'a> Parser<'a> {
             Err(error) => return Err(miss.unwrap_or(error)),
         };
         let call = rawr_import::surface::application::Call {
-            receiver: rawr_import::surface::identity::Definition::authenticated(
-                *identity.as_bytes(),
-            ),
+            receiver: rawr_identity::Definition::authenticated(*identity.as_bytes()),
             receiver_arguments: Box::new([]),
             name: member.as_str().into(),
             // Rust selects a `&mut self` method of any receiver and checks

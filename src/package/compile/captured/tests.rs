@@ -1,7 +1,7 @@
 use super::{Error, Output};
 use crate::{capability, host, package, Engine};
+use rawr_identity::{Definition, Selector};
 use rawr_import::classify::representability::convert::{Builtin, Type};
-use rawr_import::surface::identity::{Definition, Selector};
 
 #[derive(Clone)]
 struct ResultValue;

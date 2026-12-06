@@ -71,7 +71,7 @@ struct Bindings {
     /// sets that hold it, by their index in `readers`' keys.
     shared: std::collections::HashMap<
         (
-            Option<crate::surface::identity::Definition>,
+            Option<rawr_identity::Definition>,
             Option<crate::surface::identity::Implementation>,
         ),
         Vec<u32>,
@@ -431,7 +431,7 @@ impl Contract<Classified> {
     /// Borrow recursive support for one exact retained definition plan.
     pub fn definition_support(
         &self,
-        definition: crate::surface::identity::Definition,
+        definition: rawr_identity::Definition,
     ) -> Option<crate::classify::SupportOutcomes<'_>> {
         self.definitions
             .binary_search_by_key(&definition, crate::classify::DefinitionPlan::definition)
@@ -612,7 +612,7 @@ impl Contract<Classified> {
     pub fn select(
         &self,
         base: &crate::surface::identity::Identity,
-        selector: crate::surface::identity::Selector,
+        selector: rawr_identity::Selector,
     ) -> Result<Option<crate::surface::identity::Identity>, crate::classify::Error> {
         let Some(outcome) = self.outcome(base) else {
             return Ok(None);
@@ -631,7 +631,7 @@ impl Contract<Classified> {
     pub fn accepts(
         &self,
         base: &crate::surface::identity::Identity,
-        selector: &crate::surface::identity::Selector,
+        selector: &rawr_identity::Selector,
     ) -> bool {
         self.outcome(base).is_some_and(|outcome| {
             outcome

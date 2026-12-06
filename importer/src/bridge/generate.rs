@@ -7,10 +7,10 @@ use toml_edit::{value, DocumentMut, Item};
 
 use super::request;
 use crate::classify::representability::convert;
-use crate::classify::representability::ownership::Receiver;
 use crate::classify::representability::signature::{Lifetime, Written};
 use crate::surface::adapter::{EntryIdentity, Operation, Plan};
 use around::Around;
+use rawr_identity::ownership::Receiver;
 
 mod around;
 pub(crate) mod cached;
@@ -10956,9 +10956,9 @@ fn render_application_helpers<'p>(
             writeln!(output, "    use ::{} as _;", path.join("::")).map_err(encoding)?;
         }
         let lent = match invocation.ownership {
-            crate::classify::representability::ownership::Receiver::Shared => "&",
-            crate::classify::representability::ownership::Receiver::Mutable => "&mut ",
-            crate::classify::representability::ownership::Receiver::Owned => "",
+            rawr_identity::ownership::Receiver::Shared => "&",
+            rawr_identity::ownership::Receiver::Mutable => "&mut ",
+            rawr_identity::ownership::Receiver::Owned => "",
         };
         // `#[track_caller]`: a crate's `#[track_caller]` method sees the
         // adapter's call, in the adapter's file, which stands for the
@@ -13496,8 +13496,7 @@ fn lent_object_input(plan: &Plan) -> Result<Option<(usize, String, bool)>, reque
         if let convert::Type::Object(object) = substituted(input, signature, substitutions)?
             && let Some((rust, _)) = object::lent_family(&object)
         {
-            let mutable =
-                object.pointer() == crate::classify::representability::object::Pointer::Mutable;
+            let mutable = object.pointer() == rawr_identity::object::Pointer::Mutable;
             return Ok(Some((index, rust, mutable)));
         }
     }
@@ -13639,7 +13638,7 @@ fn slice_inputs(plan: &Plan) -> Result<Vec<SliceInput>, request::Error> {
     };
     // A call whose frame holds its lent slices reaches each in the frame
     // (`render_lends_opening`).
-    if signature.scope() == Some(crate::classify::representability::signature::Scope::Lends) {
+    if signature.scope() == Some(rawr_identity::signature::Scope::Lends) {
         return Ok(Vec::new());
     }
     let mut slices = Vec::new();
@@ -13837,7 +13836,7 @@ impl Drop for InFrame {
 
 /// How the code being written names the frame that keeps values of the
 /// opaque type `definition`, and its slot there (`FRAME`).
-fn frame_slot(definition: &crate::surface::identity::Definition) -> Option<(&'static str, usize)> {
+fn frame_slot(definition: &rawr_identity::Definition) -> Option<(&'static str, usize)> {
     FRAME.with_borrow(|frame| {
         let (slots, name) = frame.as_ref()?;
         Some((*name, *slots.get(definition.as_bytes())?))
@@ -15615,9 +15614,7 @@ fn render_adapter_steps(
             signature,
             substitutions,
             ..
-        } if signature.scope()
-            == Some(crate::classify::representability::signature::Scope::Lends) =>
-        {
+        } if signature.scope() == Some(rawr_identity::signature::Scope::Lends) => {
             lends::render_lends_opening(plan, signature, substitutions, output)?;
         }
         Operation::Method {
@@ -17206,7 +17203,7 @@ fn kept_mutable_inputs(
     signature: &crate::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<Vec<KeptInput>, request::Error> {
-    if signature.scope() != Some(crate::classify::representability::signature::Scope::Borrows) {
+    if signature.scope() != Some(rawr_identity::signature::Scope::Borrows) {
         return Ok(Vec::new());
     }
     let mut kept = Vec::new();
@@ -17541,7 +17538,7 @@ fn render_method_opening(
             let result = __rawr_internal::scope::open(&mut region, || rest(value));{back}
             result"
     );
-    if signature.scope() == Some(crate::classify::representability::signature::Scope::Borrows) {
+    if signature.scope() == Some(rawr_identity::signature::Scope::Borrows) {
         // The output borrows the receiver: the frame holds it borrowed in
         // its region, shared for `&self`, or leased from its arena slot,
         // until the rest of the scope has run.
@@ -17864,7 +17861,7 @@ fn kept_inputs(
     signature: &crate::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<Vec<KeptInput>, request::Error> {
-    if signature.scope() != Some(crate::classify::representability::signature::Scope::Borrows) {
+    if signature.scope() != Some(rawr_identity::signature::Scope::Borrows) {
         return Ok(Vec::new());
     }
     let mut kept = Vec::new();
@@ -18898,7 +18895,7 @@ fn declare_wrapper(plan: &Plan) -> Result<Option<convert::Type>, request::Error>
     let convert::Type::Nominal { definition, .. } = &returned else {
         return Ok(None);
     };
-    if signature.scope() == Some(crate::classify::representability::signature::Scope::Lends) {
+    if signature.scope() == Some(rawr_identity::signature::Scope::Lends) {
         return lends::declare_lent_wrapper(plan, returned);
     }
     if !holds_opaque(&returned) || !carries_lifetime(&returned) {
@@ -23803,7 +23800,7 @@ enum Witnesses<'a> {
 
 /// The definition of `ty`, or of what it borrows, when it is a crate's
 /// type with no arguments: the one type a value of it is.
-fn plain_nominal(ty: &convert::Type) -> Option<&crate::surface::identity::Definition> {
+fn plain_nominal(ty: &convert::Type) -> Option<&rawr_identity::Definition> {
     match ty {
         convert::Type::Borrowed { ty, .. } => plain_nominal(ty),
         convert::Type::Nominal {
@@ -23953,8 +23950,7 @@ fn render_callable_closure(
             // A `&mut dyn Trait`, as iced lends `operate` its `&mut dyn
             // Operation`, is lent mutably, so the program's calls of its
             // `&mut self` methods reach it.
-            let mutable =
-                object.pointer() == crate::classify::representability::object::Pointer::Mutable;
+            let mutable = object.pointer() == rawr_identity::object::Pointer::Mutable;
             if mutable {
                 borrowed.push_str(&format!(
                     "let mut input_{position} = input_{position};\n            let input_{position} = &mut input_{position};\n            "
@@ -24428,8 +24424,7 @@ fn render_take(
         convert::Type::Object(object)
             if matches!(
                 object.pointer(),
-                crate::classify::representability::object::Pointer::Shared
-                    | crate::classify::representability::object::Pointer::Mutable
+                rawr_identity::object::Pointer::Shared | rawr_identity::object::Pointer::Mutable
             ) =>
         {
             return object::render_lent_input(local, index, object, output);
@@ -24739,8 +24734,8 @@ fn render_give(
         convert::Type::Object(object)
             if !matches!(
                 object.pointer(),
-                crate::classify::representability::object::Pointer::Shared
-                    | crate::classify::representability::object::Pointer::Mutable
+                rawr_identity::object::Pointer::Shared
+                    | rawr_identity::object::Pointer::Mutable
             ) =>
         {
             writeln!(
@@ -24850,19 +24845,19 @@ fn render_from_dynamic(
         // (#1981). One a call takes is lent there.
         convert::Type::Object(object)
             if object.pointer()
-                == crate::classify::representability::object::Pointer::Mutable =>
+                == rawr_identity::object::Pointer::Mutable =>
         {
             return Err(request::drift("a program's value as a lent `&mut dyn` object"));
         }
         convert::Type::Object(object)
             if object.pointer()
-                != crate::classify::representability::object::Pointer::Shared =>
+                != rawr_identity::object::Pointer::Shared =>
         {
             return object::render_owned(object, value, depth, output);
         }
         convert::Type::Object(object) => {
             let lasting =
-                object.behind(crate::classify::representability::object::Pointer::Lasting);
+                object.behind(rawr_identity::object::Pointer::Lasting);
             return object::render_owned(&lasting, value, depth, output);
         }
         convert::Type::Unit | convert::Type::Never => cast(output, "()"),
@@ -25445,8 +25440,8 @@ fn render_to_dynamic(
         convert::Type::Object(object)
             if !matches!(
                 object.pointer(),
-                crate::classify::representability::object::Pointer::Shared
-                    | crate::classify::representability::object::Pointer::Mutable
+                rawr_identity::object::Pointer::Shared
+                    | rawr_identity::object::Pointer::Mutable
             ) =>
         {
             write!(
@@ -26332,7 +26327,7 @@ fn instantiated(
                 unreachable!("matched an object");
             };
             convert::Type::Object(Box::new(
-                object.behind(crate::classify::representability::object::Pointer::Mutable),
+                object.behind(rawr_identity::object::Pointer::Mutable),
             ))
         }
         convert::Type::Borrowed { mutable, ty } => convert::Type::Borrowed {
@@ -27911,7 +27906,7 @@ fn kept_places(
     signature: &crate::classify::representability::signature::Signature,
     substitutions: &[convert::Type],
 ) -> Result<Vec<KeptPlace>, request::Error> {
-    if signature.scope() != Some(crate::classify::representability::signature::Scope::Opens) {
+    if signature.scope() != Some(rawr_identity::signature::Scope::Opens) {
         return Ok(Vec::new());
     }
     let mut places = Vec::new();
@@ -28255,7 +28250,7 @@ impl Drop for ScriptInputs {
 }
 
 /// The lifetimes an imported type declares, when it declares any.
-fn scoped_definition(definition: &crate::surface::identity::Definition) -> Option<Lifetimes> {
+fn scoped_definition(definition: &rawr_identity::Definition) -> Option<Lifetimes> {
     SCOPED_TYPES.with_borrow(|types| types.get(definition.as_bytes()).copied())
 }
 
@@ -29828,8 +29823,7 @@ fn render_impl_function(
             convert::Type::Object(object)
                 if let Some((target, family)) = object::lent_family(object) =>
             {
-                let lent_mutably =
-                    object.pointer() == crate::classify::representability::object::Pointer::Mutable;
+                let lent_mutably = object.pointer() == rawr_identity::object::Pointer::Mutable;
                 if lent_mutably {
                     if let Some(parameter) = parameters.last_mut() {
                         *parameter = format!("mut {parameter}");
@@ -30931,7 +30925,7 @@ fn opaque_pinned_strings(
 }
 
 /// Whether `definition` is an opaque `impl Trait` type a function gives.
-fn is_opaque(definition: &crate::surface::identity::Definition) -> bool {
+fn is_opaque(definition: &rawr_identity::Definition) -> bool {
     OPAQUE_TYPES.with_borrow(|opaque| opaque.contains_key(definition.as_bytes()))
         && !OPAQUE_CALLABLES.with_borrow(|callables| callables.contains_key(definition.as_bytes()))
 }
@@ -32953,7 +32947,8 @@ mod tests {
         // `<dyn operation::Text as Text>::text(&self) -> Fragment<'_>`:
         // the `Cow` is copied into Rawr's text at once, so the call needs
         // no `'static` opening that would hold the object (E0597).
-        use crate::classify::representability::signature::{Scope, Signature};
+        use crate::classify::representability::signature::Signature;
+        use rawr_identity::signature::Scope;
         let signature = |output| {
             Signature::new(Box::default(), Box::default(), output).with_scope(Some(Scope::Borrows))
         };
@@ -32967,7 +32962,7 @@ mod tests {
     #[test]
     fn an_imported_copy_type_is_read_as_a_copy() {
         let nominal = |byte| Type::Nominal {
-            definition: crate::surface::identity::Definition::authenticated([byte; 32]),
+            definition: rawr_identity::Definition::authenticated([byte; 32]),
             arguments: Box::default(),
         };
         super::COPY_TYPES.with_borrow_mut(|copy| copy.insert([3; 32]));
@@ -33721,7 +33716,7 @@ mod tests {
             Box::from([Parameter::new(0, "M".into(), Kind::Type)]),
             Box::default(),
             Type::Nominal {
-                definition: crate::surface::identity::Definition::authenticated([7; 32]),
+                definition: rawr_identity::Definition::authenticated([7; 32]),
                 arguments: Box::from([Type::Parameter(0)]),
             },
         );
@@ -33821,7 +33816,7 @@ mod tests {
     /// from what the call takes (T425).
     #[test]
     fn a_reordered_instance_places_each_parameter_where_its_type_names_it() {
-        let map = crate::surface::identity::Definition::authenticated([7; 32]);
+        let map = rawr_identity::Definition::authenticated([7; 32]);
         super::TYPE_PATHS.with_borrow_mut(|paths| {
             paths.insert(*map.as_bytes(), "gallery_ui::Map".to_owned());
         });

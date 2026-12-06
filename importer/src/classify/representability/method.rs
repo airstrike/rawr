@@ -4,13 +4,13 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Plan {
-    receiver: super::ownership::Receiver,
+    receiver: rawr_identity::ownership::Receiver,
     signature: super::signature::Signature,
 }
 
 impl Plan {
     pub(crate) const fn new(
-        receiver: super::ownership::Receiver,
+        receiver: rawr_identity::ownership::Receiver,
         signature: super::signature::Signature,
     ) -> Self {
         Self {
@@ -20,7 +20,7 @@ impl Plan {
     }
 
     #[must_use]
-    pub const fn receiver(&self) -> super::ownership::Receiver {
+    pub const fn receiver(&self) -> rawr_identity::ownership::Receiver {
         self.receiver
     }
 

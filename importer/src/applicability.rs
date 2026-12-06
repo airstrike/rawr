@@ -30,7 +30,7 @@ pub struct Catalog<'facts> {
     definitions: BTreeMap<&'facts identity::Definition, &'facts model::Definition>,
     implementations: BTreeMap<&'facts identity::Definition, &'facts model::Implementation>,
     partitions: BTreeMap<&'facts identity::Unit, &'facts inventory::Partition>,
-    identities: BTreeMap<surface::identity::Definition, &'facts identity::Definition>,
+    identities: BTreeMap<rawr_identity::Definition, &'facts identity::Definition>,
     fingerprint: [u8; 32],
 }
 
@@ -204,7 +204,7 @@ impl<'facts> Catalog<'facts> {
 
     /// Resolve a public export to the stable definition identity core already
     /// uses for imported types and traits. Spelling never becomes semantic ID.
-    pub fn export(&self, root: &str, path: &[&str]) -> Option<surface::identity::Definition> {
+    pub fn export(&self, root: &str, path: &[&str]) -> Option<rawr_identity::Definition> {
         let mut selected = None;
         for (key, target) in self.table() {
             if target.namespace() == identity::Namespace::Type

@@ -32,7 +32,7 @@ fn real_extracted_contract_is_snapshot_bound_positioned_and_symbolic() {
     assert!(
         record_associated
             .iter()
-            .any(|(name, representability, selector)| { *name == "shared" && matches!(representability, rawr_import::classify::representability::Representability::Method(_)) && matches!(selector, rawr_import::surface::identity::Selector::Method { .. }) }),
+            .any(|(name, representability, selector)| { *name == "shared" && matches!(representability, rawr_import::classify::representability::Representability::Method(_)) && matches!(selector, rawr_identity::Selector::Method { .. }) }),
         "Record associated outcomes: {record_associated:#?}"
     );
     let engine = Engine::new();
@@ -42,7 +42,7 @@ fn real_extracted_contract_is_snapshot_bound_positioned_and_symbolic() {
         .compile_imported(&contract, snapshot(&engine, &positive.source))
         .expect("the extracted free function type-checks symbolically");
     assert_eq!(demand.entries().len(), 1);
-    assert!(matches!(demand.entries().next().map(|entry| entry.identity().selector()), Some(rawr_import::surface::identity::Selector::Function { .. })));
+    assert!(matches!(demand.entries().next().map(|entry| entry.identity().selector()), Some(rawr_identity::Selector::Function { .. })));
     assert_eq!(demand.contract_fingerprint(), contract.fingerprint());
     assert!(!demand.canonical_bytes().is_empty());
 
@@ -100,7 +100,7 @@ opaque.visible
         recursive_aliases.push(
             demand
                 .entries()
-                .find(|entry| matches!(entry.identity().selector(), rawr_import::surface::identity::Selector::Method { .. }))
+                .find(|entry| matches!(entry.identity().selector(), rawr_identity::Selector::Method { .. }))
                 .expect("the recursive method is demanded")
                 .identity()
                 .clone(),
@@ -136,11 +136,7 @@ opaque.visible
         .compile_imported(&contract, snapshot(&engine, &repeated_collision.source))
         .expect("the admitted sibling remains deterministic");
     assert_eq!(first.fingerprint(), second.fingerprint());
-    assert!(
-        first
-            .entries()
-            .all(|entry| { matches!(entry.identity().selector(), rawr_import::surface::identity::Selector::StructConstructor(_)) })
-    );
+    assert!(first.entries().all(|entry| { matches!(entry.identity().selector(), rawr_identity::Selector::StructConstructor(_)) }));
 
     let unknown = Fixture::new("use fixture::missing; missing\n");
     let error = match package::Compiler::new(&engine).compile_imported(&contract, snapshot(&engine, &unknown.source)) {
@@ -206,11 +202,7 @@ fn a_path_through_a_reexported_crate_is_demanded_then_resolves() {
     let demand = package::Compiler::new(&engine)
         .compile_imported(&demanded, snapshot(&engine, &source.source))
         .expect("the demanded path resolves and its call type-checks");
-    assert!(
-        demand
-            .entries()
-            .any(|entry| matches!(entry.identity().selector(), rawr_import::surface::identity::Selector::Function { .. }))
-    );
+    assert!(demand.entries().any(|entry| matches!(entry.identity().selector(), rawr_identity::Selector::Function { .. })));
 
     let unrelated = Fixture::new("use outer::missing; missing()\n");
     let error = match package::Compiler::new(&engine).compile_imported(&undemanded, snapshot(&engine, &unrelated.source)) {

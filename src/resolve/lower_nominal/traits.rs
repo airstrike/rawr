@@ -2583,9 +2583,7 @@ fn implementor_tag(ty: &crate::host::type_ref::Type) -> Option<String> {
             identity,
             arguments,
         } if arguments.is_empty() => Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::authenticated(
-                *identity.as_bytes(),
-            ),
+            definition: rawr_identity::Definition::authenticated(*identity.as_bytes()),
             arguments: Box::default(),
         },
         _ => return None,

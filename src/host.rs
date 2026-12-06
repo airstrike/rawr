@@ -913,7 +913,7 @@ impl Registry {
     pub(crate) fn structural(
         &self,
         path: &str,
-        selector: &rawr_import::surface::identity::Selector,
+        selector: &rawr_identity::Selector,
         kind: structural::Kind,
         instance: Option<[u8; 32]>,
     ) -> Option<&structural::Definition> {
@@ -963,7 +963,7 @@ impl Registry {
     pub(crate) fn structural_route(
         &self,
         path: &str,
-        selector: &rawr_import::surface::identity::Selector,
+        selector: &rawr_identity::Selector,
     ) -> Option<String> {
         let route = self.imported_type_path(path)?.to_string();
         let fingerprint = selector.fingerprint();

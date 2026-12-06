@@ -5,7 +5,8 @@ use std::mem;
 use serde::{Deserialize, Serialize};
 
 use crate::api::{identity as api, model};
-use crate::classify::representability::{self, convert, ownership, signature};
+use crate::classify::representability::{self, convert, signature};
+use rawr_identity::ownership;
 
 use super::identity;
 use super::Error;
@@ -19,7 +20,7 @@ pub(crate) struct Plan {
     /// The definition the selector selects in, which every export alias
     /// of it shares: a field's or variant's type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    definition: Option<identity::Definition>,
+    definition: Option<rawr_identity::Definition>,
     export: api::Export,
     name: Box<str>,
     origin: representability::origin::Set,
@@ -386,7 +387,7 @@ impl Plan {
     }
 
     /// The definition the selector selects in, at any of its paths.
-    pub(crate) const fn definition(&self) -> Option<identity::Definition> {
+    pub(crate) const fn definition(&self) -> Option<rawr_identity::Definition> {
         self.definition
     }
 
@@ -504,36 +505,39 @@ impl EventMapper {
 
 fn selected_origin<'a>(
     outcome: crate::classify::Outcome<'a>,
-    selector: &identity::Selector,
+    selector: &rawr_identity::Selector,
 ) -> Result<SelectedOrigin<'a>, Error> {
     let origin = outcome.origin().ok_or(Error::AdapterPlan {
         reason: "demanded outcome has no Rust origin",
     })?;
     let declaration = match (outcome.representability(), selector) {
-        (representability::Representability::Struct(_), identity::Selector::Declaration)
+        (representability::Representability::Struct(_), rawr_identity::Selector::Declaration)
         | (
             representability::Representability::Struct(_),
-            identity::Selector::StructConstructor(_),
+            rawr_identity::Selector::StructConstructor(_),
         )
-        | (representability::Representability::Enum(_), identity::Selector::Declaration)
+        | (representability::Representability::Enum(_), rawr_identity::Selector::Declaration)
         | (
             representability::Representability::Function(_),
-            identity::Selector::Function { .. } | identity::Selector::AssociatedFunction { .. },
+            rawr_identity::Selector::Function { .. }
+            | rawr_identity::Selector::AssociatedFunction { .. },
         )
-        | (representability::Representability::Method(_), identity::Selector::Method { .. })
+        | (representability::Representability::Method(_), rawr_identity::Selector::Method { .. })
         | (
             representability::Representability::FunctionItem(_),
-            identity::Selector::Function { .. }
-            | identity::Selector::AssociatedFunction { .. }
-            | identity::Selector::Method { .. },
+            rawr_identity::Selector::Function { .. }
+            | rawr_identity::Selector::AssociatedFunction { .. }
+            | rawr_identity::Selector::Method { .. },
         )
         | (
             representability::Representability::Invocation(_),
-            identity::Selector::AssociatedFunction { .. } | identity::Selector::Method { .. },
+            rawr_identity::Selector::AssociatedFunction { .. }
+            | rawr_identity::Selector::Method { .. },
         )
         | (
             representability::Representability::Constant(_),
-            identity::Selector::Constant { .. } | identity::Selector::AssociatedConstant { .. },
+            rawr_identity::Selector::Constant { .. }
+            | rawr_identity::Selector::AssociatedConstant { .. },
         ) => origin.declaration(),
         (representability::Representability::Struct(plan), selector) => plan
             .fields()
@@ -625,12 +629,13 @@ fn operation_bytes(
 ) -> Result<Option<usize>, Error> {
     let selector = selected.selector();
     Ok(match (plan, selector) {
-        (representability::Representability::Struct(plan), identity::Selector::Declaration) => {
-            parameter_slice_bytes(plan.parameters())
-        }
         (
             representability::Representability::Struct(plan),
-            constructor @ identity::Selector::StructConstructor(_),
+            rawr_identity::Selector::Declaration,
+        ) => parameter_slice_bytes(plan.parameters()),
+        (
+            representability::Representability::Struct(plan),
+            constructor @ rawr_identity::Selector::StructConstructor(_),
         ) if plan.constructor() == Some(constructor) => {
             let bytes = parameter_slice_bytes(plan.parameters())
                 .and_then(|bytes| bytes.checked_add(field_slice_bytes(plan.fields())?))
@@ -664,7 +669,7 @@ fn operation_bytes(
                     )?)
                 })
         }
-        (representability::Representability::Enum(plan), identity::Selector::Declaration) => {
+        (representability::Representability::Enum(plan), rawr_identity::Selector::Declaration) => {
             parameter_slice_bytes(plan.parameters())
         }
         (representability::Representability::Enum(plan), selector) => {
@@ -681,18 +686,20 @@ fn operation_bytes(
         }
         (
             representability::Representability::Function(plan),
-            identity::Selector::Function { .. } | identity::Selector::AssociatedFunction { .. },
+            rawr_identity::Selector::Function { .. }
+            | rawr_identity::Selector::AssociatedFunction { .. },
         ) => signature_dynamic_bytes(plan.signature())
             .and_then(|bytes| bytes.checked_add(function_items_bytes(contract, selected)?))
             .and_then(|bytes| bytes.checked_add(event_mappers_bytes(selected)?)),
-        (representability::Representability::Method(plan), identity::Selector::Method { .. }) => {
-            signature_dynamic_bytes(plan.signature())
-        }
+        (
+            representability::Representability::Method(plan),
+            rawr_identity::Selector::Method { .. },
+        ) => signature_dynamic_bytes(plan.signature()),
         (
             representability::Representability::FunctionItem(plan),
-            identity::Selector::Function { .. }
-            | identity::Selector::AssociatedFunction { .. }
-            | identity::Selector::Method { .. },
+            rawr_identity::Selector::Function { .. }
+            | rawr_identity::Selector::AssociatedFunction { .. }
+            | rawr_identity::Selector::Method { .. },
         ) => signature_dynamic_bytes(plan.signature())
             .and_then(|bytes| bytes.checked_add(type_slice_bytes(selected.types())?))
             .and_then(|bytes| bytes.checked_add(constant_slice_bytes(selected.constants())?))
@@ -700,7 +707,8 @@ fn operation_bytes(
             .and_then(|bytes| bytes.checked_add(event_mappers_bytes(selected)?)),
         (
             representability::Representability::Invocation(plan),
-            identity::Selector::AssociatedFunction { .. } | identity::Selector::Method { .. },
+            rawr_identity::Selector::AssociatedFunction { .. }
+            | rawr_identity::Selector::Method { .. },
         ) => signature_dynamic_bytes(plan.signature())
             .and_then(|bytes| bytes.checked_add(type_slice_bytes(selected.types())?))
             .and_then(|bytes| bytes.checked_add(constant_slice_bytes(selected.constants())?))
@@ -708,7 +716,8 @@ fn operation_bytes(
             .and_then(|bytes| bytes.checked_add(event_mappers_bytes(selected)?)),
         (
             representability::Representability::Constant(plan),
-            identity::Selector::Constant { .. } | identity::Selector::AssociatedConstant { .. },
+            rawr_identity::Selector::Constant { .. }
+            | rawr_identity::Selector::AssociatedConstant { .. },
         ) => type_dynamic_bytes(plan.ty()).and_then(|bytes| {
             plan.value().map_or(Some(bytes), |value| {
                 bytes
@@ -741,15 +750,16 @@ fn clone_operation(
 ) -> Result<Operation, Error> {
     let selector = selected.selector();
     match (plan, selector) {
-        (representability::Representability::Struct(plan), identity::Selector::Declaration) => {
-            Ok(Operation::Declaration {
-                kind: Declaration::Struct,
-                parameters: clone_parameters(plan.parameters())?,
-            })
-        }
         (
             representability::Representability::Struct(plan),
-            constructor @ identity::Selector::StructConstructor(_),
+            rawr_identity::Selector::Declaration,
+        ) => Ok(Operation::Declaration {
+            kind: Declaration::Struct,
+            parameters: clone_parameters(plan.parameters())?,
+        }),
+        (
+            representability::Representability::Struct(plan),
+            constructor @ rawr_identity::Selector::StructConstructor(_),
         ) if plan.constructor() == Some(constructor) => {
             let instance = clone_types(selected.types())?;
             // Its fields at the instance's types, or at the defaults.
@@ -784,7 +794,7 @@ fn clone_operation(
                 drops: plan.drops(),
             })
         }
-        (representability::Representability::Enum(plan), identity::Selector::Declaration) => {
+        (representability::Representability::Enum(plan), rawr_identity::Selector::Declaration) => {
             Ok(Operation::Declaration {
                 kind: Declaration::Enum,
                 parameters: clone_parameters(plan.parameters())?,
@@ -810,8 +820,8 @@ fn clone_operation(
         }
         (
             representability::Representability::Function(plan),
-            selector @ (identity::Selector::Function { .. }
-            | identity::Selector::AssociatedFunction { .. }),
+            selector @ (rawr_identity::Selector::Function { .. }
+            | rawr_identity::Selector::AssociatedFunction { .. }),
         ) => Ok(Operation::Function {
             signature: clone_signature(plan.signature())?,
             substitutions: Box::default(),
@@ -819,28 +829,29 @@ fn clone_operation(
             functions: clone_function_items(contract, selected)?,
             mappers: clone_event_mappers(selected)?,
             container_parameters: 0,
-            associated: matches!(selector, identity::Selector::AssociatedFunction { .. }),
+            associated: matches!(selector, rawr_identity::Selector::AssociatedFunction { .. }),
             call: None,
             slots: Box::default(),
             crossings: Box::default(),
         }),
-        (representability::Representability::Method(plan), identity::Selector::Method { .. }) => {
-            Ok(Operation::Method {
-                receiver: plan.receiver(),
-                signature: clone_signature(plan.signature())?,
-                substitutions: Box::default(),
-                constants: Box::default(),
-                functions: Box::default(),
-                container_parameters: 0,
-                call: None,
-                slots: Box::default(),
-                crossings: Box::default(),
-            })
-        }
+        (
+            representability::Representability::Method(plan),
+            rawr_identity::Selector::Method { .. },
+        ) => Ok(Operation::Method {
+            receiver: plan.receiver(),
+            signature: clone_signature(plan.signature())?,
+            substitutions: Box::default(),
+            constants: Box::default(),
+            functions: Box::default(),
+            container_parameters: 0,
+            call: None,
+            slots: Box::default(),
+            crossings: Box::default(),
+        }),
         (
             representability::Representability::FunctionItem(plan),
-            selector @ (identity::Selector::Function { .. }
-            | identity::Selector::AssociatedFunction { .. }),
+            selector @ (rawr_identity::Selector::Function { .. }
+            | rawr_identity::Selector::AssociatedFunction { .. }),
         ) => Ok(Operation::Function {
             signature: clone_signature_at(plan.signature(), selected.constants())?,
             substitutions: clone_types(selected.types())?,
@@ -848,14 +859,14 @@ fn clone_operation(
             functions: clone_function_items(contract, selected)?,
             mappers: clone_event_mappers(selected)?,
             container_parameters: 0,
-            associated: matches!(selector, identity::Selector::AssociatedFunction { .. }),
+            associated: matches!(selector, rawr_identity::Selector::AssociatedFunction { .. }),
             call: plan.call().cloned(),
             slots: selected.slots().into(),
             crossings: plan.crossings().into(),
         }),
         (
             representability::Representability::Invocation(plan),
-            identity::Selector::AssociatedFunction { .. },
+            rawr_identity::Selector::AssociatedFunction { .. },
         ) => Ok(Operation::Function {
             signature: clone_signature_at(plan.signature(), selected.constants())?,
             substitutions: clone_types(selected.types())?,
@@ -870,7 +881,7 @@ fn clone_operation(
         }),
         (
             representability::Representability::FunctionItem(plan),
-            identity::Selector::Method { .. },
+            rawr_identity::Selector::Method { .. },
         ) => Ok(Operation::Method {
             receiver: plan.receiver().ok_or(Error::AdapterPlan {
                 reason: "generic method has no receiver proof",
@@ -886,7 +897,7 @@ fn clone_operation(
         }),
         (
             representability::Representability::Invocation(plan),
-            identity::Selector::Method { .. },
+            rawr_identity::Selector::Method { .. },
         ) => Ok(Operation::Method {
             receiver: plan.receiver().ok_or(Error::AdapterPlan {
                 reason: "generic invocation method has no receiver proof",
@@ -902,12 +913,12 @@ fn clone_operation(
         }),
         (
             representability::Representability::Constant(plan),
-            selector @ (identity::Selector::Constant { .. }
-            | identity::Selector::AssociatedConstant { .. }),
+            selector @ (rawr_identity::Selector::Constant { .. }
+            | rawr_identity::Selector::AssociatedConstant { .. }),
         ) => Ok(Operation::Constant {
             ty: clone_type(plan.ty())?,
             value: plan.value().map(clone_constant).transpose()?,
-            associated: matches!(selector, identity::Selector::AssociatedConstant { .. }),
+            associated: matches!(selector, rawr_identity::Selector::AssociatedConstant { .. }),
             lasting: plan.is_lasting(),
         }),
         (

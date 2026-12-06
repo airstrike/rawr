@@ -1,8 +1,8 @@
 use super::*;
 
 /// The identity of the test's type or trait numbered `byte`.
-fn definition(byte: u8) -> identity::Definition {
-    identity::Definition::authenticated([byte; 32])
+fn definition(byte: u8) -> rawr_identity::Definition {
+    rawr_identity::Definition::authenticated([byte; 32])
 }
 
 const ELEMENT: u8 = 9;

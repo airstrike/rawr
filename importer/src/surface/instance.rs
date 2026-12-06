@@ -493,8 +493,8 @@ pub struct EventProjection {
     profile_source: [u8; 32],
     #[serde(with = "crate::hex")]
     profile_projection: [u8; 32],
-    source: super::identity::Definition,
-    target: super::identity::Definition,
+    source: rawr_identity::Definition,
+    target: rawr_identity::Definition,
     widget: super::identity::Implementation,
     #[serde(with = "crate::hex")]
     message: [u8; 32],
@@ -949,8 +949,8 @@ impl EventProjection {
         profile_rules: [u8; 32],
         profile_source: [u8; 32],
         profile_projection: [u8; 32],
-        source: super::identity::Definition,
-        target: super::identity::Definition,
+        source: rawr_identity::Definition,
+        target: rawr_identity::Definition,
         widget: super::identity::Implementation,
         message: [u8; 32],
         invocation: [u8; 32],
@@ -991,11 +991,11 @@ impl EventProjection {
         &self.profile_projection
     }
 
-    pub(crate) const fn source(&self) -> super::identity::Definition {
+    pub(crate) const fn source(&self) -> rawr_identity::Definition {
         self.source
     }
 
-    pub(crate) const fn target(&self) -> super::identity::Definition {
+    pub(crate) const fn target(&self) -> rawr_identity::Definition {
         self.target
     }
 

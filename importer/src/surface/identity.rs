@@ -1,10 +1,10 @@
 //! Stable semantic identities for classified imported operations.
 
+use rawr_identity::{Definition, Field, Form, Framed, Selector};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 
 use crate::api::{identity as api, ledger, model};
-use crate::classify::representability::{convert, ownership};
+use crate::classify::representability::convert;
 
 const DEFINITION_DOMAIN: &[u8] = b"rawr.identity.definition/v1";
 const EXPORT_DOMAIN: &[u8] = b"rawr.identity.export/v1";
@@ -117,10 +117,6 @@ impl Projected {
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum Hook {}
 
-/// Stable semantic identity of one Rust definition.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct Definition(#[serde(with = "crate::hex")] [u8; 32]);
-
 /// Stable semantic identity of one public export alias.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Export(#[serde(with = "crate::hex")] [u8; 32]);
@@ -128,139 +124,6 @@ pub struct Export(#[serde(with = "crate::hex")] [u8; 32]);
 /// Stable semantic identity of one implementation edge.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Implementation(#[serde(with = "crate::hex")] [u8; 32]);
-
-/// One named field in exact constructor grammar order.
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub struct Field {
-    index: u32,
-    name: Box<str>,
-}
-
-/// Closed constructor grammar retained from rustc.
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub enum Form {
-    Unit,
-    Tuple { arity: u32 },
-    Named { fields: Box<[Field]> },
-}
-
-/// Closed semantic selector for every symbolic imported operation.
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-pub enum Selector {
-    Declaration,
-    StructConstructor(Form),
-    StructField(Field),
-    EnumVariant {
-        index: u32,
-        name: Box<str>,
-        form: Form,
-    },
-    Function {
-        item: Definition,
-    },
-    Constant {
-        item: Definition,
-    },
-    Method {
-        item: Definition,
-        receiver: ownership::Receiver,
-    },
-    AssociatedFunction {
-        item: Definition,
-    },
-    AssociatedConstant {
-        item: Definition,
-    },
-    Unavailable,
-}
-
-impl Selector {
-    /// Return the stable canonical selector digest used by host proof fingerprints.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn fingerprint(&self) -> [u8; 32] {
-        let mut framed = Framed::new(b"rawr.identity.selector/v1");
-        framed.selector(self);
-        framed.finish()
-    }
-
-    /// Return checked dynamic ownership retained by a selector clone.
-    #[doc(hidden)]
-    pub fn retained_bytes(&self) -> Option<usize> {
-        selector_bytes(self)
-    }
-
-    /// Fallibly duplicate this selector after its retained size is charged.
-    #[doc(hidden)]
-    pub fn try_clone(&self) -> Result<Self, crate::surface::Error> {
-        fn field(field: &Field) -> Result<Field, crate::surface::Error> {
-            let mut name = String::new();
-            name.try_reserve_exact(field.name.len())
-                .map_err(|_| crate::surface::Error::Allocation)?;
-            name.push_str(&field.name);
-            Ok(Field {
-                index: field.index,
-                name: name.into_boxed_str(),
-            })
-        }
-
-        fn form(form: &Form) -> Result<Form, crate::surface::Error> {
-            Ok(match form {
-                Form::Unit => Form::Unit,
-                Form::Tuple { arity } => Form::Tuple { arity: *arity },
-                Form::Named { fields } => {
-                    let mut cloned = Vec::new();
-                    cloned
-                        .try_reserve_exact(fields.len())
-                        .map_err(|_| crate::surface::Error::Allocation)?;
-                    for source in fields {
-                        cloned.push(field(source)?);
-                    }
-                    Form::Named {
-                        fields: cloned.into_boxed_slice(),
-                    }
-                }
-            })
-        }
-
-        Ok(match self {
-            Self::Declaration => Self::Declaration,
-            Self::StructConstructor(source) => Self::StructConstructor(form(source)?),
-            Self::StructField(source) => Self::StructField(field(source)?),
-            Self::EnumVariant {
-                index,
-                name,
-                form: source,
-            } => {
-                let mut cloned = String::new();
-                cloned
-                    .try_reserve_exact(name.len())
-                    .map_err(|_| crate::surface::Error::Allocation)?;
-                cloned.push_str(name);
-                Self::EnumVariant {
-                    index: *index,
-                    name: cloned.into_boxed_str(),
-                    form: form(source)?,
-                }
-            }
-            Self::Function { item } => Self::Function { item: *item },
-            Self::Constant { item } => Self::Constant { item: *item },
-            Self::Method { item, receiver } => Self::Method {
-                item: *item,
-                receiver: *receiver,
-            },
-            Self::AssociatedFunction { item } => Self::AssociatedFunction { item: *item },
-            Self::AssociatedConstant { item } => Self::AssociatedConstant { item: *item },
-            Self::Unavailable => Self::Unavailable,
-        })
-    }
-}
-
-impl std::hash::Hash for Selector {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::hash::Hash::hash(&self.fingerprint(), state);
-    }
-}
 
 /// The definition, export and implementation an identity binds
 /// ([`Identity::binding`]).
@@ -312,22 +175,6 @@ std::thread_local! {
     /// How many definition identities were digested, for tests that count
     /// the digests a classification makes.
     pub(crate) static DEFINITION_DIGESTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Definition {
-    /// Reconstitute one semantic definition digest carried by an authenticated
-    /// installed imported facade.
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn authenticated(bytes: [u8; 32]) -> Self {
-        Self(bytes)
-    }
-
-    /// Borrow the semantic digest bytes.
-    #[must_use]
-    pub const fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
-    }
 }
 
 pub(crate) fn of(definition: &api::Definition) -> Definition {
@@ -688,46 +535,29 @@ pub(crate) fn converted_type_fingerprint(ty: &convert::Type) -> [u8; 32] {
     framed.finish()
 }
 
-impl Field {
-    pub(crate) fn new(index: u32, name: Box<str>) -> Self {
-        Self { index, name }
-    }
-
-    #[must_use]
-    pub const fn index(&self) -> u32 {
-        self.index
-    }
-
-    #[must_use]
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-}
-
-impl Form {
-    pub(crate) fn from_fields(
-        form: model::FieldForm,
-        fields: impl ExactSizeIterator<Item = Field>,
-    ) -> Result<Self, crate::classify::Error> {
-        let count = fields.len();
-        let arity = u32::try_from(count).map_err(|_| crate::classify::Error::IndexOverflow)?;
-        Ok(match form {
-            model::FieldForm::Unit => Self::Unit,
-            model::FieldForm::Tuple => Self::Tuple { arity },
-            model::FieldForm::Record => {
-                let mut retained = Vec::new();
-                retained
-                    .try_reserve_exact(count)
-                    .map_err(|_| crate::classify::Error::Allocation)?;
-                for field in fields {
-                    retained.push(field);
-                }
-                Self::Named {
-                    fields: retained.into_boxed_slice(),
-                }
+/// The constructor grammar of a definition of `form` with `fields`.
+pub(crate) fn form(
+    form: model::FieldForm,
+    fields: impl ExactSizeIterator<Item = Field>,
+) -> Result<Form, crate::classify::Error> {
+    let count = fields.len();
+    let arity = u32::try_from(count).map_err(|_| crate::classify::Error::IndexOverflow)?;
+    Ok(match form {
+        model::FieldForm::Unit => Form::Unit,
+        model::FieldForm::Tuple => Form::Tuple { arity },
+        model::FieldForm::Record => {
+            let mut retained = Vec::new();
+            retained
+                .try_reserve_exact(count)
+                .map_err(|_| crate::classify::Error::Allocation)?;
+            for field in fields {
+                retained.push(field);
             }
-        })
-    }
+            Form::Named {
+                fields: retained.into_boxed_slice(),
+            }
+        }
+    })
 }
 
 impl Identity {
@@ -754,7 +584,7 @@ impl Identity {
                 .checked_add(value.value().len())
         })?;
         std::mem::size_of::<Self>()
-            .checked_add(selector_bytes(selector)?)?
+            .checked_add(selector.retained_bytes()?)?
             .checked_add(types)?
             .checked_add(constants)?
             .checked_add(
@@ -803,7 +633,7 @@ impl Identity {
                     .checked_add(value.value().len())
             })?;
         std::mem::size_of::<Self>()
-            .checked_add(selector_bytes(selector)?)?
+            .checked_add(selector.retained_bytes()?)?
             .checked_add(types)?
             .checked_add(constants)?
             .checked_add(
@@ -1045,12 +875,12 @@ impl Identity {
         }
         framed.count(functions.len());
         for function in &functions {
-            framed.0.update(function.position().to_le_bytes());
+            framed.fixed(&function.position().to_le_bytes());
             framed.bytes(function.identity().as_bytes());
         }
         framed.count(mappers.len());
         for mapper in &mappers {
-            framed.0.update(mapper.position().to_le_bytes());
+            framed.fixed(&mapper.position().to_le_bytes());
             framed.bytes(mapper.seal());
             match mapper.projection() {
                 Some(projection) => {
@@ -1069,7 +899,7 @@ impl Identity {
             framed.byte(2);
             framed.count(slots.len());
             for slot in &slots {
-                framed.0.update(slot.position().to_le_bytes());
+                framed.fixed(&slot.position().to_le_bytes());
                 framed.bytes(slot.key());
             }
         }
@@ -1410,32 +1240,6 @@ impl PartialEq<Identity> for Placed<'_> {
     }
 }
 
-fn selector_bytes(selector: &Selector) -> Option<usize> {
-    match selector {
-        Selector::StructConstructor(form) => form_bytes(form),
-        Selector::StructField(field) => Some(field.name.len()),
-        Selector::EnumVariant { name, form, .. } => name.len().checked_add(form_bytes(form)?),
-        Selector::Declaration
-        | Selector::Function { .. }
-        | Selector::Constant { .. }
-        | Selector::Method { .. }
-        | Selector::AssociatedFunction { .. }
-        | Selector::AssociatedConstant { .. }
-        | Selector::Unavailable => Some(0),
-    }
-}
-
-fn form_bytes(form: &Form) -> Option<usize> {
-    match form {
-        Form::Named { fields } => fields.iter().try_fold(0_usize, |bytes, field| {
-            bytes
-                .checked_add(std::mem::size_of::<Field>())?
-                .checked_add(field.name.len())
-        }),
-        Form::Unit | Form::Tuple { .. } => Some(0),
-    }
-}
-
 fn type_bytes(ty: &convert::Type) -> Option<usize> {
     match ty {
         convert::Type::Nominal { arguments, .. } => {
@@ -1490,39 +1294,32 @@ fn type_bytes(ty: &convert::Type) -> Option<usize> {
     }
 }
 
-struct Framed(Sha256);
+/// The framing of the importer's own values, beside the vocabulary's
+/// ([`Framed`]'s selectors, forms and fields).
+trait Frame {
+    fn definition(&mut self, definition: &api::Definition);
+    fn unit(&mut self, unit: &api::Unit);
+    fn export_key(&mut self, export: &api::Export);
+    fn trait_ref(&mut self, trait_ref: &model::Trait);
+    fn arguments(&mut self, arguments: &[model::Argument]);
+    fn argument(&mut self, argument: &model::Argument);
+    fn ty(&mut self, ty: &model::Type);
+    fn signature(&mut self, signature: &model::Signature);
+    fn receiver(&mut self, receiver: &model::Receiver);
+    fn lifetime(&mut self, lifetime: &model::Lifetime);
+    fn binder(&mut self, binder: &model::Binder);
+    fn constant(&mut self, value: &model::Const);
+    fn predicate(&mut self, predicate: &model::Predicate);
+    fn bound(&mut self, bound: &model::Bound);
+    fn object_bound(&mut self, bound: &model::ObjectBound);
+    fn mutability(&mut self, mutability: model::Mutability);
+    fn converted_type(&mut self, ty: &convert::Type);
+    fn converted_constant(&mut self, value: &convert::Constant);
+    fn surface_binder(&mut self, binder: super::instance::Binder);
+    fn callable(&mut self, class: super::callable::Class);
+}
 
-impl Framed {
-    fn new(domain: &[u8]) -> Self {
-        let mut digest = Sha256::new();
-        digest.update(domain);
-        Self(digest)
-    }
-
-    fn finish(self) -> [u8; 32] {
-        self.0.finalize().into()
-    }
-
-    fn byte(&mut self, value: u8) {
-        self.bytes(&[value]);
-    }
-
-    fn count(&mut self, value: usize) {
-        self.0.update((value as u64).to_le_bytes());
-    }
-
-    fn bytes(&mut self, value: &[u8]) {
-        self.0.update((value.len() as u64).to_le_bytes());
-        self.0.update(value);
-    }
-
-    fn strings<'a>(&mut self, values: impl ExactSizeIterator<Item = &'a str>) {
-        self.count(values.len());
-        for value in values {
-            self.bytes(value.as_bytes());
-        }
-    }
-
+impl Frame for Framed {
     fn definition(&mut self, definition: &api::Definition) {
         self.unit(definition.unit());
         self.bytes(definition.def_path_hash().as_bytes());
@@ -1561,74 +1358,6 @@ impl Framed {
         self.bytes(export.root_alias().as_bytes());
         self.strings(export.path());
         self.byte(namespace(export.namespace()));
-    }
-
-    fn field(&mut self, field: &Field) {
-        self.0.update(field.index.to_le_bytes());
-        self.bytes(field.name.as_bytes());
-    }
-
-    fn form(&mut self, form: &Form) {
-        match form {
-            Form::Unit => self.byte(0),
-            Form::Tuple { arity } => {
-                self.byte(1);
-                self.0.update(arity.to_le_bytes());
-            }
-            Form::Named { fields } => {
-                self.byte(2);
-                self.count(fields.len());
-                for field in fields {
-                    self.field(field);
-                }
-            }
-        }
-    }
-
-    fn selector(&mut self, selector: &Selector) {
-        match selector {
-            Selector::Declaration => self.byte(0),
-            Selector::StructConstructor(form) => {
-                self.byte(1);
-                self.form(form);
-            }
-            Selector::StructField(field) => {
-                self.byte(2);
-                self.field(field);
-            }
-            Selector::EnumVariant { index, name, form } => {
-                self.byte(3);
-                self.0.update(index.to_le_bytes());
-                self.bytes(name.as_bytes());
-                self.form(form);
-            }
-            Selector::Function { item } => {
-                self.byte(4);
-                self.bytes(item.as_bytes());
-            }
-            Selector::Constant { item } => {
-                self.byte(5);
-                self.bytes(item.as_bytes());
-            }
-            Selector::Method { item, receiver } => {
-                self.byte(6);
-                self.bytes(item.as_bytes());
-                self.byte(match receiver {
-                    ownership::Receiver::Owned => 0,
-                    ownership::Receiver::Shared => 1,
-                    ownership::Receiver::Mutable => 2,
-                });
-            }
-            Selector::AssociatedFunction { item } => {
-                self.byte(7);
-                self.bytes(item.as_bytes());
-            }
-            Selector::AssociatedConstant { item } => {
-                self.byte(8);
-                self.bytes(item.as_bytes());
-            }
-            Selector::Unavailable => self.byte(9),
-        }
     }
 
     fn trait_ref(&mut self, trait_ref: &model::Trait) {
@@ -1680,7 +1409,7 @@ impl Framed {
             model::Type::Parameter { owner, index } => {
                 self.byte(2);
                 self.definition(owner);
-                self.0.update(index.to_le_bytes());
+                self.fixed(&index.to_le_bytes());
             }
             model::Type::SelfType(owner) => {
                 self.byte(3);
@@ -1807,12 +1536,12 @@ impl Framed {
             model::Lifetime::Early { owner, index } => {
                 self.byte(1);
                 self.definition(owner);
-                self.0.update(index.to_le_bytes());
+                self.fixed(&index.to_le_bytes());
             }
             model::Lifetime::Late { binder, index } => {
                 self.byte(2);
                 self.binder(binder);
-                self.0.update(index.to_le_bytes());
+                self.fixed(&index.to_le_bytes());
             }
             model::Lifetime::Erased => self.byte(3),
         }
@@ -1820,8 +1549,8 @@ impl Framed {
 
     fn binder(&mut self, binder: &model::Binder) {
         self.definition(binder.owner());
-        self.0.update(binder.depth().to_le_bytes());
-        self.0.update(binder.index().to_le_bytes());
+        self.fixed(&binder.depth().to_le_bytes());
+        self.fixed(&binder.index().to_le_bytes());
         self.bytes(binder.name().as_bytes());
     }
 
@@ -1835,7 +1564,7 @@ impl Framed {
             model::Const::Parameter { owner, index } => {
                 self.byte(1);
                 self.definition(owner);
-                self.0.update(index.to_le_bytes());
+                self.fixed(&index.to_le_bytes());
             }
             model::Const::Unevaluated {
                 definition,
@@ -2009,7 +1738,7 @@ impl Framed {
                 match length {
                     Some(length) => {
                         self.byte(15);
-                        self.0.update(length.to_le_bytes());
+                        self.fixed(&length.to_le_bytes());
                     }
                     None => self.byte(8),
                 }
@@ -2018,7 +1747,7 @@ impl Framed {
             }
             convert::Type::ConstArray { element, parameter } => {
                 self.byte(17);
-                self.0.update(parameter.to_le_bytes());
+                self.fixed(&parameter.to_le_bytes());
                 self.converted_type(element);
             }
             convert::Type::Tuple(members) => {
@@ -2030,7 +1759,7 @@ impl Framed {
             }
             convert::Type::Parameter(index) => {
                 self.byte(3);
-                self.0.update(index.to_le_bytes());
+                self.fixed(&index.to_le_bytes());
             }
             convert::Type::Script {
                 path,
@@ -2046,7 +1775,7 @@ impl Framed {
                 }
             }
             convert::Type::Object(object) => {
-                use crate::classify::representability::object::{Auto, Pointer};
+                use rawr_identity::object::{Auto, Pointer};
                 self.byte(19);
                 self.byte(match object.pointer() {
                     Pointer::Lasting => 0,
@@ -2085,8 +1814,8 @@ impl Framed {
     }
 
     fn surface_binder(&mut self, binder: super::instance::Binder) {
-        self.0.update(binder.depth().to_le_bytes());
-        self.0.update(binder.index().to_le_bytes());
+        self.fixed(&binder.depth().to_le_bytes());
+        self.fixed(&binder.index().to_le_bytes());
     }
 
     fn callable(&mut self, class: super::callable::Class) {
@@ -2133,15 +1862,7 @@ mod tests {
     use crate::classify::Policy;
 
     #[test]
-    fn domains_and_length_frames_are_unambiguous() {
-        let mut left = Framed::new(b"domain");
-        left.bytes(b"ab");
-        left.bytes(b"c");
-        let mut right = Framed::new(b"domain");
-        right.bytes(b"a");
-        right.bytes(b"bc");
-        assert_ne!(left.finish(), right.finish());
-
+    fn domains_are_unambiguous() {
         let mut definition = Framed::new(super::DEFINITION_DOMAIN);
         definition.bytes(b"same");
         let mut export = Framed::new(super::EXPORT_DOMAIN);
@@ -2258,15 +1979,15 @@ mod tests {
             Selector::Constant { item },
             Selector::Method {
                 item,
-                receiver: crate::classify::representability::ownership::Receiver::Owned,
+                receiver: rawr_identity::ownership::Receiver::Owned,
             },
             Selector::Method {
                 item,
-                receiver: crate::classify::representability::ownership::Receiver::Shared,
+                receiver: rawr_identity::ownership::Receiver::Shared,
             },
             Selector::Method {
                 item,
-                receiver: crate::classify::representability::ownership::Receiver::Mutable,
+                receiver: rawr_identity::ownership::Receiver::Mutable,
             },
             Selector::AssociatedFunction { item },
             Selector::AssociatedConstant { item },

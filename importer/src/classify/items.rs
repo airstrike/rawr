@@ -713,7 +713,7 @@ impl Export {
 
     /// The definition the export's path names, for an imported path.
     #[cfg(feature = "rustc-driver")]
-    pub(super) fn target(&self) -> Option<&crate::surface::identity::Definition> {
+    pub(super) fn target(&self) -> Option<&rawr_identity::Definition> {
         match &self.outcome.evidence {
             OutcomeEvidence::Plan { definition, .. } => Some(definition),
             OutcomeEvidence::Inline(_) => None,

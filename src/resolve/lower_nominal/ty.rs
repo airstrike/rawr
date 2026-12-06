@@ -988,11 +988,8 @@ impl Auto {
     /// The auto traits a crate's signature names after its object's
     /// trait, and whether its pointer pins it.
     #[cfg(feature = "rust-import")]
-    pub(super) fn of_crate(
-        auto: &[rawr_import::classify::representability::object::Auto],
-        pinned: bool,
-    ) -> Self {
-        use rawr_import::classify::representability::object::Auto;
+    pub(super) fn of_crate(auto: &[rawr_identity::object::Auto], pinned: bool) -> Self {
+        use rawr_identity::object::Auto;
         Self::Crate {
             send: auto.contains(&Auto::Send),
             sync: auto.contains(&Auto::Sync),
@@ -1018,8 +1015,8 @@ impl Auto {
     /// The auto traits it names after its trait, as a crate's object
     /// names them (D1142.4).
     #[cfg(feature = "rust-import")]
-    pub(super) fn crate_auto(self) -> Vec<rawr_import::classify::representability::object::Auto> {
-        use rawr_import::classify::representability::object::Auto;
+    pub(super) fn crate_auto(self) -> Vec<rawr_identity::object::Auto> {
+        use rawr_identity::object::Auto;
         let (send, sync) = match self {
             Self::Unknown => (false, false),
             Self::Written { send, sync } | Self::Crate { send, sync, .. } => (send, sync),

@@ -361,7 +361,7 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
         note(|| Key::Aliases);
         if let Some((_, alias)) = self.aliases.iter().find(|(target, _)| *target == ty) {
             return Some(convert::Type::Nominal {
-                definition: crate::surface::identity::Definition::authenticated(*alias),
+                definition: rawr_identity::Definition::authenticated(*alias),
                 arguments: Box::default(),
             });
         }
@@ -404,7 +404,7 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
                 // A const argument is one no facade type can write, as the
                 // classifier refuses it in a signature.
                 convert::Type::Nominal {
-                    definition: crate::surface::identity::Definition::authenticated(definition),
+                    definition: rawr_identity::Definition::authenticated(definition),
                     arguments: arguments
                         .iter()
                         .filter_map(|argument| match argument {
@@ -824,7 +824,7 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
     /// `impl<T: Fn(&mut State, Message) -> C> UpdateFn<State, Message> for
     /// T` given a function.
     ///
-    /// [`Definition::callable`]: crate::surface::identity::Definition::callable
+    /// [`Definition::callable`]: rawr_identity::Definition::callable
     fn call_bound(
         &self,
         predicate: &model::Predicate,
@@ -955,7 +955,7 @@ impl<'g, P: api::Phase> Headers<'g, '_, P> {
                 })
                 .collect::<Box<[_]>>();
             let self_type = convert::Type::Nominal {
-                definition: crate::surface::identity::Definition::authenticated(opaque),
+                definition: rawr_identity::Definition::authenticated(opaque),
                 arguments,
             };
             for (trait_id, arguments) in self.elaborate(bounds) {

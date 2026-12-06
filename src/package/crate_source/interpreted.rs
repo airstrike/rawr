@@ -12,8 +12,8 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use rawr_identity::Selector;
 use rawr_import::classify::representability::convert::Type;
-use rawr_import::surface::identity::Selector;
 
 use super::fetch::{Configuration, Fetched};
 use super::index::package::Namespace;

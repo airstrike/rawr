@@ -153,7 +153,7 @@ pub enum Type {
     Never,
     Builtin(Builtin),
     Nominal {
-        definition: crate::surface::identity::Definition,
+        definition: rawr_identity::Definition,
         arguments: Box<[Type]>,
     },
     /// Rust's `Option<T>`: a Rawr `Option` of the converted `T`.

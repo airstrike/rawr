@@ -8,7 +8,8 @@
 //! on the script type's proxy, which implements the trait through the
 //! script's impl (D627).
 
-use super::identity::{Definition, Implementation};
+use super::identity::Implementation;
+use rawr_identity::Definition;
 
 /// The path a facade declares the method `member` of the trait at
 /// `trait_path` under, for a receiver of a program's own type:

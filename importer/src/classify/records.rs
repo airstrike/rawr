@@ -180,7 +180,7 @@ impl Layer for Contributions {
         wanted: &Wanted,
     ) -> Result<Self, D::Error> {
         crate::surface::facade::contribution::Read(
-            |target: Option<&crate::surface::identity::Definition>, unnamed: Option<&str>| {
+            |target: Option<&rawr_identity::Definition>, unnamed: Option<&str>| {
                 wanted.holds_contribution(target, unnamed)
             },
         )
@@ -740,7 +740,7 @@ fn unit_key(unit: &api::identity::Unit, flags: &super::Flags) -> Option<Box<str>
 struct Owners<'g> {
     /// The entry of each unit seen, by the unit's place in memory.
     units: HashMap<*const api::identity::Unit, Entry>,
-    surface: BTreeMap<crate::surface::identity::Definition, Entry>,
+    surface: BTreeMap<rawr_identity::Definition, Entry>,
     /// The entry of the crate each root alias selects.
     roots: BTreeMap<&'g str, Entry>,
     sources: &'g Sources,
@@ -805,7 +805,7 @@ impl<'g> Owners<'g> {
     /// none. A shared crate's entry so keeps only the paths to its items
     /// from shared crates, never one project's: those grew core's entry by
     /// every project's paths to its items, read again by none of the others.
-    fn export(&self, alias: &str, target: Option<&crate::surface::identity::Definition>) -> Entry {
+    fn export(&self, alias: &str, target: Option<&rawr_identity::Definition>) -> Entry {
         let root = self.root(alias);
         if !root.shared() {
             return root;

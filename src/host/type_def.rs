@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 #[cfg(feature = "rust-import")]
 /// Exact symbolic operation selected from an imported Rust contract.
-pub type ImportedSelector = rawr_import::surface::identity::Selector;
+pub type ImportedSelector = rawr_identity::Selector;
 
 #[cfg(not(feature = "rust-import"))]
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -1047,7 +1047,7 @@ impl Field {
     pub(crate) fn new(
         name: ImmutableString,
         ty: host::type_ref::Type,
-        imported: rawr_import::surface::identity::Selector,
+        imported: rawr_identity::Selector,
     ) -> Self {
         let imported_fingerprint = Some(imported.fingerprint());
         Self {
@@ -1096,7 +1096,7 @@ impl Variant {
         name: ImmutableString,
         fields: Box<[Field]>,
         constructible: bool,
-        imported: rawr_import::surface::identity::Selector,
+        imported: rawr_identity::Selector,
     ) -> Self {
         let imported_fingerprint = Some(imported.fingerprint());
         Self {
@@ -1348,7 +1348,7 @@ mod layout_tests {
 mod selector_hash_tests {
     use super::{Field, Variant};
     use crate::host::type_ref::{Builtin, Type};
-    use rawr_import::surface::identity::{Form, Selector};
+    use rawr_identity::{Form, Selector};
     use std::hash::{Hash, Hasher};
 
     #[derive(Default)]
@@ -1386,7 +1386,7 @@ mod selector_hash_tests {
 
     #[test]
     fn retained_selector_hash_preserves_original_writes_and_order() {
-        let named: rawr_import::surface::identity::Field =
+        let named: rawr_identity::Field =
             serde_json::from_str(r#"{"index":3,"name":"named🦀"}"#).expect("field fixture");
         let selectors = [
             Selector::StructField(named.clone()),

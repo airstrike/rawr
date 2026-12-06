@@ -3,7 +3,6 @@
 use super::tests::{compiler, native_snapshot};
 use super::{Error, Output};
 use crate::{host, package, resolve, Engine, Shared};
-use rawr_import::surface::identity;
 
 fn failure(engine: &Engine, source: &str) -> Error {
     match Output::transform_plain(
@@ -101,8 +100,9 @@ fn rawr_typos_shadowed_aliases_wrong_kinds_and_type_errors_remain_source_errors(
 /// `Cell(i64)` and its struct `Meter { count: i64 }`, which the program
 /// can't construct, with no structural adapter. `Cell`'s constructor's
 /// selector.
-pub(crate) fn structure(engine: &mut Engine) -> identity::Selector {
-    let constructor = identity::Selector::StructConstructor(identity::Form::Tuple { arity: 1 });
+pub(crate) fn structure(engine: &mut Engine) -> rawr_identity::Selector {
+    let constructor =
+        rawr_identity::Selector::StructConstructor(rawr_identity::Form::Tuple { arity: 1 });
     let field = serde_json::from_str(r#"{"StructField":{"index":0,"name":"0"}}"#).unwrap();
     let count = serde_json::from_str(r#"{"StructField":{"index":0,"name":"count"}}"#).unwrap();
     let mut builder =

@@ -59,7 +59,7 @@ pub(crate) struct Digest(#[serde(with = "crate::hex")] [u8; 32]);
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Kept {
     contribution: Arc<Contribution>,
-    target: Option<crate::surface::identity::Definition>,
+    target: Option<rawr_identity::Definition>,
     /// The path, its root alias first, when it names no definition: the
     /// crate its root selects keeps it.
     unnamed: Option<Box<str>>,
@@ -85,7 +85,7 @@ impl Contributions {
         digest: [u8; 32],
         contribution: Arc<Contribution>,
         export: &crate::api::identity::Export,
-        target: Option<crate::surface::identity::Definition>,
+        target: Option<rawr_identity::Definition>,
         fresh: bool,
     ) -> Result<(), crate::surface::Error> {
         let unnamed = match target {
@@ -211,7 +211,7 @@ impl Contributions {
 #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
 pub(crate) struct Read<F>(pub(crate) F);
 
-impl<'de, F: Fn(Option<&crate::surface::identity::Definition>, Option<&str>) -> bool>
+impl<'de, F: Fn(Option<&rawr_identity::Definition>, Option<&str>) -> bool>
     serde::de::DeserializeSeed<'de> for Read<F>
 {
     type Value = Contributions;
@@ -224,8 +224,8 @@ impl<'de, F: Fn(Option<&crate::surface::identity::Definition>, Option<&str>) -> 
     }
 }
 
-impl<'de, F: Fn(Option<&crate::surface::identity::Definition>, Option<&str>) -> bool>
-    serde::de::Visitor<'de> for Read<F>
+impl<'de, F: Fn(Option<&rawr_identity::Definition>, Option<&str>) -> bool> serde::de::Visitor<'de>
+    for Read<F>
 {
     type Value = Contributions;
 
@@ -255,7 +255,7 @@ impl<'de, F: Fn(Option<&crate::surface::identity::Definition>, Option<&str>) -> 
 #[cfg_attr(not(feature = "rustc-driver"), allow(dead_code))]
 struct Selected<'f, F>(&'f F);
 
-impl<'de, F: Fn(Option<&crate::surface::identity::Definition>, Option<&str>) -> bool>
+impl<'de, F: Fn(Option<&rawr_identity::Definition>, Option<&str>) -> bool>
     serde::de::DeserializeSeed<'de> for Selected<'_, F>
 {
     type Value = BTreeMap<Digest, Kept>;
@@ -268,8 +268,8 @@ impl<'de, F: Fn(Option<&crate::surface::identity::Definition>, Option<&str>) -> 
     }
 }
 
-impl<'de, F: Fn(Option<&crate::surface::identity::Definition>, Option<&str>) -> bool>
-    serde::de::Visitor<'de> for Selected<'_, F>
+impl<'de, F: Fn(Option<&rawr_identity::Definition>, Option<&str>) -> bool> serde::de::Visitor<'de>
+    for Selected<'_, F>
 {
     type Value = BTreeMap<Digest, Kept>;
 
@@ -293,7 +293,7 @@ impl<'de, F: Fn(Option<&crate::surface::identity::Definition>, Option<&str>) -> 
 #[cfg(feature = "rustc-driver")]
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Owner<'k> {
-    Definition(&'k crate::surface::identity::Definition),
+    Definition(&'k rawr_identity::Definition),
     Unnamed(&'k str),
 }
 
@@ -313,7 +313,7 @@ impl<'k> Owner<'k> {
 #[cfg(feature = "rustc-driver")]
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 enum OwnerKey {
-    Definition(crate::surface::identity::Definition),
+    Definition(rawr_identity::Definition),
     Unnamed(Box<str>),
 }
 
@@ -923,7 +923,7 @@ mod tests {
     #[test]
     fn a_layer_read_for_a_graph_keeps_its_own_contributions_alone() {
         use serde::de::DeserializeSeed as _;
-        let definition = |byte: u8| -> crate::surface::identity::Definition {
+        let definition = |byte: u8| -> rawr_identity::Definition {
             serde_json::from_str(&format!("\"{}\"", format!("{byte:02x}").repeat(32)))
                 .expect("a definition reads from its hex")
         };
@@ -951,7 +951,7 @@ mod tests {
         let text = serde_json::to_string(&layer).expect("the layer writes");
         let ours = definition(1);
         let read = super::Read(
-            |target: Option<&crate::surface::identity::Definition>, unnamed: Option<&str>| {
+            |target: Option<&rawr_identity::Definition>, unnamed: Option<&str>| {
                 target == Some(&ours) || unnamed == Some("ours::path")
             },
         )

@@ -21,13 +21,13 @@ pub struct Request {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub enum Prelude {
     Disabled,
-    Active { module: identity::Definition },
+    Active { module: rawr_identity::Definition },
 }
 
 /// The source resolver's exact trait identity and its resolved public Rust path.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Import {
-    pub definition: identity::Definition,
+    pub definition: rawr_identity::Definition,
     pub path: Box<[Box<str>]>,
 }
 
@@ -54,7 +54,7 @@ pub enum Error {
 impl Catalog<'_> {
     /// Locate metadata for an explicitly active core/std prelude. Calling this
     /// does not establish that the original source has that prelude in scope.
-    pub fn prelude(&self, krate: &str, edition: &str) -> Option<identity::Definition> {
+    pub fn prelude(&self, krate: &str, edition: &str) -> Option<rawr_identity::Definition> {
         let mut result = None;
         for prelude in self
             .partitions

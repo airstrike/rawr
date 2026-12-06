@@ -26,7 +26,7 @@ pub struct Use<'a, P = &'a str> {
     /// Canonical imported path, including the imported root.
     pub path: P,
     /// Exact selected operation or structural member.
-    pub selector: &'a identity::Selector,
+    pub selector: &'a rawr_identity::Selector,
     /// Exact support-only operation site, when this is an endpoint.
     pub endpoint: Option<&'a [u8; 32]>,
     /// Ordered concrete substitutions inferred by executable lowering.
@@ -53,7 +53,7 @@ pub struct Function<'a, P = &'a str> {
     /// Canonical imported function path.
     pub path: P,
     /// Exact imported function selector.
-    pub selector: &'a identity::Selector,
+    pub selector: &'a rawr_identity::Selector,
 }
 
 /// Borrowed script mapper identity at one original formal position.
@@ -312,14 +312,14 @@ fn hidden_crate(segment: &str) -> Option<&str> {
 }
 
 /// Whether `selector` names no item, so that a use's path tells it apart.
-fn unnamed(selector: &identity::Selector) -> bool {
+fn unnamed(selector: &rawr_identity::Selector) -> bool {
     !matches!(
         selector,
-        identity::Selector::Function { .. }
-            | identity::Selector::Constant { .. }
-            | identity::Selector::Method { .. }
-            | identity::Selector::AssociatedFunction { .. }
-            | identity::Selector::AssociatedConstant { .. }
+        rawr_identity::Selector::Function { .. }
+            | rawr_identity::Selector::Constant { .. }
+            | rawr_identity::Selector::Method { .. }
+            | rawr_identity::Selector::AssociatedFunction { .. }
+            | rawr_identity::Selector::AssociatedConstant { .. }
     )
 }
 
@@ -1003,7 +1003,7 @@ fn endpoint_facts(
     let facts = Facts {
         used: Use {
             path: Path::Endpoint(endpoint),
-            selector: &identity::Selector::Unavailable,
+            selector: &rawr_identity::Selector::Unavailable,
             endpoint: Some(endpoint.site().selector()),
             types: &[],
             constants: &[],
@@ -1216,7 +1216,7 @@ mod tests {
                 contract
                     .accept(
                         &structure.identity().to_identity(),
-                        &identity::Selector::Declaration,
+                        &rawr_identity::Selector::Declaration,
                     )
                     .unwrap(),
                 "/fixture/main.rs",
@@ -1232,7 +1232,7 @@ mod tests {
         let carrier = projected_carrier(request);
         let used = Use {
             path: "fixture::item_0",
-            selector: &identity::Selector::Declaration,
+            selector: &rawr_identity::Selector::Declaration,
             endpoint: None,
             types: &[],
             constants: &[],
@@ -1497,11 +1497,11 @@ mod tests {
 
     #[test]
     fn native_inventory_static_operands_and_mappers_are_exact_and_carrier_bound() {
-        let selector = identity::Selector::Function {
-            item: identity::Definition::authenticated([1; 32]),
+        let selector = rawr_identity::Selector::Function {
+            item: rawr_identity::Definition::authenticated([1; 32]),
         };
-        let function_selector = identity::Selector::Function {
-            item: identity::Definition::authenticated([2; 32]),
+        let function_selector = rawr_identity::Selector::Function {
+            item: rawr_identity::Definition::authenticated([2; 32]),
         };
         let functions = [Function {
             position: 1,
@@ -1592,7 +1592,7 @@ mod tests {
 
     #[test]
     fn native_inventory_rejects_truncated_unknown_version_and_foreign_entries() {
-        let selector = identity::Selector::Declaration;
+        let selector = rawr_identity::Selector::Declaration;
         let facts = Facts {
             used: Use {
                 path: "fixture::Type",

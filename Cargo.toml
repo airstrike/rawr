@@ -20,6 +20,7 @@ members = [
     "toml",
     "toml/edit",
     "hot",
+    "identity",
     "macros",
     "reload",
     "shells/gui",
@@ -81,6 +82,7 @@ rawr_codegen = { version = "0.5.24", path = "codegen" }
 rawr-std-table = { path = "std-table" }
 toml_edit = { package = "rawr-toml-edit", path = "toml/edit", default-features = false, features = ["parse", "display"] }
 rawr_import = { package = "rawr-import", path = "importer", optional = true }
+rawr_identity = { package = "rawr-identity", path = "identity", optional = true }
 rawr_location = { package = "rawr-location", path = "location", optional = true }
 thiserror = { version = "2", optional = true }
 # The `syntax` feature parses what a `#[cfg]` leaves out, as rustc does.
@@ -116,7 +118,7 @@ std = []
 ## It takes serde for the lowerings a runner keeps, but not the `serde` feature,
 ## which turns on serde in smallvec, smartstring and thin-vec: a runner links
 ## those beside the project's own, which a feature added here would split.
-rust-import = ["dep:rawr_import", "dep:rawr_location", "dep:thiserror", "dep:rmp-serde", "dep:serde", "serde?/std", "serde?/rc"]
+rust-import = ["dep:rawr_import", "dep:rawr_identity", "dep:rawr_location", "dep:thiserror", "dep:rmp-serde", "dep:serde", "serde?/std", "serde?/rc"]
 ## Build exact real-extraction integration tests with the pinned importer driver.
 rust-import-driver-tests = ["rust-import", "rawr_import/rustc-driver"]
 ## Enable the pinned compiler metadata probe used by Phase 1 extraction.

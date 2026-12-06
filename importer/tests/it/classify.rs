@@ -53,7 +53,7 @@ fn real_exports_share_definition_plans_and_nest_associated_outcomes() {
     let top_level = p2::outcome(contract, "facade_a", &["const_bound"]);
     assert!(matches!(
         top_level.identity().selector(),
-        rawr_import::surface::identity::Selector::Function { item }
+        rawr_identity::Selector::Function { item }
             if Some(item) == top_level.identity().definition().as_ref()
     ));
 
@@ -121,7 +121,7 @@ fn real_exports_share_definition_plans_and_nest_associated_outcomes() {
     );
     assert!(matches!(
         zero.identity().selector(),
-        rawr_import::surface::identity::Selector::AssociatedConstant { .. }
+        rawr_identity::Selector::AssociatedConstant { .. }
     ));
     assert!(!matches!(
         zero.representability(),

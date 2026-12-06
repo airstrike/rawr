@@ -580,7 +580,7 @@ impl Definition {
     }
 
     #[cfg(feature = "rust-import")]
-    pub(crate) fn imported(mut self, selector: rawr_import::surface::identity::Selector) -> Self {
+    pub(crate) fn imported(mut self, selector: rawr_identity::Selector) -> Self {
         self.imported = Some(selector);
         self
     }
@@ -663,11 +663,8 @@ impl Definition {
     /// The item's output borrows what the call takes, as `scope` says
     /// (D558 tier 1).
     #[cfg(feature = "rust-import")]
-    pub(crate) fn opening(
-        mut self,
-        scope: Option<rawr_import::classify::representability::signature::Scope>,
-    ) -> Self {
-        use rawr_import::classify::representability::signature::Scope;
+    pub(crate) fn opening(mut self, scope: Option<rawr_identity::signature::Scope>) -> Self {
+        use rawr_identity::signature::Scope;
         self.opens = scope.map(|scope| match scope {
             Scope::Opens | Scope::Lends => Frame::Inputs,
             Scope::Borrows => Frame::Receiver,
@@ -861,7 +858,7 @@ impl Definition {
             imported: self
                 .imported
                 .as_ref()
-                .map(rawr_import::surface::identity::Selector::try_clone)
+                .map(rawr_identity::Selector::try_clone)
                 .transpose()
                 .map_err(|_| host::Error::Allocation)?,
             #[cfg(not(feature = "rust-import"))]

@@ -67,8 +67,7 @@ pub(super) fn impl_surface_type(
         } if lends_object(&Inference::default(), models, target) => {
             match instance_surface_type(&Inference::default(), models, target)? {
                 Type::Object(object) => Type::Object(Box::new(
-                    object
-                        .behind(rawr_import::classify::representability::object::Pointer::Mutable),
+                    object.behind(rawr_identity::object::Pointer::Mutable),
                 )),
                 other => Type::Borrowed {
                     mutable: true,
@@ -112,7 +111,7 @@ pub(super) fn impl_surface_type(
         },
         Ty::Host { proof, arguments } if proof.definition.identity().imported().is_some() => {
             Type::Nominal {
-                definition: rawr_import::surface::identity::Definition::authenticated(
+                definition: rawr_identity::Definition::authenticated(
                     *proof.definition.identity().imported()?.as_bytes(),
                 ),
                 arguments: all(arguments)?,
@@ -128,7 +127,7 @@ pub(super) fn impl_surface_type(
 pub(crate) struct ImportedUse {
     pub(crate) source: crate::program::source::Id,
     pub(crate) path: ImmutableString,
-    pub(crate) selector: rawr_import::surface::identity::Selector,
+    pub(crate) selector: rawr_identity::Selector,
     pub(crate) types: Box<[rawr_import::classify::representability::convert::Type]>,
     /// One of `types` is left to rustc to infer with no input of the item
     /// that names it, so the runner's adapter can't infer it either
@@ -173,7 +172,7 @@ pub(crate) struct ImportedFunctionUse {
     /// A generic function's instance, in its declared parameter order.
     pub(crate) types: Box<[rawr_import::classify::representability::convert::Type]>,
     pub(crate) path: ImmutableString,
-    pub(crate) selector: rawr_import::surface::identity::Selector,
+    pub(crate) selector: rawr_identity::Selector,
     pub(crate) span: Span,
 }
 
@@ -459,8 +458,7 @@ pub(super) fn imported_surface_type(
         } if lends_object(inference, models, target) => {
             match imported_surface_type(inference, models, target, operation, imported)? {
                 Type::Object(object) => Type::Object(Box::new(
-                    object
-                        .behind(rawr_import::classify::representability::object::Pointer::Mutable),
+                    object.behind(rawr_identity::object::Pointer::Mutable),
                 )),
                 other => other,
             }
@@ -601,11 +599,8 @@ fn lends_object(inference: &Inference, models: &Models, target: &Ty) -> bool {
 /// `Rc` or `Arc` of it, is behind (#1304): a box that pins it, as
 /// futures's `BoxStream` does, is behind its pin (D1142.2).
 #[cfg(feature = "rust-import")]
-fn owning_pointer(
-    ty: &Ty,
-    object: &Ty,
-) -> rawr_import::classify::representability::object::Pointer {
-    use rawr_import::classify::representability::object::Pointer;
+fn owning_pointer(ty: &Ty, object: &Ty) -> rawr_identity::object::Pointer {
+    use rawr_identity::object::Pointer;
     match ty {
         Ty::Counted(Counter::Rc, _) => Pointer::Rc,
         Ty::Counted(Counter::Arc, _) => Pointer::Arc,
@@ -683,14 +678,14 @@ fn shared_object(
     identity: [u8; 32],
     arguments: Box<[rawr_import::classify::representability::convert::Type]>,
     bindings: Vec<rawr_import::classify::representability::object::Binding>,
-    auto: Vec<rawr_import::classify::representability::object::Auto>,
+    auto: Vec<rawr_identity::object::Auto>,
 ) -> rawr_import::classify::representability::convert::Type {
     use rawr_import::classify::representability::{convert, object};
     let call = object_call(models, name, &arguments);
     convert::Type::Object(Box::new(
         object::Object::new(
-            object::Pointer::Shared,
-            rawr_import::surface::identity::Definition::authenticated(identity),
+            rawr_identity::object::Pointer::Shared,
+            rawr_identity::Definition::authenticated(identity),
             arguments,
             auto,
         )
@@ -777,9 +772,7 @@ fn call_type(
             identity,
             arguments,
         } => convert::Type::Nominal {
-            definition: rawr_import::surface::identity::Definition::authenticated(
-                *identity.as_bytes(),
-            ),
+            definition: rawr_identity::Definition::authenticated(*identity.as_bytes()),
             arguments: all(arguments)?,
         },
         Shape::Parameter(name) => {
@@ -800,8 +793,8 @@ fn call_type(
 #[cfg(feature = "rust-import")]
 pub(super) fn host_surface_definition(
     definition: &crate::host::type_def::Definition,
-) -> Option<rawr_import::surface::identity::Definition> {
-    use rawr_import::surface::identity::Definition;
+) -> Option<rawr_identity::Definition> {
+    use rawr_identity::Definition;
     if let Some(identity) = definition.identity().imported() {
         return Some(Definition::authenticated(*identity.as_bytes()));
     }
@@ -877,10 +870,10 @@ pub(super) fn unnamed_signature_type(item: &str, operation: Span, ty: Option<&st
 #[cfg(feature = "rust-import")]
 pub(super) const fn structural_use(
     kind: crate::host::structural::Kind,
-    selector: &rawr_import::surface::identity::Selector,
+    selector: &rawr_identity::Selector,
 ) -> &'static str {
     use crate::host::structural::Kind;
-    use rawr_import::surface::identity::Selector;
+    use rawr_identity::Selector;
     let field = matches!(selector, Selector::StructField(_));
     match kind {
         Kind::Constructor => "constructing it",
@@ -1537,8 +1530,7 @@ pub(super) fn holds_crate_value(
         // An object native code gave is held as itself (D872).
         Type::Object(object) => !matches!(
             object.pointer(),
-            rawr_import::classify::representability::object::Pointer::Shared
-                | rawr_import::classify::representability::object::Pointer::Mutable
+            rawr_identity::object::Pointer::Shared | rawr_identity::object::Pointer::Mutable
         ),
         Type::Script { .. }
         | Type::Borrowed { .. }

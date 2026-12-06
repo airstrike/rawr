@@ -4307,7 +4307,7 @@ main();
 
 fn crate_facade() -> crate::host::facade::Definition {
     use crate::host::{facade, type_def, type_ref};
-    use rawr_import::surface::identity::{Form, Selector};
+    use rawr_identity::{Form, Selector};
     let mut builder = facade::Builder::new("crt", facade::Abi::new(1).unwrap()).unwrap();
     let mut allocation = crate::host::TestImportAllocation::default();
     let field = |name: &str, ty: type_ref::Type| {

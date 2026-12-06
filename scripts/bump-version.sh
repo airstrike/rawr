@@ -20,7 +20,7 @@ import re
 import sys
 
 CRATES = [".", "codegen", "canonical", "cli", "importer", "importer/embedded", "directory",
-          "toml", "import-cli", "hot", "macros", "location", "play", "reload", "std-table",
+          "toml", "import-cli", "hot", "identity", "macros", "location", "play", "reload", "std-table",
           "watch", "web", "shells/tui", "shells/gui"]
 
 def package_version(text):

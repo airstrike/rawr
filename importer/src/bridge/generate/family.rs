@@ -429,13 +429,13 @@ impl Method {
     /// gives it, by its name.
     pub(super) fn new(
         consumer: usize,
-        receiver: crate::classify::representability::ownership::Receiver,
+        receiver: rawr_identity::ownership::Receiver,
         inputs: Vec<(String, String)>,
         passed: &BTreeMap<String, String>,
         output: String,
         call: String,
     ) -> Self {
-        use crate::classify::representability::ownership::Receiver;
+        use rawr_identity::ownership::Receiver;
         let (receiver, reached) = match receiver {
             Receiver::Owned => ("self: Box<Self>", "*self"),
             Receiver::Shared => ("&self", "self"),
@@ -739,7 +739,7 @@ mod tests {
             "container",
             Method::new(
                 2,
-                crate::classify::representability::ownership::Receiver::Owned,
+                rawr_identity::ownership::Receiver::Owned,
                 vec![("argument_0".to_owned(), "u16".to_owned())],
                 &BTreeMap::new(),
                 held.clone(),
@@ -757,7 +757,7 @@ mod tests {
             "container",
             Method::new(
                 3,
-                crate::classify::representability::ownership::Receiver::Owned,
+                rawr_identity::ownership::Receiver::Owned,
                 vec![("argument_0".to_owned(), boxed.to_owned())],
                 &BTreeMap::from([("argument_0".to_owned(), "Box::new(argument_0)".to_owned())]),
                 held.clone(),

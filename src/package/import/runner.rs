@@ -1199,7 +1199,7 @@ pub(crate) fn shape(
         return Ok(host::type_def::Shape::Struct {
             form: form.into(),
             constructor: constructor
-                .map(rawr_import::surface::identity::Selector::try_clone)
+                .map(rawr_identity::Selector::try_clone)
                 .transpose()?,
             fields: fields
                 .iter()
@@ -1652,4 +1652,10 @@ pub enum Error {
     /// Bounded allocation of the bindings failed.
     #[error("out of memory while loading the program's bindings")]
     Allocation,
+}
+
+impl From<rawr_identity::Allocation> for Error {
+    fn from(error: rawr_identity::Allocation) -> Self {
+        Self::Surface(error.into())
+    }
 }

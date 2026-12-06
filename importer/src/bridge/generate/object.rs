@@ -14,8 +14,9 @@ use std::fmt::Write as _;
 use super::{concrete_type, render_from_dynamic, request, TYPE_PATHS};
 use crate::classify::representability::convert;
 use crate::classify::representability::object::{
-    Method, Object, Pointer, Supertrait, ARGUMENTS, CALLABLE, PROGRAM,
+    Method, Object, Supertrait, ARGUMENTS, CALLABLE, PROGRAM,
 };
+use rawr_identity::object::Pointer;
 
 /// A type the facade implements a trait for that the adapter coerces a
 /// program's value of to the trait's object.
@@ -413,7 +414,7 @@ fn implementor(ty: &crate::surface::facade::Type) -> Option<Implementor> {
     }
     let path = TYPE_PATHS.with_borrow(|paths| paths.get(identity).cloned())?;
     let converted = convert::Type::Nominal {
-        definition: crate::surface::identity::Definition::authenticated(*identity),
+        definition: rawr_identity::Definition::authenticated(*identity),
         arguments: Box::default(),
     };
     Some(Implementor {

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Variant {
-    selector: crate::surface::identity::Selector,
+    selector: rawr_identity::Selector,
     name: Box<str>,
     form: crate::api::model::FieldForm,
     fields: Box<[super::structure::Field]>,
@@ -78,7 +78,7 @@ fn is_zero(value: &u32) -> bool {
 
 impl Variant {
     pub(crate) const fn new(
-        selector: crate::surface::identity::Selector,
+        selector: rawr_identity::Selector,
         name: Box<str>,
         form: crate::api::model::FieldForm,
         fields: Box<[super::structure::Field]>,
@@ -113,7 +113,7 @@ impl Variant {
     }
 
     #[must_use]
-    pub const fn selector(&self) -> &crate::surface::identity::Selector {
+    pub const fn selector(&self) -> &rawr_identity::Selector {
         &self.selector
     }
 

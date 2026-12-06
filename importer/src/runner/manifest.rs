@@ -567,13 +567,13 @@ mod tests {
     fn a_use_at_a_type_of_its_own_stands_in_where_the_floor_holds_the_stand_in() {
         use super::coverage::Use;
         use crate::classify::representability::{convert::Type, object};
-        use crate::surface::identity::{Definition, Selector};
+        use rawr_identity::{Definition, Selector};
         let nominal = |byte| Type::Nominal {
             definition: Definition::authenticated([byte; 32]),
             arguments: Box::default(),
         };
         let stand_in = Type::Object(Box::new(object::Object::new(
-            object::Pointer::StandIn,
+            rawr_identity::object::Pointer::StandIn,
             Definition::authenticated([9; 32]),
             Box::new([nominal(1)]),
             Vec::new(),

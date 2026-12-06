@@ -1361,7 +1361,7 @@ fn host_type(
                 bound,
                 auto,
             } = &**object;
-            use rawr_import::classify::representability::object::Pointer;
+            use rawr_identity::object::Pointer;
             let name = host.trait_name(identity)?;
             let positional = inner.len().checked_sub(bound.len())?;
             let mut written = Vec::new();
@@ -1375,7 +1375,7 @@ fn host_type(
                     None => written.push(argument),
                 }
             }
-            use rawr_import::classify::representability::object::Auto;
+            use rawr_identity::object::Auto;
             let marks = [
                 (auto.contains(&Auto::Send), OBJECT_SEND),
                 (auto.contains(&Auto::Sync), OBJECT_SYNC),

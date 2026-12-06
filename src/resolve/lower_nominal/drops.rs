@@ -702,9 +702,7 @@ impl Parser<'_> {
             Ty::Reference { .. } => (false, true),
             // An imported `impl Trait` may have a `Drop` of its own.
             #[cfg(feature = "rust-import")]
-            Ty::Host { proof, .. }
-                if rawr_import::surface::opaque::declared(&proof.definition.path()) =>
-            {
+            Ty::Host { proof, .. } if rawr_identity::opaque::declared(&proof.definition.path()) => {
                 (true, false)
             }
             Ty::Script(id, arguments) => {
@@ -821,9 +819,7 @@ impl Parser<'_> {
         match &self.inference.resolve(ty) {
             Ty::Reference { .. } => Some(Vec::new()),
             #[cfg(feature = "rust-import")]
-            Ty::Host { proof, .. }
-                if rawr_import::surface::opaque::declared(&proof.definition.path()) =>
-            {
+            Ty::Host { proof, .. } if rawr_identity::opaque::declared(&proof.definition.path()) => {
                 Some(vec![Path::ROOT])
             }
             Ty::Script(id, arguments) => {
