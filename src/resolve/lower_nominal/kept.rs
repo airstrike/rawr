@@ -482,10 +482,10 @@ pub(crate) struct Lowerings {
     /// The instances this compiler's successful compiles added, which each
     /// later compile adds again (D1165.1): a from-source crate item belongs
     /// to the runner, its instances included.
-    carried: Vec<crate::resolve::InstanceDemand>,
+    carried: Vec<super::CarriedInstance>,
     /// The instances the last compile's rounds added, carried once that
     /// compile succeeds.
-    added: Option<Vec<crate::resolve::InstanceDemand>>,
+    added: Option<Vec<super::CarriedInstance>>,
     /// Each crate operation this compiler's successful compiles registered,
     /// by its name, which each later compile registers too (D1165.1): a
     /// value a native holder keeps may call it, as a held container's
@@ -526,7 +526,7 @@ impl Lowerings {
 
     /// The instances this compiler's earlier successful compiles added
     /// (D1165.1).
-    pub(crate) fn carried(&self) -> &[crate::resolve::InstanceDemand] {
+    pub(crate) fn carried(&self) -> &[super::CarriedInstance] {
         &self.carried
     }
 
@@ -664,6 +664,9 @@ pub(super) struct Readings<'e> {
     misses: Misses,
     /// What this reveal's demand reads reused and missed.
     demand_misses: Misses,
+    /// The instances this reveal's rounds added (D1165.1), which the
+    /// lowerings carry once the compile succeeds.
+    added: Vec<super::CarriedInstance>,
 }
 
 /// A source's readings on disk hold each one's own key (`Readings::read`).
@@ -716,7 +719,19 @@ impl<'e> Readings<'e> {
             parts: BTreeMap::new(),
             misses: Misses::new(Family::Reading),
             demand_misses: Misses::new(Family::Demand),
+            added: Vec::new(),
         }
+    }
+
+    /// The instances the compiler's earlier successful compiles added,
+    /// which this reveal's rounds add again (D1165.1).
+    pub(super) fn carried(&self) -> &[super::CarriedInstance] {
+        self.lowerings.carried()
+    }
+
+    /// Record the instances a round added (D1165.1).
+    pub(super) fn add(&mut self, added: impl IntoIterator<Item = super::CarriedInstance>) {
+        self.added.extend(added);
     }
 
     /// Begin a pass over `program` as it is now, whose bodies' readings
@@ -899,7 +914,7 @@ impl<'e> Readings<'e> {
     /// keeps its readings on disk.
     pub(super) fn succeeded(&mut self, program: &Program) {
         self.earlier.clear();
-        self.lowerings.added = Some(program.instances.added.clone());
+        self.lowerings.added = Some(std::mem::take(&mut self.added));
         for kept in self.kept.values_mut() {
             kept.retain(|scanned| scanned.used);
             for scanned in kept.iter_mut() {

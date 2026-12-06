@@ -224,11 +224,6 @@ pub struct Program {
 /// takes, in order, and the instance's item key.
 pub(crate) type Instance = (Box<[ImmutableString]>, rawr_runtime::item::Key);
 
-/// An instance a compile's rounds added, which a later generation's rounds
-/// add again (D1165.1).
-#[cfg(feature = "rust-import")]
-pub(crate) type InstanceDemand = lower_nominal::CarriedInstance;
-
 /// A template's generic read: the crate trait each call on one of its
 /// parameters selects, by the method's position (`Instances::selections`).
 pub(crate) type Selections = Box<[(rawr_runtime::Position, ImmutableString)]>;
@@ -310,14 +305,6 @@ pub(crate) struct Instances {
     /// each fixed parameter takes: each is read once.
     #[cfg(feature = "rust-import")]
     pub(crate) demanded: Demanded,
-    /// Each instance the rounds added, at its types (D1165.1): what a
-    /// runner whose compile succeeds carries to its next compile.
-    #[cfg(feature = "rust-import")]
-    pub(crate) added: Vec<InstanceDemand>,
-    /// The instances the runner's earlier compiles added, which the rounds
-    /// add again where the program still has their template (D1165.1).
-    #[cfg(feature = "rust-import")]
-    pub(crate) carried: Vec<InstanceDemand>,
 }
 
 /// The opened templates read for demand (`Instances::demanded`): each by

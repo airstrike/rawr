@@ -485,11 +485,6 @@ pub(crate) fn reveal<A: rawr_runtime::host::ImportAllocation>(
 ) -> Result<(), crate::resolve::ImportedFailure> {
     crate::resolve::steps::next("reveal › instance templates");
     instance_templates(program);
-    // The instances the runner's earlier compiles added, which its rounds
-    // add again (D1165.1).
-    if let Some(kept) = kept.as_deref() {
-        program.instances.carried = kept.carried().to_vec();
-    }
     // A reveal lent a compiler's lowerings reads again only the bodies
     // whose reading reads something that changed (#1646).
     let mut readings = kept.map(|kept| kept::Readings::open(engine, kept));
@@ -2329,7 +2324,7 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
             engine,
             (program, &models),
             allocation,
-            readings,
+            readings.as_deref_mut(),
             &seeds,
             &mut done,
         );
@@ -2481,7 +2476,8 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         // uses, which come first.
         crate::resolve::steps::next("reveal › instance round: carried instances");
         let held = Held::of(program);
-        for carried in &program.instances.carried {
+        let carried = readings.as_deref().map_or(&[][..], kept::Readings::carried);
+        for carried in carried {
             let Some(instances) = program.instances.templates.get(&carried.template) else {
                 continue;
             };
@@ -2523,13 +2519,12 @@ pub(super) fn instance_round<A: rawr_runtime::host::ImportAllocation>(
         // What a runner whose compile succeeds carries (D1165.1). None is
         // carried yet: each instance this compile added is listed with its
         // template, and the round adds only those not listed.
-        program
-            .instances
-            .added
-            .extend(added.iter().map(|(template, _, types)| CarriedInstance {
+        if let Some(readings) = readings {
+            readings.add(added.iter().map(|(template, _, types)| CarriedInstance {
                 template: template.clone(),
                 types: types.clone().into_boxed_slice(),
             }));
+        }
         // Where each template is, found in one walk of the program rather
         // than one per instance.
         let placed = placed(program, added.iter().map(|(template, ..)| template));
