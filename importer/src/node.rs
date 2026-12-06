@@ -1355,7 +1355,9 @@ fn terminal_replay_failure(error: &Error) -> bool {
             | crate::Error::ResolutionDrift { .. }
             | crate::Error::Invariant { .. }
             | crate::Error::Input { .. }
-            | crate::Error::Extraction { .. } => false,
+            | crate::Error::Extraction { .. }
+            | crate::Error::Classify(_)
+            | crate::Error::Profile(_) => false,
         },
         Error::CandidateCorrupt(_)
         | Error::Shape(_)

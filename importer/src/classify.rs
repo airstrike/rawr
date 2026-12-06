@@ -411,14 +411,6 @@ struct Encoded {
 }
 
 /// Checked-arithmetic overflow is a genuine failure and stays terminal.
-#[cfg(not(target_arch = "wasm32"))]
-fn arithmetic() -> Error {
-    Error::Node(Box::new(crate::node::Error::Allocation))
-}
-
-/// Checked-arithmetic overflow is a genuine failure and stays terminal. A
-/// runner on wasm has no node store to report it through.
-#[cfg(target_arch = "wasm32")]
 fn arithmetic() -> Error {
     Error::Allocation
 }
@@ -19571,8 +19563,6 @@ pub enum Error {
     Encoding,
     #[error("stored classified contract is not canonical")]
     Canonical,
-    #[error("content-addressed generic classification failed")]
-    Node(#[source] Box<crate::node_parts::Error>),
 }
 
 /// How many bytes are written, kept nowhere.

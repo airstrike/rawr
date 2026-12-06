@@ -5,7 +5,7 @@ use crate::node;
 pub(crate) mod pair;
 use crate::node::staging::{Outcome, Owned, Recipe};
 use crate::profile::demand::cached::{self, GeneratedProduct, Product};
-use crate::profile::{Demand, Error, Proof};
+use crate::profile::{Demand, Proof};
 pub use pair::Pair;
 
 #[cfg(test)]
@@ -17,7 +17,7 @@ pub fn evaluate<T: crate::profile::trusted::Operations>(
     adapter: &crate::profile::trusted::Adapter<T>,
     contract: &node::Evaluated<crate::profile::Contract>,
     checked: &crate::checked::Cached,
-) -> Result<(node::Evaluated<Demand>, node::Evaluated<Proof>), Error> {
+) -> crate::Result<(node::Evaluated<Demand>, node::Evaluated<Proof>)> {
     let parent = checked.node_chain();
     evaluate_parts(
         adapter,
@@ -37,7 +37,7 @@ pub fn evaluate_retained<T: crate::profile::trusted::Operations>(
     adapter: &crate::profile::trusted::Adapter<T>,
     contract: &node::Evaluated<crate::profile::Contract>,
     checked: &crate::checked::Retained,
-) -> Result<(node::Evaluated<Demand>, node::Evaluated<Proof>), Error> {
+) -> crate::Result<(node::Evaluated<Demand>, node::Evaluated<Proof>)> {
     evaluate_parts(
         adapter,
         contract,
@@ -54,7 +54,7 @@ pub fn prepare_retained<T: crate::profile::trusted::Operations>(
     adapter: &crate::profile::trusted::Adapter<T>,
     contract: &node::Evaluated<crate::profile::Contract>,
     checked: &crate::checked::Retained,
-) -> Result<Pair, Error> {
+) -> crate::Result<Pair> {
     evaluate_parts(
         adapter,
         contract,
@@ -78,7 +78,7 @@ fn evaluate_parts<T: crate::profile::trusted::Operations, O: pair::Output>(
     input: node::staging::Input<'_>,
     fingerprint: [u8; 32],
     payload: &[u8],
-) -> Result<O, Error> {
+) -> crate::Result<O> {
     let contract = evaluated.value();
     assert!(
         adapter.identity() == contract.identity() && adapter.version() == contract.version(),
@@ -111,7 +111,7 @@ fn evaluate_parts<T: crate::profile::trusted::Operations, O: pair::Output>(
             let parts = demand
                 .value()
                 .owned(contract, fingerprint, payload)
-                .map_err(Error::fresh)?;
+                .map_err(crate::profile::Error::fresh)?;
             let recipe = generated_recipe(context, adapter, demand, parts.value())?;
             let generated = recipe.lookup_owned(&evaluator).map_err(node_error)?;
             Some((recipe, generated, parts))
@@ -126,7 +126,7 @@ fn evaluate_parts<T: crate::profile::trusted::Operations, O: pair::Output>(
             let proof = generated
                 .value()
                 .owned(parts.value(), lifecycle)
-                .map_err(Error::fresh)?;
+                .map_err(crate::profile::Error::fresh)?;
             let retained_demand = initial.extend_current(&demand).map_err(node_error)?;
             let retained_generated = retained_demand
                 .extend_current(&generated)
@@ -206,7 +206,7 @@ fn generated_recipe<T: crate::profile::trusted::Operations>(
     adapter: &crate::profile::trusted::Adapter<T>,
     parent: &Owned<Product>,
     demand: &Demand,
-) -> Result<Recipe<GeneratedProduct>, Error> {
+) -> crate::Result<Recipe<GeneratedProduct>> {
     Recipe::from_inputs(
         context,
         &[parent.input()],
@@ -230,7 +230,7 @@ fn finish(
     proof: crate::profile::Parts,
     retained_demand: node::read_set::Retention,
     retained_generated: node::read_set::Retention,
-) -> Result<(node::Evaluated<Demand>, node::Evaluated<Proof>), Error> {
+) -> crate::Result<(node::Evaluated<Demand>, node::Evaluated<Proof>)> {
     let demand = node::Evaluated::validated_retained(
         context.clone(),
         &demand,
@@ -251,6 +251,9 @@ fn finish(
 fn failure(error: impl std::fmt::Display) -> node::Error {
     node::Error::Transform(error.to_string().into_boxed_str())
 }
-fn node_error(error: node::Error) -> Error {
-    Error::Node(Box::new(error))
+fn node_error(source: node::Error) -> crate::Error {
+    crate::Error::Node {
+        operation: "profile demand and generation",
+        source: Box::new(source),
+    }
 }

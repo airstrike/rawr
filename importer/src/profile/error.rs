@@ -1,13 +1,11 @@
 //! Structured profile proof and lifecycle failures.
 
-/// Failure to transform or execute one framework-neutral profile. `Node`
-/// comes from the build, and `Limit` and `Allocation` are resource limits.
+/// Failure to transform or execute one framework-neutral profile. `Limit`
+/// and `Allocation` are resource limits.
 /// A condition only a rawr bug can cause panics naming its invariant, never
 /// one of these (#538, D664).
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{0}")]
-    Node(#[source] Box<crate::node_parts::Error>),
     #[error("profile {resource} exceeded limit {limit} with observed size {actual}")]
     Limit {
         resource: &'static str,
@@ -29,7 +27,6 @@ impl Error {
     #[must_use]
     pub fn is_stale(&self) -> bool {
         match self {
-            Self::Node(error) => error.is_stale(),
             Self::Stale => true,
             Self::Limit { .. } | Self::Allocation => false,
         }

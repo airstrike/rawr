@@ -30,7 +30,7 @@ impl api::Fresh {
         self,
         policy: &Policy,
         limits: &crate::limits::Limits,
-    ) -> Result<api::Fresh<node::Evaluated<Contract<Classified>>>, Error> {
+    ) -> crate::Result<api::Fresh<node::Evaluated<Contract<Classified>>>> {
         self.transform(|graph, api| {
             let parent = api.ok_or(Error::Canonical)?;
             classify(graph, parent, policy, limits)
@@ -43,13 +43,13 @@ impl api::Fresh {
         self,
         policy: &Policy,
         limits: &crate::limits::Limits,
-    ) -> Result<Selection, Error> {
+    ) -> crate::Result<Selection> {
         let mut facade = None;
         let contract = self.transform(|graph, api| {
             let parent = api.ok_or(Error::Canonical)?;
             let (contract, cached) = classify_facade(graph, parent, policy, limits)?;
             facade = Some(cached);
-            Ok(contract)
+            Ok::<_, crate::Error>(contract)
         })?;
         let facade = facade.expect("a classification that succeeded selected its facade");
         Ok((contract, facade))
@@ -62,30 +62,21 @@ fn classify_facade(
     parent: &node::Chain,
     policy: &Policy,
     limits: &crate::limits::Limits,
-) -> Result<
-    (
-        node::Evaluated<Contract<Classified>>,
-        crate::surface::facade::Cached,
-    ),
-    Error,
-> {
+) -> crate::Result<(
+    node::Evaluated<Contract<Classified>>,
+    crate::surface::facade::Cached,
+)> {
     let Some(retention) = parent.retention() else {
         // Existing callers without carried historical bundle commitments keep
         // their current-validation path; no staged retention is inferred.
         let contract = classify(graph, parent, policy, limits)?;
-        let facade = crate::surface::facade::Plan::encode_cached(&contract).map_err(|error| {
-            Error::Node(Box::new(node::Error::Transform(
-                error.to_string().into_boxed_str(),
-            )))
-        })?;
+        let facade = crate::surface::facade::Plan::encode_cached(&contract)?;
         return Ok((contract, facade));
     };
     let context = parent.context();
-    let store = context
-        .open_store()
-        .map_err(|error| Error::Node(Box::new(error)))?;
+    let store = context.open_store().map_err(failure)?;
     let recipe = node::staging::Recipe::<Product>::from_chain(parent, &authority(policy)?)
-        .map_err(|error| Error::Node(Box::new(error)))?;
+        .map_err(failure)?;
     store
         .with_staged_batch(retention, &crate::metrics::Current, |batch| {
             let generic = recipe.evaluate(batch, || {
@@ -111,7 +102,7 @@ fn classify_facade(
             let facade = crate::surface::facade::Cached::from_validated(context.clone(), facade);
             Ok((contract, facade))
         })
-        .map_err(|error| Error::Node(Box::new(error)))
+        .map_err(failure)
 }
 
 fn classify(
@@ -119,20 +110,28 @@ fn classify(
     parent: &node::Chain,
     policy: &Policy,
     limits: &crate::limits::Limits,
-) -> Result<node::Evaluated<Contract<Classified>>, Error> {
+) -> crate::Result<node::Evaluated<Contract<Classified>>> {
     let authority = authority(policy)?;
     let product = parent
         .direct_artifact::<Product>(&authority, || {
             Product::capture(&graph, policy, limits)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
         })
-        .map_err(|error| Error::Node(Box::new(error)))?;
+        .map_err(failure)?;
     let parts = product.value().replay(&graph, policy)?;
     Ok(node::Evaluated::child(
         parent,
         &product,
         parts.into_contract(graph),
     ))
+}
+
+/// A node failure of generic classification, in the pipeline's error.
+fn failure(source: node::Error) -> crate::Error {
+    crate::Error::Node {
+        operation: "generic classification",
+        source: Box::new(source),
+    }
 }
 
 pub(crate) fn authority(policy: &Policy) -> Result<Vec<u8>, Error> {

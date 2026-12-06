@@ -6,8 +6,9 @@
 /// ([`drift`], [`misread`], [`unwritable`]), never one of these (#538, D664).
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[cfg(not(target_arch = "wasm32"))]
     #[error("{0}")]
-    Node(#[source] Box<crate::node_parts::Error>),
+    Node(#[source] Box<crate::node::Error>),
     #[error("{0}")]
     Native(#[from] crate::Error),
     #[error(transparent)]
@@ -31,6 +32,7 @@ impl Error {
     #[must_use]
     pub fn is_stale(&self) -> bool {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Node(error) => error.is_stale(),
             Self::Native(error) => error.is_stale(),
             Self::Surface(_) | Self::Limit { .. } | Self::Allocation | Self::Unwritten(_) => false,

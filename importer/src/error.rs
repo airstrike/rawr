@@ -8,14 +8,25 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum Error {
     /// A content-addressed importer node failed inside the legacy product edge.
+    #[cfg(not(target_arch = "wasm32"))]
     #[error("{source}")]
     Node {
         /// The product transformation being migrated.
         operation: &'static str,
         /// Exact typed-node failure.
         #[source]
-        source: Box<crate::node_parts::Error>,
+        source: Box<crate::node::Error>,
     },
+
+    /// Generic classification failed under its node.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[error(transparent)]
+    Classify(#[from] crate::classify::Error),
+
+    /// A framework profile failed under its node.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[error(transparent)]
+    Profile(#[from] crate::profile::Error),
 
     /// Something in the user's Cargo setup or environment that rawr can't
     /// build with, said as Cargo or rustc would say it. A condition only a
@@ -206,7 +217,10 @@ impl Error {
     #[must_use]
     pub fn is_stale(&self) -> bool {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Node { source, .. } => source.is_stale(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Profile(error) => error.is_stale(),
             Self::Changed { .. } | Self::Unanswered => true,
             Self::Input { code, .. } => changed(code),
             _ => false,
@@ -220,6 +234,7 @@ impl Error {
     pub(crate) fn drifted(&self) -> bool {
         match self {
             Self::ResolutionDrift { .. } => true,
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Node { source, .. } => source.drifted(),
             _ => false,
         }
@@ -231,6 +246,7 @@ impl Error {
     #[must_use]
     pub fn invariant(&self) -> Option<String> {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Node { source, .. } => source.invariant(),
             Self::Schema { document, reason } => Some(format!("rawr misread {document}: {reason}")),
             Self::Input { code, reason } if input_condition(code, reason).is_none() => Some(

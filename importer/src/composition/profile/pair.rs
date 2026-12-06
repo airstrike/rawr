@@ -39,13 +39,10 @@ impl Pair {
     /// Consume only already-current products; no store acquisition or replay.
     pub(crate) fn into_current(
         self,
-    ) -> Result<
-        (
-            node::Evaluated<profile::Demand>,
-            node::Evaluated<profile::Proof>,
-        ),
-        profile::Error,
-    > {
+    ) -> crate::Result<(
+        node::Evaluated<profile::Demand>,
+        node::Evaluated<profile::Proof>,
+    )> {
         let (Owned::Current(demand), Owned::Current(generated)) = (self.demand, self.generated)
         else {
             return Err(super::node_error(node::Error::State(
@@ -67,13 +64,10 @@ impl Pair {
         self,
         force: bool,
         store: &crate::store::Store,
-    ) -> Result<
-        (
-            node::Evaluated<profile::Demand>,
-            node::Evaluated<profile::Proof>,
-        ),
-        profile::Error,
-    > {
+    ) -> crate::Result<(
+        node::Evaluated<profile::Demand>,
+        node::Evaluated<profile::Proof>,
+    )> {
         let (demand, generated) = match (self.demand, self.generated) {
             (Owned::Current(demand), Owned::Current(generated)) if !force => (demand, generated),
             (demand, generated) => node::staging::promote_owned_pair(demand, generated, store)
@@ -92,10 +86,10 @@ impl Pair {
 }
 
 pub(super) trait Output: Sized {
-    fn complete(pair: Pair, store: &crate::store::Store) -> Result<Self, profile::Error>;
+    fn complete(pair: Pair, store: &crate::store::Store) -> crate::Result<Self>;
 }
 impl Output for Pair {
-    fn complete(pair: Pair, _: &crate::store::Store) -> Result<Self, profile::Error> {
+    fn complete(pair: Pair, _: &crate::store::Store) -> crate::Result<Self> {
         Ok(pair)
     }
 }
@@ -105,7 +99,7 @@ impl Output
         node::Evaluated<profile::Proof>,
     )
 {
-    fn complete(pair: Pair, store: &crate::store::Store) -> Result<Self, profile::Error> {
+    fn complete(pair: Pair, store: &crate::store::Store) -> crate::Result<Self> {
         pair.promote(false, store)
     }
 }

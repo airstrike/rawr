@@ -17,7 +17,7 @@ pub(crate) fn evaluate<C: crate::profile::Checked, D: crate::profile::Definition
     evaluated: &node::Evaluated<Contract>,
     checked: &C,
     checked_node: Option<&node::Chain>,
-) -> Result<node::Evaluated<Demand>, Error> {
+) -> crate::Result<node::Evaluated<Demand>> {
     let contract = evaluated.value();
     let parent = checked_node.unwrap_or_else(|| evaluated.chain());
     assert!(
@@ -41,7 +41,10 @@ pub(crate) fn evaluate<C: crate::profile::Checked, D: crate::profile::Definition
             Product::capture(&demand)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
         })
-        .map_err(|error| Error::Node(Box::new(error)))?;
+        .map_err(|source| crate::Error::Node {
+            operation: "profile demand",
+            source: Box::new(source),
+        })?;
     let demand = product
         .value()
         .replay(contract, checked)
@@ -55,7 +58,7 @@ pub(crate) fn evaluate<C: crate::profile::Checked, D: crate::profile::Definition
 pub(crate) fn generate<C: crate::profile::Checked, D: crate::profile::Definition<C>>(
     definition: &D,
     evaluated: &node::Evaluated<Demand>,
-) -> Result<node::Evaluated<crate::profile::Proof>, Error> {
+) -> crate::Result<node::Evaluated<crate::profile::Proof>> {
     let demand = evaluated.value();
     let parent = evaluated.chain();
     assert!(
@@ -78,7 +81,10 @@ pub(crate) fn generate<C: crate::profile::Checked, D: crate::profile::Definition
             GeneratedProduct::capture(&proof)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
         })
-        .map_err(|error| Error::Node(Box::new(error)))?;
+        .map_err(|source| crate::Error::Node {
+            operation: "profile demand",
+            source: Box::new(source),
+        })?;
     let proof = product
         .value()
         .replay(demand, product_lifecycle)

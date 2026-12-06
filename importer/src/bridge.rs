@@ -140,12 +140,7 @@ impl<B: crate::surface::Runner> Demand<Sealed, B> {
             && matches!(&pair.generated, crate::node::staging::Owned::Current(_))
         {
             pair.into_current()
-                .map_err(|error| {
-                    request::Error::Node(Box::new(match error {
-                        crate::profile::Error::Node(error) => *error,
-                        error => crate::node::Error::Transform(error.to_string().into()),
-                    }))
-                })?
+                .map_err(|error| request::Error::Node(Box::new(node_failure(error))))?
                 .1
                 .into()
         } else {
@@ -171,16 +166,20 @@ impl<B> GenerationRequestKey<B> {
     ) -> Result<Self, crate::node::Error> {
         self.profile = match self.profile {
             profile::Profile::Current(value) => profile::Profile::Current(value),
-            profile::Profile::Historical(pair) => pair
-                .promote(force, store)
-                .map_err(|error| match error {
-                    crate::profile::Error::Node(error) => *error,
-                    error => crate::node::Error::Transform(error.to_string().into()),
-                })?
-                .1
-                .into(),
+            profile::Profile::Historical(pair) => {
+                pair.promote(force, store).map_err(node_failure)?.1.into()
+            }
         };
         Ok(self)
+    }
+}
+
+/// The node failure under a pipeline failure of profile promotion.
+#[cfg(not(target_arch = "wasm32"))]
+fn node_failure(error: crate::Error) -> crate::node::Error {
+    match error {
+        crate::Error::Node { source, .. } => *source,
+        error => crate::node::Error::from(error),
     }
 }
 

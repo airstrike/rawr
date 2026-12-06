@@ -34,7 +34,7 @@ const fn schema_under(revision: u32, formats: [u32; 4]) -> u32 {
 pub(crate) fn classify<C: super::Checked, D: super::Definition<C>>(
     definition: &D,
     fresh: &crate::api::Fresh,
-) -> Result<node::Evaluated<super::Contract>, Error> {
+) -> crate::Result<node::Evaluated<super::Contract>> {
     let graph = fresh.value();
     let parent = fresh
         .api_chain()
@@ -50,7 +50,10 @@ pub(crate) fn classify<C: super::Checked, D: super::Definition<C>>(
             Product::capture(&contract)
                 .map_err(|error| node::Error::Transform(error.to_string().into_boxed_str()))
         })
-        .map_err(|error| Error::Node(Box::new(error)))?;
+        .map_err(|source| crate::Error::Node {
+            operation: "profile classification",
+            source: Box::new(source),
+        })?;
     let contract = product
         .value()
         .replay(identity, version, graph)

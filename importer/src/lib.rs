@@ -27,7 +27,6 @@ pub mod expand;
 mod hex;
 pub mod lends;
 pub mod limits;
-pub mod node_parts;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub mod profile;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
